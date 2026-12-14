@@ -38,6 +38,14 @@ public class User {
   private String status = "active";
   private String blockchainId;
   private String blockchainAddress;
+  private String employeeNo;
+  private String jobType;
+  private String workArea;
+  private String qualificationNo;
+  private String qualificationExpireAt;
+  private String dutyStatus;
+  private Boolean dispatchable;
+  private String mobileDeviceId;
   private LocalDateTime lastLoginAt;
   private LocalDateTime createdAt;
   private LocalDateTime updatedAt;
@@ -201,6 +209,23 @@ public class User {
   public void setBlockchainAddress(String blockchainAddress) {
     this.blockchainAddress = blockchainAddress;
   }
+
+  public String getEmployeeNo() { return employeeNo; }
+  public void setEmployeeNo(String employeeNo) { this.employeeNo = employeeNo; }
+  public String getJobType() { return jobType; }
+  public void setJobType(String jobType) { this.jobType = jobType; }
+  public String getWorkArea() { return workArea; }
+  public void setWorkArea(String workArea) { this.workArea = workArea; }
+  public String getQualificationNo() { return qualificationNo; }
+  public void setQualificationNo(String qualificationNo) { this.qualificationNo = qualificationNo; }
+  public String getQualificationExpireAt() { return qualificationExpireAt; }
+  public void setQualificationExpireAt(String qualificationExpireAt) { this.qualificationExpireAt = qualificationExpireAt; }
+  public String getDutyStatus() { return dutyStatus; }
+  public void setDutyStatus(String dutyStatus) { this.dutyStatus = dutyStatus; }
+  public Boolean getDispatchable() { return dispatchable; }
+  public void setDispatchable(Boolean dispatchable) { this.dispatchable = dispatchable; }
+  public String getMobileDeviceId() { return mobileDeviceId; }
+  public void setMobileDeviceId(String mobileDeviceId) { this.mobileDeviceId = mobileDeviceId; }
 
   public LocalDateTime getLastLoginAt() {
     return lastLoginAt;

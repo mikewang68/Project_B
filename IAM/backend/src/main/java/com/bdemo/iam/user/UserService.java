@@ -55,6 +55,20 @@ public class UserService implements LoginUserLoader {
   @org.springframework.beans.factory.annotation.Autowired
   private com.bdemo.iam.scope.ScopeProvisioning scopeProvisioning;
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.bdemo.iam.security.SecurityPolicyService securityPolicy;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.bdemo.iam.directory.PersonnelProfileService personnelProfiles;
+
+  private void validateRawPassword(String rawPassword) {
+    if (securityPolicy != null) {
+      securityPolicy.validatePassword(rawPassword);
+    } else if (rawPassword == null || rawPassword.length() < 6) {
+      throw BizException.badRequest("密码至少 6 位");
+    }
+  }
+
   // ---- 查询 ----
 
   public List<User> list(String keyword, String status, String roleId) {
@@ -143,6 +157,7 @@ public class UserService implements LoginUserLoader {
     if (u.getGroupCode() != null) codes.add(u.getGroupCode());
     u.setOrgCodes(codes);
     u.setFabricIdentity(identities.status(u.getId()));
+    if (personnelProfiles != null) personnelProfiles.hydrate(u);
   }
 
   // ---- CRUD ----
@@ -182,9 +197,7 @@ public class UserService implements LoginUserLoader {
     if (!username.matches("^[A-Za-z0-9_.-]+$")) {
       throw BizException.badRequest("用户名仅支持字母、数字、下划线、点和连字符");
     }
-    if (rawPassword == null || rawPassword.length() < 6) {
-      throw BizException.badRequest("密码至少 6 位");
-    }
+    validateRawPassword(rawPassword);
     if (userMapper.countByUsername(username) > 0) {
       throw new UsernameConflictException();
     }
@@ -253,9 +266,7 @@ public class UserService implements LoginUserLoader {
     identities.validateOrganization(org.companyCode);
     String passwordHash = null;
     if (rawPassword != null && !rawPassword.isBlank()) {
-      if (rawPassword.length() < 6) {
-        throw BizException.badRequest("密码至少 6 位");
-      }
+      validateRawPassword(rawPassword);
       passwordHash = passwordEncoder.encode(rawPassword);
     }
     userMapper.update(
@@ -335,9 +346,7 @@ public class UserService implements LoginUserLoader {
       throw BizException.notFound("用户不存在");
     }
     protectAdministrator(userMapper.selectById(id));
-    if (rawPassword == null || rawPassword.length() < 6) {
-      throw BizException.badRequest("密码至少 6 位");
-    }
+    validateRawPassword(rawPassword);
     sessions.revokeUser(id);
     userMapper.updatePassword(id, passwordEncoder.encode(rawPassword), LocalDateTime.now());
     identities.audit(id, "PASSWORD_RESET");

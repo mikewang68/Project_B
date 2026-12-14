@@ -11,8 +11,28 @@ public class NavigationMenuWriteService {
   private final JdbcTemplate db;
   public NavigationMenuWriteService(JdbcTemplate db) { this.db = db; }
 
-  public record Create(String appCode, String stableMenuKey, String parentStableMenuKey,
-      String menuKind, String menuName, String routePath, String entryPath) {}
+  public record Create(
+      String appCode,
+      String stableMenuKey,
+      String parentStableMenuKey,
+      String menuKind,
+      String menuName,
+      String routePath,
+      String entryPath,
+      String projectedDisplayTitle,
+      String entryMode,
+      String pageKey,
+      String tabKey,
+      String icon,
+      String componentPath,
+      String groupLabel) {
+    /** 兼容既有 7 参构造调用 */
+    public Create(String appCode, String stableMenuKey, String parentStableMenuKey,
+        String menuKind, String menuName, String routePath, String entryPath) {
+      this(appCode, stableMenuKey, parentStableMenuKey, menuKind, menuName, routePath, entryPath,
+          null, null, null, null, null, null, null);
+    }
+  }
 
   private void administrator() {
     var user = JwtAuthFilter.currentUser();
@@ -20,9 +40,9 @@ public class NavigationMenuWriteService {
       throw BizException.forbidden("仅全局管理员可维护菜单结构");
   }
 
-  private Map<String,Object> menu(String key) {
+  private Map<String, Object> menu(String key) {
     var rows = db.queryForList("SELECT stable_menu_key,navigation_app_code,parent_stable_menu_key,"
-        + "normalized_level,menu_kind FROM iam.iam_navigation_menu WHERE stable_menu_key=? AND valid=1", key);
+        + "normalized_level,sibling_sort_order,menu_kind FROM iam.iam_navigation_menu WHERE stable_menu_key=? AND valid=1", key);
     if (rows.isEmpty()) throw BizException.notFound("菜单或父节点不存在");
     return rows.get(0);
   }
@@ -36,31 +56,38 @@ public class NavigationMenuWriteService {
       if (segment.equals(".") || segment.equals("..")) throw BizException.badRequest("菜单路径不能跳转目录");
   }
 
-  public void validateEdit(Map<String,Object> prior,String name,String entry,String route,
-      Integer visible,Integer enabled,Integer navigable,String feature) {
+  public static String normalizeEntryMode(String menuKind, String rawMode) {
+    if (!"PAGE".equals(menuKind)) return "NONE";
+    if (rawMode == null || rawMode.isBlank()) return "SPA_ROUTE";
+    String mode = rawMode.trim().toUpperCase(Locale.ROOT);
+    if ("TAB_TARGET".equals(mode)) mode = "TAB";
+    if (!Set.of("SPA_ROUTE", "PAGE_KEY", "TAB", "EXTERNAL_ROUTE").contains(mode))
+      throw BizException.badRequest("入口跳转模式无效，仅允许 SPA_ROUTE/PAGE_KEY/TAB/EXTERNAL_ROUTE");
+    return mode;
+  }
+
+  public void validateEdit(Map<String, Object> prior, String name, String entry, String route,
+      Integer visible, Integer enabled, Integer navigable, String feature) {
     administrator();
-    if(name!=null&&(name.isBlank()||name.length()>128))throw BizException.badRequest("菜单名无效");
-    for(Integer value:Arrays.asList(visible,enabled,navigable))
-      if(value!=null&&value!=0&&value!=1)throw BizException.badRequest("菜单开关只允许0或1");
-    if(feature!=null&&!Set.of("READY","PARTIAL","PENDING_VERIFICATION","PLANNED").contains(feature))
+    if (name != null && (name.isBlank() || name.length() > 128)) throw BizException.badRequest("菜单名无效");
+    for (Integer value : Arrays.asList(visible, enabled, navigable))
+      if (value != null && value != 0 && value != 1) throw BizException.badRequest("菜单开关只允许0或1");
+    if (feature != null && !Set.of("READY", "PARTIAL", "PENDING_VERIFICATION", "PLANNED").contains(feature))
       throw BizException.badRequest("菜单发布状态无效");
-    if(Integer.valueOf(1).equals(navigable)&&!"PAGE".equals(prior.get("menu_kind")))
+    if (Integer.valueOf(1).equals(navigable) && !"PAGE".equals(prior.get("menu_kind")))
       throw BizException.badRequest("只有页面可以直接导航");
-    // Existing registered SPA entries can contain a query string. Preserve an
-    // unchanged legacy entry during an unrelated edit; new/changed paths use
-    // the same restricted path rules as creation.
-    if(route!=null&&!Objects.equals(route,prior.get("route_path")))path(route);
-    if(entry!=null&&!Objects.equals(entry,prior.get("entry_path"))) {
+    if (route != null && !Objects.equals(route, prior.get("route_path"))) path(route);
+    if (entry != null && !Objects.equals(entry, prior.get("entry_path"))) {
       path(entry);
-      if("PAGE".equals(prior.get("menu_kind"))) {
-        String base=db.queryForObject("SELECT entry_base_path FROM iam.iam_navigation_app WHERE app_code=?",
-            String.class,prior.get("navigation_app_code"));
-        if(entry.isBlank()||base!=null&&!base.isBlank()&&!base.equals("/")
-            &&!entry.equals(base)&&!entry.startsWith(base.endsWith("/")?base:base+"/"))
+      if ("PAGE".equals(prior.get("menu_kind"))) {
+        String base = db.queryForObject("SELECT entry_base_path FROM iam.iam_navigation_app WHERE app_code=?",
+            String.class, prior.get("navigation_app_code"));
+        if (entry.isBlank() || base != null && !base.isBlank() && !base.equals("/")
+            && !entry.equals(base) && !entry.startsWith(base.endsWith("/") ? base : base + "/"))
           throw BizException.badRequest("入口路径不属于当前系统");
       }
     }
-    if("PAGE".equals(prior.get("menu_kind"))&&route!=null&&route.isBlank())
+    if ("PAGE".equals(prior.get("menu_kind")) && route != null && route.isBlank())
       throw BizException.badRequest("页面需要路由路径");
   }
 
@@ -83,7 +110,9 @@ public class NavigationMenuWriteService {
     checkParent(input.appCode(), parent);
     int level = ((Number) parent.get("normalized_level")).intValue() + 1;
     if (level > 6) throw BizException.badRequest("菜单最多六级");
-    path(input.routePath()); path(input.entryPath());
+    String mode = normalizeEntryMode(input.menuKind(), input.entryMode());
+    path(input.routePath());
+    path(input.entryPath());
     if (input.menuKind().equals("PAGE")
         && (input.routePath() == null || input.routePath().isBlank()
             || input.entryPath() == null || input.entryPath().isBlank()))
@@ -93,16 +122,21 @@ public class NavigationMenuWriteService {
         && !input.entryPath().equals(base) && !input.entryPath().startsWith(base.endsWith("/") ? base : base + "/"))
       throw BizException.badRequest("入口路径不属于当前系统");
     int order = nextOrder(input.appCode(), input.parentStableMenuKey());
+    String title = input.projectedDisplayTitle() == null || input.projectedDisplayTitle().isBlank()
+        ? input.menuName().trim() : input.projectedDisplayTitle().trim();
     db.update("INSERT INTO iam.iam_navigation_menu(stable_menu_key,navigation_app_code,source_app_code,"
         + "source_menu_id,parent_stable_menu_key,hierarchy_code,normalized_level,sibling_sort_order,"
-        + "menu_name,menu_kind,entry_mode,route_path,entry_path,enabled,nav_eligible,feature_status,"
+        + "menu_name,projected_display_title,menu_kind,entry_mode,route_path,entry_path,"
+        + "page_key,tab_key,icon,component_path,group_label,enabled,nav_eligible,feature_status,"
         + "source_reference,content_sha256,last_batch_id,last_operation_source,updated_by)"
-        + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,'PENDING_VERIFICATION',?,?,'V21_ADMIN_UI','ADMIN_UI',?)",
+        + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,'PENDING_VERIFICATION',?,?,'V22_ADMIN_UI','ADMIN_UI',?)",
         input.stableMenuKey(), input.appCode(), input.appCode(), input.stableMenuKey(),
         input.parentStableMenuKey(), "UI-" + UUID.randomUUID().toString().replace("-", ""),
-        level, order, input.menuName().trim(), input.menuKind(),
-        input.menuKind().equals("PAGE") ? "SPA_ROUTE" : "NONE",
+        level, order, input.menuName().trim(), title, input.menuKind(), mode,
         Objects.toString(input.routePath(), ""), Objects.toString(input.entryPath(), ""),
+        Objects.toString(input.pageKey(), ""), Objects.toString(input.tabKey(), ""),
+        Objects.toString(input.icon(), ""), Objects.toString(input.componentPath(), ""),
+        Objects.toString(input.groupLabel(), ""),
         "L1 menu management", "0".repeat(64), JwtAuthFilter.currentUser().getUserId());
   }
 
@@ -111,7 +145,7 @@ public class NavigationMenuWriteService {
         + " WHERE navigation_app_code=? AND parent_stable_menu_key=? AND valid=1", Integer.class, app, parent);
   }
 
-  private void checkParent(String app, Map<String,Object> parent) {
+  private void checkParent(String app, Map<String, Object> parent) {
     if (!app.equals(parent.get("navigation_app_code"))
         || !Set.of("APP", "DIRECTORY").contains(parent.get("menu_kind")))
       throw BizException.badRequest("父节点必须是同系统的根节点或目录");
@@ -135,9 +169,9 @@ public class NavigationMenuWriteService {
     int nextLevel = ((Number) parent.get("normalized_level")).intValue() + 1;
     int oldLevel = ((Number) current.get("normalized_level")).intValue();
     var descendants = db.queryForList("WITH RECURSIVE children AS ("
-        + "SELECT stable_menu_key,normalized_level FROM iam.iam_navigation_menu WHERE parent_stable_menu_key=?"
+        + "SELECT stable_menu_key,normalized_level FROM iam.iam_navigation_menu WHERE parent_stable_menu_key=? AND valid=1"
         + " UNION ALL SELECT m.stable_menu_key,m.normalized_level FROM iam.iam_navigation_menu m"
-        + " JOIN children c ON m.parent_stable_menu_key=c.stable_menu_key)"
+        + " JOIN children c ON m.parent_stable_menu_key=c.stable_menu_key WHERE m.valid=1)"
         + " SELECT * FROM children ORDER BY normalized_level", key);
     int delta = nextLevel - oldLevel;
     if (nextLevel > 6 || descendants.stream().anyMatch(r -> ((Number) r.get("normalized_level")).intValue() + delta > 6))
@@ -147,5 +181,91 @@ public class NavigationMenuWriteService {
     for (var child : descendants) db.update("UPDATE iam.iam_navigation_menu SET normalized_level=?,"
         + "row_version=row_version+1,updated_at=CURRENT_TIMESTAMP WHERE stable_menu_key=?",
         ((Number) child.get("normalized_level")).intValue() + delta, child.get("stable_menu_key"));
+  }
+
+  /** 同级菜单上移 / 下移排序（避开 uq_iam_nav_menu_sibling_sort_v2 唯一索引冲突）。 */
+  public void reorder(String key, String direction) {
+    administrator();
+    if (!Set.of("UP", "DOWN").contains(Objects.toString(direction, "").toUpperCase(Locale.ROOT)))
+      throw BizException.badRequest("排序方向仅支持 UP 或 DOWN");
+    var current = menu(key);
+    if ("APP".equals(current.get("menu_kind"))) throw BizException.badRequest("系统根节点不支持排序");
+    String app = current.get("navigation_app_code").toString();
+    String parent = (String) current.get("parent_stable_menu_key");
+    int level = ((Number) current.get("normalized_level")).intValue();
+    db.queryForList("SELECT app_code FROM iam.iam_navigation_app WHERE app_code=? FOR UPDATE", app);
+    var siblings = db.queryForList(
+        "SELECT stable_menu_key, sibling_sort_order FROM iam.iam_navigation_menu"
+            + " WHERE navigation_app_code=? AND COALESCE(parent_stable_menu_key,'')=COALESCE(?,'')"
+            + " AND normalized_level=? AND valid=1 ORDER BY sibling_sort_order ASC, stable_menu_key ASC",
+        app, parent, level);
+    int idx = -1;
+    for (int i = 0; i < siblings.size(); i++) {
+      if (key.equals(siblings.get(i).get("stable_menu_key"))) { idx = i; break; }
+    }
+    if (idx < 0) throw BizException.notFound("导航菜单不存在");
+    int targetIdx = "UP".equalsIgnoreCase(direction) ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= siblings.size()) return; // 已在边界，幂等返回
+    String otherKey = siblings.get(targetIdx).get("stable_menu_key").toString();
+    int curOrder = ((Number) siblings.get(idx).get("sibling_sort_order")).intValue();
+    int otherOrder = ((Number) siblings.get(targetIdx).get("sibling_sort_order")).intValue();
+    if (curOrder == otherOrder) otherOrder = curOrder + ("UP".equalsIgnoreCase(direction) ? -1 : 1);
+    int tempOrder = -Math.abs(Math.max(curOrder, otherOrder) + 100000);
+    String actor = JwtAuthFilter.currentUser().getUsername();
+    db.update("UPDATE iam.iam_navigation_menu SET sibling_sort_order=? WHERE stable_menu_key=?", tempOrder, key);
+    db.update("UPDATE iam.iam_navigation_menu SET sibling_sort_order=?,row_version=row_version+1,"
+        + "updated_at=CURRENT_TIMESTAMP,last_operation_source='ADMIN_UI',updated_by=? WHERE stable_menu_key=?",
+        curOrder, actor, otherKey);
+    db.update("UPDATE iam.iam_navigation_menu SET sibling_sort_order=?,row_version=row_version+1,"
+        + "updated_at=CURRENT_TIMESTAMP,last_operation_source='ADMIN_UI',updated_by=? WHERE stable_menu_key=?",
+        otherOrder, actor, key);
+  }
+
+  /** 逻辑归档导航菜单（非物理删除，留存审计）；禁止归档系统根节点或仍含有效子节点的目录。 */
+  public void archive(String key) {
+    administrator();
+    var current = menu(key);
+    if ("APP".equals(current.get("menu_kind"))) throw BizException.badRequest("系统根节点不可归档删除");
+    int children = db.queryForObject(
+        "SELECT count(*) FROM iam.iam_navigation_menu WHERE parent_stable_menu_key=? AND valid=1",
+        Integer.class, key);
+    if (children > 0) throw BizException.conflict("请先移除或归档该目录下的所有子菜单");
+    String actor = JwtAuthFilter.currentUser().getUsername();
+    db.update("UPDATE iam.iam_navigation_menu SET valid=0,enabled=0,visible=0,nav_eligible=0,"
+        + "row_version=row_version+1,updated_at=CURRENT_TIMESTAMP,last_operation_source='ADMIN_UI',updated_by=?"
+        + " WHERE stable_menu_key=? AND valid=1", actor, key);
+  }
+
+  /** 一站式批量维护菜单可选动作（iam_menu_operation）。 */
+  public List<String> batchActions(String key, List<String> opCodes) {
+    administrator();
+    var current = menu(key);
+    if (!"PAGE".equals(current.get("menu_kind"))) throw BizException.badRequest("仅页面节点可绑定操作动作");
+    List<String> normalized = opCodes == null ? List.of() : opCodes.stream()
+        .filter(Objects::nonNull).map(s -> s.trim().toUpperCase(Locale.ROOT))
+        .filter(s -> !s.isBlank()).distinct().sorted().toList();
+    for (String op : normalized) {
+      Integer exists = db.queryForObject(
+          "SELECT count(*) FROM iam.iam_operation_perm_dict WHERE op_code=? AND status='active'",
+          Integer.class, op);
+      if (exists == null || exists != 1) throw BizException.badRequest("无效或已停用的操作动作码：" + op);
+    }
+    // 先将现有未在目标列表中的动作停用（保留历史外键引用不物理删）
+    var existing = db.queryForList("SELECT op_code FROM iam.iam_menu_operation WHERE stable_menu_key=?", String.class, key);
+    Set<String> existingSet = new HashSet<>(existing);
+    Set<String> targetSet = new HashSet<>(normalized);
+    for (String oldOp : existingSet) {
+      if (!targetSet.contains(oldOp)) {
+        db.update("UPDATE iam.iam_menu_operation SET enabled=FALSE WHERE stable_menu_key=? AND op_code=?", key, oldOp);
+      }
+    }
+    for (String op : normalized) {
+      if (existingSet.contains(op)) {
+        db.update("UPDATE iam.iam_menu_operation SET enabled=TRUE WHERE stable_menu_key=? AND op_code=?", key, op);
+      } else {
+        db.update("INSERT INTO iam.iam_menu_operation(stable_menu_key,op_code,enabled) VALUES(?,?,TRUE)", key, op);
+      }
+    }
+    return normalized;
   }
 }

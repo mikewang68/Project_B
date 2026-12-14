@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { LEVEL_LABELS, rowsInWorkspace } from '@/iam/project-workspace'
-import { scopeApi, type Overview, type ManagedUser, type ManagedRole, type RoleOption, type ScopeTriple, type SystemGrant, type MenuGrant, type Project, type Operation } from '@/api/scope'
+import { scopeApi, type Overview, type ManagedUser, type ManagedRole, type RoleOption, type ScopeTriple, type SystemGrant, type MenuGrant, type Project, type Operation, type ProjectOnboardResult, type ProjectReadinessReport } from '@/api/scope'
 import type { OrgNode } from '@/iam/org-tree'
 
 const auth = useAuthStore()
@@ -186,6 +186,97 @@ function openApp(row?: NonNullable<Overview['applications']>[number]) {
   appDialog.value=true
 }
 async function saveApp(){if(await perform(()=>scopeApi.application({...appForm})))appDialog.value=false}
+
+// WP2: 一键动态新增项目向导（如 Project C）与跨项目接入就绪度自检
+const onboardDialog = ref(false)
+const onboardResult = ref<ProjectOnboardResult | null>(null)
+const onboardForm = reactive({
+  projectId: 'PROJECT_C',
+  projectName: 'C项目智慧货运场站',
+  companyName: '',
+  regionId: 'SITE_C1',
+  regionName: 'C项目一号货场',
+  regionType: 'BUSINESS',
+  templateProjectId: 'PROJECT_B',
+  subsystemCodes: [] as string[],
+  activateL2: true,
+  createStandardRole: true,
+  l2Username: '',
+  l2DisplayName: '',
+  l2Password: '',
+})
+function openOnboardWizard() {
+  onboardResult.value = null
+  const enabledApps = (overview.value?.applications ?? []).filter(a => a.enabled === 1).map(a => a.app_code)
+  const defaultTemplate = (overview.value?.projects ?? []).find(p => p.project_id === 'PROJECT_B')?.project_id ?? ''
+  Object.assign(onboardForm, {
+    projectId: '',
+    projectName: '',
+    companyName: '',
+    regionId: '',
+    regionName: '',
+    regionType: 'BUSINESS',
+    templateProjectId: defaultTemplate,
+    subsystemCodes: enabledApps,
+    activateL2: true,
+    createStandardRole: true,
+    l2Username: '',
+    l2DisplayName: '',
+    l2Password: '',
+  })
+  onboardDialog.value = true
+}
+async function submitOnboardWizard() {
+  if (!onboardForm.projectId.trim() || !onboardForm.projectName.trim() || !onboardForm.regionId.trim() || !onboardForm.regionName.trim()) {
+    ElMessage.error('请填写项目编码/名称和初始区域编码/名称')
+    return
+  }
+  saving.value = true
+  try {
+    const res = await scopeApi.onboardProject({
+      projectId: onboardForm.projectId.trim(),
+      projectName: onboardForm.projectName.trim(),
+      companyName: onboardForm.companyName.trim() || undefined,
+      regions: [{ regionId: onboardForm.regionId.trim(), regionName: onboardForm.regionName.trim(), regionType: onboardForm.regionType }],
+      subsystemCodes: onboardForm.subsystemCodes,
+      templateProjectId: onboardForm.templateProjectId || undefined,
+      activateL2: onboardForm.activateL2,
+      createStandardRole: onboardForm.createStandardRole,
+      ...(onboardForm.l2Username.trim() ? {
+        l2Admin: {
+          username: onboardForm.l2Username.trim(),
+          displayName: onboardForm.l2DisplayName.trim(),
+          password: onboardForm.l2Password,
+          orgCodes: [],
+        },
+      } : {}),
+    })
+    onboardResult.value = res
+    ElMessage.success(`项目 ${res.projectId} 已动态创建并完成授权初始化（0 业务数据复制）`)
+    await auth.refreshCurrentUser()
+    await reload()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '一键建项失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+const readinessDrawer = ref(false)
+const readinessLoading = ref(false)
+const readinessReport = ref<ProjectReadinessReport | null>(null)
+async function openReadiness(projectId: string) {
+  readinessDrawer.value = true
+  readinessLoading.value = true
+  readinessReport.value = null
+  try {
+    readinessReport.value = await scopeApi.projectReadiness(projectId)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '读取项目就绪度失败')
+  } finally {
+    readinessLoading.value = false
+  }
+}
 </script>
 
 <template>
@@ -240,8 +331,24 @@ async function saveApp(){if(await perform(()=>scopeApi.application({...appForm})
         </el-table>
       </el-tab-pane>
       <el-tab-pane v-if="isL1" label="项目与区域" name="projects">
-        <div class="toolbar"><h3>项目</h3><el-button v-if="canConfigure && globalWorkspace" @click="openProject()">新增项目</el-button></div>
-        <el-table :data="visibleProjects"><el-table-column prop="project_id" label="项目编码" /><el-table-column prop="project_name" label="项目名称" /><el-table-column prop="status" label="状态" /><el-table-column v-if="canConfigure" label="操作"><template #default="{row}"><el-button link @click="openProject(row)">编辑</el-button></template></el-table-column></el-table>
+        <div class="toolbar">
+          <h3>项目</h3>
+          <div style="display:flex;gap:8px">
+            <el-button v-if="canConfigure && globalWorkspace" type="primary" @click="openOnboardWizard">一键动态新增项目（向导）</el-button>
+            <el-button v-if="canConfigure && globalWorkspace" @click="openProject()">单条登记项目</el-button>
+          </div>
+        </div>
+        <el-table :data="visibleProjects">
+          <el-table-column prop="project_id" label="项目编码" />
+          <el-table-column prop="project_name" label="项目名称" />
+          <el-table-column prop="status" label="状态" />
+          <el-table-column label="操作" width="200">
+            <template #default="{row}">
+              <el-button link type="primary" @click="openReadiness(row.project_id)">就绪度自检</el-button>
+              <el-button v-if="canConfigure" link @click="openProject(row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
         <div class="toolbar"><h3>区域</h3><el-button v-if="canConfigure" @click="openRegion">新增或更新区域</el-button></div>
         <el-table :data="visibleRegions"><el-table-column prop="project_id" label="项目" /><el-table-column prop="region_id" label="区域编码" /><el-table-column prop="region_name" label="区域名称" /><el-table-column prop="status" label="状态" /></el-table>
       </el-tab-pane>
@@ -255,7 +362,7 @@ async function saveApp(){if(await perform(()=>scopeApi.application({...appForm})
 
       <el-tab-pane v-if="isL1 && globalWorkspace" label="子系统登记" name="applications">
         <div class="toolbar"><span>登记后仍须单独配置菜单、地址和项目许可</span><el-button v-if="canConfigure" type="primary" @click="openApp()">登记子系统</el-button></div>
-        <el-table :data="overview.applications"><el-table-column prop="app_code" label="编码"/><el-table-column prop="display_name" label="名称"/><el-table-column prop="entry_base_path" label="入口路径"/><el-table-column prop="context_contract_max" label="上下文版本"/><el-table-column label="状态"><template #default="{row}">{{row.enabled===1?'启用':'停用'}}</template></el-table-column><el-table-column v-if="canConfigure" label="操作"><template #default="{row}"><el-button link :disabled="row.app_code==='DTS'" @click="openApp(row)">编辑</el-button></template></el-table-column></el-table>
+        <el-table :data="overview.applications"><el-table-column prop="app_code" label="编码"/><el-table-column prop="display_name" label="名称"/><el-table-column prop="entry_base_path" label="入口路径"/><el-table-column prop="context_contract_max" label="上下文版本"/><el-table-column label="状态"><template #default="{row}">{{row.enabled===1?'启用':'停用'}}</template></el-table-column><el-table-column v-if="canConfigure" label="操作"><template #default="{row}"><el-button link @click="openApp(row)">编辑</el-button></template></el-table-column></el-table>
       </el-tab-pane>
       <el-tab-pane v-if="isL1 && globalWorkspace" label="操作权限池" name="operations">
         <div class="toolbar"><span>只读动作仍需单独授权</span><div><el-button v-if="canConfigure" @click="actionDialog=true">登记菜单动作</el-button><el-button v-if="canConfigure" type="primary" @click="openOperation()">新增动作</el-button></div></div>
@@ -302,6 +409,79 @@ async function saveApp(){if(await perform(()=>scopeApi.application({...appForm})
     <el-dialog v-model="menuDialog" title="许可菜单动作" width="560px"><el-form label-width="100px"><el-form-item label="授权范围"><el-select :model-value="JSON.stringify({projectId:menuForm.projectId,regionId:menuForm.regionId,subsystemCode:menuForm.subsystemCode})" @change="(v:string)=>Object.assign(menuForm,JSON.parse(v))"><el-option v-for="g in visibleSystemGrants.filter(g=>g.l1_allowed)" :key="JSON.stringify(tuple(g))" :value="JSON.stringify(tuple(g))" :label="g.project_id+' / '+g.region_id+' / '+g.subsystem_code" /></el-select></el-form-item><el-form-item label="菜单"><el-select v-model="menuForm.menuKey"><el-option v-for="m in availableMenus" :key="m.stable_menu_key" :label="m.menu_name" :value="m.stable_menu_key" /></el-select></el-form-item><el-form-item label="动作"><el-select v-model="menuForm.action"><el-option v-for="o in overview?.operations" :key="o.op_code" :label="o.op_name" :value="o.op_code" /></el-select></el-form-item></el-form><template #footer><el-button @click="menuDialog=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveMenuGrant">许可</el-button></template></el-dialog>
     <el-dialog v-model="actionDialog" title="登记菜单可选动作" width="560px"><el-form label-width="100px"><el-form-item label="菜单"><el-select v-model="actionForm.menuKey" filterable><el-option v-for="m in overview?.menus" :key="m.stable_menu_key" :label="m.navigation_app_code+' / '+m.menu_name" :value="m.stable_menu_key" /></el-select></el-form-item><el-form-item label="动作"><el-select v-model="actionForm.action"><el-option v-for="o in overview?.operations" :key="o.op_code" :label="o.op_name" :value="o.op_code" /></el-select></el-form-item><el-form-item label="启用"><el-switch v-model="actionForm.enabled" /></el-form-item></el-form><template #footer><el-button @click="actionDialog=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveAction">保存</el-button></template></el-dialog>
     <el-dialog v-model="operationDialog" title="操作权限字典" width="560px"><el-form label-width="110px"><el-form-item label="动作编码"><el-input v-model="operationForm.code" /></el-form-item><el-form-item label="动作名称"><el-input v-model="operationForm.name" /></el-form-item><el-form-item label="分类"><el-input v-model="operationForm.category" /></el-form-item><el-form-item label="动作性质"><el-select v-model="operationForm.effect"><el-option label="读取" value="READ" /><el-option label="写入" value="WRITE" /><el-option label="下载或导出" value="EXPORT" /></el-select></el-form-item><el-form-item label="只读可授权"><el-switch v-model="operationForm.readonly" /></el-form-item><el-form-item label="状态"><el-select v-model="operationForm.status"><el-option label="启用" value="active" /><el-option label="停用" value="disabled" /></el-select></el-form-item></el-form><template #footer><el-button @click="operationDialog=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveOperation">保存</el-button></template></el-dialog>
+
+    <!-- WP2: 一键动态新增项目向导（Project C） -->
+    <el-dialog v-model="onboardDialog" title="一键动态新增项目向导（跨项目低成本扩展）" width="min(680px, 95vw)" destroy-on-close>
+      <template v-if="!onboardResult">
+        <el-alert type="info" :closable="false" show-icon style="margin-bottom:14px"
+          title="仅克隆授权骨架与岗位模板，绝不复制源项目任何业务数据；创建完成后立即可在统一门户切换与验收。" />
+        <el-form label-width="125px">
+          <el-form-item label="新项目编码" required><el-input v-model="onboardForm.projectId" placeholder="如：PROJECT_C" /></el-form-item>
+          <el-form-item label="新项目名称" required><el-input v-model="onboardForm.projectName" placeholder="如：C项目智慧货运场站" /></el-form-item>
+          <el-form-item label="所属企业/单位"><el-input v-model="onboardForm.companyName" placeholder="可选" /></el-form-item>
+          <el-divider content-position="left">初始作业区域</el-divider>
+          <el-form-item label="初始区域编码" required><el-input v-model="onboardForm.regionId" placeholder="如：SITE_C1" /></el-form-item>
+          <el-form-item label="初始区域名称" required><el-input v-model="onboardForm.regionName" placeholder="如：C项目一号货场" /></el-form-item>
+          <el-divider content-position="left">启用子系统与授权模板</el-divider>
+          <el-form-item label="克隆授权模板">
+            <el-select v-model="onboardForm.templateProjectId" clearable placeholder="不选则按系统已发布菜单自动初始化" style="width:100%">
+              <el-option v-for="p in overview?.projects ?? []" :key="p.project_id" :label="`${p.project_name} (${p.project_id})`" :value="p.project_id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="启用子系统">
+            <el-checkbox-group v-model="onboardForm.subsystemCodes">
+              <el-checkbox v-for="a in (overview?.applications ?? []).filter(x => x.enabled === 1)" :key="a.app_code" :value="a.app_code">
+                {{ a.app_code }} ({{ a.display_name }})
+              </el-checkbox>
+            </el-checkbox-group>
+          </el-form-item>
+          <el-form-item label="同步激活设置">
+            <div style="display:flex;gap:20px;align-items:center">
+              <el-checkbox v-model="onboardForm.activateL2">同步勾选 L2 启用（立即可用）</el-checkbox>
+              <el-checkbox v-model="onboardForm.createStandardRole">自动生成项目只读浏览岗位</el-checkbox>
+            </div>
+          </el-form-item>
+        </el-form>
+      </template>
+      <template v-else>
+        <el-result icon="success" :title="`项目 ${onboardResult.projectId} 动态初始化成功`"
+          :sub-title="`系统授权 ${onboardResult.systemGrantsCreated} 项 · 菜单动作 ${onboardResult.menuGrantsCreated} 条 · 业务数据复制 ${onboardResult.businessDataCopied} 条`">
+          <template #extra>
+            <div style="text-align:left;width:100%">
+              <p class="hint">整合库 <code>common.region</code> 同步 SQL（可直接交付数据库统筹人执行）：</p>
+              <el-input type="textarea" :rows="3" readonly :model-value="onboardResult.commonRegionSyncSql" />
+            </div>
+          </template>
+        </el-result>
+      </template>
+      <template #footer>
+        <el-button @click="onboardDialog=false">{{ onboardResult ? '关闭' : '取消' }}</el-button>
+        <el-button v-if="!onboardResult" type="primary" :loading="saving" @click="submitOnboardWizard">一键创建并初始化</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- WP2: 跨项目接入就绪度自检抽屉 -->
+    <el-drawer v-model="readinessDrawer" title="跨项目接入就绪度自检" size="min(580px, 95vw)">
+      <div v-loading="readinessLoading">
+        <template v-if="readinessReport">
+          <el-alert :type="readinessReport.iamReady ? 'success' : 'warning'" :closable="false" show-icon style="margin-bottom:14px"
+            :title="`${readinessReport.projectName} (${readinessReport.projectId}) — ${readinessReport.iamReady ? 'IAM 底座已完全就绪' : '存在待补齐项'}`" />
+          <h4>IAM / SYS 核心配置核查</h4>
+          <el-table :data="readinessReport.checks" size="small" border style="margin-bottom:16px">
+            <el-table-column prop="title" label="检查项" min-width="140" />
+            <el-table-column label="结果" width="76" align="center">
+              <template #default="{ row }"><el-tag size="small" :type="row.passed ? 'success' : 'warning'">{{ row.passed ? '通过' : '待补' }}</el-tag></template>
+            </el-table-column>
+            <el-table-column prop="detail" label="实核详情" min-width="180" />
+          </el-table>
+          <h4>下游子系统适配清单（供各负责人协同验收）</h4>
+          <el-table :data="readinessReport.downstreamChecklist" size="small" border>
+            <el-table-column prop="subsystemCode" label="子系统" width="90" />
+            <el-table-column prop="adapterNote" label="兼容与适配说明" />
+          </el-table>
+        </template>
+      </div>
+    </el-drawer>
   </section>
 </template>
 

@@ -6,7 +6,8 @@ package com.bdemo.iam.navigation.enums;
 public enum EntryModeEnum {
   SPA_ROUTE,
   PAGE_KEY,
-  TAB_TARGET;
+  TAB_TARGET,
+  EXTERNAL_ROUTE;
 
   public static EntryModeEnum fromDatabase(String raw) {
     if (raw == null) return SPA_ROUTE;
@@ -16,6 +17,9 @@ public enum EntryModeEnum {
     }
     if ("PAGE_KEY".equals(s)) {
       return PAGE_KEY;
+    }
+    if ("EXTERNAL_ROUTE".equals(s)) {
+      return EXTERNAL_ROUTE;
     }
     return SPA_ROUTE;
   }

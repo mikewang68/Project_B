@@ -62,11 +62,19 @@ export interface NavigationMenuRow {
   stableMenuKey: string
   appCode: string
   parentStableMenuKey: string | null
+  normalizedLevel: number
+  siblingSortOrder: number
   menuName: string
   projectedDisplayTitle: string
   menuKind: string
+  entryMode: string
   entryPath: string
   routePath: string
+  pageKey: string
+  tabKey: string
+  icon: string
+  componentPath: string
+  groupLabel: string
   visible: number
   enabled: number
   navEligible: number
@@ -75,6 +83,25 @@ export interface NavigationMenuRow {
   rowVersion: number
   updatedBy: string
   updatedAt: string
+  actions?: string[]
+  children?: NavigationMenuRow[]
+}
+
+export interface NavigationMenuCreatePayload {
+  appCode: string
+  stableMenuKey: string
+  parentStableMenuKey: string
+  menuKind: string
+  menuName: string
+  projectedDisplayTitle?: string
+  entryMode?: string
+  routePath: string
+  entryPath: string
+  pageKey?: string
+  tabKey?: string
+  icon?: string
+  componentPath?: string
+  groupLabel?: string
 }
 
 export interface NavigationMenuUpdatePayload {
@@ -82,8 +109,14 @@ export interface NavigationMenuUpdatePayload {
   rowVersion?: number
   menuName?: string
   projectedDisplayTitle?: string
+  entryMode?: string
   entryPath?: string
   routePath?: string
+  pageKey?: string
+  tabKey?: string
+  icon?: string
+  componentPath?: string
+  groupLabel?: string
   visible?: number
   enabled?: number
   navEligible?: number
@@ -91,12 +124,32 @@ export interface NavigationMenuUpdatePayload {
   unavailableReason?: string
 }
 
+export interface SelfMenuNode {
+  stableMenuKey: string
+  menuName: string
+  nodeType: string
+  entryMode: string
+  entryPath: string
+  routePath: string
+  icon?: string
+  sortOrder?: number
+  canLaunch?: boolean
+  children?: SelfMenuNode[]
+}
+
+export interface SelfMenuResponse {
+  appCode: string
+  displayName: string
+  source: string
+  items: SelfMenuNode[]
+}
+
 export const iamApi = {
   token: client,
 
   // ---------------- 认证 ----------------
   login: (username: string, password: string) =>
-    client.request<LoginResult>('/auth/login', { method: 'POST', body: { username, password } }),
+    client.request<LoginResult>('/auth/login', { method: 'POST', body: { username, password }, skipCsrf: true }),
   logout: () => client.request<void>('/auth/logout', { method: 'POST' }),
   me: () => client.request<MeResult>('/auth/me'),
 
@@ -114,6 +167,18 @@ export const iamApi = {
     client.request<void>(`/users/${id}/password`, { method: 'PUT', body: { password: newPassword } }),
   assignUserRoles: (id: string, roleIds: string[]) =>
     client.request<void>(`/users/${id}/roles`, { method: 'PUT', body: { roleIds } }),
+  updatePersonnelProfile: (id: string, payload: {
+    employeeNo?: string
+    jobType?: string
+    workArea?: string
+    qualificationNo?: string
+    qualificationExpireAt?: string
+    dutyStatus?: string
+    dispatchable?: boolean
+    mobileDeviceId?: string
+  }) => client.request<Record<string, unknown>>(`/users/${id}/personnel-profile`, { method: 'PUT', body: payload }),
+  unlockUser: (id: string) =>
+    client.request<{ unlocked: boolean; username: string }>(`/users/${id}/unlock`, { method: 'POST' }),
 
   identity: (id: string) => client.request<FabricIdentityTask>(`/users/${id}/identity`),
   identityOperation: (id: string, action: 'retry' | 'rotate' | 'revoke', key: string) =>
@@ -139,13 +204,29 @@ export const iamApi = {
   // ---------------- 导航菜单维护 ----------------
   navigationMenus: (appCode?: string) =>
     client.request<NavigationMenuRow[]>('/navigation/menus', { query: { appCode } }),
-  createNavigationMenu: (payload: { appCode: string; stableMenuKey: string; parentStableMenuKey: string; menuKind: string; menuName: string; routePath: string; entryPath: string }) =>
+  createNavigationMenu: (payload: NavigationMenuCreatePayload) =>
     client.request<void>('/navigation/menus', { method: 'POST', body: payload }),
   updateNavigationMenu: (stableMenuKey: string, payload: NavigationMenuUpdatePayload) =>
     client.request<NavigationMenuRow>(`/navigation/menus/${encodeURIComponent(stableMenuKey)}`, {
       method: 'PUT',
       body: payload,
     }),
+  reorderNavigationMenu: (stableMenuKey: string, direction: 'UP' | 'DOWN') =>
+    client.request<void>(`/navigation/menus/${encodeURIComponent(stableMenuKey)}/reorder`, {
+      method: 'PUT',
+      body: { direction },
+    }),
+  archiveNavigationMenu: (stableMenuKey: string) =>
+    client.request<void>(`/navigation/menus/${encodeURIComponent(stableMenuKey)}`, {
+      method: 'DELETE',
+    }),
+  batchNavigationMenuActions: (stableMenuKey: string, opCodes: string[]) =>
+    client.request<string[]>(`/navigation/menus/${encodeURIComponent(stableMenuKey)}/actions/batch`, {
+      method: 'POST',
+      body: { opCodes },
+    }),
+  selfMenu: (appCode: string) =>
+    client.request<SelfMenuResponse>('/navigation/self-menu', { query: { appCode } }),
 
   // ---------------- 有效权限 / 权限健康 ----------------
   effectivePermissions: (id: string) =>

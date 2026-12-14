@@ -30,16 +30,21 @@ public class JwtService {
   }
 
   public String generateToken(String userId, String username) {
+    return generateToken(userId, username, ttl);
+  }
+
+  public String generateToken(String userId, String username, Duration customTtl) {
     Instant now = Instant.now();
+    Duration effective = customTtl == null || customTtl.isZero() || customTtl.isNegative() ? ttl : customTtl;
     String sessionId = java.util.UUID.randomUUID().toString();
-    sessions.insert(sessionId, userId, now.plus(ttl));
+    sessions.insert(sessionId, userId, now.plus(effective));
     return Jwts.builder()
         .id(sessionId)
         .subject(userId)
         .claim("userId", userId)
         .claim("username", username)
         .issuedAt(Date.from(now))
-        .expiration(Date.from(now.plus(ttl)))
+        .expiration(Date.from(now.plus(effective)))
         .signWith(key)
         .compact();
   }

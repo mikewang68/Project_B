@@ -16,6 +16,7 @@ public class SysLog {
     private String detail;
     private String ip;
     private String result;
+    private Integer durationMs;
     private LocalDateTime createdAt;
 
     public String getId() {
@@ -88,6 +89,14 @@ public class SysLog {
 
     public void setResult(String result) {
         this.result = result;
+    }
+
+    public Integer getDurationMs() {
+        return durationMs;
+    }
+
+    public void setDurationMs(Integer durationMs) {
+        this.durationMs = durationMs;
     }
 
     public LocalDateTime getCreatedAt() {

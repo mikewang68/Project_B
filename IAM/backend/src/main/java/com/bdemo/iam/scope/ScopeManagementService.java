@@ -189,7 +189,7 @@ public class ScopeManagementService {
   public record ApplicationInput(String code,String name,String permissionSystem,String entryBasePath,boolean enabled,int contextContract,Integer expectedVersion) {}
   @Transactional public void application(ApplicationInput input) {
     var c=configure();code(input.code(),32);code(input.permissionSystem(),32);name(input.name());
-    if(!input.code().equals(input.code().toUpperCase(Locale.ROOT))||input.code().equals("DTS")
+    if(!input.code().equals(input.code().toUpperCase(Locale.ROOT))
        ||input.contextContract()<1||input.contextContract()>2||input.entryBasePath()==null
        ||!input.entryBasePath().matches("/[A-Za-z0-9/_-]*"))throw BizException.badRequest("系统编码、路径或契约版本无效");
     // Registration must allocate a fresh ordering value. A fixed default collides

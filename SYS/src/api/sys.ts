@@ -71,9 +71,13 @@ export const sysApi = {
 
   // ---------------- 认证（IAM 签发，SYS 恢复） ----------------
   login: (username: string, password: string) =>
-    client.request<LoginResult>('/iam/auth/login', { method: 'POST', body: { username, password } }),
+    client.request<LoginResult>('/iam/auth/login', { method: 'POST', body: { username, password }, skipCsrf: true }),
   logout: () => client.request<void>(client.getToken() ? '/iam/auth/logout' : '/sys/auth/sso/logout', { method: 'POST' }),
   me: () => client.request<MeResult>('/sys/auth/me'),
+  selfMenu: () =>
+    client.request<{ appCode: string; displayName: string; source: string; items: Array<{ stableMenuKey: string; menuName: string; routePath: string; icon?: string; sortOrder?: number }> }>('/sys/auth/self-menu'),
+  iamSelfMenu: () =>
+    client.request<{ appCode: string; displayName: string; source: string; items: Array<{ stableMenuKey: string; menuName: string; routePath: string; icon?: string; sortOrder?: number }> }>('/iam/navigation/self-menu', { query: { appCode: 'SYS' } }),
 
   // ---------------- 数据字典：分类 ----------------
   listDictTypes: () => client.request<DictType[]>('/sys/dict/types'),
@@ -112,9 +116,37 @@ export const sysApi = {
 
   // ---------------- 系统配置 ----------------
   listConfigs: () => client.request<SysConfigItem[]>('/sys/configs'),
+  effectiveConfigs: (params: { projectId?: string; regionId?: string; subsystemCode?: string } = {}) =>
+    client.request<{ projectId?: string | null; regionId?: string | null; subsystemCode?: string | null; count: number; values: Record<string, string>; items: SysConfigItem[] }>('/sys/configs/effective', { query: params }),
+  createConfig: (payload: {
+    key: string
+    label: string
+    group: string
+    type: SysConfigItem['type']
+    value: string
+    options?: string[]
+    unit?: string
+    remark?: string
+    scopeKind?: string
+    projectId?: string
+    regionId?: string
+    subsystemCode?: string
+  }) => client.request<SysConfigItem>('/sys/configs', { method: 'POST', body: payload }),
+  upsertConfigOverride: (payload: {
+    key: string
+    value: string
+    scopeKind: 'PROJECT' | 'REGION_SYSTEM'
+    projectId: string
+    regionId?: string
+    subsystemCode?: string
+  }) => client.request<SysConfigItem>('/sys/configs/override', { method: 'PUT', body: payload }),
+  deleteConfig: (id: string) =>
+    client.request<void>(`/sys/configs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveConfigGroup: (group: string, entries: Array<{ key: string; value: string }>) =>
     client.request<{ updated: number }>(`/sys/configs/group/${encodeURIComponent(group)}`, {
       method: 'PUT',
       body: { entries },
     }),
+  listProjectsDirectory: () =>
+    client.request<Array<{ projectId: string; projectName: string; status: string; regions: Array<{ regionId: string; regionName: string; status: string }> }>>('/iam/directory/projects'),
 }

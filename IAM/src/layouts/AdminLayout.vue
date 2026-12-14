@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { iamApi, type SelfMenuNode } from '@/api/iam'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { LEVEL_LABELS, portalEntry } from '@/iam/project-workspace'
@@ -23,35 +24,116 @@ const prefs = usePreferenceStore()
 const collapsed = ref(false)
 const isSideCollapsed = computed(() => prefs.layout === 'compact' || (prefs.layout === 'side' && collapsed.value))
 
+interface NavMeta {
+  nav?: boolean
+  title?: string
+  icon?: string
+  order?: number
+  menuPerm?: string
+  perm?: string
+  platformAdminOnly?: boolean
+}
+
 interface NavItem {
   id: string
   label: string
   icon: string
   path: string
-  perm: string
+  perm?: string
   platformOnly?: boolean
+  order: number
 }
 
-const navMenu: NavItem[] = [
-  { id: 'iam-addresses', label: '系统访问地址', icon: 'Link', path: '/system/addresses', perm: 'iam:menu:tree:view', platformOnly: true },
-  { id: 'iam-users', label: '用户管理', icon: 'UserFilled', path: '/system/users', perm: 'iam:user:list:view' },
-  { id: 'iam-roles', label: '角色管理', icon: 'Avatar', path: '/system/roles', perm: 'iam:role:list:view' },
-  { id: 'iam-menus', label: '菜单与权限', icon: 'Menu', path: '/system/menus', perm: 'iam:menu:tree:view' },
-  { id: 'iam-navigation-menus', label: '导航菜单维护', icon: 'Operation', path: '/system/navigation-menus', perm: 'iam:menu:tree:view' },
-  { id: 'iam-health', label: '权限健康', icon: 'DataAnalysis', path: '/system/health', perm: 'iam:role:list:view' },
-]
+const seenNavKeys = new Set<string>()
+const fallbackNavMenu: NavItem[] = router
+  .getRoutes()
+  .filter((record) => (record.meta as NavMeta).nav === true)
+  .filter((record) => {
+    const key = String(record.name ?? record.path)
+    if (seenNavKeys.has(key)) return false
+    seenNavKeys.add(key)
+    return true
+  })
+  .map((record) => {
+    const meta = record.meta as NavMeta
+    return {
+      id: String(record.name ?? record.path),
+      label: meta.title ?? String(record.name ?? record.path),
+      icon: meta.icon ?? 'Menu',
+      path: record.path,
+      perm: meta.menuPerm ?? meta.perm,
+      platformOnly: meta.platformAdminOnly === true,
+      order: meta.order ?? Number.MAX_SAFE_INTEGER,
+    }
+  })
+  .sort((a, b) => a.order - b.order)
+
+const dbMenuItems = ref<NavItem[]>([])
+const menuSource = ref<'DATABASE' | 'ROUTE_FALLBACK'>('ROUTE_FALLBACK')
+
+function flattenSelfMenus(nodes: SelfMenuNode[], out: NavItem[]) {
+  for (const n of nodes) {
+    if (n.nodeType === 'PAGE' && n.routePath && n.routePath.startsWith('/')) {
+      out.push({
+        id: n.stableMenuKey,
+        label: n.menuName,
+        icon: n.icon || 'Menu',
+        path: n.routePath,
+        order: n.sortOrder ?? out.length + 1,
+      })
+    }
+    if (n.children?.length) flattenSelfMenus(n.children, out)
+  }
+}
+
+async function loadDynamicSidebar() {
+  try {
+    const res = await iamApi.selfMenu('IAM')
+    const flat: NavItem[] = []
+    flattenSelfMenus(res.items || [], flat)
+    if (flat.length > 0) {
+      dbMenuItems.value = flat.sort((a, b) => a.order - b.order)
+      menuSource.value = 'DATABASE'
+      return
+    }
+  } catch {
+    // 动态菜单不可达时自动降级到路由元数据兜底，避免锁死管理入口
+  }
+  dbMenuItems.value = []
+  menuSource.value = 'ROUTE_FALLBACK'
+}
+
+onMounted(loadDynamicSidebar)
 
 const filteredMenu = computed(() => {
-  const result = navMenu.filter((item) => auth.permCodes.has(item.perm) && (!item.platformOnly || auth.isSuperAdmin)
-    && (!auth.userContext || ['L1_SUPER','L1_READONLY'].includes(auth.userContext.adminLevel)))
-  if(auth.canManageScope) result.unshift({ id: 'scope-management', label: '分级人员与权限', icon: 'UserFilled', path: '/system/scope-management', perm: '' })
-  if(auth.userContext) result.push({ id: 'account-scope', label: '我的权限范围', icon: 'Lock', path: '/account/scope', perm: '' })
+  const registeredPaths = new Set(router.getRoutes().map((r) => r.path))
+  let result: NavItem[]
+  if (dbMenuItems.value.length > 0) {
+    result = dbMenuItems.value
+      .filter((item) => registeredPaths.has(item.path))
+      .filter((item) => !auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)
+        || item.path === '/system/scope-management')
+  } else {
+    result = fallbackNavMenu.filter((item) =>
+      (!item.perm || auth.permCodes.has(item.perm))
+      && (!item.platformOnly || auth.isSuperAdmin)
+      && (!auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)),
+    )
+  }
+  const hasPath = (p: string) => result.some((i) => i.path === p)
+  if (auth.canManageScope && !hasPath('/system/scope-management')) {
+    result.unshift({ id: 'scope-management', label: '分级人员与权限', icon: 'UserFilled', path: '/system/scope-management', order: 0 })
+  }
+  if (auth.userContext && !hasPath('/account/scope')) {
+    result.push({ id: 'account-scope', label: '我的权限范围', icon: 'Lock', path: '/account/scope', order: 999 })
+  }
   return result
 })
 const activeMenu = computed(() => route.path)
 const scopeViewKey = computed(() => JSON.stringify([auth.userContext?.scopeMode, auth.userContext?.activeScope, route.fullPath]))
 
 async function handleScopeChanged() {
+  await loadDynamicSidebar()
   if (!filteredMenu.value.some(item => item.path === route.path)) await router.replace(auth.landingPath)
 }
 

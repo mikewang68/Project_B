@@ -3,25 +3,21 @@ package com.bdemo.iam.controller;
 import com.bdemo.iam.common.BizException;
 import com.bdemo.iam.common.R;
 import com.bdemo.iam.log.OperationLogger;
+import com.bdemo.iam.navigation.service.NavigationMenuWriteService;
+import com.bdemo.iam.scope.ScopeProvisioning;
 import com.bdemo.iam.security.JwtAuthFilter;
 import com.bdemo.iam.security.LoginUser;
 import com.bdemo.iam.security.RequirePerm;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
 
 /**
  * 导航菜单维护 API。仅平台菜单同步权限可写；列表读取复用菜单树查看权限。
- * 全局管理员维护菜单结构与发布字段；动作绑定通过分级授权接口管理。
+ * V2.2 升级：支持完整元数据（图标/入口模式/组件路径/排序/分组）、同级排序、逻辑归档及一站式动作绑定。
  */
 @RestController
 @RequestMapping("/navigation/menus")
@@ -29,23 +25,26 @@ public class NavigationMenuAdminController {
 
   private final JdbcTemplate db;
   private final OperationLogger operationLogger;
-  private final com.bdemo.iam.navigation.service.NavigationMenuWriteService writes;
+  private final NavigationMenuWriteService writes;
+  @Autowired(required = false)
+  private ScopeProvisioning provisioning;
 
   public NavigationMenuAdminController(JdbcTemplate db, OperationLogger operationLogger,
-      com.bdemo.iam.navigation.service.NavigationMenuWriteService writes) {
+      NavigationMenuWriteService writes) {
     this.db = db;
     this.operationLogger = operationLogger;
     this.writes = writes;
   }
 
   @PostMapping
-  @org.springframework.transaction.annotation.Transactional
+  @Transactional
   @RequirePerm("iam:menu:sync:execute")
-  public R<Void> create(@RequestBody com.bdemo.iam.navigation.service.NavigationMenuWriteService.Create input) {
+  public R<Void> create(@RequestBody NavigationMenuWriteService.Create input, HttpServletRequest http) {
     writes.create(input);
     LoginUser me = JwtAuthFilter.currentUser();
-    operationLogger.record(me.getUsername(),me.getUserId(),"operation","menu","add",
-        input.stableMenuKey(),"创建导航菜单","POST","/navigation/menus","","success");
+    operationLogger.record(me.getUsername(), me.getUserId(), "operation", "menu", "add",
+        input.stableMenuKey(), "创建导航菜单：" + input.menuName(), "POST", "/navigation/menus",
+        http == null ? "" : http.getRemoteAddr(), "success");
     return R.ok();
   }
 
@@ -56,22 +55,40 @@ public class NavigationMenuAdminController {
     Object[] args = new Object[0];
     if (appCode != null && !appCode.isBlank()) {
       where += " AND navigation_app_code = ?";
-      args = new Object[] {appCode.trim()};
+      args = new Object[] {appCode.trim().toUpperCase(Locale.ROOT)};
     }
-    return R.ok(db.queryForList(
+    List<Map<String, Object>> rows = db.queryForList(
         "SELECT stable_menu_key AS \"stableMenuKey\", navigation_app_code AS \"appCode\","
-            + " parent_stable_menu_key AS \"parentStableMenuKey\", menu_name AS \"menuName\", projected_display_title AS \"projectedDisplayTitle\","
-            + " menu_kind AS \"menuKind\", entry_path AS \"entryPath\", route_path AS \"routePath\","
-            + " visible, enabled, nav_eligible AS \"navEligible\", feature_status AS \"featureStatus\","
-            + " unavailable_reason AS \"unavailableReason\", row_version AS \"rowVersion\","
-            + " updated_by AS \"updatedBy\", updated_at AS \"updatedAt\""
+            + " parent_stable_menu_key AS \"parentStableMenuKey\", normalized_level AS \"normalizedLevel\","
+            + " sibling_sort_order AS \"siblingSortOrder\", menu_name AS \"menuName\","
+            + " projected_display_title AS \"projectedDisplayTitle\", menu_kind AS \"menuKind\","
+            + " entry_mode AS \"entryMode\", entry_path AS \"entryPath\", route_path AS \"routePath\","
+            + " page_key AS \"pageKey\", tab_key AS \"tabKey\", icon, component_path AS \"componentPath\","
+            + " group_label AS \"groupLabel\", visible, enabled, nav_eligible AS \"navEligible\","
+            + " feature_status AS \"featureStatus\", unavailable_reason AS \"unavailableReason\","
+            + " row_version AS \"rowVersion\", updated_by AS \"updatedBy\", updated_at AS \"updatedAt\""
             + " FROM iam.iam_navigation_menu" + where
             + " ORDER BY navigation_app_code, normalized_level, sibling_sort_order, stable_menu_key",
-        args));
+        args);
+    // 附带已启用的菜单动作列表（容忍 V1 测试库无 iam_menu_operation 表）
+    Map<String, List<String>> actionsByMenu = new HashMap<>();
+    try {
+      for (var op : db.queryForList(
+          "SELECT stable_menu_key, op_code FROM iam.iam_menu_operation WHERE enabled=TRUE ORDER BY op_code")) {
+        actionsByMenu.computeIfAbsent(String.valueOf(op.get("stable_menu_key")), k -> new ArrayList<>())
+            .add(String.valueOf(op.get("op_code")));
+      }
+    } catch (Exception ignored) {
+      // V1 schema without iam_menu_operation
+    }
+    for (var row : rows) {
+      row.put("actions", actionsByMenu.getOrDefault(String.valueOf(row.get("stableMenuKey")), List.of()));
+    }
+    return R.ok(rows);
   }
 
   @PutMapping("/{stableMenuKey}")
-  @org.springframework.transaction.annotation.Transactional
+  @Transactional
   @RequirePerm("iam:menu:sync:execute")
   public R<Map<String, Object>> update(@PathVariable String stableMenuKey,
                                        @RequestBody MenuUpdateRequest req,
@@ -81,20 +98,28 @@ public class NavigationMenuAdminController {
             + " FROM iam.iam_navigation_menu WHERE stable_menu_key=? AND valid=1 FOR UPDATE",
         stableMenuKey);
     if (existing.isEmpty()) throw BizException.notFound("导航菜单不存在");
-    writes.validateEdit(existing.get(0),req.menuName(),req.entryPath(),req.routePath(),
-        req.visible(),req.enabled(),req.navEligible(),req.featureStatus());
-    if(req.rowVersion()!=null&&db.queryForObject("SELECT count(*) FROM iam.iam_navigation_menu"
-        + " WHERE stable_menu_key=? AND row_version=?",Integer.class,stableMenuKey,req.rowVersion())!=1)
+    String kind = String.valueOf(existing.get(0).get("menu_kind"));
+    writes.validateEdit(existing.get(0), req.menuName(), req.entryPath(), req.routePath(),
+        req.visible(), req.enabled(), req.navEligible(), req.featureStatus());
+    String mode = req.entryMode() != null ? NavigationMenuWriteService.normalizeEntryMode(kind, req.entryMode()) : null;
+    if (req.rowVersion() != null && db.queryForObject("SELECT count(*) FROM iam.iam_navigation_menu"
+        + " WHERE stable_menu_key=? AND row_version=?", Integer.class, stableMenuKey, req.rowVersion()) != 1)
       throw BizException.conflict("菜单已被更新，请刷新");
-    writes.move(stableMenuKey,req.parentStableMenuKey());
+    writes.move(stableMenuKey, req.parentStableMenuKey());
     LoginUser me = JwtAuthFilter.currentUser();
     String actor = me == null ? "unknown" : me.getUsername();
     db.update(
         "UPDATE iam.iam_navigation_menu SET"
             + " menu_name=COALESCE(?,menu_name),"
             + " projected_display_title=COALESCE(?,projected_display_title),"
+            + " entry_mode=COALESCE(?,entry_mode),"
             + " entry_path=COALESCE(?,entry_path),"
             + " route_path=COALESCE(?,route_path),"
+            + " page_key=COALESCE(?,page_key),"
+            + " tab_key=COALESCE(?,tab_key),"
+            + " icon=COALESCE(?,icon),"
+            + " component_path=COALESCE(?,component_path),"
+            + " group_label=COALESCE(?,group_label),"
             + " visible=COALESCE(?,visible),"
             + " enabled=COALESCE(?,enabled),"
             + " nav_eligible=COALESCE(?,nav_eligible),"
@@ -105,7 +130,8 @@ public class NavigationMenuAdminController {
             + " last_operation_source='ADMIN_UI',"
             + " updated_by=?"
             + " WHERE stable_menu_key=? AND valid=1",
-        req.menuName(), req.projectedDisplayTitle(), req.entryPath(), req.routePath(),
+        req.menuName(), req.projectedDisplayTitle(), mode, req.entryPath(), req.routePath(),
+        req.pageKey(), req.tabKey(), req.icon(), req.componentPath(), req.groupLabel(),
         req.visible(), req.enabled(), req.navEligible(), req.featureStatus(),
         req.unavailableReason(), actor, stableMenuKey);
     operationLogger.record(actor, me == null ? null : me.getUserId(), "operation", "menu", "edit",
@@ -113,14 +139,62 @@ public class NavigationMenuAdminController {
         "/navigation/menus/" + stableMenuKey, http.getRemoteAddr(), "success");
     return R.ok(db.queryForMap(
         "SELECT stable_menu_key AS \"stableMenuKey\", navigation_app_code AS \"appCode\","
-            + " menu_name AS \"menuName\", projected_display_title AS \"projectedDisplayTitle\","
-            + " menu_kind AS \"menuKind\", entry_path AS \"entryPath\", route_path AS \"routePath\","
-            + " visible, enabled, nav_eligible AS \"navEligible\", feature_status AS \"featureStatus\","
-            + " unavailable_reason AS \"unavailableReason\", row_version AS \"rowVersion\","
-            + " updated_by AS \"updatedBy\", updated_at AS \"updatedAt\""
+            + " parent_stable_menu_key AS \"parentStableMenuKey\", normalized_level AS \"normalizedLevel\","
+            + " sibling_sort_order AS \"siblingSortOrder\", menu_name AS \"menuName\","
+            + " projected_display_title AS \"projectedDisplayTitle\", menu_kind AS \"menuKind\","
+            + " entry_mode AS \"entryMode\", entry_path AS \"entryPath\", route_path AS \"routePath\","
+            + " page_key AS \"pageKey\", tab_key AS \"tabKey\", icon, component_path AS \"componentPath\","
+            + " group_label AS \"groupLabel\", visible, enabled, nav_eligible AS \"navEligible\","
+            + " feature_status AS \"featureStatus\", unavailable_reason AS \"unavailableReason\","
+            + " row_version AS \"rowVersion\", updated_by AS \"updatedBy\", updated_at AS \"updatedAt\""
             + " FROM iam.iam_navigation_menu WHERE stable_menu_key=? AND valid=1",
         stableMenuKey));
   }
+
+  @PutMapping("/{stableMenuKey}/reorder")
+  @Transactional
+  @RequirePerm("iam:menu:sync:execute")
+  public R<Void> reorder(@PathVariable String stableMenuKey,
+                         @RequestBody ReorderRequest req,
+                         HttpServletRequest http) {
+    writes.reorder(stableMenuKey, req == null ? null : req.direction());
+    LoginUser me = JwtAuthFilter.currentUser();
+    operationLogger.record(me.getUsername(), me.getUserId(), "operation", "menu", "reorder",
+        stableMenuKey, "调整菜单顺序：" + (req == null ? "" : req.direction()), "PUT",
+        "/navigation/menus/" + stableMenuKey + "/reorder", http.getRemoteAddr(), "success");
+    return R.ok();
+  }
+
+  @DeleteMapping("/{stableMenuKey}")
+  @Transactional
+  @RequirePerm("iam:menu:sync:execute")
+  public R<Void> archive(@PathVariable String stableMenuKey, HttpServletRequest http) {
+    writes.archive(stableMenuKey);
+    if (provisioning != null) provisioning.syncAllBindings();
+    LoginUser me = JwtAuthFilter.currentUser();
+    operationLogger.record(me.getUsername(), me.getUserId(), "operation", "menu", "delete",
+        stableMenuKey, "归档导航菜单：" + stableMenuKey, "DELETE",
+        "/navigation/menus/" + stableMenuKey, http.getRemoteAddr(), "success");
+    return R.ok();
+  }
+
+  @PostMapping("/{stableMenuKey}/actions/batch")
+  @Transactional
+  @RequirePerm("iam:menu:sync:execute")
+  public R<List<String>> batchActions(@PathVariable String stableMenuKey,
+                                      @RequestBody BatchActionsRequest req,
+                                      HttpServletRequest http) {
+    List<String> saved = writes.batchActions(stableMenuKey, req == null ? List.of() : req.opCodes());
+    if (provisioning != null) provisioning.syncAllBindings();
+    LoginUser me = JwtAuthFilter.currentUser();
+    operationLogger.record(me.getUsername(), me.getUserId(), "operation", "menu", "assignPerms",
+        stableMenuKey, "批量配置菜单动作：" + String.join(",", saved), "POST",
+        "/navigation/menus/" + stableMenuKey + "/actions/batch", http.getRemoteAddr(), "success");
+    return R.ok(saved);
+  }
+
+  public record ReorderRequest(String direction) {}
+  public record BatchActionsRequest(List<String> opCodes) {}
 
   public record MenuUpdateRequest(
       String menuName,
@@ -133,6 +207,20 @@ public class NavigationMenuAdminController {
       String featureStatus,
       String unavailableReason,
       String parentStableMenuKey,
-      Integer rowVersion) {
+      Integer rowVersion,
+      String entryMode,
+      String pageKey,
+      String tabKey,
+      String icon,
+      String componentPath,
+      String groupLabel) {
+    /** 兼容既有 11 参构造调用 */
+    public MenuUpdateRequest(String menuName, String projectedDisplayTitle, String entryPath,
+        String routePath, Integer visible, Integer enabled, Integer navEligible,
+        String featureStatus, String unavailableReason, String parentStableMenuKey, Integer rowVersion) {
+      this(menuName, projectedDisplayTitle, entryPath, routePath, visible, enabled, navEligible,
+          featureStatus, unavailableReason, parentStableMenuKey, rowVersion,
+          null, null, null, null, null, null);
+    }
   }
 }

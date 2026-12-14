@@ -24,6 +24,9 @@ public class PageLeafNode {
   private String routePath = "";
   private String pageKey = "";
   private String tabKey = "";
+  private String icon = "";
+  private String componentPath = "";
+  private int sortOrder = 0;
   private String featureStatus = "READY";
   private boolean canLaunch = true;
   private String unavailableReason = "";
@@ -120,6 +123,30 @@ public class PageLeafNode {
 
   public void setTabKey(String tabKey) {
     this.tabKey = tabKey == null ? "" : tabKey;
+  }
+
+  public String getIcon() {
+    return icon;
+  }
+
+  public void setIcon(String icon) {
+    this.icon = icon == null ? "" : icon;
+  }
+
+  public String getComponentPath() {
+    return componentPath;
+  }
+
+  public void setComponentPath(String componentPath) {
+    this.componentPath = componentPath == null ? "" : componentPath;
+  }
+
+  public int getSortOrder() {
+    return sortOrder;
+  }
+
+  public void setSortOrder(int sortOrder) {
+    this.sortOrder = sortOrder;
   }
 
   public List<PageLeafNode> getChildren() {

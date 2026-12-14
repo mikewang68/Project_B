@@ -22,6 +22,9 @@ public class AuthService {
   private final PasswordEncoder passwordEncoder;
   private final OperationLogger operationLogger;
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.bdemo.iam.security.SecurityPolicyService securityPolicy;
+
   public AuthService(
       UserService userService,
       JwtService jwtService,
@@ -36,8 +39,12 @@ public class AuthService {
   @org.springframework.transaction.annotation.Transactional(noRollbackFor = BizException.class)
   public LoginResponse login(LoginRequest request, String ip, String userAgent) {
     String username = request.username() == null ? "" : request.username().trim();
+    if (securityPolicy != null) {
+      securityPolicy.assertNotLocked(username);
+    }
     Map<String, Object> row = userService.authRow(username);
     if (row == null) {
+      if (securityPolicy != null) securityPolicy.recordLoginFailure(username);
       operationLogger.record(
           username,
           null,
@@ -71,27 +78,46 @@ public class AuthService {
       throw BizException.badRequest("账号已停用，请联系管理员");
     }
     if (hash == null || !passwordEncoder.matches(request.password(), hash)) {
+      boolean lockedNow = securityPolicy != null && securityPolicy.recordLoginFailure(username);
       operationLogger.record(
           username,
           id,
           "login",
           "auth",
-          "login",
+          lockedNow ? "LOGIN_LOCKED" : "login",
           username,
-          "用户名或密码错误",
+          lockedNow ? "连续登录失败触发临时锁定" : "用户名或密码错误",
           "POST",
           "/auth/login",
           ip,
           "fail");
+      if (lockedNow) {
+        throw BizException.forbidden("连续登录失败次数达到阈值，账号已临时锁定");
+      }
       throw BizException.badRequest("用户名或密码错误");
     }
 
+    if (securityPolicy != null) {
+      securityPolicy.clearFailures(username);
+    }
     User user = userService.get(id);
     List<Role> roles = userService.loadRoles(id);
     LoginUser loginUser = userService.load(id);
     List<String> permissions =
         loginUser == null ? List.of() : loginUser.getPermissions().stream().sorted().toList();
-    String token = jwtService.generateToken(id, username);
+    java.time.Duration tokenTtl = null;
+    if (securityPolicy != null) {
+      var policy = securityPolicy.current();
+      if (policy.singleSession() && sessions != null) {
+        sessions.revokeUser(id);
+      }
+      if (!"DEFAULT".equals(policy.source())) {
+        tokenTtl = java.time.Duration.ofMinutes(policy.sessionTimeoutMinutes());
+      }
+    }
+    String token = tokenTtl != null
+        ? jwtService.generateToken(id, username, tokenTtl)
+        : jwtService.generateToken(id, username);
     userService.touchLastLogin(id);
     operationLogger.record(
         username,

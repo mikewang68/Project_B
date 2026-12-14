@@ -16,7 +16,7 @@ public interface LogMapper {
     String FILTER = """
             <script>
             SELECT id, kind, username, module, action, target, detail, ip, result,
-                   created_at AS createdAt
+                   duration_ms AS durationMs, created_at AS createdAt
             FROM sys_operation_log
             <where>
               <bind name="contextFilter" value="@com.bdemo.sys.security.ResourceScope@logCondition()"/> ${contextFilter}
@@ -137,7 +137,7 @@ public interface LogMapper {
     @Select("""
             <script>
             SELECT id, kind, username, module, action, target, detail, ip, result,
-                   created_at AS createdAt
+                   duration_ms AS durationMs, created_at AS createdAt
             FROM sys_operation_log
             """ + STATS_WHERE + """
             ORDER BY created_at ASC, id ASC

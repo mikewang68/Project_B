@@ -21,6 +21,8 @@ public class ScopeManagementController {
   private final ScopeManagementService service;private final ScopeContextService contexts;
   private final ScopeProvisioning scopes;private final UserCreation creation;private final UserService users;
   private final OrgService organizations;
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.bdemo.iam.directory.PersonnelProfileService personnelProfiles;
   public ScopeManagementController(ScopeManagementService service,ScopeContextService contexts,
       ScopeProvisioning scopes,UserCreation creation,UserService users,OrgService organizations) {
     this.service=service;this.contexts=contexts;this.scopes=scopes;this.creation=creation;this.users=users;
@@ -51,6 +53,14 @@ public class ScopeManagementController {
   }
   @PutMapping("/users/{id}/roles") public R<User> assign(@PathVariable String id,@RequestBody AssignRolesRequest input) {
     scopes.requireOwned("USER",id);return R.ok(users.assignRoles(id,input.roleIds()));
+  }
+  @PutMapping("/users/{id}/personnel-profile")
+  public R<Map<String, Object>> personnelProfile(
+      @PathVariable String id,
+      @RequestBody com.bdemo.iam.directory.PersonnelProfileService.ProfileUpdate input) {
+    scopes.requireOwned("USER", id);
+    if (personnelProfiles == null) throw BizException.badRequest("人员档案服务未启用");
+    return R.ok(personnelProfiles.updateProfile(id, input));
   }
   @DeleteMapping("/users/{id}") public R<Void> deleteUser(@PathVariable String id) {
     scopes.requireOwned("USER",id);users.delete(id,JwtAuthFilter.currentUser());return R.ok();

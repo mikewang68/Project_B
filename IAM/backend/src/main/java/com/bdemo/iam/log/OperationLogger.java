@@ -64,7 +64,7 @@ public class OperationLogger {
         uri,
         ip,
         normalize(result),
-        null,
+        RequestTimingFilter.currentDurationMs(),
         LocalDateTime.now());
   }
 

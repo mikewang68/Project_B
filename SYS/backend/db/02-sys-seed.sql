@@ -44,7 +44,11 @@ VALUES
 ('cfg-captcha','security.captcha','登录验证码','false','boolean','安全策略',NULL,NULL,NULL,7,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
 ('cfg-timeout','session.timeout','会话超时时长','120','number','会话设置',NULL,'分钟',NULL,8,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
 ('cfg-single','session.single','单点登录','true','boolean','会话设置',NULL,NULL,'同一账号仅允许一处在线',9,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
-('cfg-remember','session.remember','允许记住登录','true','boolean','会话设置',NULL,NULL,NULL,10,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+('cfg-remember','session.remember','允许记住登录','true','boolean','会话设置',NULL,NULL,NULL,10,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+('cfg-monitor-heartbeat','monitor.heartbeat.intervalMs','心跳检测周期','5000','number','运行监测',NULL,'ms','设备/组件心跳检测周期',11,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+('cfg-monitor-refresh','monitor.refresh.intervalMs','页面动态刷新周期','15000','number','运行监测',NULL,'ms','前端页面/看板动态刷新周期',12,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+('cfg-monitor-offline','monitor.device.offlineTimeoutMs','设备离线判定阈值','30000','number','运行监测',NULL,'ms','超过该时长未收到心跳判定离线',13,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+('cfg-monitor-slow','monitor.request.slowThresholdMs','慢请求告警阈值','3000','number','运行监测',NULL,'ms','接口响应超过该时长记为慢请求',14,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
 
 INSERT INTO sys_operation_log
   (id, kind, username, user_id, module, action, target, detail, request_method, request_uri, ip, result, duration_ms, created_at)

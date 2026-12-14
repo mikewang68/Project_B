@@ -16,15 +16,15 @@ public class ScopeRouteInterceptor implements HandlerInterceptor {
     var user=JwtAuthFilter.currentUser();if(user==null||user.getUserContext()==null)return true;
     var context=user.getUserContext();
     String path=request.getRequestURI().substring(request.getContextPath().length());
-    if(Set.of("/auth/me","/auth/logout","/auth/context","/auth/context/selection","/auth/sso/csrf","/health").contains(path))return true;
-    if(path.equals("/auth/workspace")&&request.getMethod().equals("GET"))return true;
+    if(Set.of("/auth/me","/auth/logout","/auth/mobile/logout","/auth/mobile/profile","/auth/mobile/refresh","/auth/context","/auth/context/selection","/auth/sso/csrf","/health").contains(path))return true;
+    if((path.equals("/auth/workspace")||path.equals("/navigation/self-menu"))&&request.getMethod().equals("GET"))return true;
     if((path.startsWith("/management/")||path.equals("/management"))&&context.mayManage())return true;
     // A newly appointed L2 must reach the bounded management service before
     // any business grant exists. Ticket audience checks still run downstream.
     if(context.mayManage()&&(path.equals("/navigation/tree")&&request.getMethod().equals("GET")
         ||path.equals("/auth/sso/ticket")&&request.getMethod().equals("POST")))return true;
     if(context.scopeMode()==ScopeSql.Mode.DENY)throw BizException.forbidden("当前项目、区域或系统授权已失效");
-    if(path.equals("/navigation/tree")&&request.getMethod().equals("GET"))return true;
+    if((path.equals("/navigation/tree")||path.startsWith("/directory/"))&&request.getMethod().equals("GET"))return true;
     if(path.equals("/auth/sso/ticket"))return true;
     if(Set.of("L1_SUPER","L1_READONLY").contains(context.adminLevel()))return true;
     throw BizException.forbidden("请使用当前范围的人员与岗位管理入口");

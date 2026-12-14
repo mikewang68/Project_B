@@ -34,6 +34,29 @@ export interface ManagedUser {
   id: string; username: string; display_name: string; status: string; scope_state: string; admin_level: UserContext['adminLevel'] | null
   read_only: boolean; project_id: string | null; region_id: string | null; subsystem_code: string | null; roleIds: string[]
 }
+export interface ProjectOnboardResult {
+  projectId: string
+  projectName: string
+  status: string
+  regions: string[]
+  enabledSubsystems: string[]
+  systemGrantsCreated: number
+  menuGrantsCreated: number
+  standardRoleId: string | null
+  l2AdminUserId: string | null
+  clonedFromTemplate: string | null
+  businessDataCopied: number
+  commonRegionSyncSql: string
+}
+export interface ProjectReadinessReport {
+  projectId: string
+  projectName: string
+  status: string
+  iamReady: boolean
+  regions: Array<{ region_id: string; region_name: string; region_type: string; status: string }>
+  checks: Array<{ code: string; title: string; passed: boolean; detail: string }>
+  downstreamChecklist: Array<{ subsystemCode: string; iamAuthorized: boolean; adapterNote: string }>
+}
 export interface Action { menuKey: string; action: string }
 export interface ManagedRole { role_scope: string; project_id: string | null; id: string; role_name: string; business_role_code: string; status: 'active' | 'inactive'; operations: Action[] }
 export interface RoleOption extends Action { name: string }
@@ -55,6 +78,8 @@ export const scopeApi = {
   saveRole: (id: string | null, body: unknown) => client.request('/management/roles'+(id?'/'+id:''), { method: id?'PUT':'POST', body }),
   deleteRole: (id: string) => client.request('/management/roles/'+id, { method: 'DELETE' }),
   project: (body: unknown) => client.request('/management/projects', { method: 'PUT', body }),
+  onboardProject: (body: unknown) => client.request<ProjectOnboardResult>('/management/projects/onboard', { method: 'POST', body }),
+  projectReadiness: (projectId: string) => client.request<ProjectReadinessReport>('/management/projects/' + encodeURIComponent(projectId) + '/readiness'),
   region: (body: unknown) => client.request('/management/regions', { method: 'PUT', body }),
   systemGrant: (body: unknown) => client.request('/management/system-grants', { method: 'PUT', body }),
   menuGrant: (body: unknown) => client.request('/management/menu-grants', { method: 'PUT', body }),

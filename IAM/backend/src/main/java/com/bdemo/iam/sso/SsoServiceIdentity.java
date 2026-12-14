@@ -62,6 +62,19 @@ public class SsoServiceIdentity {
     return MessageDigest.isEqual(expected, actual);
   }
 
+  /** 校验任意已登记受众的服务凭据并返回对应受众编码（常量时间比较）。 */
+  public String matchAudience(String presentedToken) {
+    if (presentedToken == null || presentedToken.isBlank()) return null;
+    byte[] actual = presentedToken.getBytes(StandardCharsets.UTF_8);
+    String matched = null;
+    for (var entry : byAudience.entrySet()) {
+      if (MessageDigest.isEqual(entry.getValue(), actual)) {
+        matched = entry.getKey();
+      }
+    }
+    return matched;
+  }
+
   /** 已配置的受众列表（只返回名字，不含凭据）。 */
   public java.util.Set<String> audiences() {
     return byAudience.keySet();

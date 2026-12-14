@@ -56,6 +56,15 @@ export interface User {
   blockchainAddress?: string
   /** 预留：最近一次权限变更的链上交易哈希 */
   blockchainTxHash?: string
+  /** WP3: 一线人员业务档案字段（供 PSMS 派单到人与安卓移动端使用） */
+  employeeNo?: string
+  jobType?: string
+  workArea?: string
+  qualificationNo?: string
+  qualificationExpireAt?: string
+  dutyStatus?: 'ON_DUTY' | 'OFF_DUTY' | 'LEAVE' | 'SUSPENDED'
+  dispatchable?: boolean
+  mobileDeviceId?: string
   createdAt: string
   updatedAt: string
   lastLoginAt?: string

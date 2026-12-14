@@ -411,6 +411,9 @@ public class NavigationProjectionService {
     leaf.setHierarchyCode(m.getHierarchyCode());
     leaf.setLevel(m.getNormalizedLevel() > 0 ? m.getNormalizedLevel() : 2);
     leaf.setMenuName(m.getMenuName());
+    leaf.setIcon(m.getIcon());
+    leaf.setComponentPath(m.getComponentPath());
+    leaf.setSortOrder(m.getSiblingSortOrder());
     leaf.setNodeType("DIRECTORY".equalsIgnoreCase(m.getMenuKind()) ? "DIRECTORY" : "PAGE");
 
     EntryModeEnum mode = EntryModeEnum.fromDatabase(m.getEntryMode());
@@ -425,7 +428,7 @@ public class NavigationProjectionService {
     }
     leaf.setEntryPath(m.getEntryPath() != null ? m.getEntryPath() : "");
 
-    if (mode == EntryModeEnum.SPA_ROUTE) {
+    if (mode == EntryModeEnum.SPA_ROUTE || mode == EntryModeEnum.EXTERNAL_ROUTE) {
       leaf.setRoutePath(m.getRoutePath() != null && !m.getRoutePath().isBlank() ? m.getRoutePath() : "/");
       leaf.setPageKey("");
       leaf.setTabKey("");

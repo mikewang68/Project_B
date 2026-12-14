@@ -65,7 +65,7 @@ public class LogService {
                             String begin, String end) {
         List<SysLog> rows = query(kind, module, result, keyword, begin, end, null, null).getList();
         StringBuilder sb = new StringBuilder("﻿");
-        sb.append("时间,类别,用户名,模块,动作,对象,详情,IP,结果\r\n");
+        sb.append("时间,类别,用户名,模块,动作,对象,详情,IP,结果,耗时(ms)\r\n");
         for (SysLog l : rows) {
             String[] cells = {
                     l.getCreatedAt() == null ? "" : TS.format(l.getCreatedAt()),
@@ -75,6 +75,7 @@ public class LogService {
                     ACTION_LABEL.getOrDefault(l.getAction(), nz(l.getAction())),
                     nz(l.getTarget()), nz(l.getDetail()), nz(l.getIp()),
                     "success".equals(l.getResult()) ? "成功" : "失败",
+                    l.getDurationMs() == null ? "" : String.valueOf(l.getDurationMs()),
             };
             sb.append(String.join(",", csv(cells))).append("\r\n");
         }
@@ -197,7 +198,7 @@ public class LogService {
         String id="l" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         mapper.insert(id,
                 kind, username, userId, moduleName, action, target, detail,
-                method, uri, ip, normalize(result), null, LocalDateTime.now());
+                method, uri, ip, normalize(result), RequestTimingFilter.currentDurationMs(), LocalDateTime.now());
         if(user!=null && user.getUserContext()!=null) {
             if(scopeDb==null)throw new IllegalStateException("Version-2 log scope writer is unavailable");
             var context=user.getUserContext();

@@ -15,6 +15,7 @@ import com.bdemo.iam.user.dto.UserUpsertRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -57,6 +58,12 @@ public class UserController {
 
   @org.springframework.beans.factory.annotation.Autowired
   private com.bdemo.iam.provisioning.UserCreation creation;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.bdemo.iam.security.SecurityPolicyService securityPolicy;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.bdemo.iam.directory.PersonnelProfileService personnelProfiles;
 
     @GetMapping("/{id}/effective-permissions")
     @RequirePerm("iam:user:list:view")
@@ -211,6 +218,52 @@ public class UserController {
         clientIp(http),
         "success");
     return R.ok(user);
+  }
+
+  @PutMapping("/{id}/personnel-profile")
+  @RequirePerm("iam:user:edit:edit")
+  public R<java.util.Map<String, Object>> updatePersonnelProfile(
+      @PathVariable String id,
+      @RequestBody com.bdemo.iam.directory.PersonnelProfileService.ProfileUpdate req,
+      HttpServletRequest http) {
+    User user = userService.get(id);
+    if (personnelProfiles == null) throw com.bdemo.iam.common.BizException.badRequest("人员扩展档案服务未启用");
+    var saved = personnelProfiles.updateProfile(id, req);
+    operationLogger.record(
+        currentName(),
+        currentId(),
+        "operation",
+        "user",
+        "edit",
+        user.getUsername(),
+        "维护人员派单档案：" + user.getUsername() + "（工号=" + req.employeeNo() + ", 工种=" + req.jobType() + "）",
+        "PUT",
+        "/users/" + id + "/personnel-profile",
+        clientIp(http),
+        "success");
+    return R.ok(saved);
+  }
+
+  @PostMapping("/{id}/unlock")
+  @RequirePerm({"iam:user:edit:edit", "iam:user:delete:execute"})
+  public R<Map<String, Object>> unlock(@PathVariable String id, HttpServletRequest http) {
+    User user = userService.get(id);
+    if (securityPolicy != null) {
+      securityPolicy.clearFailures(user.getUsername());
+    }
+    operationLogger.record(
+        currentName(),
+        currentId(),
+        "operation",
+        "user",
+        "unlock",
+        user.getUsername(),
+        "手动解除登录失败锁定：" + user.getUsername(),
+        "POST",
+        "/users/" + id + "/unlock",
+        clientIp(http),
+        "success");
+    return R.ok(Map.of("unlocked", true, "username", user.getUsername()));
   }
 
   public record StatusRequest(

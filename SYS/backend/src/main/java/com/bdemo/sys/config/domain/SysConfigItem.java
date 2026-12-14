@@ -21,6 +21,11 @@ public class SysConfigItem {
     private List<String> options;
     private String unit;
     private String remark;
+    private String scopeKind;
+    private String projectId;
+    private String regionId;
+    private String subsystemCode;
+    private Boolean inherited;
     private LocalDateTime updatedAt;
     @JsonIgnore
     private Integer sortOrder;
@@ -100,6 +105,46 @@ public class SysConfigItem {
 
     public void setRemark(String remark) {
         this.remark = remark;
+    }
+
+    public String getScopeKind() {
+        return scopeKind;
+    }
+
+    public void setScopeKind(String scopeKind) {
+        this.scopeKind = scopeKind;
+    }
+
+    public String getProjectId() {
+        return projectId;
+    }
+
+    public void setProjectId(String projectId) {
+        this.projectId = projectId;
+    }
+
+    public String getRegionId() {
+        return regionId;
+    }
+
+    public void setRegionId(String regionId) {
+        this.regionId = regionId;
+    }
+
+    public String getSubsystemCode() {
+        return subsystemCode;
+    }
+
+    public void setSubsystemCode(String subsystemCode) {
+        this.subsystemCode = subsystemCode;
+    }
+
+    public Boolean getInherited() {
+        return inherited;
+    }
+
+    public void setInherited(Boolean inherited) {
+        this.inherited = inherited;
     }
 
     public LocalDateTime getUpdatedAt() {

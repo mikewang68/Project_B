@@ -109,6 +109,7 @@ export interface SysLog {
   detail?: string
   ip?: string
   result: LogResult
+  durationMs?: number
   createdAt: string
 }
 
@@ -133,5 +134,10 @@ export interface SysConfigItem {
   options?: string[]
   unit?: string
   remark?: string
+  scopeKind?: 'GLOBAL' | 'PROJECT' | 'REGION_SYSTEM' | 'LEGACY'
+  projectId?: string
+  regionId?: string
+  subsystemCode?: string
+  inherited?: boolean
   updatedAt: string
 }

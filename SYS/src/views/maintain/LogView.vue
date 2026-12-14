@@ -353,6 +353,17 @@ function sevLabel(s: DiagSeverity) {
         <el-table-column prop="target" label="对象" min-width="150" show-overflow-tooltip />
         <el-table-column prop="detail" label="详情" min-width="220" show-overflow-tooltip />
         <el-table-column prop="ip" label="IP" width="130" />
+        <el-table-column label="耗时(ms)" width="96" align="right">
+          <template #default="{ row }">
+            <el-tag
+              v-if="row.durationMs !== undefined && row.durationMs !== null"
+              size="small"
+              :type="row.durationMs >= 3000 ? 'danger' : row.durationMs >= 500 ? 'warning' : 'info'"
+              effect="plain"
+            >{{ row.durationMs }} ms</el-tag>
+            <span v-else style="color:var(--el-text-color-placeholder)">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="结果" width="80" fixed="right">
           <template #default="{ row }">
             <el-tag size="small" :type="row.result === 'success' ? 'success' : 'danger'">

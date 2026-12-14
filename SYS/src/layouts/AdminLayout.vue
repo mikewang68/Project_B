@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
+import { sysApi } from '@/api/sys'
 import { useAuthStore } from '@/stores/auth'
 import {
   usePreferenceStore,
@@ -17,21 +18,88 @@ const prefs = usePreferenceStore()
 const collapsed = ref(false)
 const isSideCollapsed = computed(() => prefs.layout === 'compact' || (prefs.layout === 'side' && collapsed.value))
 
+interface NavMeta {
+  nav?: boolean
+  title?: string
+  icon?: string
+  order?: number
+  perm?: string
+}
+
 interface NavItem {
   id: string
   label: string
   icon: string
   path: string
-  perm: string
+  perm?: string
+  order: number
 }
 
-const navMenu: NavItem[] = [
-  { id: 'sys-dict', label: '数据字典', icon: 'Collection', path: '/maintain/dict', perm: 'sys:dict:type:view' },
-  { id: 'sys-logs', label: '操作日志', icon: 'Document', path: '/maintain/logs', perm: 'sys:log:list:view' },
-  { id: 'sys-config', label: '系统配置', icon: 'Setting', path: '/maintain/config', perm: 'sys:config:list:view' },
-]
+const seenKeys = new Set<string>()
+const fallbackNavMenu: NavItem[] = router
+  .getRoutes()
+  .filter((r) => (r.meta as NavMeta).nav === true)
+  .filter((r) => {
+    const k = String(r.name ?? r.path)
+    if (seenKeys.has(k)) return false
+    seenKeys.add(k)
+    return true
+  })
+  .map((r) => {
+    const meta = r.meta as NavMeta
+    return {
+      id: String(r.name ?? r.path),
+      label: meta.title ?? String(r.name ?? r.path),
+      icon: meta.icon ?? 'Setting',
+      path: r.path,
+      perm: meta.perm,
+      order: meta.order ?? Number.MAX_SAFE_INTEGER,
+    }
+  })
+  .sort((a, b) => a.order - b.order)
 
-const filteredMenu = computed(() => navMenu.filter((item) => auth.permCodes.has(item.perm)))
+const dbMenuItems = ref<NavItem[]>([])
+
+async function loadDynamicSidebar() {
+  // 优先向 IAM 拉取权威动态菜单（Bearer 场景），其次向 SYS 本地 /auth/self-menu 拉取（SSO/合库场景）
+  const trySources = [
+    () => (sysApi.token.getToken() ? sysApi.iamSelfMenu() : sysApi.selfMenu()),
+    () => (sysApi.token.getToken() ? sysApi.selfMenu() : sysApi.iamSelfMenu()),
+  ]
+  for (const fn of trySources) {
+    try {
+      const res = await fn()
+      if (res?.items && res.items.length > 0) {
+        const registeredPaths = new Set(router.getRoutes().map((r) => r.path))
+        const mapped = res.items
+          .filter((n) => n.routePath && registeredPaths.has(n.routePath))
+          .map((n, idx) => ({
+            id: n.stableMenuKey,
+            label: n.menuName,
+            icon: n.icon || 'Setting',
+            path: n.routePath,
+            order: n.sortOrder ?? idx + 1,
+          }))
+          .sort((a, b) => a.order - b.order)
+        if (mapped.length > 0) {
+          dbMenuItems.value = mapped
+          return
+        }
+      }
+    } catch {
+      // 尝试下一个来源或降级至路由兜底
+    }
+  }
+  dbMenuItems.value = []
+}
+
+onMounted(loadDynamicSidebar)
+
+const filteredMenu = computed(() =>
+  dbMenuItems.value.length > 0
+    ? dbMenuItems.value
+    : fallbackNavMenu.filter((item) => !item.perm || auth.permCodes.has(item.perm)),
+)
 const activeMenu = computed(() => route.path)
 
 function handleSelect(path: string) {

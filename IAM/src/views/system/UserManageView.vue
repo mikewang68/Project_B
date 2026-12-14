@@ -13,6 +13,64 @@ import { identityLabel } from '@/iam/identity-display'
 const orgTree = ref<OrgNode[]>([])
 const identityUser = ref('')
 const creationKey = ref('')
+const profileDialog = ref(false)
+const profileSaving = ref(false)
+const profileTarget = ref<User | null>(null)
+const profileForm = reactive({
+  employeeNo: '',
+  jobType: '',
+  workArea: '',
+  qualificationNo: '',
+  qualificationExpireAt: '',
+  dutyStatus: 'ON_DUTY',
+  dispatchable: false,
+})
+const JOB_TYPE_OPTIONS = [
+  { value: 'GANTRY_DRIVER', label: '门吊司机' },
+  { value: 'BRIDGE_CRANE_DRIVER', label: '桥吊司机' },
+  { value: 'TIPPER_OPERATOR', label: '翻箱机操作员' },
+  { value: 'WEIGHBRIDGE_CLERK', label: '司磅员' },
+  { value: 'SAFETY_OFFICER', label: '安全巡检员' },
+  { value: 'DISPATCHER', label: '现场调度员' },
+]
+function jobTypeLabel(code?: string) {
+  return JOB_TYPE_OPTIONS.find(j => j.value === code)?.label || code || '—'
+}
+function openProfile(row: User) {
+  profileTarget.value = row
+  Object.assign(profileForm, {
+    employeeNo: row.employeeNo || '',
+    jobType: row.jobType || '',
+    workArea: row.workArea || '',
+    qualificationNo: row.qualificationNo || '',
+    qualificationExpireAt: row.qualificationExpireAt || '',
+    dutyStatus: row.dutyStatus || 'ON_DUTY',
+    dispatchable: Boolean(row.dispatchable),
+  })
+  profileDialog.value = true
+}
+async function saveProfile() {
+  if (!profileTarget.value) return
+  profileSaving.value = true
+  try {
+    await iamApi.updatePersonnelProfile(profileTarget.value.id, { ...profileForm })
+    ElMessage.success('人员派单档案已更新')
+    profileDialog.value = false
+    await reload()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '保存人员档案失败')
+  } finally {
+    profileSaving.value = false
+  }
+}
+async function handleUnlock(row: User) {
+  try {
+    await iamApi.unlockUser(row.id)
+    ElMessage.success(`已解除 ${row.username} 的登录失败锁定`)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '解锁失败')
+  }
+}
 const iam = useIamStore()
 const auth = useAuthStore()
 
@@ -318,6 +376,18 @@ async function handleExplain() {
       <el-table :data="filteredUsers" stripe style="width: 100%" v-loading="iam.loading">
         <el-table-column prop="username" label="用户名" width="140" />
         <el-table-column prop="name" label="姓名" width="100" />
+        <el-table-column label="工号 / 工种" min-width="155">
+          <template #default="{ row }">
+            <div v-if="row.employeeNo || row.jobType">
+              <div style="font-weight:500">{{ row.employeeNo || '未编工号' }}</div>
+              <div style="font-size:12px;color:var(--el-text-color-secondary)">
+                {{ jobTypeLabel(row.jobType) }}
+                <el-tag v-if="row.dispatchable" size="small" type="success" style="margin-left:4px">可派单</el-tag>
+              </div>
+            </div>
+            <span v-else style="color:var(--el-text-color-placeholder)">未完善</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="phone" label="手机号" width="130" />
         <el-table-column label="所属组织" min-width="210">
           <template #default="{ row }">
@@ -354,12 +424,14 @@ async function handleExplain() {
             {{ row.lastLoginAt ? new Date(row.lastLoginAt).toLocaleString('zh-CN') : '从未登录' }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="340" fixed="right">
+        <el-table-column label="操作" width="420" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openEffective(row)">有效权限</el-button>
+            <el-button v-if="canEdit" link type="success" size="small" @click="openProfile(row)">派单档案</el-button>
             <el-button v-if="canEdit" link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
             <el-button v-if="canAssignRole" link type="primary" size="small" @click="openAssignRole(row)">分配角色</el-button>
             <el-button v-if="canResetPwd" link type="warning" size="small" @click="openResetPwd(row)">重置密码</el-button>
+            <el-button v-if="canEdit" link type="info" size="small" @click="handleUnlock(row)">解锁</el-button>
             <el-button v-if="canToggle && row.id !== auth.currentUser?.id" link :type="row.status === 'active' ? 'danger' : 'success'" size="small" @click="handleToggleStatus(row)">
               {{ row.status === 'active' ? '停用' : '启用' }}
             </el-button>
@@ -371,6 +443,37 @@ async function handleExplain() {
 
     <el-dialog :model-value="!!identityUser" title="Fabric 身份详情" width="min(900px, 96vw)" @close="identityUser = ''">
       <FabricIdentityPanel v-if="identityUser" :user-id="identityUser" />
+    </el-dialog>
+
+    <!-- WP3: 人员派单与特种作业档案弹窗 -->
+    <el-dialog v-model="profileDialog" title="人员派单与特种作业档案（供 PSMS / 移动端）" width="560px" destroy-on-close>
+      <div v-if="profileTarget" style="margin-bottom:12px;color:var(--el-text-color-secondary)">
+        人员：<strong>{{ profileTarget.name }}</strong>（<code>{{ profileTarget.username }}</code>）
+      </div>
+      <el-form label-width="110px">
+        <el-form-item label="工号"><el-input v-model="profileForm.employeeNo" placeholder="如：EMP-2026-001（移动端支持工号登录）" /></el-form-item>
+        <el-form-item label="岗位/工种">
+          <el-select v-model="profileForm.jobType" clearable filterable allow-create style="width:100%" placeholder="选择一线工种">
+            <el-option v-for="j in JOB_TYPE_OPTIONS" :key="j.value" :label="j.label + ' (' + j.value + ')'" :value="j.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="作业区/班组"><el-input v-model="profileForm.workArea" placeholder="如：粉煤灰卸料区 / 钢筋库A跨" /></el-form-item>
+        <el-form-item label="特种作业证号"><el-input v-model="profileForm.qualificationNo" placeholder="如：TZ-CRANE-88412" /></el-form-item>
+        <el-form-item label="资质有效期"><el-input v-model="profileForm.qualificationExpireAt" placeholder="YYYY-MM-DD（如 2028-12-31）" /></el-form-item>
+        <el-form-item label="在岗状态">
+          <el-select v-model="profileForm.dutyStatus" style="width:100%">
+            <el-option value="ON_DUTY" label="在岗 (ON_DUTY)" />
+            <el-option value="OFF_DUTY" label="休班 (OFF_DUTY)" />
+            <el-option value="LEAVE" label="请假 (LEAVE)" />
+            <el-option value="SUSPENDED" label="暂停派单 (SUSPENDED)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="纳入可派单池"><el-switch v-model="profileForm.dispatchable" active-text="允许派单" inactive-text="不参与派单" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="profileDialog = false">取消</el-button>
+        <el-button type="primary" :loading="profileSaving" @click="saveProfile">保存档案</el-button>
+      </template>
     </el-dialog>
 
     <!-- 新增/编辑弹窗 -->

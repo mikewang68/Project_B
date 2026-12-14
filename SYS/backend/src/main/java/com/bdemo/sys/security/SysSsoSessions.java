@@ -79,6 +79,18 @@ public class SysSsoSessions {
     }
     return user;
   }
+  public LoginUser loadBearer(String subject) {
+    if (subject == null || subject.isBlank() || file == null || file.isBlank()) return null;
+    try {
+      var mapping = json.readTree(java.nio.file.Files.readString(java.nio.file.Path.of(file))).path(subject);
+      if (!mapping.path("enabled").asBoolean(false)) return null;
+      String localUserId = mapping.path("localUserId").asText("");
+      if (localUserId.isBlank()) return null;
+      return users.load(localUserId);
+    } catch (Exception e) {
+      return null;
+    }
+  }
   private LoginUser resolveCentral(Binding b,JsonNode a) {
     if(!scopeV2)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Context version 2 is not enabled");
     try {
