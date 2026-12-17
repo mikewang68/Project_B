@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { View } from '@element-plus/icons-vue'
+import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index'
+import 'element-plus/es/components/table/style/css'
 import RiskBadge from '@/components/shared/RiskBadge.vue'
 import AlertStatusBadge from './AlertStatusBadge.vue'
 import AlertSourceTag from './AlertSourceTag.vue'
@@ -35,11 +37,11 @@ function rowClass({ row }: { row: AlertEvent }): string {
       </el-table-column>
       <el-table-column prop="assignee" label="责任人" min-width="106" />
       <el-table-column label="SLA" min-width="92">
-        <template #default="{ row }"><SLAIndicator :remaining-sec="row.slaRemainingSec" :deadline="row.slaDeadline" /></template>
+        <template #default="{ row }"><SLAIndicator :closed="row.status === '已关闭'" :remaining-sec="row.slaRemainingSec" :deadline="row.slaDeadline" /></template>
       </el-table-column>
       <el-table-column label="操作" width="72" fixed="right">
         <template #default="{ row }">
-          <button type="button" class="alert-row-view" @click.stop="emit('open', row)">
+          <button type="button" class="alert-row-view" @click.stop="emit('open', row as AlertEvent)">
             <el-icon><View /></el-icon>详情
           </button>
         </template>

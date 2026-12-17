@@ -79,6 +79,10 @@ public class AlertService {
     private final AlertNumberGenerator numberGenerator;
     private final TransactionTemplate transactionTemplate;
     private final KeyedLock keyedLock;
+    @Autowired(required = false)
+    private SimulatedAlarmLight simulatedAlarmLight;
+    @Autowired
+    private AlertPhotoStore photoStore;
     /** 复查-D6：告警闭环监听器（AI 事件镜像同步等）；ObjectProvider 惰性解析避免构造期循环依赖。 */
     private final org.springframework.beans.factory.ObjectProvider<AlertClosureListener> closureListeners;
 
@@ -278,11 +282,17 @@ public class AlertService {
         }
         return mutate(id, idemKey, "treatment", List.of(AlertStatuses.PROCESSING), alert -> {
             String handler = firstNonBlank(alert.assignee, demoUser.name());
+            var submittedPhotos = req.photoIds() == null ? List.<com.bproject.safety.module.alert.model.AlertPhoto>of()
+                    : photoStore.resolve(req.photoIds(), id);
+            var photos = new java.util.LinkedHashSet<com.bproject.safety.module.alert.model.AlertPhoto>();
+            if (alert.treatment != null) photos.addAll(alert.treatment.photos());
+            photos.addAll(submittedPhotos);
             TreatmentRecord record = new TreatmentRecord(
                     List.copyOf(req.measures()),
                     firstNonBlank(req.result(), "风险已解除"),
-                    firstNonBlank(req.attachment(), req.evidence(), "现场处置证据（Mock）"),
-                    req.note(), nowHms(), handler);
+                    req.photoIds() == null ? firstNonBlank(req.attachment(), req.evidence(), "现场处置证据（Mock）")
+                            : req.attachment(),
+                    req.note(), nowHms(), handler, List.copyOf(photos));
             alert.treatment = record;
             alert.statusCode = AlertStatuses.PENDING_REVIEW;
             boolean highRisk = RiskLevels.isHigh(alert.riskCode);
@@ -435,6 +445,10 @@ public class AlertService {
                         AlertStatuses.PENDING_CONFIRM, AlertStatuses.CONFIRMED, AlertStatuses.PENDING_ASSIGNMENT,
                         AlertStatuses.PENDING_PROCESS, AlertStatuses.PROCESSING, AlertStatuses.PENDING_REVIEW,
                         AlertStatuses.ESCALATED), alert -> {
+                    if (alert.isSoundLightOnly()) {
+                        if (failMode) throw ApiException.unprocessable("声光示警状态由设备回读确认");
+                        return recordSoundLight(alert);
+                    }
                     List<LinkageStep> tpl = AlertDemoSeeder.linkageTemplate();
                     List<LinkageStep> steps = new ArrayList<>();
                     String hms = nowHms();
@@ -464,6 +478,20 @@ public class AlertService {
                 });
     }
 
+    private DemoAlert recordSoundLight(DemoAlert alert) {
+        var receipt = simulatedAlarmLight == null
+                ? new SimulatedAlarmLight.Receipt(false, "声光模拟端未配置")
+                : simulatedAlarmLight.trigger(alert.riskCode);
+        var step = new LinkageStep("sound-light", "现场声光示警", receipt.confirmed() ? "success" : "failed",
+                receipt.detail(), nowHms());
+        alert.linkage = List.of(step);
+        alert.linkageFailed = !receipt.confirmed();
+        alert.linkageFinished = receipt.confirmed();
+        addEvent(alert, receipt.confirmed() ? AlertTimelineEventTypes.LINKAGE_STARTED : AlertTimelineEventTypes.LINKAGE_FAILED,
+                receipt.confirmed() ? "done" : "active", receipt.detail());
+        return alert;
+    }
+
     // ---------- 感知风险（人员越界 / 设备碰撞 / AI 复核）→ 生成告警，统一进入 Alert 主链 ----------
 
     /**
@@ -485,7 +513,8 @@ public class AlertService {
 
     private DemoAlert doCreateRiskAlert(NewRiskAlert draft, ScopeTriple scope) {
         if (draft.dedupKey() != null && !draft.dedupKey().isBlank()) {
-            DemoAlert open = findOpenByDedupKey(draft.dedupKey());
+            DemoAlert open = draft.dedupKey().startsWith("MOBILE_HAZARD:")
+                    ? repository.findByDedupKey(draft.dedupKey()).orElse(null) : findOpenByDedupKey(draft.dedupKey());
             if (open != null) {
                 log.info("命中未关闭风险去重键 {}，复用告警 {}", draft.dedupKey(), open.id);
                 return open;

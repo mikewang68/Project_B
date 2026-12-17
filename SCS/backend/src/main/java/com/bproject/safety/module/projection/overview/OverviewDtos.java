@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * 安全态势首页只读投影 DTO（聚合自 Alert / AiEvent 权威源，不建独立业务库）。
- * 人员/设备/围栏基础坐标暂无后端来源，为 BASE DEMO MAP DATA，并以 demo 标记显式说明；
+ * 人员定位来源由 positionSource 单独标识，reportedAt 仅来自定位上报。
  * 风险状态（risk/state）为 LIVE RISK OVERLAY，由未关闭高风险 Alert 实时覆盖。
  */
 public final class OverviewDtos {
@@ -33,7 +33,9 @@ public final class OverviewDtos {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record MapPerson(String id, String name, String team, String status, int battery,
-                            String area, String risk, String state, double x, double y, boolean liveOverlay) {
+                            String area, String risk, String state, double x, double y, boolean liveOverlay,
+                            String positioningQuality, String braceletStatus, String lastUpdated,
+                            String reportedAt, String positionSource) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -41,7 +43,8 @@ public final class OverviewDtos {
                                boolean liveOverlay) {
     }
 
-    public record MapFence(String id, String name, String tone, String area, List<MapPoint> polygon) {
+    public record MapFence(String id, String name, String tone, String area, List<MapPoint> polygon,
+                           String kind, String status, double bufferDistance) {
     }
 
     /** baseDemo=true 表示人员/设备/围栏坐标为 Demo 底图；liveOverlay=true 表示风险覆盖来自真实 Alert。 */

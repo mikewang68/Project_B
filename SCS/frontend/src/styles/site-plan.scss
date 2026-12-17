@@ -1,0 +1,108 @@
+/* 站场 CAD 底图（SitePlanLayer）。坐标是等比视图单位：宽 100，线宽不标 vector-effect 的按视图单位缩放。 */
+.site-plan-layer { position: absolute; inset: 0; }
+.site-plan { width: 100%; height: 100%; position: absolute; inset: 0; display: block; }
+
+.site-plan__shell { fill: #f3f6f9; stroke: #9aa7b5; stroke-width: 1.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.site-plan__green polygon { fill: #e1efdc; stroke: #b3d3aa; stroke-width: .6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.site-plan__road { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; }
+.site-plan__curb { fill: none; stroke: #b8c2cd; stroke-width: .7; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.site-plan__rail { fill: none; stroke: #66758a; stroke-width: 1.1; vector-effect: non-scaling-stroke; }
+.site-plan__runway { fill: none; stroke: #8d99a8; stroke-width: .9; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }
+.site-plan__gantry { fill: none; stroke: #d9822b; stroke-width: 2.2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+
+.site-plan__yard, .site-plan__canopy { fill: #899eb5; fill-opacity: .12; stroke: #687f94; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.site-plan__canopy { fill-opacity: .24; stroke-dasharray: 6 2; }
+.site-plan__parking { fill: #566e84; }
+@container site-plan (max-width: 1400px) { .site-plan__parking { display: none; } }
+.site-plan__building { fill: #cdd8e4; stroke: #7f8fa1; stroke-width: .7; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.site-plan__building[data-category="yard"],
+.site-plan__building[data-category="parking"],
+.site-plan__building[data-category="planned_warehouse"] { fill: #e9edf2; stroke-dasharray: 3 2; }
+.site-plan__building.is-planned { fill: #eef1f4; stroke: #a9b3bf; }
+.site-plan__warehouse { fill: #bfcee1; stroke: #5d7087; stroke-width: .9; vector-effect: non-scaling-stroke; }
+.site-plan__bay { stroke: #92a4ba; stroke-width: .5; vector-effect: non-scaling-stroke; }
+.site-plan__silo-module { fill: #e4eaf1; stroke: #9aa7b5; stroke-width: .6; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
+.site-plan__silo { fill: #f4f7fa; stroke: #7f8fa1; stroke-width: .5; vector-effect: non-scaling-stroke; }
+.site-plan__room { fill: #f2d5bd; stroke: #bf7039; stroke-width: .7; vector-effect: non-scaling-stroke; }
+.site-plan__tipper-rail { fill: #e8b78c; stroke: #bf7039; stroke-width: .4; vector-effect: non-scaling-stroke; }
+.site-plan__weighbridge { fill: #fde0c4; stroke: #c2561a; stroke-width: .7; vector-effect: non-scaling-stroke; }
+
+/*
+ * 标注（底图标注和围栏名称）用 HTML 写，字号按屏幕像素定：平面图是等比缩放的，SVG 里的字会跟着缩，
+ * 窄卡片上只有五六个像素。字号、行高、留白和下面的断点与 tools/cad/build_site_plan.py 的 LABEL_* 一致，
+ * 那边按同一套数自检各个宽度下标注互不压盖，改这里要同步改。
+ */
+.site-plan__labels { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
+.site-plan__label,
+.fence-label { position: absolute; line-height: 1.25; white-space: nowrap; pointer-events: none; text-shadow: 0 0 2px #fff, 0 0 3px #fff, 0 1px 2px #fff; }
+.site-plan__label { transform: translate(-50%, -50%); color: #44546a; font-size: 10px; font-weight: 600; }
+.site-plan__label--key { color: #2f3e52; font-size: 11px; font-weight: 700; }
+.site-plan__label--minor { color: #6a7889; font-size: 9px; font-weight: 500; }
+.site-plan__label.is-start { transform: translate(0, -50%); }
+.site-plan__label.is-end { transform: translate(-100%, -50%); }
+
+.fence-label { z-index: 7; color: #337ecc; font-size: 11px; font-weight: 700; transform: translate(var(--label-shift-x, 0), var(--label-shift-y, 0)); }
+.fence-label.is-end { --label-shift-x: -100%; }
+.fence-label.is-below { --label-shift-y: 2px; }
+.fence-label.is-above { --label-shift-y: calc(-100% - 2px); }
+.fence-label.is-left { --label-shift-x: calc(-100% - 2px); --label-shift-y: -50%; }
+.fence-label.is-preview { color: var(--color-primary); }
+.fence-label .fence-status { font-weight: 500; }
+@container site-plan (max-width: 900px) { .fence-status { display: none; } }
+
+/* 平面图变窄时逐级收起：次要标注 → 主要标注 → 围栏名称 → 全部。 */
+@container site-plan (max-width: 1000px) {
+  .site-plan__label--minor { display: none; }
+}
+@container site-plan (max-width: 700px) {
+  .site-plan__label--major { display: none; }
+}
+@container site-plan (max-width: 520px) {
+  .fence-label:not(.is-selected, .is-preview) { display: none; }
+}
+@container site-plan (max-width: 480px) {
+  .site-plan__label { display: none; }
+}
+
+/* 不改变标记按钮的定位、点击范围和可访问名称。短名与完整气泡共用一个节点。 */
+[data-map-layout] {
+  .fence-label.is-selected { color: #064b85; }
+
+  .marker-tooltip {
+    width: max-content;
+    max-width: 180px;
+    pointer-events: none;
+    transition: none;
+    transform: none;
+    visibility: hidden;
+  }
+
+  .marker-tooltip :is(b, small) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .marker-tooltip b {
+    font-size: 11px;
+    line-height: 1.3;
+  }
+
+  .marker-tooltip small { font-size: 10px; }
+
+  :is(.personnel-marker, .equipment-marker):not(:hover, :focus-visible) .marker-tooltip {
+    min-width: 0;
+    max-width: 110px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    box-shadow: none;
+    background: rgb(255 255 255 / 92%);
+    small { display: none; }
+  }
+
+  .marker-tooltip[data-map-label='shown'] {
+    visibility: visible;
+    opacity: 1;
+  }
+
+  [data-map-label='hidden'] { visibility: hidden; }
+}

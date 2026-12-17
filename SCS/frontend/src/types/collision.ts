@@ -24,14 +24,15 @@ export interface CollisionEquipment {
 
 /** 设备配对实时状态（GET /collision/pair） */
 export interface CollisionPair {
-  distance: number
-  relSpeed: number
-  direction: string
-  radarQuality: number
+  distance?: number | undefined
+  relSpeed?: number | undefined
+  direction?: string | undefined
+  radarQuality?: number | undefined
   risk: CollisionRisk
   radarDown: boolean
   ts?: string | undefined
   alertId?: string | null | undefined
+  pairId?: string | null | undefined
   steps: LinkageStep[]
 }
 

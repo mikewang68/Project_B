@@ -18,6 +18,7 @@ import com.bproject.safety.module.alert.service.AlertService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,24 +51,10 @@ public class AlertController {
     @Operation(summary = "告警列表（多条件筛选 + 分页 + SLA 剩余秒数）")
     @GetMapping
     public AlertPageResult list(
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String risk,
-            @RequestParam(required = false) @Parameter(description = "风险等级别名，等同 risk") String level,
-            @RequestParam(required = false) String status,
-            @RequestParam(required = false) String area,
-            @RequestParam(required = false) String eventType,
-            @RequestParam(required = false) @Parameter(description = "事件类型别名，等同 eventType") String type,
-            @RequestParam(required = false) String source,
-            @RequestParam(required = false) String assignee,
-            @RequestParam(required = false) @Parameter(description = "责任人别名，等同 assignee") String owner,
-            @RequestParam(required = false) String timeRange,
-            @RequestParam(required = false) String from,
-            @RequestParam(required = false) String to,
+            @RequestParam Map<String, String> filters,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer pageSize) {
-        AlertQuery query = AlertQuery.of(keyword, risk, status, area, eventType, source, assignee,
-                timeRange, from, to, level, type, owner, page, pageSize);
-        return service.page(query);
+        return service.page(AlertQuery.fromParameters(filters, page, pageSize));
     }
 
     @Operation(summary = "告警详情（证据 / 联动 / 时间线 / 处置记录）")

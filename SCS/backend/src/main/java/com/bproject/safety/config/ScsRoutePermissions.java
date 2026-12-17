@@ -8,6 +8,8 @@ public final class ScsRoutePermissions {
     String p=path.substring(8);boolean read=method.equals("GET")||method.equals("HEAD");
     if(ScsCentralScope.readOnlyQuery(method,path))return "safety:module:ai:model:view";
     if(method.equals("POST")&&p.matches("personnel/[^/]+/remind"))return "safety:person:detail:execute";
+    if(read&&p.matches("interlocks/(overview|lines/[GTBC])"))return "safety:module:ops:view";
+    if(method.equals("POST")&&p.matches("mobile/(attachments|hazards|incidents/[^/]+/confirm)"))return "safety:module:alert:handle";
     if(read&&p.matches("shared-dispatch/(plans|work-orders)(/[-_a-zA-Z0-9]{1,128})?"))return "safety:module:rule:view";
     String module;
     if(p.startsWith("ai/models"))module="safety:module:ai:model";

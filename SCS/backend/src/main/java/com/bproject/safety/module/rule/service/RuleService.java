@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
@@ -50,23 +51,26 @@ public class RuleService {
     private final com.bproject.safety.common.realtime.LiveEventGate gate;
     /** 冲突忽略决策存储（可为空：历史测试直连构造），空时不落库仅内存态。 */
     private final com.bproject.safety.module.rule.repository.RuleConflictIgnoreStore conflictIgnoreStore;
+    private final RuleEdgeSimulatorClient edgeSimulator;
 
     /** 兼容历史测试直连（无广播门控，行为与旧版一致）。 */
     public RuleService(RuleRepository repository, DomainLivePublisher publisher, Clock clock,
                        RuleNumberGenerator numberGenerator) {
-        this(repository, publisher, clock, numberGenerator, null, null);
+        this(repository, publisher, clock, numberGenerator, null, null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public RuleService(RuleRepository repository, DomainLivePublisher publisher, Clock clock,
                        RuleNumberGenerator numberGenerator,
                        @org.springframework.lang.Nullable com.bproject.safety.common.realtime.LiveEventGate gate,
-                       @org.springframework.lang.Nullable com.bproject.safety.module.rule.repository.RuleConflictIgnoreStore conflictIgnoreStore) {
+                       @org.springframework.lang.Nullable com.bproject.safety.module.rule.repository.RuleConflictIgnoreStore conflictIgnoreStore,
+                       @Nullable RuleEdgeSimulatorClient edgeSimulator) {
         this.repository = repository;
         this.publisher = publisher;
         this.clock = clock;
         this.numberGenerator = numberGenerator;
         this.gate = gate;
+        this.edgeSimulator = edgeSimulator;
         this.conflictIgnoreStore = conflictIgnoreStore != null
                 ? conflictIgnoreStore
                 : new com.bproject.safety.module.rule.repository.InMemoryRuleConflictIgnoreStore();
@@ -143,7 +147,7 @@ public class RuleService {
         return get(r.id);
     }
 
-    public DemoRule update(String id, UpdateRuleRequest req) {
+    public synchronized DemoRule update(String id, UpdateRuleRequest req) {
         DemoRule r = require(id);
         boolean asNew = bool(req.asNewVersion());
         boolean isActive = RuleStatuses.ACTIVE.equals(r.statusCode);
@@ -207,7 +211,7 @@ public class RuleService {
 
     // ---------- 状态流转 ----------
 
-    public DemoRule submit(String id, OperatorRequest req) {
+    public synchronized DemoRule submit(String id, OperatorRequest req) {
         DemoRule r = require(id);
         requireStatus(r, RuleStatuses.DRAFT);
         if (r.highRisk && !bool(req == null ? null : req.confirmHighRisk())) {
@@ -221,7 +225,7 @@ public class RuleService {
         return get(id);
     }
 
-    public DemoRule approve(String id, OperatorRequest req) {
+    public synchronized DemoRule approve(String id, OperatorRequest req) {
         DemoRule r = require(id);
         requireStatus(r, RuleStatuses.REVIEW);
         if (r.highRisk && !bool(req == null ? null : req.confirmHighRisk())) {
@@ -235,7 +239,7 @@ public class RuleService {
         return get(id);
     }
 
-    public DemoRule reject(String id, OperatorRequest req) {
+    public synchronized DemoRule reject(String id, OperatorRequest req) {
         DemoRule r = require(id);
         requireStatus(r, RuleStatuses.REVIEW);
         r.statusCode = RuleStatuses.DRAFT;
@@ -250,15 +254,24 @@ public class RuleService {
 
     /** review-#4：PUBLISHING→ACTIVE 两次 save 原子化，中途失败规则不再永久卡 PUBLISHING。 */
     @org.springframework.transaction.annotation.Transactional
-    public DemoRule publish(String id, com.bproject.safety.module.rule.dto.RuleRequests.PublishRequest req) {
+    public synchronized DemoRule publish(String id, com.bproject.safety.module.rule.dto.RuleRequests.PublishRequest req) {
         DemoRule r = require(id);
         if (!RuleStatuses.APPROVED.equals(r.statusCode) && !RuleStatuses.ACTIVE.equals(r.statusCode)) {
             throw ApiException.conflict("当前状态不允许执行该操作（当前状态：" + RuleStatuses.label(r.statusCode) + "）");
         }
+        String targetVersion = (r.versions != null && !r.versions.isEmpty()) ? r.versions.get(0).version() : r.version;
+        if (edgeSimulator != null && edgeSimulator.enabled()) {
+            if (!targetVersion.equals(r.version) || RuleStatuses.APPROVED.equals(r.statusCode)
+                    || r.versionSnapshots == null || !r.versionSnapshots.containsKey(targetVersion)) {
+                snapshot(r, targetVersion);
+            }
+            r.version = targetVersion;
+            r.platformVersion = targetVersion;
+            return syncWithSimulatedEdges(r, null, LiveEventTypes.RULE_PUBLISHED);
+        }
         // 模拟 EDGE-01~04 同步：全部成功后规则生效（不连接真实边缘节点）
         r.statusCode = RuleStatuses.PUBLISHING;
         repository.save(r);
-        String targetVersion = (r.versions != null && !r.versions.isEmpty()) ? r.versions.get(0).version() : r.version;
         r.version = targetVersion;
         r.platformVersion = targetVersion;
         r.edgeNodes = syncedNodes(targetVersion);
@@ -271,9 +284,21 @@ public class RuleService {
         return get(id);
     }
 
-    public DemoRule redeliver(String id, RedeliverRequest req) {
+    public synchronized DemoRule redeliver(String id, RedeliverRequest req) {
         DemoRule r = require(id);
         String nodeId = req == null ? null : req.nodeId();
+        if (edgeSimulator != null && edgeSimulator.enabled()) {
+            if (!List.of(RuleStatuses.ACTIVE, RuleStatuses.MISMATCH, RuleStatuses.PUBLISHING).contains(r.statusCode)) {
+                throw ApiException.conflict("规则版本尚不可重发");
+            }
+            if (!isBlank(nodeId) && !EDGE_IDS.contains(nodeId)) {
+                throw ApiException.unprocessable("未知边缘节点: " + nodeId);
+            }
+            if (r.versionSnapshots == null || !r.versionSnapshots.containsKey(r.version)) {
+                snapshot(r, r.version);
+            }
+            return syncWithSimulatedEdges(r, nodeId, LiveEventTypes.RULE_SYNC_CHANGED);
+        }
         List<EdgeNode> nodes = new ArrayList<>();
         for (EdgeNode n : r.edgeNodes) {
             if (nodeId == null || nodeId.isBlank() || nodeId.equals(n.node())) {
@@ -299,7 +324,41 @@ public class RuleService {
         return get(id);
     }
 
-    public Map<String, Object> rollback(String id, RollbackRequest req) {
+    private DemoRule syncWithSimulatedEdges(DemoRule rule, String nodeId, String eventType) {
+        List<EdgeNode> nodes = new ArrayList<>(rule.edgeNodes);
+        List<Integer> pending = new ArrayList<>();
+        for (int i = 0; i < nodes.size(); i++) {
+            EdgeNode node = nodes.get(i);
+            boolean selected = isBlank(nodeId) || node.node().equals(nodeId);
+            boolean confirmed = rule.version.equals(node.version()) && RuleStatuses.EDGE_SYNCED.equals(node.state());
+            if (selected && !confirmed) {
+                nodes.set(i, new EdgeNode(node.node(), node.version(), RuleStatuses.EDGE_SYNCING));
+                pending.add(i);
+            }
+        }
+        if (pending.isEmpty()) {
+            return rule;
+        }
+        rule.edgeNodes = nodes;
+        rule.statusCode = RuleStatuses.PUBLISHING;
+        rule.effectiveAt = "—";
+        rule.updatedAt = nowDateTime();
+        repository.save(rule);
+
+        for (int index : pending) {
+            nodes.set(index, edgeSimulator.deliver(rule, nodes.get(index)));
+        }
+        boolean allConfirmed = nodes.stream().allMatch(node -> rule.version.equals(node.version())
+                && RuleStatuses.EDGE_SYNCED.equals(node.state()));
+        rule.statusCode = allConfirmed ? RuleStatuses.ACTIVE : RuleStatuses.MISMATCH;
+        rule.effectiveAt = allConfirmed ? nowDateTime() : "—";
+        rule.updatedAt = nowDateTime();
+        repository.save(rule);
+        broadcast(eventType, syncData(rule));
+        return get(rule.id);
+    }
+
+    public synchronized Map<String, Object> rollback(String id, RollbackRequest req) {
         DemoRule r = require(id);
         if (req == null || isBlank(req.targetVersion())) {
             throw ApiException.unprocessable("回滚必须指定目标历史版本");
@@ -335,7 +394,7 @@ public class RuleService {
         return out;
     }
 
-    public DemoRule disable(String id, OperatorRequest req) {
+    public synchronized DemoRule disable(String id, OperatorRequest req) {
         DemoRule r = require(id);
         if (!List.of(RuleStatuses.ACTIVE, RuleStatuses.MISMATCH, RuleStatuses.APPROVED).contains(r.statusCode)) {
             throw ApiException.conflict("当前状态不允许停用（当前状态：" + RuleStatuses.label(r.statusCode) + "）");
@@ -348,7 +407,7 @@ public class RuleService {
     }
 
     /** 模拟 EDGE-03 落后一个版本 → 规则进入版本异常（SIMULATED 演示器）。 */
-    public DemoRule simulateMismatch(String id, OperatorRequest req) {
+    public synchronized DemoRule simulateMismatch(String id, OperatorRequest req) {
         DemoRule r = require(id);
         String staleVersion = r.versions.size() > 1 ? r.versions.get(1).version() : prevMinor(r.version);
         List<EdgeNode> nodes = new ArrayList<>();

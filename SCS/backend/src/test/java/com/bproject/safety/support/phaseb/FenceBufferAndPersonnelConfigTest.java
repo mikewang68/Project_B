@@ -14,6 +14,7 @@ import com.bproject.safety.module.personnel.model.PersonRiskLevels;
 import com.bproject.safety.module.personnel.service.PersonnelService;
 import com.bproject.safety.module.personnel.service.PersonnelService.PersonnelConfig;
 import com.bproject.safety.module.personnel.service.PersonnelService.UpdatePersonnelConfigRequest;
+import com.bproject.safety.support.siteplan.SitePlan;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,38 +39,52 @@ class FenceBufferAndPersonnelConfigTest {
     private PersonnelService personnelService;
 
     @Test
-    @DisplayName("Test 1: 几何算法 - 多边形隔离带外扩计算与点位距离判定")
+    @DisplayName("Test 1: 几何算法 - 多边形隔离带按米外扩，点位距离按米判定")
     void polygonBufferExtensionAndApproachingDetection() {
+        // 站场窗口横向 1330 米、纵向 420 米：同样 100 米，换成的百分比横纵并不一样，所以距离必须按米算。
+        SitePlan plan = SitePlan.get();
+        double widthPct = 100.0 / plan.window().width() * 100;
+        double heightPct = 100.0 / plan.window().height() * 100;
         List<FencePoint> polygon = List.of(
-                new FencePoint(10.0, 10.0),
-                new FencePoint(30.0, 10.0),
-                new FencePoint(30.0, 30.0),
-                new FencePoint(10.0, 30.0)
+                new FencePoint(40.0, 40.0),
+                new FencePoint(40.0 + widthPct, 40.0),
+                new FencePoint(40.0 + widthPct, 40.0 + heightPct),
+                new FencePoint(40.0, 40.0 + heightPct)
         );
 
-        // 扩展 5.0 米逻辑隔离带
+        // 扩展 5.0 米逻辑隔离带：西北角向西、向北各让出 5 米
         List<FencePoint> bufferPolygon = Polygon2D.expandPolygon(polygon, 5.0);
         assertThat(bufferPolygon).isNotNull().hasSize(4);
+        double[] corner = plan.toMetres(40.0, 40.0);
+        double[] expanded = plan.toMetres(bufferPolygon.get(0).x(), bufferPolygon.get(0).y());
+        assertThat(expanded[0]).isCloseTo(corner[0] - 5.0, org.assertj.core.data.Offset.offset(0.02));
+        assertThat(expanded[1]).isCloseTo(corner[1] + 5.0, org.assertj.core.data.Offset.offset(0.02));
 
-        // 验证外扩后顶点范围向外扩张
-        assertThat(bufferPolygon.get(0).x()).isLessThan(10.0);
-        assertThat(bufferPolygon.get(0).y()).isLessThan(10.0);
-        assertThat(bufferPolygon.get(1).x()).isGreaterThan(30.0);
-        assertThat(bufferPolygon.get(2).y()).isGreaterThan(30.0);
+        // 围栏正中（米制坐标），在核心红线内部，不算"处于隔离带"
+        double centreX = corner[0] + 50;
+        double centreY = corner[1] - 50;
+        double[] centre = plan.toPercent(centreX, centreY);
+        assertThat(Polygon2D.contains(centre[0], centre[1], polygon.stream().map(FencePoint::xy).toList())).isTrue();
+        assertThat(Polygon2D.isInBufferZone(centre[0], centre[1], polygon, 5.0)).isFalse();
 
-        // 点 (20, 20) 在核心红线内部
-        assertThat(Polygon2D.contains(20.0, 20.0, polygon.stream().map(FencePoint::xy).toList())).isTrue();
-        // 核心红线内的点不是“处于隔离带”（隔离带定义为核心红线外部且距离 <= 缓冲距离）
-        assertThat(Polygon2D.isInBufferZone(20.0, 20.0, polygon, 5.0)).isFalse();
+        // 东边 3 米：距红线 3 米，在隔离带内
+        double[] east3 = plan.toPercent(centreX + 53, centreY);
+        assertThat(Polygon2D.contains(east3[0], east3[1], polygon.stream().map(FencePoint::xy).toList())).isFalse();
+        assertThat(Polygon2D.distanceToPolygon(east3[0], east3[1], polygon))
+                .isCloseTo(3.0, org.assertj.core.data.Offset.offset(0.05));
+        assertThat(Polygon2D.isInBufferZone(east3[0], east3[1], polygon, 5.0)).isTrue();
 
-        // 点 (33, 20) 距红线边界线 x=30 距离为 3.0，小于等于 5.0，属于外围隔离带
-        assertThat(Polygon2D.contains(33.0, 20.0, polygon.stream().map(FencePoint::xy).toList())).isFalse();
-        double dist = Polygon2D.distanceToPolygon(33.0, 20.0, polygon);
-        assertThat(dist).isCloseTo(3.0, org.assertj.core.data.Offset.offset(0.001));
-        assertThat(Polygon2D.isInBufferZone(33.0, 20.0, polygon, 5.0)).isTrue();
+        // 南边 4 米：纵向 1% 只有 4.2 米，按米算同样落在 5 米隔离带内
+        double[] south4 = plan.toPercent(centreX, centreY - 54);
+        assertThat(Polygon2D.distanceToPolygon(south4[0], south4[1], polygon))
+                .isCloseTo(4.0, org.assertj.core.data.Offset.offset(0.05));
+        assertThat(Polygon2D.isInBufferZone(south4[0], south4[1], polygon, 5.0)).isTrue();
 
-        // 点 (40, 20) 距红线为 10.0，超出隔离带
-        assertThat(Polygon2D.isInBufferZone(40.0, 20.0, polygon, 5.0)).isFalse();
+        // 东边 10 米、南边 10 米：都超出隔离带
+        double[] east10 = plan.toPercent(centreX + 60, centreY);
+        double[] south10 = plan.toPercent(centreX, centreY - 60);
+        assertThat(Polygon2D.isInBufferZone(east10[0], east10[1], polygon, 5.0)).isFalse();
+        assertThat(Polygon2D.isInBufferZone(south10[0], south10[1], polygon, 5.0)).isFalse();
     }
 
     @Test

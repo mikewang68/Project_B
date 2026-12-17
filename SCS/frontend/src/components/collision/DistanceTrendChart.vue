@@ -16,8 +16,9 @@ const y = (value: number): number => height - (value / max) * height
 
 <template>
   <article class="dashboard-card distance-trend-card" :data-risk="risk">
-    <header class="workspace-card-header"><div><span>DISTANCE TREND</span><h2>最近30秒距离趋势</h2><p>距离、阈值与风险变化同步更新</p></div><div class="trend-current"><small>最新距离</small><b>{{ points.at(-1)?.value.toFixed(1) }}m</b></div></header>
-    <div class="collision-chart-stage">
+    <header class="workspace-card-header"><h2>最近30秒距离趋势</h2><div v-if="points.length" class="trend-current"><small>最近记录</small><b>{{ points.at(-1)?.value.toFixed(1) }} m</b></div></header>
+    <p v-if="!points.length" class="collision-panel-empty">暂无距离趋势记录</p>
+    <div v-else class="collision-chart-stage">
       <div class="chart-y-labels"><span>18m</span><span>12m</span><span>6m</span><span>0m</span></div>
       <svg viewBox="0 0 720 178" preserveAspectRatio="none" aria-label="最近30秒距离趋势图">
         <defs><linearGradient id="collisionTrendArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#409eff" stop-opacity=".16"/><stop offset="1" stop-color="#409eff" stop-opacity="0"/></linearGradient></defs>

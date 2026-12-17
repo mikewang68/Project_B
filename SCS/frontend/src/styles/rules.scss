@@ -153,8 +153,9 @@
 .edge-sync__state { display: inline-flex; align-items: center; gap: 5px; font-weight: 650; }
 .edge-sync__list li[data-state="synced"] .edge-sync__state { color: var(--color-success); }
 .edge-sync__list li[data-state="syncing"] .edge-sync__state { color: var(--color-primary); }
-.edge-sync__list li[data-state="mismatch"] { background: var(--color-warning-soft); }
-.edge-sync__list li[data-state="mismatch"] .edge-sync__state { color: #b87a1e; }
+.edge-sync__list li:is([data-state="mismatch"], [data-state="unconfirmed"]) { background: var(--color-warning-soft); }
+.edge-sync__list li:is([data-state="mismatch"], [data-state="unconfirmed"]) .edge-sync__state { color: #b87a1e; }
+.edge-sync__list li[data-state="failed"] .edge-sync__state { color: var(--color-danger); }
 
 /* --- 版本历史 --- */
 .version-history { margin-bottom: 8px; border: 1px solid var(--color-border); border-radius: 13px; padding: 12px 13px; }
@@ -280,19 +281,7 @@
 .publish-info > div { display: flex; gap: 10px; padding: 10px 13px; background: #fff; font-size: 10.5px; }
 .publish-info dt { color: var(--color-text-tertiary); white-space: nowrap; }
 .publish-info dd { margin: 0; font-weight: 650; }
-.publish-nodes { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.publish-nodes li { display: grid; grid-template-columns: 90px 80px 1fr; align-items: center; gap: 10px; padding: 11px 14px;
-  border: 1px solid var(--color-border); border-radius: 12px; font-size: 10.5px; }
-.publish-nodes li[data-state="synced"] { border-color: #f0f9eb; background: var(--color-success-soft); }
-.publish-nodes li[data-state="syncing"] { border-color: #d9ecff; background: var(--color-primary-faint); }
-.publish-nodes__id { font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
-.publish-nodes__version { color: var(--color-text-tertiary); }
-.publish-nodes__state { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
-.publish-nodes li[data-state="synced"] .publish-nodes__state { color: var(--color-success); }
-.publish-nodes li[data-state="syncing"] .publish-nodes__state { color: var(--color-primary); }
-.publish-done { display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-radius: 12px;
-  background: var(--color-success-soft); color: var(--color-success); font-size: 11px; font-weight: 700; }
-.publish-done .el-icon { font-size: 17px; }
+.publish-error { color: var(--color-danger); }
 
 /* --- 回滚 --- */
 .rollback-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }

@@ -14,6 +14,14 @@ describe('fence adapter', () => {
     expect(f.nodes[0]!.id).toBe('EDGE-01')
   })
 
+  it('区分未知隔离带、零宽隔离带和旧接口的数值字符串', () => {
+    for (const bufferDistance of [undefined, null, '', ' ', 'abc', false, -1, Infinity]) {
+      expect(mapFence({ bufferDistance }).bufferDistance).toBeUndefined()
+    }
+    expect(mapFence({ bufferDistance: 0 }).bufferDistance).toBe(0)
+    expect(mapFence({ bufferDistance: '15' }).bufferDistance).toBe(15)
+  })
+
   it('defaults safely and maps a list', () => {
     expect(mapFence(undefined).status).toBe('草稿')
     expect(mapFence(undefined).polygon).toEqual([])

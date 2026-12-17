@@ -21,7 +21,7 @@ defineEmits<{ select: [person: PersonnelRecord] }>()
           <span><b>{{ person.name }}</b><StatusBadge :status="person.risk" /></span>
           <small>{{ person.team }} · {{ person.jobNo }}</small>
           <em><el-icon><Location /></el-icon>{{ person.area }}</em>
-          <i>{{ person.braceletStatus }} · 电量 {{ person.battery }}% · 定位{{ person.positioningQuality }}</i>
+          <i>{{ person.braceletStatus || '手环状态未知' }} · 电量 {{ person.battery }}% · {{ person.positionSource === 'expired' ? '上报已过期' : `定位${person.positioningQuality || '质量未知'}` }}</i>
         </span>
       </button>
       <div v-if="!people.length" class="list-empty">没有符合当前筛选条件的人员</div>

@@ -91,7 +91,13 @@ public final class ScsCentralScope {
     if(read&&p.matches("overview/(summary|map|alerts/feed|risk-trend|risk-distribution|alerts/[^/]+)"))return action(c,"VIEW","SCS:overview");
     if(read&&p.matches("screen/(overview|alerts/feed|critical)"))return action(c,"VIEW","SCS:safety-screen");
     if(read&&p.equals("mobile/home"))return action(c,"VIEW","SCS:mobile-home");
+    if(read&&p.matches("interlocks/(overview|lines/[GTBC])"))return action(c,"VIEW","SCS:operations");
+    if(post&&p.matches("mobile/(attachments|hazards)"))return action(c,"EDIT","SCS:mobile-alerts");
+    if(post&&p.matches("mobile/incidents/[^/]+/confirm"))return action(c,"CONFIRM","SCS:mobile-alerts");
     if(post&&p.matches("mobile/incidents/[^/]+/(accept|arrive)"))return action(c,"CONFIRM","SCS:mobile-alerts");
+    if(read&&p.equals("alerts/export"))return action(c,"EXPORT","SCS:alarms");
+    if(read&&p.matches("alerts/[^/]+/review-pack"))return action(c,"VIEW","SCS:alarms");
+    if(read&&p.matches("alerts/[^/]+/photos/[^/]+"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");
     if(read&&p.matches("alerts(?:/[^/]+)?"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");
     if(post&&p.matches("alerts/[^/]+/(confirm|review|review-reject|linkage|takeover)"))return action(c,"CONFIRM","SCS:alarms","SCS:mobile-alerts");
     if(post&&p.matches("alerts/[^/]+/(assign|start|treatment|transfer)"))return action(c,"EDIT","SCS:alarms","SCS:mobile-alerts");

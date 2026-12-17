@@ -33,7 +33,7 @@ export interface RuleVersion {
   diffs?: VersionDiff[] | undefined
 }
 
-export type EdgeSyncState = 'synced' | 'syncing' | 'mismatch'
+export type EdgeSyncState = 'synced' | 'syncing' | 'mismatch' | 'failed' | 'unconfirmed'
 
 /** 规则冲突条目（冲突检查结果） */
 export interface RuleConflict {

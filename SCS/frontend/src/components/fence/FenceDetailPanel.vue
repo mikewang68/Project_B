@@ -1,17 +1,31 @@
 <script setup lang="ts">
+import { shallowRef, useId, watch } from 'vue'
 import { Check, CircleClose, Close, Edit, RefreshRight, UploadFilled } from '@element-plus/icons-vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
-import type { FenceDraft, FenceRecord } from '@/types/fence'
+import type { FenceDraft, FencePoint, FenceRecord } from '@/types/fence'
+import type { CadRisk } from '@/types/sitePlan'
+import { SNAP_RADIUS_PX, type SnapMode } from './fenceGeometry'
 
-defineProps<{
+const group = useId()
+const eastOffset = shallowRef(0)
+const northOffset = shallowRef(0)
+const cadRiskCollapsed = shallowRef(false)
+
+const props = withDefaults(defineProps<{
   fence: FenceRecord | undefined
   editing: boolean
   isEditingExisting?: boolean
   draft: FenceDraft
   pointCount: number
-}>()
+  selectedPoint?: FencePoint | undefined
+  selectedVertexIndex?: number | null
+  snapMode?: SnapMode
+  snapThresholdPx?: number
+  geometryMetrics?: { area: number; perimeter: number } | null
+  cadRisks?: CadRisk[]
+}>(), { isEditingExisting: false, selectedVertexIndex: null, snapMode: 'auto', snapThresholdPx: SNAP_RADIUS_PX, geometryMetrics: null, cadRisks: () => [] })
 
-defineEmits<{
+const emit = defineEmits<{
   'update:draft': [draft: FenceDraft]
   edit: []
   cancel: []
@@ -22,7 +36,39 @@ defineEmits<{
   enable: []
   fail: []
   retry: []
+  'update:snapMode': [mode: SnapMode]
+  nudge: [eastMetres: number, northMetres: number]
+  'use-cad-risk': [riskId: string]
 }>()
+
+function applyNudge(): void {
+  if (props.selectedVertexIndex == null) return
+  emit('nudge', Number(eastOffset.value) || 0, Number(northOffset.value) || 0)
+}
+
+function selectCadRisk(riskId: string): void {
+  cadRiskCollapsed.value = true
+  emit('use-cad-risk', riskId)
+}
+
+watch([() => props.selectedVertexIndex, () => props.selectedPoint, () => props.editing], () => {
+  eastOffset.value = 0
+  northOffset.value = 0
+})
+watch([() => props.editing, () => props.isEditingExisting], () => {
+  cadRiskCollapsed.value = false
+})
+
+function areaLabel(value: number): string {
+  return value >= 10000 ? `${(value / 10000).toFixed(2)} 万㎡` : `${value.toFixed(2)} ㎡`
+}
+
+const snapModes: Array<{ mode: SnapMode; label: string }> = [
+  { mode: 'auto', label: '顶点/边' },
+  { mode: 'vertex', label: '仅顶点' },
+  { mode: 'edge', label: '仅边' },
+  { mode: 'free', label: '自由' },
+]
 </script>
 
 <template>
@@ -38,6 +84,57 @@ defineEmits<{
       </header>
 
       <div class="fence-form">
+        <fieldset class="fence-edit-tools">
+          <legend>CAD 吸附（屏幕 {{ snapThresholdPx }} px 内）</legend>
+          <div class="snap-mode-list">
+            <label v-for="item in snapModes" :key="item.mode">
+              <input
+                type="radio"
+                :name="group"
+                :value="item.mode"
+                :checked="snapMode === item.mode"
+                @change="$emit('update:snapMode', item.mode)"
+              >
+              <span>{{ item.label }}</span>
+            </label>
+          </div>
+          <p class="fence-edit-help">加点和拖动时优先吸附所选目标。方向键和米制精调不吸附。</p>
+        </fieldset>
+
+        <fieldset v-if="!isEditingExisting" class="cad-risk-references">
+          <legend>CAD 风险参考轮廓</legend>
+          <p class="fence-edit-help">仅展示单块、无孔且通过边界校验的参考面。选择后只载入新建初稿，不会自动保存、送审或发布。</p>
+          <div v-if="cadRisks.length && !cadRiskCollapsed" class="cad-risk-list">
+            <button v-for="risk in cadRisks" :key="risk.id" type="button" class="cad-risk-option" @click="selectCadRisk(risk.id)">
+              <span class="cad-risk-option__title"><b>{{ risk.name }}</b><small>{{ risk.category }}</small></span>
+              <span class="cad-risk-option__note">{{ risk.note }}</span>
+              <span v-if="risk.aliases?.length" class="cad-risk-option__alias">CAD 别名：{{ risk.aliases.join('、') }}</span>
+            </button>
+          </div>
+          <button v-else-if="cadRiskCollapsed" type="button" class="cad-risk-reopen" @click="cadRiskCollapsed = false">已载入 CAD 轮廓，可更换参考</button>
+          <p v-else class="cad-risk-empty">暂无符合条件的 CAD 风险参考轮廓</p>
+          <p class="cad-risk-warning">CAD 不提供缓冲距离、时间或班组建议。以上字段须由现场人员人工核定，不能沿用演示值。</p>
+        </fieldset>
+
+        <section class="fence-geometry-summary" aria-label="围栏几何量">
+          <div><span>面积</span><b>{{ geometryMetrics ? areaLabel(geometryMetrics.area) : pointCount < 3 ? '待闭合' : '无效' }}</b></div>
+          <div><span>周长</span><b>{{ geometryMetrics ? `${geometryMetrics.perimeter.toFixed(2)} 米` : pointCount < 3 ? '待闭合' : '无效' }}</b></div>
+        </section>
+
+        <p v-if="pointCount >= 3 && !geometryMetrics" role="status" class="invalid-boundary">请检查顶点重合、共线或边界自交</p>
+        <section class="fence-vertex-adjust" :aria-labelledby="group">
+          <div class="fence-vertex-adjust__heading">
+            <b :id="group">选中顶点精调</b>
+            <span>{{ selectedVertexIndex == null ? '请在地图上选择顶点' : `顶点 ${selectedVertexIndex + 1}` }}</span>
+          </div>
+          <div class="fence-vertex-adjust__fields" @keydown.enter.prevent="applyNudge">
+            <label>向东偏移（米）<input v-model.number="eastOffset" type="number" step="0.1" :disabled="selectedVertexIndex == null" /></label>
+            <label>向北偏移（米）<input v-model.number="northOffset" type="number" step="0.1" :disabled="selectedVertexIndex == null" /></label>
+          </div>
+          <button type="button" :disabled="selectedVertexIndex == null" @click="applyNudge">应用相对移动</button>
+          <small>正值向东、向北，负值向西、向南。</small>
+        </section>
+
         <label>
           围栏名称
           <el-input :model-value="draft.name" placeholder="例如：作业警戒红线" @update:model-value="$emit('update:draft', { ...draft, name: $event })" />
@@ -51,16 +148,16 @@ defineEmits<{
         <label>
           外围逻辑缓冲区（隔离带距离 · 米）
           <el-input-number
-            :model-value="draft.bufferDistance ?? 5"
+            :model-value="draft.bufferDistance"
             :min="1"
             :max="30"
             :step="1"
             controls-position="right"
             style="width: 100%"
-            @update:model-value="$emit('update:draft', { ...draft, bufferDistance: Number($event) })"
+            @update:model-value="$emit('update:draft', { ...draft, bufferDistance: $event == null ? undefined : Number($event) })"
           />
           <small style="color: var(--color-text-tertiary); display: block; margin-top: 4px; font-size: 11px;">
-            人员进入隔离带时触发黄色手环震动预警，不达物理红线不紧急停机
+            人员进入隔离带时触发黄色手环震动预警。告警与处置规则以现场配置为准，本模块不直接控制设备。距离须人工核定
           </small>
         </label>
         <label>
@@ -88,7 +185,7 @@ defineEmits<{
       </div>
 
       <div class="fence-panel-actions">
-        <button v-if="isEditingExisting" type="button" @click="$emit('cancel')">
+        <button type="button" @click="$emit('cancel')">
           <el-icon><Close /></el-icon>取消编辑
         </button>
         <button v-permission="{permission:'safety:fence:edit',menu:'SCS:fences',action:isEditingExisting?'EDIT':'ADD'}" type="button" @click="$emit('save')">
@@ -111,13 +208,17 @@ defineEmits<{
       </header>
 
       <dl class="fence-detail-list">
+        <template v-if="geometryMetrics">
+          <div><dt>面积</dt><dd>{{ areaLabel(geometryMetrics.area) }}</dd></div>
+          <div><dt>周长</dt><dd>{{ geometryMetrics.perimeter.toFixed(2) }} 米</dd></div>
+        </template>
         <div><dt>当前版本</dt><dd>{{ fence.version }}</dd></div>
         <div><dt>状态</dt><dd><StatusBadge :status="fence.status" /></dd></div>
         <div class="wide">
           <dt>外围逻辑缓冲区（隔离带）</dt>
           <dd>
-            <span style="color: #e6a23c; font-weight: 700;">{{ fence.bufferDistance ?? 5 }} 米隔离带</span>
-            <small style="color: var(--color-text-tertiary); margin-left: 8px;">(靠近预警 / 未触红线不停机)</small>
+            <span style="color: #e6a23c; font-weight: 700;">{{ fence.bufferDistance == null ? '未提供' : `${fence.bufferDistance} 米隔离带` }}</span>
+            <small style="color: var(--color-text-tertiary); margin-left: 8px;">(告警与处置规则以现场配置为准，本模块不直接控制设备)</small>
           </dd>
         </div>
         <div><dt>生效时间</dt><dd>{{ fence.effectiveAt }}</dd></div>
@@ -180,3 +281,39 @@ defineEmits<{
     </div>
   </aside>
 </template>
+
+<style scoped>
+.fence-detail-card { overflow-y: auto; }
+.fence-edit-tools { min-width: 0; margin: 0; padding: 0; border: 0; }
+.fence-edit-tools legend, .fence-vertex-adjust__heading { font-size: 13px; font-weight: 650; }
+.snap-mode-list { display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); margin-top: 8px; font-size: 12px; }
+.snap-mode-list label { position: relative; cursor: pointer; }
+.snap-mode-list input { position: absolute; opacity: 0; }
+.snap-mode-list span { display: grid; place-items: center; min-height: 32px; border: 1px solid var(--color-border); }
+.snap-mode-list :checked + span { background: var(--color-primary-soft); color: #155b91; border-color: currentColor; }
+.snap-mode-list :focus-visible + span { outline: 2px solid #155b91; outline-offset: -3px; }
+.fence-edit-help, .fence-vertex-adjust small, .invalid-boundary { display: block; margin: 6px 0 10px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; }
+.invalid-boundary { color: #ad2e23; }
+.cad-risk-references { min-width: 0; margin: 0 0 12px; padding: 10px; border: 1px solid var(--color-border); border-radius: 8px; }
+.cad-risk-references legend { padding: 0 4px; font-size: 13px; font-weight: 650; }
+.cad-risk-list { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
+.cad-risk-option { display: grid; gap: 3px; width: 100%; padding: 8px; text-align: left; color: var(--color-text-primary); background: var(--color-primary-faint); border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; }
+.cad-risk-option:hover, .cad-risk-option:focus-visible { border-color: #155b91; outline: 0; }
+.cad-risk-option__title { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.cad-risk-option__title small, .cad-risk-option__alias { color: var(--color-text-secondary); font-size: 11px; }
+.cad-risk-option__note { color: var(--color-text-secondary); font-size: 11px; line-height: 1.4; }
+.cad-risk-warning { margin: 8px 0 0; color: #8b5e00; font-size: 11px; line-height: 1.45; }
+.cad-risk-empty { margin: 8px 0; color: var(--color-text-secondary); font-size: 12px; }
+.cad-risk-reopen { width: 100%; padding: 7px 8px; text-align: left; color: #155b91; background: var(--color-primary-faint); border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-size: 11px; }
+.fence-geometry-summary, .fence-vertex-adjust__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-size: 12px; }
+.fence-geometry-summary { background: var(--color-primary-faint); padding: 10px; font-variant-numeric: tabular-nums; }
+.fence-geometry-summary b { display: block; margin-top: 4px; font-size: 14px; }
+.fence-vertex-adjust { margin-bottom: 12px; border-bottom: 1px solid var(--color-border); }
+.fence-vertex-adjust__heading { display: flex; justify-content: space-between; margin: 12px 0 8px; }
+.fence-vertex-adjust__heading span { color: #155b91; font-size: 12px; }
+.fence-vertex-adjust input { width: 100%; min-height: 36px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: 8px; margin-top: 4px; font-size: 14px; }
+.fence-vertex-adjust button { width: 100%; margin-top: 8px; min-height: 32px; color: #155b91; background: var(--color-primary-soft); border: 0; border-radius: 6px; cursor: pointer; }
+.fence-vertex-adjust button:disabled { opacity: .55; cursor: default; }
+.fence-form + .fence-panel-actions { grid-template-columns: 1fr 1fr 1.2fr; gap: 4px; padding-inline: 10px; }
+.fence-form + .fence-panel-actions button { padding: 0 3px; font-size: 11px; }
+</style>

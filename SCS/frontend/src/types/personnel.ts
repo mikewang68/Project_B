@@ -3,10 +3,6 @@ import type { PersonnelPoint } from './overview'
 export interface PersonnelRecord extends PersonnelPoint {
   jobNo: string
   bracelet: string
-  braceletId?: string | undefined
-  braceletStatus: '在线' | '离线' | '低电量'
-  positioningQuality: '优秀' | '良好' | '较低' | '无信号'
-  lastUpdated: string
   coordinate: string
   distanceToday: number
   alertsToday: number
@@ -14,6 +10,7 @@ export interface PersonnelRecord extends PersonnelPoint {
 }
 
 export interface TrackPoint {
+  breakBefore?: boolean
   x: number
   y: number
   time: string

@@ -3,8 +3,8 @@ import { ElDrawer } from 'element-plus/es'
 import { Clock, Location, User } from '@element-plus/icons-vue'
 import type { OverviewAlert } from '@/types/overview'
 
-defineProps<{ modelValue: boolean; alert: OverviewAlert | undefined }>()
-defineEmits<{ 'update:modelValue': [value: boolean] }>()
+defineProps<{ modelValue: boolean; alert: OverviewAlert | undefined; locationLabel?: string; locationMessage?: string }>()
+defineEmits<{ 'update:modelValue': [value: boolean]; locate: [] }>()
 </script>
 
 <template>
@@ -36,6 +36,9 @@ defineEmits<{ 'update:modelValue': [value: boolean] }>()
         <div><el-icon><User /></el-icon><span><small>关联对象</small><b>{{ alert.objectName }}</b></span></div>
         <div><i class="drawer-status-dot"></i><span><small>当前状态</small><b>{{ alert.status }}</b></span></div>
       </div>
+
+      <p role="status">{{ locationMessage || locationLabel }}</p>
+      <button v-if="locationLabel" class="el-button" type="button" @click="$emit('locate')">查看地图位置</button>
 
       <section class="drawer-timeline">
         <header><span>EVENT TIMELINE</span><h3>事件时间线</h3></header>

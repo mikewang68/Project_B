@@ -1,5 +1,6 @@
 package com.bproject.safety.module.zone.service;
 
+import com.bproject.safety.common.geo.Polygon2D;
 import com.bproject.safety.module.fence.model.DemoFence;
 import com.bproject.safety.module.fence.model.FencePoint;
 import com.bproject.safety.module.fence.model.FenceStatuses;
@@ -17,8 +18,8 @@ import org.springframework.stereotype.Service;
 /**
  * 区域实时在场人数（首页"装卸区状态"卡的实时人员感知）。
  *
- * <p>固定作业区按 {@link PersonnelPositionService} 的矩形归属口径统计；
- * 已生效临时围栏按围栏多边形逐点判定（含隔离带缓冲人数）。人员名单走
+ * <p>固定作业区按 {@link PersonnelPositionService} 的分区归属口径统计；
+ * 已生效临时围栏按围栏多边形逐点判定核心区，隔离带按米制距离判定。人员名单走
  * 与 /personnel 相同的仓库读路径（scoped 会话所见与地图一致），
  * 实时坐标优先，未上报人员回落台账坐标。</p>
  */
@@ -58,9 +59,8 @@ public class ZonePresenceService {
             result.add(ZonePresence.fixed(area, areaCounts.getOrDefault(area, 0)));
         }
 
-        // 已生效临时围栏：逐人多边形判定（核心区 + 隔离带）
+        // 已生效临时围栏：逐人多边形判定核心区，隔离带按米制距离判定
         var polygons = new ArrayList<double[][]>();
-        var buffers = new ArrayList<double[][]>();
         var fences = new ArrayList<DemoFence>();
         for (DemoFence fence : fenceRepository.findAll()) {
             if (!FenceStatuses.EFFECTIVE.equals(fence.statusCode)) {
@@ -71,23 +71,19 @@ public class ZonePresenceService {
             }
             fences.add(fence);
             polygons.add(toXY(fence.polygon));
-            buffers.add(fence.bufferPolygon != null && fence.bufferPolygon.size() >= 3
-                    ? toXY(fence.bufferPolygon) : null);
         }
         for (int i = 0; i < fences.size(); i++) {
             var polygon = polygons.get(i);
-            var buffer = buffers.get(i);
+            var fence = fences.get(i);
             int inside = 0;
             int inBufferOnly = 0;
             for (double[] point : points) {
-                boolean inPoly = pointInPolygon(point[0], point[1], polygon);
-                if (inPoly) {
+                if (pointInPolygon(point[0], point[1], polygon)) {
                     inside++;
-                } else if (buffer != null && pointInPolygon(point[0], point[1], buffer)) {
+                } else if (Polygon2D.isInBufferZone(point[0], point[1], fence.polygon, fence.bufferDistance)) {
                     inBufferOnly++;
                 }
             }
-            var fence = fences.get(i);
             result.add(ZonePresence.fence(fence.id, fence.name, inside, inBufferOnly,
                     FenceStatuses.label(fence.statusCode)));
         }

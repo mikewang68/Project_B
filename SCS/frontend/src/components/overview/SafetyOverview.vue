@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, markRaw, onMounted, onUnmounted, ref } from 'vue'
+import { computed, markRaw, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { alertApi } from '@/api/alerts'
+import { useAuthStore } from '@/stores/auth'
+import { missingAlertLocation, resolveAlertLocation, type AlertLocationInput } from '@/adapters/alertLocation'
 import { createLatestGuard } from '@/composables/useLatestGuard'
 import { Bell, Clock, Connection, User, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es'
@@ -9,6 +12,7 @@ import LoadingAreaPanel from './LoadingAreaPanel.vue'
 import RealtimeAlertFeed from './RealtimeAlertFeed.vue'
 import RiskDistributionChart from './RiskDistributionChart.vue'
 import RiskTrendChart from './RiskTrendChart.vue'
+import { useMapPositions } from '@/composables/useMapPositions'
 import SafetyMap from './SafetyMap.vue'
 import SafetyStatCard from './SafetyStatCard.vue'
 import { overviewApi } from '@/api/overview'
@@ -32,7 +36,8 @@ const summary = ref<OverviewSummaryDto>({
   urgentAlerts: 0, severeAlerts: 0, pendingAi: 0, riskyDevices: 0,
   onDutyDemo: true, deviceDemo: true, riskyDevicesDemo: true,
 })
-const people = ref<PersonnelPoint[]>([])
+const mapPeople = ref<PersonnelPoint[]>([])
+const people = useMapPositions(() => mapPeople.value)
 const deviceHealthItems = ref<{ label: string; online: number; total: number }[]>([])
 const deviceHealthDemo = ref(true)
 const equipment = ref<EquipmentPoint[]>([])
@@ -55,9 +60,17 @@ async function loadSummary(): Promise<void> {
     // 设备健康卡片保留上次数据；summary 的聚合值不受影响
   }
 }
+const mapGuard = createLatestGuard()
+const mapAvailable = ref(false)
 async function loadMap(): Promise<void> {
-  const map = await overviewApi.getMap()
-  people.value = map.people
+  const token = mapGuard.next()
+  const map = await overviewApi.getMap().catch(error => {
+    if (mapGuard.isLatest(token)) mapAvailable.value = false
+    throw error
+  })
+  if (!mapGuard.isLatest(token)) return
+  mapAvailable.value = true
+  mapPeople.value = map.people
   equipment.value = map.equipment
   fences.value = mapFences(map)
   liveOverlay.value = map.liveOverlay
@@ -106,19 +119,48 @@ async function refreshMapOnly(): Promise<void> {
   }
 }
 function scheduleMapRefresh(): void {
-  if (mapTimer) clearTimeout(mapTimer)
-  mapTimer = setTimeout(() => { void refreshMapOnly() }, 300)
+  if (mapTimer) return
+  mapTimer = setTimeout(() => { mapTimer = undefined; void refreshMapOnly() }, 300)
 }
 
+const auth = useAuthStore()
+const alertGuard = createLatestGuard()
+const locationInput = shallowRef<AlertLocationInput>()
+const locateRequest = ref(0)
+const location = computed(() => locationInput.value && resolveAlertLocation(locationInput.value, mapAvailable.value
+  ? { people: people.value, equipment: equipment.value, fences: fences.value }
+  : { people: [], equipment: [], fences: [] }, locateRequest.value))
+const locationMessage = computed(() => {
+  if (!locationInput.value || location.value) return ''
+  return mapAvailable.value ? missingAlertLocation : '地图数据暂不可用，无法定位该告警。'
+})
+
 async function openAlert(alert: OverviewAlert): Promise<void> {
+  const token = alertGuard.next()
+  locationInput.value = undefined
+  // 首页投影只有 objectName。拥有告警查看权限时，独立读取完整证据，不阻塞原详情抽屉。
+  const evidence = auth.canPage('/alarms')
+    ? alertApi.getAlertDetail(alert.id).catch(() => undefined) : undefined
   try {
-    selectedAlert.value = await overviewApi.getAlertDetail(alert.id)
-    drawerOpen.value = true
+    const detail = await overviewApi.getAlertDetail(alert.id)
+    if (!alertGuard.isLatest(token)) return
+    selectedAlert.value = detail?.id === alert.id ? detail : alert
   } catch (error) {
+    if (!alertGuard.isLatest(token)) return
     selectedAlert.value = alert
-    drawerOpen.value = true
     if (error instanceof ApiError) ElMessage.error(error.message)
   }
+  drawerOpen.value = true
+  const full = await evidence
+  if (!alertGuard.isLatest(token)) return
+  locateRequest.value++
+  const target = selectedAlert.value.objectName || alert.objectName
+  locationInput.value = full?.id === alert.id ? { ...full, target: full.target || target } : { id: alert.id, target }
+}
+
+function showOnMap() {
+  drawerOpen.value = false
+  locateRequest.value++
 }
 
 const stats = computed(() => {
@@ -147,7 +189,7 @@ onMounted(() => {
   disposeLive = liveStore.onAlertEvent((event) => {
     if (event.type.startsWith('alert.') || event.type.startsWith('ai.')) {
       scheduleRefresh()
-    } else if (event.type.startsWith('person.')) {
+    } else if (event.type.startsWith('person.') || event.type.startsWith('fence.') || event.type.startsWith('collision.')) {
       // UWB 上报的人员位置：只刷底图点位
       scheduleMapRefresh()
     }
@@ -173,7 +215,7 @@ onUnmounted(() => {
 
     <div class="safety-core-grid">
       <SafetyMap :people="people" :equipment="equipment" :fences="fences"
-        :live-overlay="liveOverlay" />
+        :data-available="mapAvailable" :live-overlay="liveOverlay" :location="location ?? null" :location-message="locationMessage" />
       <RealtimeAlertFeed :alerts="alerts" :pending="summary.processingAlerts" @select="openAlert" />
     </div>
 
@@ -184,6 +226,7 @@ onUnmounted(() => {
       <LoadingAreaPanel />
     </div>
 
-    <AlertDrawer v-model="drawerOpen" :alert="selectedAlert" />
+    <AlertDrawer v-model="drawerOpen" :alert="selectedAlert" :location-label="location?.label ?? ''"
+      :location-message="locationMessage" @locate="showOnMap" />
   </section>
 </template>

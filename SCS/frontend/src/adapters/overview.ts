@@ -8,6 +8,7 @@ import type {
   PersonnelPoint,
 } from '@/types/overview'
 import type { FenceRecord } from '@/types/fence'
+import { validFenceBoundary } from '@/components/fence/fenceBoundary'
 
 /**
  * 安全态势首页前后端适配层（唯一允许做字段/枚举兼容的地方）。
@@ -50,8 +51,25 @@ export function mapSummary(dto: unknown): OverviewSummaryDto {
   }
 }
 
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+/** 接收时刻必须有明确时区。保留原值和小数秒，不把展示文案或查询时间当上报。 */
+function reportTime(value: unknown): string | undefined {
+  const iso = text(value)
+  if (!iso || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)$/.test(iso)) return
+  if (!Number.isFinite(Date.parse(iso))) return
+  const day = iso.slice(0, 10)
+  if (new Date(day).toISOString().startsWith(day)) return iso
+}
+
 export function mapPerson(input: unknown): PersonnelPoint {
   const d = (input ?? {}) as Record<string, unknown>
+  const reportedAt = reportTime(d.reportedAt)
+  const source = d.positionSource
+  const positionSource = isMapPoint(d) && (source === 'snapshot' || source === 'expired' || (source === 'live' && reportedAt))
+    ? source : 'unknown'
   const state = (typeof d.state === 'string' && (MARKER_STATES as readonly string[]).includes(d.state)
     ? d.state : 'normal') as PersonnelPoint['state']
   const risk = (typeof d.risk === 'string' && (PERSON_RISKS as readonly string[]).includes(d.risk)
@@ -59,14 +77,22 @@ export function mapPerson(input: unknown): PersonnelPoint {
   return {
     id: String(d.id ?? ''),
     name: String(d.name ?? ''),
+    ...(typeof d.jobNo === 'string' && d.jobNo.trim() && { jobNo: d.jobNo }),
+    ...(typeof d.bracelet === 'string' && d.bracelet.trim() && { bracelet: d.bracelet }),
+    ...(typeof d.braceletId === 'string' && d.braceletId.trim() && { braceletId: d.braceletId }),
     team: String(d.team ?? ''),
-    status: d.status === '离线' ? '离线' : '在线',
+    status: d.status === '在线' || d.status === '离线' ? d.status : '未知',
+    braceletStatus: text(d.braceletStatus),
+    positioningQuality: text(d.positioningQuality),
+    lastUpdated: text(d.lastUpdated),
+    reportedAt,
+    positionSource,
     battery: Number(d.battery ?? 0),
     area: String(d.area ?? ''),
     risk,
     state,
-    x: Number(d.x ?? 0),
-    y: Number(d.y ?? 0),
+    x: typeof d.x === 'number' ? d.x : NaN,
+    y: typeof d.y === 'number' ? d.y : NaN,
     liveOverlay: Boolean(d.liveOverlay),
   }
 }
@@ -82,8 +108,8 @@ export function mapEquipment(input: unknown): EquipmentPoint {
     name: String(d.name ?? ''),
     type,
     state,
-    x: Number(d.x ?? 0),
-    y: Number(d.y ?? 0),
+    x: typeof d.x === 'number' ? d.x : NaN,
+    y: typeof d.y === 'number' ? d.y : NaN,
     liveOverlay: Boolean(d.liveOverlay),
   }
 }
@@ -92,23 +118,41 @@ export function mapEquipment(input: unknown): EquipmentPoint {
 export function mapFences(dto: unknown): FenceRecord[] {
   const d = (dto ?? {}) as OverviewMapDto
   if (!Array.isArray(d.fences)) return []
-  return d.fences.map((f) => ({
-    id: f.id,
-    name: f.name,
-    kind: f.tone === 'danger' ? '危险区域' : '临时围栏',
-    tone: (f.tone === 'danger' ? 'danger' : 'temporary') as FenceRecord['tone'],
-    area: f.area,
-    version: '—',
-    status: '已生效',
-    effectiveAt: '',
-    expiresAt: '',
-    teams: '',
-    approver: '',
-    edgeSynced: 4,
-    edgeTotal: 4,
-    polygon: (f.polygon ?? []).map((p) => ({ x: Number(p.x), y: Number(p.y) })),
-    nodes: [],
-  }))
+  return d.fences.flatMap<FenceRecord>((f) => {
+    if (!f || !Array.isArray(f.polygon) || !f.polygon.every(isMapPoint) || !validFenceBoundary(f.polygon)) return []
+    if (f.status != null && f.status !== '已生效' && f.status !== '未知') return []
+    // 旧接口只提供轮廓和颜色，不能推断生效状态或缓冲距离。
+    const tone = f.tone === 'danger' || f.tone === 'warning' || f.tone === 'normal' ? f.tone : 'temporary'
+    const kind = f.kind === '危险区域' || f.kind === '设备区域' || f.kind === '临时围栏'
+      || f.kind === '预警区域' || f.kind === '授权区域' ? f.kind : undefined
+    const effective = f.status === '已生效' && kind !== undefined
+    return [{
+      id: f.id,
+      name: f.name,
+      kind: kind ?? (tone === 'danger' ? '危险区域' : '临时围栏'),
+      tone,
+      area: f.area,
+      version: '—',
+      status: effective ? '已生效' : '未知',
+      bufferDistance: effective && typeof f.bufferDistance === 'number' && Number.isFinite(f.bufferDistance)
+        && f.bufferDistance >= 0 ? f.bufferDistance : undefined,
+      effectiveAt: '',
+      expiresAt: '',
+      teams: '',
+      approver: '',
+      edgeSynced: 0,
+      edgeTotal: 0,
+      polygon: f.polygon.map(({ x, y }) => ({ x, y })),
+      nodes: [],
+    }]
+  })
+}
+
+/** 不能把缺失坐标转换成零，地图边界上的零本身是有效坐标。 */
+export function isMapPoint(value: unknown): value is { x: number; y: number } {
+  if (!value || typeof value !== 'object') return false
+  const { x, y } = value as Record<string, unknown>
+  return typeof x === 'number' && x >= 0 && x <= 100 && typeof y === 'number' && y >= 0 && y <= 100
 }
 
 export function mapOverviewMap(dto: unknown): OverviewMapDto {
@@ -116,8 +160,8 @@ export function mapOverviewMap(dto: unknown): OverviewMapDto {
   return {
     baseDemo: Boolean(d.baseDemo),
     liveOverlay: Boolean(d.liveOverlay),
-    people: Array.isArray(d.people) ? d.people.map(mapPerson) : [],
-    equipment: Array.isArray(d.equipment) ? d.equipment.map(mapEquipment) : [],
+    people: Array.isArray(d.people) ? d.people.map(mapPerson).filter(isMapPoint) : [],
+    equipment: Array.isArray(d.equipment) ? d.equipment.map(mapEquipment).filter(isMapPoint) : [],
     fences: Array.isArray(d.fences) ? d.fences : [],
   }
 }

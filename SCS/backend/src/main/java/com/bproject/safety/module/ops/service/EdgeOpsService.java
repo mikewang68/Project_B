@@ -599,7 +599,7 @@ public class EdgeOpsService {
 
     private static final List<LocalTemplate> LOCAL_TEMPLATES = List.of(
             new LocalTemplate("person-intrusion", "紧急", "人员进入危险围栏", "赵磊（P-1003）",
-                    "FENCE-001 龙门吊动态禁区", null, "人员进入危险围栏，边缘本地判定命中",
+                    "FENCE-REBAR-HANDOVER 钢筋库 07 跨交接区防撞电子围栏", null, "人员进入危险围栏，边缘本地判定命中",
                     List.of("现场声光报警", "边缘大屏弹窗", "本地语音提醒", "警示灯点亮")),
             new LocalTemplate("collision-risk", "严重", "车辆交汇碰撞风险", null, null,
                     "集卡 VEH-07 / 场桥 TIP-02", "最近距离 3.6m，边缘防碰撞判定命中",

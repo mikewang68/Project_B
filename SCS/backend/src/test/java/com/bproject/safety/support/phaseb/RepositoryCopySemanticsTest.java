@@ -153,7 +153,7 @@ class RepositoryCopySemanticsTest {
     void fenceCopyOnReadWrite() {
         FenceRepository repository = new InMemoryFenceRepository();
         ((InMemoryFenceRepository) repository).resetDemoData();
-        String id = "FENCE-001";
+        String id = "FENCE-REBAR-HANDOVER";
         int points = repository.findById(id).orElseThrow().polygon.size();
 
         DemoFence loaded = repository.findById(id).orElseThrow();

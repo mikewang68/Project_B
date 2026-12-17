@@ -2,15 +2,15 @@
 import { Check, CloseBold, Loading, WarningFilled } from '@element-plus/icons-vue'
 import type { LinkageStep } from '@/types/alert'
 
-defineProps<{ steps: LinkageStep[]; failed: boolean; finished: boolean; takeover: boolean }>()
+defineProps<{ steps: LinkageStep[]; failed: boolean; finished: boolean; takeover: boolean; soundLightOnly?: boolean | undefined }>()
 const emit = defineEmits<{ takeover: [] }>()
 </script>
 
 <template>
   <section class="alert-linkage">
     <header>
-      <h4>联动执行状态</h4>
-      <span v-if="finished" class="alert-linkage__state ok">安全联动执行完成</span>
+      <h4>{{ soundLightOnly ? '声光示警回执' : '联动执行状态' }}</h4>
+      <span v-if="finished" class="alert-linkage__state ok">{{ soundLightOnly ? '设备回读已确认' : '安全联动执行完成' }}</span>
       <span v-else-if="failed" class="alert-linkage__state bad">联动执行异常</span>
       <span v-else class="alert-linkage__state running">联动执行中</span>
     </header>
@@ -28,7 +28,7 @@ const emit = defineEmits<{ takeover: [] }>()
     </div>
     <div v-if="failed && !takeover" class="alert-linkage__alarm">
       <el-icon><WarningFilled /></el-icon>
-      <p>无法确认设备已停止，请立即人工接管。</p>
+      <p>{{ soundLightOnly ? '声光示警待人工现场确认。' : '无法确认设备已停止，请立即人工接管。' }}</p>
       <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:alarms',action:'CONFIRM'}" type="button" class="danger" @click="emit('takeover')">人工接管</button>
     </div>
     <div v-else-if="takeover" class="alert-linkage__taken">

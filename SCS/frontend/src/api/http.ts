@@ -67,14 +67,17 @@ function mergeSignal(external: AbortSignal | null | undefined, timeoutSignal: Ab
   return external && anyAbort.any ? anyAbort.any([external, timeoutSignal]) : timeoutSignal
 }
 
-export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(path: string, init: RequestInit = {},
+  read: (response: Response) => Promise<T> = response => response.json()): Promise<T> {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 8_000)
   const requestTraceId = traceId()
   const headers = new Headers(init.headers)
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   headers.set('X-Trace-Id', requestTraceId)
-  if (init.body) headers.set('Content-Type', 'application/json; charset=utf-8')
+  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json; charset=utf-8')
+  }
   if (init.method && init.method !== 'GET' && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', traceId())
 
   try {
@@ -86,7 +89,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     if (response.status === 401 || response.status === 403) invalidateCsrf()
     if (response.status === 401) window.dispatchEvent(new CustomEvent('scs:unauthenticated'))
     if (!response.ok) throw await buildError(response, requestTraceId)
-    return (await response.json()) as T
+    return await read(response)
   } catch (error) {
     // AbortError（超时）与网络错误包装为统一 ApiError，调用方只需 catch ApiError
     if (error instanceof ApiError) {
@@ -105,3 +108,6 @@ export const postJson = <T>(path: string, body: unknown = {}) =>
 
 export const putJson = <T>(path: string, body: unknown = {}) =>
   apiRequest<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+
+export const alertPhotoUrl = (eventId: string, photoId: string) =>
+  API_BASE + '/alerts/' + encodeURIComponent(eventId) + '/photos/' + encodeURIComponent(photoId)

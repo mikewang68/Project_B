@@ -330,6 +330,7 @@ async function onRecoveryFinished(): Promise<void> {
 
 <template>
   <div class="operations-page">
+    <RouterLink class="el-button" to="/operations/interlocks">工单联锁工作台</RouterLink>
     <OpsToolbar
       :link="link"
       :recovering="recovering"

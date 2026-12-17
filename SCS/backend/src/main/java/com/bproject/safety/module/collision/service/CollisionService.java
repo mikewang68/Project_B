@@ -71,9 +71,20 @@ public class CollisionService {
 
     /** 重置全部配对运行态（测试隔离 / 演示复位用，不删除已生成的 Alert）。 */
     public synchronized void resetAllPairs() {
+        var registered = pairs.values().stream().filter(pair -> pair.pairId != null).toList();
         pairs.clear();
         pairs.put("VEH-07", new PairState("VEH-07", "TIP-02", INIT_DISTANCE, initialTrend(INIT_DISTANCE)));
         pairs.put("VEH-08", new PairState("VEH-08", "CRANE-01", 14.0, initialTrend(14.0)));
+        for (PairState pair : registered) {
+            pairs.put(pair.currentId, new PairState(pair.currentId, pair.relatedId, pair.pairId,
+                    INIT_DISTANCE, initialTrend(INIT_DISTANCE)));
+        }
+    }
+
+    public synchronized void registerSimulationPair(String pairId, DemoCollisionDevice first, DemoCollisionDevice second) {
+        if (repository.findById(first.id).isEmpty()) repository.save(first);
+        if (repository.findById(second.id).isEmpty()) repository.save(second);
+        pairs.put(first.id, new PairState(first.id, second.id, pairId, INIT_DISTANCE, initialTrend(INIT_DISTANCE)));
     }
 
     private List<DistancePoint> initialTrend(double end) {
@@ -104,7 +115,7 @@ public class CollisionService {
 
     public synchronized PairView pair(String currentId, String relatedId) {
         PairState pair = resolvePair(currentId != null ? currentId : relatedId);
-        return PairView.of(pair, OffsetDateTime.now(clock).toString());
+        return PairView.of(pair, OffsetDateTime.now(clock).toString(), receiptSteps(pair));
     }
 
     /** 趋势返回快照副本：可变 List 不得逃逸服务监视器。 */
@@ -153,7 +164,7 @@ public class CollisionService {
             broadcastPair(pair, "collision.changed");
         });
         return SimulateResult.of(pair, decorate(requireDevice(pair.currentId)),
-                decorate(requireDevice(pair.relatedId)));
+                decorate(requireDevice(pair.relatedId)), receiptSteps(pair));
     }
 
     private void advanceApproach(PairState pair) {
@@ -174,6 +185,7 @@ public class CollisionService {
 
     private void applyDistance(PairState pair, double value, double relSpeed, String direction) {
         String before = pair.riskCode;
+        String priorAlertId = pair.activeAlertId;
         pair.distance = value;
         pair.relSpeed = relSpeed;
         if (direction != null && !direction.isBlank()) {
@@ -187,8 +199,10 @@ public class CollisionService {
 
         if (value <= 9.2) {
             step(pair, "detect", "success", "识别到设备持续接近");
-            step(pair, "alarm", "success", "现场声光提醒已触发");
-            step(pair, "driver", "success", "司机终端已收到提醒");
+            if (pair.pairId == null) {
+                step(pair, "alarm", "success", "现场声光提醒已触发");
+                step(pair, "driver", "success", "司机终端已收到提醒");
+            }
         }
         var matchedRule = ruleRuntime == null
                 ? java.util.Optional.<MatchedRule>empty()
@@ -214,9 +228,25 @@ public class CollisionService {
                 }
             }
         }
-        if (!before.equals(pair.riskCode)) {
+        boolean riskChanged = !before.equals(pair.riskCode);
+        if (pair.pairId != null && pair.activeAlertId != null
+                && (riskChanged || !pair.activeAlertId.equals(priorAlertId))
+                && RiskLevels.isHigh(CollisionRiskLevels.toAlertRiskCode(pair.riskCode))) {
+            DemoAlert alert = alertService.get(pair.activeAlertId);
+            alertService.linkage(alert.id, null, "sound-light:" + alert.id + ":" + alert.riskCode);
+        }
+        if (riskChanged) {
             broadcastPair(pair, LiveEventTypes.COLLISION_RISK_CHANGED);
         }
+    }
+
+    private List<CollisionStep> receiptSteps(PairState pair) {
+        if (pair.pairId == null || pair.activeAlertId == null) return List.copyOf(pair.steps);
+        var receipt = alertService.get(pair.activeAlertId).linkage.stream()
+                .filter(step -> "sound-light".equals(step.id()) && !"wait".equals(step.state()))
+                .findFirst();
+        return pair.steps.stream().map(step -> "alarm".equals(step.id()) && receipt.isPresent()
+                ? step.with(receipt.get().state(), receipt.get().detail()) : step).toList();
     }
 
     /** 严重风险首次建单；同一设备对存在未关闭告警时复用（去重），紧急阶段只升级不新建。 */
@@ -251,7 +281,7 @@ public class CollisionService {
                 firstArea(cur.area, rel.area), cur.name + " / " + rel.name,
                 matchedRule != null ? matchedRule.code() : null,
                 matchedRule != null ? matchedRule.version() : null,
-                DecisionSources.COLLISION, null, null, 0,
+                DecisionSources.COLLISION, pair.pairId, null, 0,
                 CollisionEvidence.of(pair.distance, pair.relSpeed,
                         pair.trend.stream().map(DistancePoint::value).toList(),
                         pair.radarDown ? "数据中断" : "正常", "预测制动距离 2.4m"),
@@ -303,7 +333,7 @@ public class CollisionService {
         pair.plcStatus = "待命";
         pair.riskCode = CollisionRiskLevels.SAFE;
         pair.healthCode = SensorHealth.NORMAL;
-        pair.steps = PairState.baseSteps();
+        pair.steps = pair.initialSteps();
         pair.trend = initialTrend(INIT_DISTANCE);
         pair.activeAlertId = null;
         pair.updatedAt = OffsetDateTime.now(clock);
@@ -498,6 +528,12 @@ public class CollisionService {
     @Transactional
     public synchronized List<CollisionStep> linkage(String deviceId, String mode) {
         PairState pair = resolvePair(deviceId);
+        if (pair.pairId != null) {
+            if (pair.activeAlertId == null) throw ApiException.conflict("当前防撞对没有关联告警");
+            alertService.linkage(pair.activeAlertId, new LinkageRequest(mode), null);
+            broadcastPair(pair, LiveEventTypes.COLLISION_LINKAGE_CHANGED);
+            return receiptSteps(pair);
+        }
         boolean fail = "fail".equalsIgnoreCase(mode);
         // Phase B：Alert 联动写 + 广播在缓冲区内，全部 save 成功后统一发布。
         gate.buffer(() -> {
@@ -520,6 +556,7 @@ public class CollisionService {
     }
 
     private void linkageFail(PairState pair) {
+        if (pair.pairId != null) throw ApiException.unprocessable("声光示警状态由设备回读确认");
         pair.distance = 2.8;
         pair.riskCode = CollisionRiskLevels.URGENT;
         ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE);
@@ -547,6 +584,7 @@ public class CollisionService {
     public synchronized TakeoverResult takeover(String deviceId, String operator, String note) {
         // 空操作人交给 AlertService 的审计兜底（会话主体），不要在这里写死演示人名
         PairState pair = resolvePair(deviceId);
+        if (pair.pairId != null) throw ApiException.unprocessable("请在关联告警中记录人工确认");
         // Phase B：Alert 接管写 + 广播缓冲，save 全部成功后统一发布。
         gate.buffer(() -> {
             if (pair.activeAlertId != null) {
@@ -653,6 +691,7 @@ public class CollisionService {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("deviceId", pair.currentId);
         data.put("relatedDeviceId", pair.relatedId);
+        if (pair.pairId != null) data.put("pairId", pair.pairId);
         data.put("distance", pair.distance);
         data.put("risk", displayRisk(pair));
         data.put("riskCode", pair.riskCode);
@@ -665,20 +704,20 @@ public class CollisionService {
     // ---------- DTO ----------
 
     public record PairView(double distance, double relSpeed, String direction, int radarQuality,
-                           String risk, boolean radarDown, String ts, String alertId,
+                           String risk, boolean radarDown, String ts, String alertId, String pairId,
                            List<CollisionStep> steps) {
-        static PairView of(PairState p, String ts) {
+        static PairView of(PairState p, String ts, List<CollisionStep> steps) {
             return new PairView(p.distance, p.relSpeed, p.direction, p.radarQuality, displayRisk(p),
-                    p.radarDown, ts, p.activeAlertId, p.steps);
+                    p.radarDown, ts, p.activeAlertId, p.pairId, steps);
         }
     }
 
     public record SimulateResult(double distance, String risk, boolean radarDown, boolean deviceStopped,
                                  boolean controlFailure, String plcStatus, List<CollisionStep> steps,
-                                 DemoCollisionDevice device, DemoCollisionDevice related, String alertId) {
-        static SimulateResult of(PairState p, DemoCollisionDevice cur, DemoCollisionDevice rel) {
+                                 DemoCollisionDevice device, DemoCollisionDevice related, String alertId, String pairId) {
+        static SimulateResult of(PairState p, DemoCollisionDevice cur, DemoCollisionDevice rel, List<CollisionStep> steps) {
             return new SimulateResult(p.distance, displayRisk(p), p.radarDown, p.deviceStopped, p.controlFailure,
-                    p.plcStatus, p.steps, cur, rel, p.activeAlertId);
+                    p.plcStatus, steps, cur, rel, p.activeAlertId, p.pairId);
         }
     }
 

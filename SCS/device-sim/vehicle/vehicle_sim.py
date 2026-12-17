@@ -3,6 +3,9 @@
 默认只输出 JSONL。--once 不开网络；--dest 显式发 UDP 原始帧；--scs 显式
 向现有 device-state 接口提交展示状态。不会登记车辆、更新雷达距离或执行 PLC。
 配置和字段为项目构造，不是厂商 CAN/GNSS 协议。Python >= 3.10。
+
+坐标口径：profiles.json 里的 path_m 是 CAD-ZSB 局部米制坐标（《给大连大.dwg》图纸坐标减去
+原点平移量），画在真实道路上；to_scs() 按 common/site_window.py 换成首页底图百分比。
 """
 from __future__ import annotations
 
@@ -17,6 +20,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import common.site_window as site_window
 
 SCENARIOS = ("travel", "idle", "slow", "stop", "fault")
 STATUS = {"travel": "行驶中", "idle": "待机", "slow": "减速中", "stop": "停止", "fault": "故障"}
@@ -95,16 +101,16 @@ def build_frame(profile, scenario, elapsed, seq, timestamp=None):
     }
 
 
-def to_scs(frame, site_width=100, site_height=100):
-    finite_number(site_width, "site_width", 0.001)
-    finite_number(site_height, "site_height", 0.001)
+def to_scs(frame):
+    """原始帧（CAD-ZSB 米制坐标）→ SCS device-state 上报体（首页底图百分比）。"""
     direction = ("向东", "向北", "向西", "向南")[int((frame["heading_deg"] + 45) // 90) % 4]
+    x_pct, y_pct = site_window.to_percent(frame["x_m"], frame["y_m"])
     return {
         "code": frame["deviceCode"], "status": STATUS[frame["scenario"]],
         "speed": round(frame["speed_mps"] * 3.6, 2),
         "direction": direction if frame["speed_mps"] > 0 else "停止",
-        "x": round(frame["x_m"] / site_width * 100, 1),
-        "y": round(frame["y_m"] / site_height * 100, 1),
+        "x": round(x_pct, 1),
+        "y": round(y_pct, 1),
         "controlStatus": "联锁可用（模拟输入）" if frame["interlockOk"] else "联锁故障（模拟输入）",
         "communication": "模拟上报",
     }
@@ -145,13 +151,9 @@ def main(argv=None):
     parser.add_argument("--scs", default="", help="显式启用 SCS device-state HTTP 上报")
     parser.add_argument("--api-key-env", default="SCS_API_KEY")
     parser.add_argument("--source-id", default="", help="命名来源；凭据和精确白名单须预先登记")
-    parser.add_argument("--site-width-m", type=float, default=100.0)
-    parser.add_argument("--site-height-m", type=float, default=100.0)
     args = parser.parse_args(argv)
     try:
         finite_number(args.interval, "interval", 0.2)
-        finite_number(args.site_width_m, "site-width-m", 0.001)
-        finite_number(args.site_height_m, "site-height-m", 0.001)
         if args.count < 0:
             raise ValueError("count 不得为负")
         profiles = load_profiles(args.profiles)
@@ -178,7 +180,7 @@ def main(argv=None):
             elapsed = time.monotonic() - started
             frames = [build_frame(profile, args.scenario, elapsed, seq) for profile in profiles]
             envelope = {"source": args.source_id or "device-sim/vehicle",
-                        "devices": [to_scs(frame, args.site_width_m, args.site_height_m) for frame in frames]}
+                        "devices": [to_scs(frame) for frame in frames]}
             output = frames if args.format == "raw" else [envelope]
             for value in output:
                 print(json.dumps(value, ensure_ascii=False, allow_nan=False), flush=True)

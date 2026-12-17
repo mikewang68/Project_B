@@ -166,7 +166,8 @@ public class OverviewService {
             }
         }
         return new MapPerson(base.id(), base.name(), base.team(), base.status(), base.battery(),
-                area, risk, state, x, y, overlay);
+                area, risk, state, x, y, overlay, base.positioningQuality(), base.braceletStatus(),
+                base.lastUpdated(), base.reportedAt(), base.positionSource());
     }
 
     private MapEquipment overlayEquipment(MapEquipment base, List<DemoAlert> highRisks) {
@@ -212,8 +213,10 @@ public class OverviewService {
         return personnelRepository.findAll().stream()
                 .filter(p -> NON_TEST_ID.test(p.id))
                 .map(personnelPositions::overlay)
+                .filter(p -> !p.missingPosition)
                 .map(p -> new MapPerson(p.id, p.name, p.team, p.getStatus(), p.battery, p.area,
-                        p.getRisk(), p.state, p.x, p.y, false))
+                        p.getRisk(), p.state, p.x, p.y, false, p.positioningQuality, p.getBraceletStatus(),
+                        p.lastUpdated, p.reportedAt, p.positionSource))
                 .toList();
     }
 
@@ -227,9 +230,12 @@ public class OverviewService {
 
     private List<MapFence> baseFences() {
         return fenceRepository.findAll().stream()
-                .filter(f -> !FenceStatuses.DISABLED.equals(f.statusCode))
+                .filter(f -> !f.isDeleted && FenceStatuses.EFFECTIVE.equals(f.statusCode))
+                .filter(f -> f.polygon != null && f.polygon.size() >= 3 && f.polygon.stream()
+                        .allMatch(pt -> pt != null && pt.x() >= 0 && pt.x() <= 100 && pt.y() >= 0 && pt.y() <= 100))
                 .map(f -> new MapFence(f.id, f.name, f.tone, f.area,
-                        f.polygon.stream().map(pt -> new MapPoint(pt.x(), pt.y())).toList()))
+                        f.polygon.stream().map(pt -> new MapPoint(pt.x(), pt.y())).toList(),
+                        f.kind, f.getStatus(), f.bufferDistance))
                 .toList();
     }
 

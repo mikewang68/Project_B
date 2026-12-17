@@ -52,9 +52,10 @@ async function toggleDemo(): Promise<void> {
 }
 
 const locateId = ref('')
+const locateRequest = ref(0)
 function locate(incident: MobileIncident): void {
-  // 人员类紧急事件定位到赵磊（地图基础坐标仍为 Demo）
-  locateId.value = incident.source === '人员安全' ? 'P-ZHAO' : ''
+  locateId.value = incident.id
+  locateRequest.value++
 }
 </script>
 
@@ -68,15 +69,16 @@ function locate(incident: MobileIncident): void {
           <BigScreenDeviceHealth :overview="overview" />
         </div>
         <div class="bs-col bs-col--center">
-          <BigScreenMap :incidents="incidents" :breach-active="store.breachActive" :locate-id="locateId" />
+          <BigScreenMap :incidents="incidents" :breach-active="store.breachActive" :locate-id="locateId" :locate-request="locateRequest" />
           <BigScreenTrend :breach-active="store.breachActive" />
         </div>
         <div class="bs-col bs-col--right">
-          <BigScreenAlertFeed :incidents="incidents" />
+          <BigScreenAlertFeed :incidents="incidents" @locate="locate" />
         </div>
       </main>
       <CriticalAlertPopup
         :incident="store.criticalIncident"
+        :show-map="locateRequest > 0"
         @acknowledge="store.acknowledgeCritical()"
         @locate="locate"
       />

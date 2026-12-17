@@ -203,9 +203,9 @@ b, strong { font-weight: 650; }
 .el-button--primary { --el-button-bg-color: var(--app-color-primary); --el-button-border-color: var(--app-color-primary); --el-button-hover-bg-color: var(--app-color-primary-hover); --el-button-hover-border-color: var(--app-color-primary-hover); --el-button-active-bg-color: var(--app-color-primary-active); --el-button-active-border-color: var(--app-color-primary-active); }
 .el-button--danger { --el-button-bg-color: var(--app-color-danger); --el-button-border-color: var(--app-color-danger); --el-button-hover-bg-color: var(--app-color-danger-hover); --el-button-hover-border-color: var(--app-color-danger-hover); }
 .el-button--warning { --el-button-bg-color: var(--app-color-warning); --el-button-border-color: var(--app-color-warning); }
-.el-table { --el-table-header-bg-color: #fafbfc; --el-table-header-text-color: #909399; --el-table-text-color: #606266; --el-table-border-color: #ebeef5; --el-table-row-hover-bg-color: #ecf5ff; --el-table-current-row-bg-color: #ecf5ff; }
-.el-table th.el-table__cell { font-weight: 600; }
+:root .el-table { --el-table-header-bg-color: #fafbfc; --el-table-header-text-color: #909399; --el-table-text-color: #606266; --el-table-border-color: #ebeef5; --el-table-row-hover-bg-color: #ecf5ff; --el-table-current-row-bg-color: #ecf5ff; }
+:root .el-table th.el-table__cell { font-weight: 600; }
 .el-dialog, .el-drawer { border-radius: var(--app-radius-card); overflow: hidden; }
-.el-pagination { --el-pagination-button-bg-color: #fff; --el-pagination-hover-color: var(--app-color-primary); }
+:root .el-pagination { --el-pagination-button-bg-color: #fff; --el-pagination-hover-color: var(--app-color-primary); }
 .el-tag { border-radius: 6px; font-weight: 500; }
 .el-message-box { border-radius: var(--app-radius-card); }

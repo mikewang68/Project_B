@@ -4,8 +4,17 @@ export type AlertLevel = '紧急' | '严重' | '一般'
 export interface PersonnelPoint {
   id: string
   name: string
+  jobNo?: string | undefined
+  bracelet?: string | undefined
+  braceletId?: string | undefined
   team: string
-  status: '在线' | '离线'
+  status: '在线' | '离线' | '未知'
+  positioningQuality?: string | undefined
+  braceletStatus?: string | undefined
+  lastUpdated?: string | undefined
+  /** 服务端接收定位上报的 ISO 时间，与台账更新时间和风险覆盖无关。 */
+  reportedAt?: string | undefined
+  positionSource?: 'live' | 'snapshot' | 'expired' | 'unknown' | undefined
   battery: number
   area: string
   risk: '正常' | '关注' | '高风险'
@@ -65,6 +74,9 @@ export interface OverviewMapDto {
     id: string
     name: string
     tone: string
+    kind?: string | undefined
+    status?: string | undefined
+    bufferDistance?: number | undefined
     area: string
     polygon: Array<{ x: number; y: number }>
   }>

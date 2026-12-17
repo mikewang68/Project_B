@@ -36,6 +36,8 @@ public final class RuleStatuses {
     public static final String EDGE_SYNCED = "synced";
     public static final String EDGE_SYNCING = "syncing";
     public static final String EDGE_MISMATCH = "mismatch";
+    public static final String EDGE_FAILED = "failed";
+    public static final String EDGE_UNCONFIRMED = "unconfirmed";
 
     /** 统一风险等级顺序（机器 code，复用 Alert 风险词表）。 */
     public static final List<String> RISK_LEVELS = List.of(

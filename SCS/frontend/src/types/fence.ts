@@ -16,7 +16,8 @@ export interface FenceRecord {
   tone: FenceTone
   area: string
   version: string
-  status: FenceStatus
+  /** 旧地图投影可能只提供轮廓，不能按生效围栏参与空间判断。 */
+  status: FenceStatus | '未知'
   effectiveAt: string
   expiresAt: string
   teams: string
@@ -25,8 +26,8 @@ export interface FenceRecord {
   edgeSynced: number
   edgeTotal: number
   polygon: FencePoint[]
+  /** 外围逻辑缓冲区（隔离带）距离，米。图形由前端按距离画，不用后端算的外扩多边形。 */
   bufferDistance?: number | undefined
-  bufferPolygon?: FencePoint[] | undefined
   nodes: EdgeNodeStatus[]
 }
 

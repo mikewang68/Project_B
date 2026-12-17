@@ -14,6 +14,7 @@ export interface AlertListParams {
   area?: string | undefined
   eventType?: string | undefined
   source?: string | undefined
+  deviceCode?: string | undefined
   assignee?: string | undefined
   timeRange?: string | undefined
   from?: string | undefined
@@ -38,6 +39,24 @@ export interface TreatmentPayload {
   attachment?: string | undefined
   note?: string | undefined
   riskResolved?: boolean | undefined
+  photoIds?: string[] | undefined
+}
+
+export interface ReviewSection {
+  status: 'AVAILABLE' | 'UNAVAILABLE'
+  reason: string | null
+  data: unknown
+}
+
+export interface AlertReviewPack {
+  eventId: string
+  eventType: string
+  deviceCode: string
+  occurredAt: string | null
+  workOrder: ReviewSection
+  deviceSnapshot: ReviewSection
+  handling: ReviewSection
+  videoIndex: ReviewSection
 }
 
 export interface ReviewPayload {
@@ -80,6 +99,11 @@ export const alertApi = {
     apiRequest<AlertPageResult>(`/alerts${queryString(params)}`),
 
   getAlertDetail: (id: string) => apiRequest<AlertEvent>(`/alerts/${encodeURIComponent(id)}`),
+
+  exportLedger: (params: AlertListParams) => apiRequest('/alerts/export' + queryString(params),
+    { headers: { Accept: 'text/csv' } }, response => response.blob()),
+
+  reviewPack: (id: string) => apiRequest<AlertReviewPack>('/alerts/' + encodeURIComponent(id) + '/review-pack'),
 
   confirmAlert: (id: string, operator?: string) =>
     postJson<AlertEvent>(`/alerts/${encodeURIComponent(id)}/confirm`, { operator }),
