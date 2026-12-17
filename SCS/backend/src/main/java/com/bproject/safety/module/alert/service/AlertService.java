@@ -66,6 +66,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class AlertService {
 
     private static final Logger log = LoggerFactory.getLogger(AlertService.class);
+    /** 性能计时日志（P03 告警推送起点）：记录告警生成与落库时刻的毫秒时间戳。 */
+    private static final Logger perfLog = LoggerFactory.getLogger("PERF");
     private static final DateTimeFormatter HMS = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final String STATE_MSG = "当前状态不允许执行该操作";
     private static final String UNASSIGNED = "待分配";
@@ -558,6 +560,9 @@ public class AlertService {
             // 必须在 get(id) 之前补戳：门户 SCOPED 会话的 scoped 查询只认 tuple 匹配行。
             repository.stampScope(a.id, scope);
         }
+        perfLog.info("op=alert.create traceId={} alertId={} source={} risk={} occurredMs={} savedMs={}",
+                org.slf4j.MDC.get("traceId"), a.id, a.source, riskCode,
+                a.occurredAt.toInstant().toEpochMilli(), System.currentTimeMillis());
         notifier.changed("new", a);
         log.info("感知风险生成告警 id={} source={} risk={} dedup={}", id, a.source, riskCode, a.dedupKey);
         return get(id);

@@ -95,6 +95,13 @@ class LiveSocket {
     this.socket.onmessage = (event) => {
       try {
         const raw = JSON.parse(String(event.data)) as Record<string, unknown>
+        if (import.meta.env.DEV) {
+          // 性能计时：推送事件到达前端的毫秒时间戳，与后端 PERF 日志的 occurredMs/endMs 对照（P03）
+          const receiveMs = Date.now()
+          const emittedMs = typeof raw.ts === 'string' ? Date.parse(raw.ts) : NaN
+          const e2e = Number.isFinite(emittedMs) ? ` emitToReceiveMs=${receiveMs - emittedMs}` : ''
+          console.debug(`[perf] ws.receive type=${String(raw.type ?? '')} receiveMs=${receiveMs}${e2e}`)
+        }
         this.messageHandlers.forEach((h) => h(raw))
       } catch {
         // 非 JSON 消息忽略

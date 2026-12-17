@@ -79,6 +79,8 @@ export async function apiRequest<T>(path: string, init: RequestInit = {},
     headers.set('Content-Type', 'application/json; charset=utf-8')
   }
   if (init.method && init.method !== 'GET' && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', traceId())
+  // 性能计时起点（毫秒时间戳），与后端 ACCESS 日志的 traceId/startMs/endMs 对应
+  const perfStartMs = Date.now()
 
   try {
     if (init.method && !['GET','HEAD','OPTIONS'].includes(init.method.toUpperCase())) {
@@ -100,6 +102,10 @@ export async function apiRequest<T>(path: string, init: RequestInit = {},
     throw new ApiError(aborted ? '请求超时，请稍后重试' : '网络异常，无法连接服务', 0, requestTraceId, aborted ? 'TIMEOUT' : 'NETWORK_ERROR')
   } finally {
     window.clearTimeout(timeout)
+    if (import.meta.env.DEV) {
+      const perfEndMs = Date.now()
+      console.debug(`[perf] http ${init.method || 'GET'} ${path} traceId=${requestTraceId} startMs=${perfStartMs} endMs=${perfEndMs} durationMs=${perfEndMs - perfStartMs}`)
+    }
   }
 }
 
