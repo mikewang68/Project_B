@@ -1,59 +1,58 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { ElDialog } from 'element-plus/es'
-import { Check, Loading, WarningFilled, CircleCheckFilled } from '@element-plus/icons-vue'
-import type { EdgeNodeState, SafetyRule } from '@/types/rule'
+import { WarningFilled } from '@element-plus/icons-vue'
+import EdgeSyncPanel from './EdgeSyncPanel.vue'
+import type { SafetyRule } from '@/types/rule'
 
-const props = defineProps<{ modelValue: boolean; rule: SafetyRule | undefined }>()
-const emit = defineEmits<{
-  'update:modelValue': [v: boolean]
-  done: [rule: SafetyRule]
+const open = defineModel<boolean>({ required: true })
+const props = defineProps<{
+  rule: SafetyRule | undefined
+  mode: 'publish' | 'redeliver'
+  run: (rule: SafetyRule) => Promise<SafetyRule>
 }>()
 
-const stage = ref<'confirm' | 'syncing' | 'done'>('confirm')
-const acknowledged = ref(false)
-const nodes = ref<EdgeNodeState[]>([])
-let timers: ReturnType<typeof setTimeout>[] = []
+const stage = shallowRef<'confirm' | 'syncing' | 'done'>('confirm')
+const acknowledged = shallowRef(false)
+const result = shallowRef<SafetyRule>()
+const errorMessage = shallowRef('')
+const operation = computed(() => props.mode === 'redeliver' ? '重新下发' : '发布规则')
+const statusText = computed(() => {
+  if (stage.value === 'syncing') return '正在等待节点回执…'
+  const saved = result.value
+  if (!saved) return ''
+  const synced = saved.edgeNodes.filter(node => node.state === 'synced' && node.version === saved.platformVersion).length
+  return `${synced} / ${saved.edgeNodes.length} 节点已同步，规则${saved.status}`
+})
 
-watch(() => props.modelValue, (open) => {
-  if (!open || !props.rule) return
+watch(open, (shown) => {
+  if (!shown) return
   stage.value = 'confirm'
   acknowledged.value = false
-  nodes.value = props.rule.edgeNodes.map((n) => ({ ...n, state: n.state === 'mismatch' ? 'mismatch' : 'synced' }))
+  result.value = undefined
+  errorMessage.value = ''
 })
 
-function startPublish(): void {
-  if (!props.rule) return
+async function startPublish(): Promise<void> {
+  if (!props.rule || stage.value !== 'confirm') return
   stage.value = 'syncing'
-  timers.forEach(clearTimeout)
-  timers = []
-  // 全部节点重新下发
-  nodes.value = props.rule.edgeNodes.map((n) => ({ ...n, state: 'syncing' }))
-  nodes.value.forEach((n, i) => {
-    timers.push(setTimeout(() => { n.state = 'synced'; n.version = props.rule!.platformVersion }, 520 * (i + 1)))
-  })
-  timers.push(setTimeout(() => {
+  errorMessage.value = ''
+  try {
+    result.value = await props.run(props.rule)
     stage.value = 'done'
-  }, 520 * nodes.value.length + 350))
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '规则下发请求失败'
+    stage.value = 'confirm'
+  }
 }
-
-function finish(): void {
-  if (props.rule) emit('done', props.rule)
-  emit('update:modelValue', false)
-}
-onUnmounted(() => {
-  timers.forEach((t) => clearTimeout(t as unknown as number))
-  timers = []
-})
 </script>
 
 <template>
-  <ElDialog :model-value="modelValue" width="520px" class="rule-publish-dialog" :show-close="false"
-    @update:model-value="emit('update:modelValue', $event)">
+  <ElDialog v-model="open" width="520px" class="rule-publish-dialog" :show-close="false"
+    :close-on-click-modal="stage !== 'syncing'" :close-on-press-escape="stage !== 'syncing'">
     <template #header>
       <div class="rule-dialog-heading"><span>RULE PUBLISH</span>
-        <h2>{{ stage === 'confirm' ? '发布规则' : '边缘节点下发' }}</h2>
-        <p>发布后规则同步至全部边缘节点并开始生效（Mock）</p></div>
+        <h2>{{ stage === 'confirm' ? operation : '边缘节点下发' }}</h2></div>
     </template>
 
     <template v-if="rule">
@@ -74,36 +73,21 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-else class="publish-sync">
-        <ul class="publish-nodes">
-          <li v-for="n in nodes" :key="n.node" :data-state="n.state">
-            <span class="publish-nodes__id">{{ n.node }}</span>
-            <span class="publish-nodes__version mono">{{ n.version }}</span>
-            <span class="publish-nodes__state">
-              <el-icon v-if="n.state === 'synced'"><Check /></el-icon>
-              <el-icon v-else-if="n.state === 'syncing'" class="spin"><Loading /></el-icon>
-              <el-icon v-else><WarningFilled /></el-icon>
-              {{ n.state === 'synced' ? '同步成功' : n.state === 'syncing' ? '下发中…' : '版本不一致' }}
-            </span>
-          </li>
-        </ul>
-        <div v-if="stage === 'done'" class="publish-done">
-          <el-icon><CircleCheckFilled /></el-icon>
-          <b>{{ nodes.length }} / {{ nodes.length }} 同步成功，规则已生效</b>
-        </div>
-      </div>
+      <EdgeSyncPanel v-if="result" :nodes="result.edgeNodes" :platform-version="result.platformVersion" />
     </template>
+    <div role="status">{{ statusText }}</div>
+    <div role="alert" class="publish-error">{{ errorMessage }}</div>
 
     <template #footer>
       <template v-if="stage === 'confirm'">
-        <button type="button" class="rule-btn ghost" @click="emit('update:modelValue', false)">取消</button>
+        <button type="button" class="rule-btn ghost" @click="open = false">取消</button>
         <button v-permission="'safety:module:rule:execute'" type="button" class="rule-btn primary" :disabled="rule?.highRisk && !acknowledged" @click="startPublish">确认发布</button>
       </template>
       <template v-else-if="stage === 'syncing'">
         <button type="button" class="rule-btn ghost" disabled>下发中…</button>
       </template>
       <template v-else>
-        <button type="button" class="rule-btn primary" @click="finish">完成</button>
+        <button type="button" class="rule-btn primary" @click="open = false">完成</button>
       </template>
     </template>
   </ElDialog>

@@ -118,6 +118,29 @@ class OverviewIntegrationTest {
     }
 
     @Test
+    void mapUsesEffectiveFenceMetadataAndKeepsRiskSeparateFromPosition() throws Exception {
+        var fences = fenceRepository.findAll();
+        var draft = fences.get(0);
+        draft.statusCode = com.bproject.safety.module.fence.model.FenceStatuses.DRAFT;
+        fenceRepository.save(draft);
+        var effective = fences.get(1);
+        effective.kind = "授权区域";
+        effective.bufferDistance = 2.75;
+        fenceRepository.save(effective);
+        mvc.perform(get("/api/v1/overview/map"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fences", hasSize(fences.size() - 1)))
+                .andExpect(jsonPath("$.fences[0].id", is(effective.id)))
+                .andExpect(jsonPath("$.fences[0].kind", is(effective.kind)))
+                .andExpect(jsonPath("$.fences[0].bufferDistance", is(2.75)))
+                .andExpect(jsonPath("$.fences[0].status", is("已生效")))
+                .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].liveOverlay").value(org.hamcrest.Matchers.contains(true)))
+                .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].positionSource").value(org.hamcrest.Matchers.contains("snapshot")))
+                .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].positioningQuality").value(org.hamcrest.Matchers.contains("优秀")))
+                .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].reportedAt").isEmpty());
+    }
+
+    @Test
     @DisplayName("实时告警流：返回 list 包装，按时间倒序")
     void feed() throws Exception {
         mvc.perform(get("/api/v1/overview/alerts/feed").param("limit", "5"))

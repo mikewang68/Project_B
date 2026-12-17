@@ -6,7 +6,7 @@ export type AlertRisk = '一般' | '预警' | '严重' | '紧急'
 
 export type AlertStatus = '待确认' | '已确认' | '待派单' | '待处理' | '处理中' | '待复核' | '已关闭' | '已升级'
 
-export type AlertSource = '人员安全' | '设备防碰撞' | 'AI违规' | '设备异常' | '系统异常'
+export type AlertSource = '人员安全' | '设备防碰撞' | 'AI违规' | '设备异常' | '系统异常' | '现场上报'
 
 export type LinkageStepState = 'wait' | 'running' | 'success' | 'failed'
 
@@ -63,6 +63,17 @@ export interface MetricEvidence {
   kind: 'device-metric' | 'system-metric'
   metrics: Array<{ label: string; value: string; tone?: 'ok' | 'warn' | 'danger' }>
   description: string
+  photos?: AlertPhoto[]
+}
+
+export interface AlertPhoto {
+  id: string
+  name: string
+  contentType: string
+  size: number
+  uploaderId: string
+  uploadedBy: string
+  uploadedAt: string
 }
 
 export type AlertEvidence = PersonnelEvidence | CollisionEvidence | AiEvidence | MetricEvidence
@@ -74,9 +85,17 @@ export interface TreatmentResult {
   note: string
   submitTime: string
   handler: string
+  photos?: AlertPhoto[]
 }
 
-export interface AlertEvent {
+/** 后端判定来源与去重键，保留精确的人员、设备对及围栏编号。 */
+export interface AlertMapSource {
+  dedupKey?: string | undefined
+  decisionSourceType?: string | undefined
+  decisionSourceCode?: string | undefined
+}
+
+export interface AlertEvent extends AlertMapSource {
   id: string
   title: string
   risk: AlertRisk
@@ -97,6 +116,7 @@ export interface AlertEvent {
   linkage: LinkageStep[]
   linkageFailed?: boolean | undefined
   linkageFinished?: boolean | undefined
+  soundLightOnly?: boolean | undefined
   takeover?: boolean | undefined
   timeline: TimelineNode[]
   confirmUser?: string | undefined
@@ -140,7 +160,7 @@ export interface AlertPageResult {
 
 export const ALERT_RISKS: AlertRisk[] = ['一般', '预警', '严重', '紧急']
 export const ALERT_STATUSES: AlertStatus[] = ['待确认', '已确认', '待派单', '待处理', '处理中', '待复核', '已关闭', '已升级']
-export const ALERT_SOURCES: AlertSource[] = ['人员安全', '设备防碰撞', 'AI违规', '设备异常', '系统异常']
+export const ALERT_SOURCES: AlertSource[] = ['人员安全', '设备防碰撞', 'AI违规', '设备异常', '系统异常', '现场上报']
 export const ALERT_ASSIGNEES = ['安全员 王建国', '安全员 李娜', '班长 刘志明', '值班员 陈晓', '设备管理员 周海'] as const
 export const TREATMENT_MEASURES = ['人员已撤离危险区域', '设备已停止运行', '现场已设置警戒', '现场确认无遗留风险'] as const
 

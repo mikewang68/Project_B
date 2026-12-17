@@ -48,6 +48,10 @@ describe('router 路由表', () => {
     expect(redirectOf('/:pathMatch(.*)*')).toBe('/overview')
   })
 
+  it('routes the DTS alert link to the existing alarm center', () => {
+    expect(redirectOf('/safety/alerts')).toBe('/alarms')
+  })
+
   it('安全大屏为 standalone 独立路由', () => {
     const resolved = router.resolve('/safety-screen')
     expect(resolved.name).toBe('safety-screen')

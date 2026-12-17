@@ -136,7 +136,7 @@ export const useIncidentStore = defineStore('incident', () => {
     const body: TreatmentPayload = {
       measures: payload.measures,
       result: payload.riskCleared ? '风险已解除' : '仍需观察',
-      attachment: payload.photos.length ? `现场照片 ${payload.photos.length} 张（Mock）` : undefined,
+      photoIds: payload.photos.map(photo => photo.id),
       note: [payload.siteNote, payload.note].filter(Boolean).join('；') || undefined,
       riskResolved: payload.riskCleared,
     }

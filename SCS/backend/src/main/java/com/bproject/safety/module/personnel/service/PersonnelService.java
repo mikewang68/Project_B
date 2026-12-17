@@ -176,7 +176,7 @@ public class PersonnelService {
     public List<LivePosition> live(String area) {
         return repository.findAll().stream()
                 .map(positions::overlay)
-                .filter(p -> PersonStatuses.ONLINE.equals(p.statusCode))
+                .filter(p -> PersonStatuses.ONLINE.equals(p.statusCode) && !p.missingPosition)
                 .filter(p -> area == null || area.isBlank() || area.equals(p.area))
                 .map(p -> new LivePosition(p.id, p.x, p.y, p.area, p.battery, p.getRisk(), p.state,
                         OffsetDateTime.now(clock).toString()))

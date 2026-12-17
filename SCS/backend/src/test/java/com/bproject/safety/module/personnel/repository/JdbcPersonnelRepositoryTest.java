@@ -163,6 +163,30 @@ class JdbcPersonnelRepositoryTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void distinguishesMissingCoordinatesFromTheOrigin() throws Exception {
+        var rs = mock(java.sql.ResultSet.class);
+        when(rs.getString("personnel_code")).thenReturn("P-01");
+        when(rs.wasNull()).thenReturn(true, false, false, true, false, false);
+        when(jdbcTemplate.query(anyString(), eq(Collections.emptyMap()), any(RowMapper.class)))
+                .thenAnswer(call -> {
+                    RowMapper<DemoPersonnel> mapper = call.getArgument(2);
+                    return List.of(mapper.mapRow(rs, 0), mapper.mapRow(rs, 1), mapper.mapRow(rs, 2));
+                });
+        var positions = new com.bproject.safety.module.personnel.service.PersonnelPositionService(repository, null, clock);
+        var people = repository.findAll().stream().map(positions::overlay).toList();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(people);
+        for (int i = 0; i < 2; i++) {
+            assertThat(json.get(i).has("x")).isFalse();
+            assertThat(json.get(i).has("y")).isFalse();
+            assertThat(people.get(i).positionSource).isEqualTo("unknown");
+        }
+        assertThat(json.get(2).get("x").asDouble()).isZero();
+        assertThat(json.get(2).get("y").asDouble()).isZero();
+        assertThat(people.get(2).positionSource).isEqualTo("snapshot");
+    }
+
+    @Test
     @DisplayName("getStats: 单 SQL 聚合查询返回正确统计指标")
     @SuppressWarnings("unchecked")
     void testGetStats() {

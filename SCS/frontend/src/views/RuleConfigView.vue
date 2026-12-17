@@ -197,18 +197,12 @@ async function handleAction(action: string, rule: SafetyRule): Promise<void> {
 }
 
 const publishMode = ref<'publish' | 'redeliver'>('publish')
-async function onPublished(): Promise<void> {
-  if (!publishing.value) return
-  const target = publishing.value
-  try {
-    const saved = publishMode.value === 'redeliver'
-      ? await ruleApi.redeliver(target.id)
-      : await ruleApi.publish(target.id)
-    upsert(saved)
-    ElMessage.success(`${saved.edgeNodes.length} / ${saved.edgeNodes.length} 节点同步成功，规则已生效`)
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '发布失败')
-  }
+async function publishRule(target: SafetyRule): Promise<SafetyRule> {
+  const saved = publishMode.value === 'redeliver'
+    ? await ruleApi.redeliver(target.id)
+    : await ruleApi.publish(target.id)
+  upsert(saved)
+  return saved
 }
 
 async function onRollback(rule: SafetyRule, targetVersion: string): Promise<void> {
@@ -326,7 +320,7 @@ onUnmounted(() => {
     <RuleFormDrawer v-model="formOpen" :rule="editing" @save="saveRule" />
     <RuleSimulationDialog v-model="simOpen" :rules="rules" :initial-id="simInitial" />
     <RuleConflictDialog v-model="conflictOpen" :conflicts="conflicts" @view="viewConflict" @ignore="ignoreConflict" />
-    <RulePublishDialog v-model="publishOpen" :rule="publishing" @done="onPublished" />
+    <RulePublishDialog v-model="publishOpen" :rule="publishing" :mode="publishMode" :run="publishRule" />
     <RuleRollbackDialog v-model="rollbackOpen" :rule="rollbackRule" @confirm="onRollback" />
   </section>
 </template>

@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { Aim, CircleCheck, WarningFilled } from '@element-plus/icons-vue'
 import type { MobileIncident } from '@/types/incident'
 
-const props = defineProps<{ incident: MobileIncident | null }>()
+const props = defineProps<{ incident: MobileIncident | null; showMap?: boolean }>()
 const emit = defineEmits<{ acknowledge: []; locate: [incident: MobileIncident] }>()
 
 const duration = ref(0)
@@ -20,7 +20,7 @@ watch(() => props.incident?.id, () => {
 
 <template>
   <Transition name="bs-critical">
-    <div v-if="props.incident" class="bs-critical">
+    <div v-if="props.incident" class="bs-critical" :class="{ 'is-viewing-map': showMap }">
       <div class="bs-critical__card">
         <header>
           <span class="bs-critical__tag"><el-icon :size="15"><WarningFilled /></el-icon>紧急安全事件</span>
@@ -48,3 +48,8 @@ watch(() => props.incident?.id, () => {
     </div>
   </Transition>
 </template>
+
+<style scoped>
+/* 定位后让出中间的地图和右侧事件列表，保留独立的确认已读操作。 */
+.bs-critical.is-viewing-map { right: auto; left: 28px; }
+</style>

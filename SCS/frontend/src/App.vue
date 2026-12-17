@@ -7,6 +7,7 @@ import { useSafetyStore } from '@/stores/safety'
 import { useAuthStore } from '@/stores/auth'
 import { sharedLiveSocket } from '@/api/live'
 import { useLiveStore } from '@/stores/live'
+import { dtsAlertQuery, rememberDtsAlertReturn } from '@/router/dtsAlertReturn'
 
 const auth=useAuthStore()
 const route = useRoute()
@@ -17,6 +18,13 @@ let authorizationTimer:number|undefined
 
 const pageTitle = computed(() => String(route.meta.title ?? '安全态势'))
 const pageSubtitle = computed(() => String(route.meta.subtitle ?? '装卸作业安全运营与风险协同'))
+const alertReturn = computed(() => ['/alarms', '/forbidden'].includes(route.path.replace(/\/+$/, ''))
+  ? dtsAlertQuery(route.query) : undefined)
+const loginUrl = computed(() => alertReturn.value ? '/sso/start?page=SCS%3Aalarms' : '/sso/start?page=SCS:overview')
+
+function rememberAlertForLogin() {
+  if (alertReturn.value) rememberDtsAlertReturn(alertReturn.value)
+}
 
 onMounted(async () => {
   // 全局只维护一条 /ws/live（管理端 / 大屏 / 移动端共享）
@@ -44,7 +52,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main v-if="!auth.user" role="alert"><h1>请通过统一入口登录</h1><p>{{auth.error}}</p><a href="/sso/start?page=SCS:overview">统一登录</a></main>
+  <main v-if="!auth.user" role="alert">
+    <h1>请通过统一入口登录</h1>
+    <p v-if="alertReturn">来源事件 {{ alertReturn.eventId }}</p>
+    <p>{{ auth.error }}</p>
+    <a :href="loginUrl" @click="rememberAlertForLogin">统一登录</a>
+  </main>
   <RouterView v-else-if="route.meta.standalone" />
   <div v-else class="app-shell">
     <AppSidebar :open="sidebarOpen" @close="sidebarOpen = false" />

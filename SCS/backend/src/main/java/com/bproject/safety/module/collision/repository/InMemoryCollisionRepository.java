@@ -3,6 +3,7 @@ package com.bproject.safety.module.collision.repository;
 import com.bproject.safety.module.collision.model.DemoCollisionDevice;
 import com.bproject.safety.support.demo.DemoResettableStore;
 import com.bproject.safety.support.masterdata.DemoDeviceMasterData;
+import com.bproject.safety.support.siteplan.SitePlan;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -36,21 +37,22 @@ public class InMemoryCollisionRepository implements CollisionRepository, DemoRes
         seed().forEach(d -> store.put(d.id, d.copy()));
     }
 
+    /** 落位取站场窗口里的命名锚点，设备站在真实设施上，不再写死百分比坐标。 */
     private List<DemoCollisionDevice> seed() {
         return List.of(
                 device("VEH-07", "运行中", 6.2, "东北",
-                        "自动控制可用", "在线 · 24ms", "正常", "TIP-02", "今日无未处理告警", 39, 53),
+                        "自动控制可用", "在线 · 24ms", "正常", "TIP-02", "今日无未处理告警", "main-road-silo"),
                 device("VEH-08", "运行中", 4.8, "正北",
-                        "自动控制可用", "在线 · 31ms", "正常", "CRANE-01", "10:24 进入预警距离，已自动恢复", 80, 40),
+                        "自动控制可用", "在线 · 31ms", "正常", "CRANE-01", "10:24 进入预警距离，已自动恢复", "truck-loading-road"),
                 device("TIP-02", "作业中", 0, "固定工位",
-                        "PLC 联锁可用", "在线 · 18ms", "正常", "VEH-07", "今日无未处理告警", 68, 72),
+                        "PLC 联锁可用", "在线 · 18ms", "正常", "VEH-07", "今日无未处理告警", "tipper-unit-01"),
                 device("CRANE-01", "作业中", 0, "轨道东西向",
-                        "PLC 联锁可用", "在线 · 22ms", "正常", "VEH-08", "09:42 安全区接近预警", 60, 22));
+                        "PLC 联锁可用", "在线 · 22ms", "正常", "VEH-08", "09:42 安全区接近预警", "gantry-cr-02"));
     }
 
     private DemoCollisionDevice device(String id, String status,
                                        double speed, String direction, String control, String comm,
-                                       String radar, String relatedId, String latest, double x, double y) {
+                                       String radar, String relatedId, String latest, String anchor) {
         DemoDeviceMasterData.DeviceIdentity identity = deviceMasterData.device(id)
                 .orElseThrow(() -> new IllegalStateException("缺少设备主数据：" + id));
         DemoCollisionDevice d = new DemoCollisionDevice();
@@ -68,8 +70,9 @@ public class InMemoryCollisionRepository implements CollisionRepository, DemoRes
         d.healthCode = com.bproject.safety.module.collision.model.SensorHealth.NORMAL;
         d.relatedEquipmentId = relatedId;
         d.latestAlert = latest;
-        d.x = x;
-        d.y = y;
+        double[] spot = SitePlan.get().anchorXY(anchor);
+        d.x = spot[0];
+        d.y = spot[1];
         return d;
     }
 

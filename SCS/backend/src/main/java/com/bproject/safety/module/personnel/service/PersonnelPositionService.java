@@ -6,6 +6,7 @@ import com.bproject.safety.module.personnel.model.DemoPersonnel;
 import com.bproject.safety.module.personnel.repository.PersonnelRepository;
 import com.bproject.safety.module.personnel.repository.PersonnelTrackRepository;
 import com.bproject.safety.module.rule.service.RuleRuntimeService;
+import com.bproject.safety.support.siteplan.SitePlan;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -41,32 +42,12 @@ public class PersonnelPositionService {
     private static final double QUALITY_EXCELLENT_M = 0.30;
     private static final double QUALITY_GOOD_M = 0.80;
 
-    /**
-     * 站场区域矩形（百分比坐标）。
-     *
-     * <p>与首页底图 {@code frontend/src/styles/overview.scss} 的 {@code .zone-*} 保持一致；
-     * 底图区域调整时这里要同步，否则人员会被归到错误的区域名称。</p>
-     */
-    private static final AreaRect[] AREA_RECTS = {
-            new AreaRect(5, 10, 33, 36, "装卸区 A"),
-            new AreaRect(40, 7, 65, 37, "龙门吊作业区"),
-            new AreaRect(70, 10, 95, 36, "装卸区 B"),
-            new AreaRect(7, 69, 30, 92, "临时施工区域"),
-            new AreaRect(68, 67, 94, 92, "翻箱机区"),
-    };
-
-    /** 未命中任何作业区时归入车辆通道（底图上剩余的可通行区域）。 */
-    private static final String AREA_FALLBACK = "车辆通道";
-
-    private record AreaRect(double x1, double y1, double x2, double y2, String area) {
-        boolean contains(double x, double y) {
-            return x >= x1 && x <= x2 && y >= y1 && y <= y2;
-        }
-    }
-
     /** 一次上报解析后的位置快照。 */
     public record LivePosition(double x, double y, String area, Integer battery,
-                               String quality, String updatedAt) {
+                               String quality, String updatedAt, boolean validCoordinates) {
+        public LivePosition(double x, double y, String area, Integer battery, String quality, String updatedAt) {
+            this(x, y, area, battery, quality, updatedAt, validPoint(x, y));
+        }
     }
 
     private static final Logger log = LoggerFactory.getLogger(PersonnelPositionService.class);
@@ -127,7 +108,7 @@ public class PersonnelPositionService {
                 area,
                 battery == null ? null : Math.max(0, Math.min(100, battery)),
                 qualityOf(accuracy),
-                OffsetDateTime.now(clock.withZone(ZONE)).toString()));
+                OffsetDateTime.now(clock.withZone(ZONE)).toString(), validPoint(x, y)));
         appendTrackSample(key, round(px), round(py), area);
         if (ruleRuntime != null) {
             ruleRuntime.evaluateIntrusion(person, round(px), round(py), area);
@@ -168,51 +149,57 @@ public class PersonnelPositionService {
         publisher.publish(LiveEventTypes.PERSON_MOVED, data);
     }
 
-    /** 把最新上报坐标覆盖到台账副本上；没有上报过则原样返回。 */
+    /**
+     * 把最新上报坐标覆盖到台账副本上，不改写台账本身。
+     * 当前内存态没有 TTL；reportedAt 取接收时刻，不能用台账更新时间或查询时间代替。
+     */
     public DemoPersonnel overlay(DemoPersonnel person) {
         if (person == null) {
             return null;
         }
-        LivePosition live = positions.get(person.id);
-        if (live == null) {
-            return person;
-        }
         DemoPersonnel copy = person.copy();
+        LivePosition live = get(person.id);
+        if (live == null) {
+            copy.reportedAt = null;
+            copy.missingPosition |= !validPoint(copy.x, copy.y);
+            copy.positionSource = copy.missingPosition ? "unknown" : "snapshot";
+            return copy;
+        }
+        // 保留原有钳制和轨迹处理，投影不把修正前无效的点当成有效上报。
+        copy.missingPosition = !live.validCoordinates();
         copy.x = live.x();
         copy.y = live.y();
         copy.area = live.area();
         if (live.battery() != null) {
             copy.battery = live.battery();
         }
-        if (live.quality() != null) {
-            copy.positioningQuality = live.quality();
-        }
-        copy.coordinate = "UWB / " + trim(live.x()) + ", " + trim(live.y());
-        copy.lastUpdated = "实时";
+        copy.positioningQuality = live.quality();
+        copy.coordinate = copy.missingPosition ? null : "UWB / " + trim(live.x()) + ", " + trim(live.y());
+        copy.lastUpdated = copy.missingPosition ? null : "实时";
+        copy.reportedAt = live.updatedAt();
+        copy.positionSource = copy.missingPosition ? "unknown" : "live";
         return copy;
     }
 
+    private static boolean validPoint(double x, double y) {
+        return x >= 0 && x <= 100 && y >= 0 && y <= 100;
+    }
 
+
+    /**
+     * 区域判定按 {@link SitePlan} 里 8 大分区的真实轮廓（来自 CAD 图纸）。返回的仍是旧版区域名
+     * （"装卸区 A"等），因为字典、告警、分析还在用那套名字；没落在任何分区里的位置归入兜底的"车辆通道"。
+     */
     private static String resolveArea(double x, double y) {
-        for (AreaRect rect : AREA_RECTS) {
-            if (rect.contains(x, y)) {
-                return rect.area();
-            }
-        }
-        return AREA_FALLBACK;
+        return SitePlan.get().legacyAreaOf(x, y);
     }
 
-    /** 固定作业区名称列表（含兜底"车辆通道"），供区域在场人数统计等只读消费方使用。 */
+    /** 固定作业区名称列表（按改造前的顺序，含兜底的"车辆通道"），供区域在场人数统计等只读消费方使用。 */
     public static List<String> areaNames() {
-        var names = new java.util.ArrayList<String>();
-        for (AreaRect rect : AREA_RECTS) {
-            names.add(rect.area());
-        }
-        names.add(AREA_FALLBACK);
-        return List.copyOf(names);
+        return SitePlan.get().legacyAreaNames();
     }
 
-    /** 按百分比坐标解析所属固定作业区（与人员上报的归属口径一致）。 */
+    /** 按百分比坐标解析所属固定作业区的旧版区域名（与人员上报的归属口径一致）。 */
     public static String areaOf(double x, double y) {
         return resolveArea(clampPercent(x), clampPercent(y));
     }
@@ -223,7 +210,7 @@ public class PersonnelPositionService {
     }
 
     private static String qualityOf(Double accuracy) {
-        if (accuracy == null || accuracy.isNaN() || accuracy <= 0) {
+        if (accuracy == null || !Double.isFinite(accuracy) || accuracy <= 0) {
             return null;
         }
         if (accuracy <= QUALITY_EXCELLENT_M) {

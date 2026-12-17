@@ -1,14 +1,15 @@
 import type { AlertEvent, AlertStatus, LinkageStepState } from '@/types/alert'
 import { mapAlertEvent } from './alert'
+import { alertPhotoUrl } from '@/api/http'
 import type { IncidentSource, IncidentStatus, MobileIncident } from '@/types/incident'
 
 /**
  * Alert（权威源）→ 移动端 / 大屏 ViewModel 适配层。
  * 三端共享同一 alertId；移动端六态由 Alert 主状态 + mobileStage 投影得到。
- * 距离、地图坐标无真实定位来源，按 id 稳定派生（Demo，刷新不变）。
+ * 列表距离保留原 Demo 口径。地图只使用告警证据或精确匹配的地图对象。
  */
 
-const INCIDENT_SOURCES: IncidentSource[] = ['人员安全', '设备防碰撞', 'AI违规', '设备异常', '系统异常']
+const INCIDENT_SOURCES: IncidentSource[] = ['人员安全', '设备防碰撞', 'AI违规', '设备异常', '系统异常', '现场上报']
 
 /** 主状态 + 现场阶段 → 移动端展示状态 */
 export function mapMobileStatus(alertStatus: AlertStatus, mobileStage?: string | null): IncidentStatus {
@@ -31,7 +32,7 @@ export function mapMobileStatus(alertStatus: AlertStatus, mobileStage?: string |
   }
 }
 
-/** 字符串稳定哈希（用于派生稳定的 Demo 距离/坐标） */
+/** 字符串稳定哈希（仅用于列表的 Demo 距离） */
 function hashOf(text: string): number {
   let hash = 0
   for (let i = 0; i < text.length; i += 1) {
@@ -40,13 +41,13 @@ function hashOf(text: string): number {
   return hash
 }
 
-function stablePos(id: string): { x: number; y: number } {
-  const h = hashOf(id)
-  return { x: 18 + (h % 70), y: 16 + ((h >> 8) % 62) }
-}
-
 function stableDistance(id: string): number {
   return 42 + (hashOf(`dist-${id}`) % 188)
+}
+
+/** 告警对象是人员时取出人员编号，例如「赵磊（P-1003）」里的 P-1003；设备等其他对象返回空。 */
+export function targetPersonId(target: string): string {
+  return /（(P-[^（）]+)）/i.exec(target)?.[1]?.toUpperCase() ?? ''
 }
 
 function hmm(isoOrHms?: string | null): string | undefined {
@@ -71,6 +72,11 @@ function mapLinkage(alert: AlertEvent): MobileLinkage {
   const requested = alert.linkage.some((s) => s.state !== 'wait')
   return {
     soundLight: stepStateToTone(byId.get('sound-light')),
+    ...(alert.soundLightOnly ? {
+      soundLightOnly: true,
+      soundLightDetail: alert.linkage.find((step) => step.id === 'sound-light')?.detail,
+      takeover: alert.takeover,
+    } : {}),
     shutdown: stepStateToTone(byId.get('shutdown')),
     plc: stepStateToTone(byId.get('plc')),
     requested,
@@ -90,7 +96,11 @@ export function mapAlertToMobileIncident(input: AlertEvent | unknown): MobileInc
   const treatment = alert.treatment
   const attachment = treatment?.attachment ?? ''
   const photoMatch = /(\d+)\s*张/.exec(attachment)
-  const photos = photoMatch
+  const evidence = alert.evidence
+  const evidencePhotos = evidence?.kind === 'system-metric' ? evidence.photos ?? [] : []
+  const attached = [...evidencePhotos, ...(treatment?.photos ?? [])]
+  const photos = attached.length ? attached.map(photo => ({ id: photo.id, name: photo.name,
+    thumb: alertPhotoUrl(alert.id, photo.id), time: photo.uploadedAt, uploadedBy: photo.uploadedBy })) : photoMatch
     ? [{ id: `ph-${alert.id}`, name: '现场照片（Mock）', thumb: 'mock', time: hmm(treatment?.submitTime) ?? '' }]
     : []
   const source = (INCIDENT_SOURCES as string[]).includes(alert.source)
@@ -109,7 +119,9 @@ export function mapAlertToMobileIncident(input: AlertEvent | unknown): MobileInc
     status: mobileStatus,
     alertStatus: alert.status,
     mobileStage: alert.mobileStage,
-    pos: stablePos(alert.id),
+    dedupKey: alert.dedupKey,
+    decisionSourceType: alert.decisionSourceType,
+    decisionSourceCode: alert.decisionSourceCode,
     evidence: alert.evidence ?? FALLBACK_EVIDENCE,
     timeline: alert.timeline,
     assignee: alert.assignee,

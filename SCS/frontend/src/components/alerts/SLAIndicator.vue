@@ -3,17 +3,24 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Clock } from '@element-plus/icons-vue'
 import { remainingSecByDeadline } from '@/adapters/alert'
 
-const props = defineProps<{ remainingSec?: number | undefined; deadline?: string | null | undefined }>()
+const props = defineProps<{
+  closed: boolean
+  remainingSec?: number | undefined
+  deadline?: string | null | undefined
+}>()
 
 // 以绝对 slaDeadline 为核心显示依据：本地每秒走秒，无需轮询后端
 const now = ref(Date.now())
 let timer: number | undefined
 watch(
-  () => props.deadline,
+  () => props.closed ? undefined : props.deadline,
   (deadline) => {
     window.clearInterval(timer)
     timer = undefined
-    if (deadline) timer = window.setInterval(() => (now.value = Date.now()), 1000)
+    if (deadline) {
+      now.value = Date.now()
+      timer = window.setInterval(() => (now.value = Date.now()), 1000)
+    }
   },
   { immediate: true },
 )
@@ -31,14 +38,16 @@ function fmt(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-const tone = computed<'closed' | 'ok' | 'warn' | 'over'>(() => {
-  if (effectiveSec.value === undefined) return 'closed'
+const tone = computed<'closed' | 'unset' | 'ok' | 'warn' | 'over'>(() => {
+  if (props.closed) return 'closed'
+  if (effectiveSec.value === undefined) return 'unset'
   if (effectiveSec.value < 0) return 'over'
   if (effectiveSec.value <= 300) return 'warn'
   return 'ok'
 })
 const text = computed(() => {
-  if (effectiveSec.value === undefined) return '已办结'
+  if (props.closed) return '已办结'
+  if (effectiveSec.value === undefined) return '未设时限'
   return effectiveSec.value < 0 ? `超时 ${fmt(effectiveSec.value)}` : `剩余 ${fmt(effectiveSec.value)}`
 })
 </script>

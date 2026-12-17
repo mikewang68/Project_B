@@ -18,8 +18,12 @@ export interface FenceDto {
   edgeTotal: number
   polygon: Array<{ x: number; y: number }>
   bufferDistance?: number
-  bufferPolygon?: Array<{ x: number; y: number }>
   nodes: Array<{ id: string; state: EdgeNodeStatus['state'] }>
+}
+
+function readBufferDistance(value: unknown): number | undefined {
+  const metres = typeof value === 'string' && value.trim() ? Number(value) : value
+  return typeof metres === 'number' && Number.isFinite(metres) && metres >= 0 ? metres : undefined
 }
 
 export function mapFence(dto: unknown): FenceRecord {
@@ -40,8 +44,7 @@ export function mapFence(dto: unknown): FenceRecord {
     edgeSynced: d.edgeSynced ?? 0,
     edgeTotal: d.edgeTotal ?? 4,
     polygon: Array.isArray(d.polygon) ? d.polygon.map((p) => ({ x: p.x, y: p.y })) : [],
-    bufferDistance: typeof d.bufferDistance === 'number' ? d.bufferDistance : (d.bufferDistance ? Number(d.bufferDistance) : 5.0),
-    bufferPolygon: Array.isArray(d.bufferPolygon) ? d.bufferPolygon.map((p) => ({ x: p.x, y: p.y })) : undefined,
+    bufferDistance: readBufferDistance(d.bufferDistance),
     nodes: Array.isArray(d.nodes)
       ? d.nodes.map((n) => ({ id: n.id, state: n.state }))
       : [],

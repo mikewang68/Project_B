@@ -22,15 +22,52 @@ describe('overview adapter', () => {
       baseDemo: true, liveOverlay: true,
       people: [{ id: 'P-ZHAO', name: '赵磊', team: '装卸一班', status: '在线', battery: 78, area: '装卸区 A', risk: '高风险', state: 'danger', x: 57, y: 26, liveOverlay: true }],
       equipment: [{ id: 'E-CRANE', name: '1#龙门吊', type: 'crane', state: 'normal', x: 60, y: 22 }],
-      fences: [{ id: 'F-1', name: '龙门吊动态禁区', tone: 'danger', area: '龙门吊作业区', polygon: [{ x: 38, y: 5 }] }],
+      fences: [{ id: 'F-1', name: '龙门吊动态禁区', tone: 'danger', area: '龙门吊作业区',
+        kind: '危险区域', status: '已生效', polygon: [{ x: 38, y: 5 }, { x: 42, y: 5 }, { x: 38, y: 9 }] }],
     })
     expect(map.people[0]!.liveOverlay).toBe(true)
     expect(map.people[0]!.state).toBe('danger')
     expect(map.equipment[0]!.type).toBe('crane')
     const fences = mapFences(map)
-    expect(fences[0]!.polygon).toEqual([{ x: 38, y: 5 }])
+    expect(fences[0]!.polygon).toEqual(map.fences[0]!.polygon)
     expect(fences[0]!.tone).toBe('danger')
     expect(fences[0]!.status).toBe('已生效')
+    expect(fences[0]!.bufferDistance).toBeUndefined()
+    expect(map.people[0]?.positionSource).toBe('unknown')
+  })
+
+  it('keeps receipt time independent of risk overlay and display fields', () => {
+    const live = { x: 0, y: 100, status: '在线', braceletStatus: '低电量', positioningQuality: '较低',
+      positionSource: 'live', reportedAt: '2026-12-14T09:45:10.123456789+08:00', lastUpdated: '实时', liveOverlay: false }
+    const { people } = mapOverviewMap({ people: [live, { ...live, positionSource: 'expired' },
+      { x: 0, y: 0, updatedAt: live.reportedAt, lastUpdated: '实时', liveOverlay: true },
+      { ...live, x: null }, { ...live, y: NaN }, { ...live, x: 101 }] })
+    expect(people).toHaveLength(3)
+    expect(people[0]).toMatchObject(live)
+    expect(people[1]?.positionSource).toBe('expired')
+    expect(people[2]).toMatchObject({ positionSource: 'unknown', status: '未知' })
+    expect(people[2]?.reportedAt).toBeUndefined()
+    expect(people[2]?.positioningQuality).toBeUndefined()
+  })
+
+  it.each([undefined, '实时', '2026-12-14', '2026-12-14T00:00', '2026-02-30T10:00:00Z'])('rejects unverified live time %s', (reportedAt) => {
+    const point = mapOverviewMap({ people: [{ x: 0, y: 0, positionSource: 'live', reportedAt }] }).people[0]
+    expect(point?.positionSource).toBe('unknown')
+    expect(point?.reportedAt).toBeUndefined()
+  })
+
+  it('keeps legacy outlines unverified and uses only effective fence metadata', () => {
+    const polygon = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 20 }]
+    const fence = { id: 'F', name: '门区', kind: '授权区域', tone: 'normal', status: '已生效', bufferDistance: 2.75, polygon }
+    const rows = mapFences({ fences: [fence, { ...fence, bufferDistance: 0 }, { ...fence, bufferDistance: -1 },
+      { ...fence, status: undefined }, { ...fence, status: '草稿' }, { ...fence, status: '已停用' },
+      { ...fence, polygon: [polygon[0]] }, { ...fence, polygon: [...polygon, null] }, null] })
+    expect(rows).toHaveLength(4)
+    expect(rows[0]).toMatchObject(fence)
+    expect(rows[1]?.bufferDistance).toBe(0)
+    expect(rows[2]?.bufferDistance).toBeUndefined()
+    expect(rows[3]).toMatchObject({ polygon, status: '未知' })
+    expect(rows[3]?.bufferDistance).toBeUndefined()
   })
 
   it('converts ISO feed time to HH:mm:ss and keeps timeline', () => {

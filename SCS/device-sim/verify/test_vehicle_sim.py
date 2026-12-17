@@ -44,10 +44,22 @@ class VehicleTest(unittest.TestCase):
         frame = vehicle.build_frame(self.profile, "travel", 6, 3, "2026-11-05T12:00:00+08:00")
         self.assertEqual((10, 2), (frame["x_m"], frame["y_m"]))
         self.assertEqual(3, frame["seq"])
-        converted = vehicle.to_scs(frame, 200, 50)
+        self.assertEqual("VEH-07", frame["deviceCode"])
+        self.assertEqual(7.2, frame["speed_mps"] * 3.6)
+        self.assertNotIn("radarStatus", frame)
+        self.assertNotIn("distance", frame)
+        self.assertNotIn("battery", frame)
+
+    def test_scs_report_is_percent_of_the_site_window_with_north_up(self):
+        # 站场窗口 x 3300~4630、y 1470~1890（CAD-ZSB 局部坐标）：(3560, 1722) 在窗口里偏西、偏北
+        on_site = {"code": "VEH-07", "path_m": [[3550, 1720], [3560, 1720], [3560, 1730], [3550, 1730]],
+                   "speed_mps": 2, "battery_pct": 80}
+        converted = vehicle.to_scs(vehicle.build_frame(on_site, "travel", 6, 3))
+        self.assertEqual((3560, 1722), (vehicle.build_frame(on_site, "travel", 6, 3)["x_m"],
+                                        vehicle.build_frame(on_site, "travel", 6, 3)["y_m"]))
         self.assertEqual("VEH-07", converted["code"])
         self.assertEqual(7.2, converted["speed"])
-        self.assertEqual((5, 4), (converted["x"], converted["y"]))
+        self.assertEqual((19.5, 40.0), (converted["x"], converted["y"]))
         self.assertNotIn("radarStatus", converted)
         self.assertNotIn("distance", converted)
         self.assertNotIn("battery", converted)

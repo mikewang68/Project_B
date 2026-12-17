@@ -33,6 +33,11 @@ public interface AlertRepository {
      */
     Optional<DemoAlert> findOpenByDedupKey(String dedupKey);
 
+    /** Repeat submission lookup for a client-generated report number, including closed reports. */
+    default Optional<DemoAlert> findByDedupKey(String dedupKey) {
+        return findAll().stream().filter(alert -> dedupKey.equals(alert.dedupKey)).findFirst();
+    }
+
     /**
      * 未关闭的无范围戳（legacy）防碰撞告警编号。仅供命名机器来源首次接管时
      * 认领旧告警，普通业务路径不得使用。

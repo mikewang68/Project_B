@@ -11,10 +11,11 @@
 「UWB 标签 → SCS 人员位置」这条链路可以端到端跑通，不代表正式网关实现。
 
 坐标口径：
-  UWB 上报的是站场米制坐标（x_m / y_m），SCS 底图用的是百分比（0~100）。
-  换算 x_pct = x_m / 站场宽度 * 100，由本脚本按 --site-width-m/--site-height-m 完成，
-  后端只接收归一化结果。uwb_sim.py 的站场坐标范围本身就是 0~100，所以默认 100x100
-  站场下米制与百分比 1:1；现场接入时按实际站场尺寸传参即可。
+  UWB 上报的是站场米制坐标（x_m / y_m），口径是 CAD-ZSB 局部坐标（《给大连大.dwg》图纸坐标减去
+  原点平移量，见 SCS/tools/cad/build_site_plan.py）。SCS 首页底图是按这张图生成的等比平面图，
+  用的是窗口内的百分比（0~100）。换算由 common/site_window.py 完成：
+      x_pct = (x_m - X_MIN) / WIDTH * 100      y_pct = (Y_MAX - y_m) / HEIGHT * 100
+  屏幕上方为北，所以 y 是反的。uwb_sim.py 的默认路线和 routes.json 已经画在真实的道路和作业区上。
 
 人员映射：
   默认直接用帧里的 personId 当 SCS 人员编号（personnel_code）——这是对接约定。
@@ -39,6 +40,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
+import common.site_window as site_window
+
 
 def parse_map(spec: str) -> dict[str, str]:
     """'WB-1001=P-1001,WB-1002=P-1002' → {tagId: personId}；留空表示直接用帧里的 personId。"""
@@ -57,10 +61,8 @@ def parse_map(spec: str) -> dict[str, str]:
 class Collector:
     """按标签保留最新一帧；只保留仍在上报的标签，避免掉线标签留成幽灵点位。"""
 
-    def __init__(self, tag_map: dict[str, str], site_w: float, site_h: float, stale_seconds: float):
+    def __init__(self, tag_map: dict[str, str], stale_seconds: float):
         self.tag_map = tag_map
-        self.site_w = site_w if site_w > 0 else 100.0
-        self.site_h = site_h if site_h > 0 else 100.0
         self.stale_seconds = stale_seconds
         self.latest: dict[str, dict] = {}
         self.unknown_tags: set[str] = set()
@@ -100,10 +102,11 @@ class Collector:
         x_m, y_m = pkt.get("x_m"), pkt.get("y_m")
         if x_m is None or y_m is None:
             return
+        x_pct, y_pct = site_window.to_percent(float(x_m), float(y_m))
         self.latest[person] = {
             "id": person,
-            "x": round(float(x_m) / self.site_w * 100.0, 1),
-            "y": round(float(y_m) / self.site_h * 100.0, 1),
+            "x": round(x_pct, 1),
+            "y": round(y_pct, 1),
             "battery": pkt.get("battery_pct"),
             "accuracy": pkt.get("accuracy_m"),
             "at": now,
@@ -169,8 +172,6 @@ def main():
                     help="per-device 来源标识的环境变量名（X-SCS-Source-ID 头）；未设置则维持全局 key 通道")
     ap.add_argument("--listen", default="127.0.0.1:9000", help="UDP 监听地址（uwb_sim 的 --dest）")
     ap.add_argument("--map", default="", help="标签号=SCS 人员编号，逗号分隔；留空则直接用帧里的 personId")
-    ap.add_argument("--site-width-m", type=float, default=100.0, help="站场宽度（米），用于米→百分比换算")
-    ap.add_argument("--site-height-m", type=float, default=100.0, help="站场高度（米）")
     ap.add_argument("--interval", type=float, default=1.0, help="批量上报间隔（秒）；UWB 可到 5Hz，别跟着刷")
     ap.add_argument("--stale-seconds", type=float, default=10.0, help="标签及待转发基站帧的最长保留时间（秒）")
     ap.add_argument("--station-interval", type=float, default=5.0, help="基站状态上报间隔（秒）")
@@ -191,10 +192,11 @@ def main():
     sock.bind((host, int(port)))
     sock.settimeout(0.2)
 
-    collector = Collector(tag_map, a.site_width_m, a.site_height_m, a.stale_seconds)
+    collector = Collector(tag_map, a.stale_seconds)
     mode = "dry-run" if a.dry_run else a.scs
     print(f"[uwb] listen udp://{host}:{port} -> {mode} interval={a.interval}s "
-          f"site={a.site_width_m:g}x{a.site_height_m:g}m "
+          f"window={site_window.COORDINATE_VERSION} "
+          f"x {site_window.X_MIN:g}~{site_window.X_MAX:g} y {site_window.Y_MIN:g}~{site_window.Y_MAX:g} m "
           f"map={'帧内 personId' if not tag_map else str(len(tag_map)) + ' 条对照'}")
 
     started = time.monotonic()

@@ -61,6 +61,7 @@ public class InMemoryAlertRepository implements AlertRepository, DemoClearableSt
                 .filter(a -> noMatchIfInvalid(q.status(), AlertStatuses.normalize(q.status()), a.statusCode))
                 .filter(a -> q.area() == null || q.area().equals(a.area))
                 .filter(a -> q.eventType() == null || q.eventType().equals(a.eventType))
+                .filter(a -> q.deviceCode() == null || q.deviceCode().equals(a.target))
                 .filter(a -> q.source() == null || q.source().equals(a.source))
                 // Phase A：责任人筛选同时支持 userCode（USR-*）、姓名快照（可能含角色前缀）
                 .filter(a -> q.assignee() == null

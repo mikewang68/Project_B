@@ -28,7 +28,11 @@ public final class AlertRequests {
 
     /** 提交处置结果；兼容 riskResolved/evidence 命名。 */
     public record TreatmentRequest(List<String> measures, String result, String attachment,
-                                   String note, Boolean riskResolved, String evidence) {
+                                   String note, Boolean riskResolved, String evidence, List<String> photoIds) {
+        public TreatmentRequest(List<String> measures, String result, String attachment,
+                                String note, Boolean riskResolved, String evidence) {
+            this(measures, result, attachment, note, riskResolved, evidence, null);
+        }
     }
 
     /** 复核通过并关闭。 */

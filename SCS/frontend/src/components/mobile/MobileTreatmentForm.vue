@@ -16,6 +16,7 @@ const riskCleared = ref(true)
 const note = ref('')
 const photos = ref<IncidentPhoto[]>([])
 const submitting = ref(false)
+const uploading = ref(false)
 
 function toggle(m: string): void {
   const idx = measures.indexOf(m)
@@ -26,6 +27,7 @@ function addPhoto(p: IncidentPhoto): void { photos.value.push(p) }
 function removePhoto(id: string): void { photos.value = photos.value.filter((p) => p.id !== id) }
 
 async function submit(): Promise<void> {
+  if (submitting.value || uploading.value) return
   if (measures.length === 0) {
     ElMessage.warning('请至少选择一项处置措施')
     return
@@ -83,8 +85,8 @@ async function submit(): Promise<void> {
     </div>
 
     <div class="m-field">
-      <label>现场照片 / 证据（Mock，本地留存）</label>
-      <MobileEvidenceUpload :photos="photos" @add="addPhoto" @remove="removePhoto" />
+      <label>现场照片</label>
+      <MobileEvidenceUpload :event-id="incidentId" :photos="photos" @add="addPhoto" @remove="removePhoto" @uploading="uploading = $event" />
     </div>
 
     <div class="m-field">
@@ -92,6 +94,6 @@ async function submit(): Promise<void> {
       <textarea v-model="note" rows="2" placeholder="选填"></textarea>
     </div>
 
-    <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:mobile-alerts',action:'EDIT'}" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="submitting" @click="submit">提交处理结果</button>
+    <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:mobile-alerts',action:'EDIT'}" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="submitting || uploading" @click="submit">提交处理结果</button>
   </section>
 </template>

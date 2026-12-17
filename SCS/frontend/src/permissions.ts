@@ -4,6 +4,7 @@ export const pagePermissions: Record<string,string> = {
   '/ai':'safety:module:ai:view','/ai/models':'safety:module:ai:model:view',
   '/alarms':'safety:module:alert:view','/analytics':'safety:module:stat:view',
   '/rules':'safety:module:rule:view','/operations':'safety:module:ops:view',
+  '/operations/interlocks':'safety:module:ops:view',
   '/safety-screen':'safety:screen:view','/mobile':'safety:mobile:view',
 }
 export function pagePermission(path:string):string|undefined {
@@ -15,7 +16,9 @@ const pageMenus: Record<string,string> = {
   '/devices':'SCS:devices', '/ai':'SCS:ai', '/ai/models':'SCS:ai-models',
   '/alarms':'SCS:alarms', '/analytics':'SCS:analytics', '/rules':'SCS:rules',
   '/operations':'SCS:operations', '/safety-screen':'SCS:safety-screen',
+  '/operations/interlocks':'SCS:operations',
   '/mobile':'SCS:mobile-home', '/mobile/home':'SCS:mobile-home', '/mobile/alerts':'SCS:mobile-alerts',
+  '/mobile/hazards':'SCS:mobile-alerts',
 }
 export function pageMenu(path:string):string|undefined {
   const normalized=path.replace(/\/+$/,'')||'/'

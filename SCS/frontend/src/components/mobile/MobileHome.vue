@@ -47,6 +47,9 @@ const userMeta = computed(() => {
       </span>
     </header>
 
+    <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:mobile-alerts',action:'EDIT'}"
+      type="button" class="m-btn m-btn--primary m-btn--block" style="min-height: 48px" @click="router.push('/mobile/hazards')">现场异常填报</button>
+
     <section class="m-stat-grid">
       <div v-for="c in cards" :key="c.label" class="m-stat" :data-tone="c.tone">
         <b>{{ c.value }}</b><span>{{ c.label }}</span>

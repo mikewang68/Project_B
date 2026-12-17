@@ -237,7 +237,9 @@ public class JdbcPersonnelRepository implements PersonnelRepository {
             p.riskCode = rs.getString("person_risk_code");
             p.positioningQuality = rs.getString("positioning_quality");
             p.x = rs.getDouble("pos_x");
+            p.missingPosition = rs.wasNull();
             p.y = rs.getDouble("pos_y");
+            p.missingPosition |= rs.wasNull();
             p.coordinate = rs.getString("coordinate_text");
             p.isDeleted = rs.getBoolean("is_deleted");
 

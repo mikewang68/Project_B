@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapAlertToMobileIncident, mapMobileStatus } from './mobileAlert'
+import { mapAlertToMobileIncident, mapMobileStatus, targetPersonId } from './mobileAlert'
 
 function baseDto(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -46,13 +46,12 @@ describe('mapAlertToMobileIncident', () => {
     expect(m.time).toBe('22:14')
   })
 
-  it('derives stable demo distance/position for the same id', () => {
-    const a = mapAlertToMobileIncident(baseDto())
-    const b = mapAlertToMobileIncident(baseDto())
-    expect(a.distanceM).toBe(b.distanceM)
-    expect(a.pos).toEqual(b.pos)
-    expect(a.pos.x).toBeGreaterThanOrEqual(0)
-    expect(a.pos.x).toBeLessThanOrEqual(100)
+  it('retains map references without synthesizing an event position', () => {
+    const source = { dedupKey: 'PERSON_INTRUSION:P-1:F-2', decisionSourceType: 'FENCE', decisionSourceCode: 'F-2' }
+    const incident = mapAlertToMobileIncident(baseDto(source))
+    expect(incident).toMatchObject(source)
+    expect(incident).not.toHaveProperty('pos')
+    expect(incident.distanceM).toBe(mapAlertToMobileIncident(baseDto()).distanceM)
   })
 
   it('projects accepted/arrived timestamps and mobile stage', () => {
@@ -98,5 +97,14 @@ describe('mapAlertToMobileIncident', () => {
     expect(m.riskCleared).toBe(true)
     expect(m.photos).toHaveLength(1)
     expect(m.submitTime).toBe('22:30')
+  })
+})
+
+describe('targetPersonId', () => {
+  it('reads the person id out of a person target and nothing out of other targets', () => {
+    expect(targetPersonId('赵磊（P-1003）')).toBe('P-1003')
+    expect(targetPersonId('李娜（p-23007）')).toBe('P-23007')
+    expect(targetPersonId('龙门吊 G-CRANE-01')).toBe('')
+    expect(targetPersonId('赵磊')).toBe('')
   })
 })

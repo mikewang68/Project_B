@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index'
+import 'element-plus/es/components/table/style/css'
 import RiskBadge from '@/components/shared/RiskBadge.vue'
 import AlertStatusBadge from '@/components/alerts/AlertStatusBadge.vue'
 import type { AnalyticsEventItem } from '@/types/analytics'
