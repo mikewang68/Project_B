@@ -11,7 +11,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -73,12 +75,53 @@ class StockoutService {
         StockoutRepository.OrderLock order=repository.lockOrder(id,s.c,s.w,s.o);open(order);if(order.allocationState().equals("NO"))throw new IllegalArgumentException("出库单还未分配");if(mark)mark(s.c,id,"PICK",key);String operation=sequences.next("OP",p,session);BigDecimal total=ZERO;Set<String> requestSerials=new HashSet<>();Set<Long> requestLines=new HashSet<>();
         for(StockoutModels.PickLineRequest input:request.lines()){
             long lineId=input.lineId()!=null?input.lineId():repository.lineIdByBarcode(id,required(input.barcode(),"请提供明细或条码"));if(!requestLines.add(lineId))throw new IllegalArgumentException("同一拣货请求不能重复提交同一明细");StockoutRepository.LineRow line=repository.lockLine(lineId,id);List<StockoutRepository.AllocationRow> allocations=repository.lockAllocations(id,lineId);BigDecimal can=allocations.stream().map(a->a.allocatedQty().subtract(a.pickedQty())).reduce(ZERO,BigDecimal::add);if(input.quantity().compareTo(can)>0)throw new IllegalArgumentException("拣货数量超过已分配未拣数量");
-            List<String> serials=input.serialCodes()==null?List.of():input.serialCodes().stream().map(String::trim).filter(x->!x.isEmpty()).toList();if(BigDecimal.valueOf(serials.size()).compareTo(input.quantity())>0)throw new IllegalArgumentException("RFID/唯一标签数量不能超过拣货数量");
-            BigDecimal left=input.quantity();for(StockoutRepository.AllocationRow a:allocations){if(left.signum()<=0)break;BigDecimal q=a.allocatedQty().subtract(a.pickedQty()).min(left);if(q.signum()>0){repository.addPicked(lineId,a.id(),q);repository.event(s.c,s.w,s.o,id,lineId,a.id(),"PICK",operation,q,a.locationId(),p.userId(),input.remark());left=left.subtract(q);}}
-            for(String serial:serials){if(!requestSerials.add(serial))throw new IllegalArgumentException("同一请求中存在重复标签");StockoutRepository.SerialRow sr=repository.lockSerial(s.c,s.w,s.o,serial);if(!sr.state().equals("ACTIVE")||!sr.goodId().equals(line.goodId()))throw new IllegalArgumentException("标签状态或货品不匹配："+serial);StockoutRepository.AllocationRow match=allocations.stream().filter(a->a.balanceId().equals(sr.balanceId())).findFirst().orElseThrow(()->new IllegalArgumentException("标签所在库存未分配给该出库单："+serial));repository.pickSerial(id,lineId,match.id(),sr.id());}
+            pickAllocatedLine(id, line, allocations, input, s, p, operation, requestSerials);
             total=total.add(input.quantity());
         }
         refresh(id,false);return new StockoutModels.OperationResult(operation,detail(id,s),total);
+    }
+
+    private void pickAllocatedLine(long order, StockoutRepository.LineRow line,
+            List<StockoutRepository.AllocationRow> allocations, StockoutModels.PickLineRequest input,
+            Scope scope, WmsPrincipal operator, String operation, Set<String> requestSerials) {
+        allocations.stream().map(StockoutRepository.AllocationRow::balanceId).distinct().sorted()
+                .forEach(repository::lockBalance);
+        Map<Long,List<StockoutRepository.SerialRow>> labelsByAllocation = new HashMap<>();
+        BigDecimal tagged = ZERO;
+        List<String> codes = input.serialCodes() == null ? List.of() : input.serialCodes();
+        for (String value : codes) {
+            String code = required(value, "标签不能为空");
+            if (!requestSerials.add(code)) throw new IllegalArgumentException("同一请求中存在重复标签");
+            var label = repository.lockSerial(scope.c, scope.w, scope.o, code);
+            if (!"ACTIVE".equals(label.state()) || !label.goodId().equals(line.goodId()))
+                throw new IllegalArgumentException("标签状态或货品不匹配：" + code);
+            var allocation = allocations.stream()
+                    .filter(a -> a.balanceId().equals(label.balanceId()) && a.locationId().equals(label.locationId()))
+                    .filter(a -> a.allocatedQty().subtract(a.pickedQty()).compareTo(
+                            labelsByAllocation.getOrDefault(a.id(), List.of()).stream()
+                                    .map(StockoutRepository.SerialRow::quantity).reduce(ZERO, BigDecimal::add)
+                                    .add(label.quantity())) >= 0)
+                    .findFirst().orElseThrow(() -> new IllegalArgumentException("标签缺少对应库位的可拣分配：" + code));
+            labelsByAllocation.computeIfAbsent(allocation.id(), key -> new ArrayList<>()).add(label);
+            tagged = tagged.add(label.quantity());
+        }
+        BigDecimal left = input.quantity().subtract(tagged);
+        if (left.signum() < 0) throw new IllegalArgumentException("所选标签数量超过本次拣货数量");
+        for (var allocation : allocations) {
+            var labels = labelsByAllocation.getOrDefault(allocation.id(), List.of());
+            BigDecimal labelledQuantity = labels.stream().map(StockoutRepository.SerialRow::quantity).reduce(ZERO, BigDecimal::add);
+            BigDecimal room = allocation.allocatedQty().subtract(allocation.pickedQty()).subtract(labelledQuantity);
+            BigDecimal untagged = left.min(room).min(repository.unpickedUntaggedQuantity(allocation.balanceId()));
+            BigDecimal quantity = labelledQuantity.add(untagged);
+            if (quantity.signum() > 0) {
+                repository.addPicked(line.id(), allocation.id(), quantity);
+                repository.event(scope.c,scope.w,scope.o,order,line.id(),allocation.id(),"PICK",operation,
+                        quantity,allocation.locationId(),operator.userId(),input.remark());
+                for (var label : labels) repository.pickSerial(order, line.id(), allocation.id(), label.id());
+                left = left.subtract(untagged);
+            }
+        }
+        if (left.signum() > 0) throw new IllegalArgumentException("本次拣货包含已贴签库存，请扫描对应标签");
     }
 
     @Transactional
@@ -95,7 +138,33 @@ class StockoutService {
         StockoutRepository.OrderLock order=repository.lockOrder(id,s.c,s.w,s.o);open(order);if(order.pickState().equals("NO"))throw new IllegalArgumentException("出库单还未拣货");if(mark)mark(s.c,id,"SHIP",request.idempotencyKey());List<ShipLine> shipLines;
         if(request.packageId()!=null){StockoutRepository.PackageLock pkg=repository.lockPackage(request.packageId(),id);if(!pkg.state().equals("OPEN"))throw new IllegalArgumentException("包裹已发运或已取消");shipLines=repository.packageLines(pkg.id()).stream().map(x->new ShipLine(x.orderLineId(),x.quantity())).toList();}else shipLines=repository.lineRows(id).stream().filter(x->x.pickedQty().subtract(x.shippedQty()).signum()>0).map(x->new ShipLine(x.id(),x.pickedQty().subtract(x.shippedQty()))).toList();
         if(shipLines.isEmpty())throw new IllegalArgumentException("没有待发运数量");String operation=sequences.next("OS",p,session);long op=repository.operation(s.c,s.w,s.o,operation,p.userId(),request.remark(),request.idempotencyKey()+":INV");BigDecimal total=ZERO;
-        for(ShipLine input:shipLines){StockoutRepository.LineRow line=repository.lockLine(input.lineId,id);BigDecimal can=line.pickedQty().subtract(line.shippedQty());if(input.quantity.compareTo(can)>0)throw new IllegalArgumentException("发运数量超过已拣未发数量");BigDecimal left=input.quantity;for(StockoutRepository.AllocationRow a:repository.lockAllocations(id,line.id())){if(left.signum()<=0)break;BigDecimal q=a.pickedQty().subtract(a.shippedQty()).min(left);if(q.signum()<=0)continue;StockoutRepository.BalanceRow b=repository.lockBalance(a.balanceId());repository.shipBalance(b.id(),q);repository.addShipped(line.id(),a.id(),q);repository.operationLine(op,b,b.total(),q,q,request.remark());repository.transaction(s.c,s.w,s.o,b,operation,q.negate(),ZERO,request.idempotencyKey()+":S:"+a.id(),p.userId(),request.remark());repository.event(s.c,s.w,s.o,id,line.id(),a.id(),"SHIP",operation,q,a.locationId(),p.userId(),request.remark());left=left.subtract(q);total=total.add(q);}if(left.signum()>0)throw new IllegalArgumentException("发运分配明细不足");}
+        for (ShipLine input : shipLines) {
+            var line = repository.lockLine(input.lineId, id);
+            if (input.quantity.compareTo(line.pickedQty().subtract(line.shippedQty())) > 0)
+                throw new IllegalArgumentException("发运数量超过已拣未发数量");
+            BigDecimal left = input.quantity;
+            for (var allocation : repository.lockAllocations(id, line.id())) {
+                if (left.signum() <= 0) break;
+                BigDecimal remaining = allocation.pickedQty().subtract(allocation.shippedQty());
+                BigDecimal quantity = remaining.min(left);
+                if (quantity.signum() <= 0) continue;
+                var balance = repository.lockBalance(allocation.balanceId());
+                boolean labelled = repository.hasUnshippedLabels(allocation.id());
+                if (labelled && quantity.compareTo(remaining) < 0)
+                    throw new IllegalArgumentException("此分配行包含已拣标签，请一次发运该行全部待发数量");
+                repository.shipBalance(balance.id(), quantity);
+                repository.addShipped(line.id(), allocation.id(), quantity);
+                if (labelled) repository.markLabelsShipped(allocation.id());
+                repository.operationLine(op,balance,balance.total(),quantity,quantity,request.remark());
+                repository.transaction(s.c,s.w,s.o,balance,operation,quantity.negate(),ZERO,
+                        request.idempotencyKey()+":S:"+allocation.id(),p.userId(),request.remark());
+                repository.event(s.c,s.w,s.o,id,line.id(),allocation.id(),"SHIP",operation,
+                        quantity,allocation.locationId(),p.userId(),request.remark());
+                left = left.subtract(quantity);
+                total = total.add(quantity);
+            }
+            if (left.signum() > 0) throw new IllegalArgumentException("发运分配明细不足");
+        }
         if(request.packageId()!=null)repository.shipPackage(request.packageId());refresh(id,false);return new StockoutModels.OperationResult(operation,detail(id,s),total);
     }
 

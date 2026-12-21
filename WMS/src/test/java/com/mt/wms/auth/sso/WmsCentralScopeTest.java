@@ -44,6 +44,13 @@ class WmsCentralScopeTest {
     assertTrue(WmsCentralScope.route(context(Set.of("EDIT"),false),"POST","/api/v1/stockin/psms-tasks/1/retry-delivery"));
     assertFalse(WmsCentralScope.route(context(Set.of("ADD","EDIT"),true),"POST","/api/v1/stockin/psms-tasks/1/confirm"));
   }
+  @Test void deviceScanRequiresViewForPreviewAndEditForConfirmation() {
+    String path="/api/v1/stockin/1/device-scan";
+    assertTrue(WmsCentralScope.route(context(Set.of("VIEW"),true),"GET",path));
+    assertFalse(WmsCentralScope.route(context(Set.of("VIEW"),false),"POST",path));
+    assertTrue(WmsCentralScope.route(context(Set.of("EDIT"),false),"POST",path));
+    assertFalse(WmsCentralScope.route(context(Set.of("EDIT"),true),"POST",path));
+  }
   @Test void warehouseRootUsesTheSameParameterizedTupleAndRequestLifetime() {
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
     WmsCentralScope.bind(context(Set.of("VIEW"),false));

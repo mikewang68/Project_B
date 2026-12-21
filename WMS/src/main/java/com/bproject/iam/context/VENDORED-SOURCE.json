@@ -1,0 +1,27 @@
+{
+  "dependency": "com.bproject.iam:context-client:2.1.0",
+  "source": "node6 live source, retrieved read-only by root agent",
+  "sourceLocalPath": "21-PSMS-WMS联动\\20261104\\dependencies\\IAM\\context-client\\src\\main\\java",
+  "unchangedSources": [
+    {
+      "path": "com/bproject/iam/context/ContextRules.java",
+      "sha256": "02b2ce829693a1e63c9adc41744a268c86e0a1623c070312f142c01d60d0083b"
+    },
+    {
+      "path": "com/bproject/iam/context/ScopeSql.java",
+      "sha256": "c50eb1d63de026c6c15aee5ffd2f6ef5433442f9ed52d2d231d0e0d3cdbe0a16"
+    },
+    {
+      "path": "com/bproject/iam/context/ScopeTriple.java",
+      "sha256": "a8ba250923a9bcf2b7587ebe60dfac55de24af484302da9e29d0046aa83ec7f0"
+    },
+    {
+      "path": "com/bproject/iam/context/SharedDispatchClient.java",
+      "sha256": "2ec2e98df1f34388ebbece327bfe5aa5dad63f6531e10daf04e0cb20f0aaba32"
+    },
+    {
+      "path": "com/bproject/iam/context/UserContext.java",
+      "sha256": "bd66a3c763ef7e33403b4088345715a07f6a847b901acdfc081357d52c027118"
+    }
+  ]
+}

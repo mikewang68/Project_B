@@ -11,7 +11,8 @@ import java.util.Optional;
 @Repository
 class StockoutRepository {
     private final JdbcClient jdbc;
-    StockoutRepository(JdbcClient jdbc){this.jdbc=jdbc;}
+    private final com.mt.wms.trust.TrustOutbox trust;
+    StockoutRepository(JdbcClient jdbc, com.mt.wms.trust.TrustOutbox trust){this.jdbc=jdbc;this.trust=trust;}
 
     List<StockoutModels.OrderSummary> orders(long c,long w,long o){return jdbc.sql("""
         SELECT x.id,x.order_code,x.external_order_code,x.outbound_type,x.source,x.state,x.allocation_state,x.pick_state,x.ship_state,
@@ -107,15 +108,51 @@ class StockoutRepository {
     long operation(long c,long w,long o,String code,long user,String remark,String key){return jdbc.sql("INSERT INTO inv_operation(company_id,warehouse_id,owner_id,operation_code,operation_type,state,operator_user_id,remark,idempotency_key,completed_at) VALUES(:c,:w,:o,:code,'STOCK_OUT','EXECUTED',:user,:remark,:key,CURRENT_TIMESTAMP) RETURNING id").param("c",c).param("w",w).param("o",o).param("code",code).param("user",user).param("remark",remark).param("key",key).query(Long.class).single();}
     void operationLine(long op,BalanceRow b,BigDecimal system,BigDecimal requested,BigDecimal actual,String remark){jdbc.sql("INSERT INTO inv_operation_line(operation_id,good_id,source_location_id,balance_id,system_qty,requested_qty,actual_qty,difference_qty,batch_code,quality_type,remark) VALUES(:op,:good,:location,:balance,:system,:requested,:actual,:diff,:batch,:quality,:remark)").param("op",op).param("good",b.goodId()).param("location",b.locationId()).param("balance",b.id()).param("system",system).param("requested",requested).param("actual",actual).param("diff",actual.subtract(requested)).param("batch",b.batchCode()).param("quality",b.qualityType()).param("remark",remark).update();}
     void transaction(long c,long w,long o,BalanceRow b,String operation,BigDecimal totalChange,BigDecimal availableChange,String key,long user,String remark){BigDecimal before=b.total(),after=before.add(totalChange),availableAfter=b.availableQty().add(availableChange);jdbc.sql("INSERT INTO inv_transaction(company_id,warehouse_id,owner_id,balance_id,good_id,location_id,transaction_type,operation_code,quantity_before,quantity_change,quantity_after,available_before,available_change,available_after,frozen_before,frozen_change,frozen_after,idempotency_key,operator_user_id,remark) VALUES(:c,:w,:o,:balance,:good,:location,'STOCK_OUT',:operation,:before,:change,:after,:ab,:ac,:aa,:frozen,0,:frozen,:key,:user,:remark)").param("c",c).param("w",w).param("o",o).param("balance",b.id()).param("good",b.goodId()).param("location",b.locationId()).param("operation",operation).param("before",before).param("change",totalChange).param("after",after).param("ab",b.availableQty()).param("ac",availableChange).param("aa",availableAfter).param("frozen",b.frozenQty()).param("key",key).param("user",user).param("remark",remark).update();}
-    void event(long c,long w,long o,long order,Long line,Long allocation,String type,String operation,BigDecimal q,Long location,long user,String remark){jdbc.sql("INSERT INTO stockout_event(company_id,warehouse_id,owner_id,order_id,order_line_id,allocation_id,event_type,operation_code,quantity,location_id,operator_user_id,remark) VALUES(:c,:w,:o,:order,:line,:allocation,:type,:operation,:q,:location,:user,:remark)").param("c",c).param("w",w).param("o",o).param("order",order).param("line",line).param("allocation",allocation).param("type",type).param("operation",operation).param("q",q).param("location",location).param("user",user).param("remark",remark).update();}
+    void event(long c,long w,long o,long order,Long line,Long allocation,String type,String operation,BigDecimal q,Long location,long user,String remark){long eventId=jdbc.sql("INSERT INTO stockout_event(company_id,warehouse_id,owner_id,order_id,order_line_id,allocation_id,event_type,operation_code,quantity,location_id,operator_user_id,remark) VALUES(:c,:w,:o,:order,:line,:allocation,:type,:operation,:q,:location,:user,:remark) RETURNING id").param("c",c).param("w",w).param("o",o).param("order",order).param("line",line).param("allocation",allocation).param("type",type).param("operation",operation).param("q",q).param("location",location).param("user",user).param("remark",remark).query(Long.class).single();if("SHIP".equals(type))trust.shipment(eventId);}
 
     Progress progress(long order){return jdbc.sql("SELECT COALESCE(sum(planned_qty),0) AS planned,COALESCE(sum(allocated_qty),0) AS allocated,COALESCE(sum(picked_qty),0) AS picked,COALESCE(sum(shipped_qty),0) AS shipped FROM stockout_order_line WHERE order_id=:id").param("id",order).query(Progress.class).single();}
     void states(long order,String allocation,String pick,String ship,String state,boolean completed){jdbc.sql("UPDATE stockout_order SET allocation_state=:allocation,pick_state=:pick,ship_state=:ship,state=:state,completed_at=CASE WHEN :completed THEN CURRENT_TIMESTAMP ELSE completed_at END,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("allocation",allocation).param("pick",pick).param("ship",ship).param("state",state).param("completed",completed).param("id",order).update();}
     void cancelOrder(long order,String remark){jdbc.sql("UPDATE stockout_order SET state='CANCELLED',remark=COALESCE(:remark,remark),version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("remark",remark).param("id",order).update();}
 
-    SerialRow lockSerial(long c,long w,long o,String code){return jdbc.sql("SELECT id,good_id,balance_id,state FROM inv_serial WHERE company_id=:c AND warehouse_id=:w AND owner_id=:o AND serial_code=:code FOR UPDATE").param("c",c).param("w",w).param("o",o).param("code",code).query(SerialRow.class).optional().orElseThrow(()->new IllegalArgumentException("标签不存在："+code));}
+    SerialRow lockSerial(long c,long w,long o,String code){return jdbc.sql("SELECT id,good_id,balance_id,location_id,state,quantity FROM inv_serial WHERE company_id=:c AND warehouse_id=:w AND owner_id=:o AND serial_code=:code FOR UPDATE").param("c",c).param("w",w).param("o",o).param("code",code).query(SerialRow.class).optional().orElseThrow(()->new IllegalArgumentException("标签不存在："+code));}
     void pickSerial(long order,long line,long allocation,long serial){jdbc.sql("UPDATE inv_serial SET state='OUTBOUND',updated_at=CURRENT_TIMESTAMP WHERE id=:id AND state='ACTIVE'").param("id",serial).update();jdbc.sql("INSERT INTO stockout_serial_pick(order_id,order_line_id,allocation_id,serial_id) VALUES(:order,:line,:allocation,:serial)").param("order",order).param("line",line).param("allocation",allocation).param("serial",serial).update();}
-    void restoreSerials(long order){jdbc.sql("UPDATE inv_serial SET state='ACTIVE',updated_at=CURRENT_TIMESTAMP WHERE id IN (SELECT serial_id FROM stockout_serial_pick WHERE order_id=:order AND cancelled_at IS NULL)").param("order",order).update();jdbc.sql("UPDATE stockout_serial_pick SET cancelled_at=CURRENT_TIMESTAMP WHERE order_id=:order AND cancelled_at IS NULL").param("order",order).update();}
+    void restoreSerials(long order) {
+        List<Long> picks = jdbc.sql("""
+            SELECT p.id FROM stockout_serial_pick p JOIN stockout_allocation a ON a.id=p.allocation_id
+            WHERE p.order_id=:order AND p.cancelled_at IS NULL AND p.shipped_at IS NULL AND a.shipped_qty=0
+            """).param("order",order).query(Long.class).list();
+        if (picks.isEmpty()) return;
+        jdbc.sql("""
+            UPDATE inv_serial SET state='ACTIVE',updated_at=CURRENT_TIMESTAMP
+            WHERE id IN (SELECT serial_id FROM stockout_serial_pick WHERE id IN (:picks))
+            """).param("picks",picks).update();
+        jdbc.sql("UPDATE stockout_serial_pick SET cancelled_at=CURRENT_TIMESTAMP WHERE id IN (:picks)")
+                .param("picks",picks).update();
+    }
+
+    BigDecimal unpickedUntaggedQuantity(long balance) {
+        return jdbc.sql("""
+            SELECT GREATEST(0, b.available_qty+b.allocated_qty+b.frozen_qty
+                - (SELECT COALESCE(SUM(s.quantity),0) FROM inv_serial s WHERE s.balance_id=b.id AND s.state='ACTIVE')
+                - (SELECT COALESCE(SUM(a.picked_qty-a.shipped_qty),0) FROM stockout_allocation a
+                   WHERE a.balance_id=b.id AND a.state='ACTIVE'))
+            FROM inv_balance b WHERE b.id=:balance
+            """).param("balance",balance).query(BigDecimal.class).single();
+    }
+
+    boolean hasUnshippedLabels(long allocation) {
+        return jdbc.sql("""
+            SELECT count(*) FROM stockout_serial_pick
+            WHERE allocation_id=:allocation AND cancelled_at IS NULL AND shipped_at IS NULL
+            """).param("allocation",allocation).query(Long.class).single()>0;
+    }
+
+    void markLabelsShipped(long allocation) {
+        jdbc.sql("""
+            UPDATE stockout_serial_pick SET shipped_at=CURRENT_TIMESTAMP
+            WHERE allocation_id=:allocation AND cancelled_at IS NULL AND shipped_at IS NULL
+            """).param("allocation",allocation).update();
+    }
 
     long createPackage(long c,long w,long o,long order,String code,String carrier,String tracking,long user,String remark){return jdbc.sql("INSERT INTO stockout_package(company_id,warehouse_id,owner_id,order_id,package_code,carrier_code,tracking_code,created_by,remark) VALUES(:c,:w,:o,:order,:code,:carrier,:tracking,:user,:remark) RETURNING id").param("c",c).param("w",w).param("o",o).param("order",order).param("code",code).param("carrier",carrier).param("tracking",tracking).param("user",user).param("remark",remark).query(Long.class).single();}
     void packageLine(long pkg,long line,BigDecimal q){jdbc.sql("INSERT INTO stockout_package_line(package_id,order_line_id,quantity) VALUES(:pkg,:line,:q)").param("pkg",pkg).param("line",line).param("q",q).update();}
@@ -144,7 +181,7 @@ class StockoutRepository {
     record BalanceRow(Long id,Long goodId,Long locationId,String batchCode,String qualityType,String supplierCode,String lpn,BigDecimal availableQty,BigDecimal allocatedQty,BigDecimal frozenQty){BigDecimal total(){return availableQty.add(allocatedQty).add(frozenQty);}}
     record AllocationRow(Long id,Long orderLineId,Long balanceId,Long goodId,Long locationId,BigDecimal allocatedQty,BigDecimal pickedQty,BigDecimal shippedQty,String state){}
     record Progress(BigDecimal planned,BigDecimal allocated,BigDecimal picked,BigDecimal shipped){}
-    record SerialRow(Long id,Long goodId,Long balanceId,String state){}
+    record SerialRow(Long id,Long goodId,Long balanceId,Long locationId,String state,BigDecimal quantity){}
     record PackageRow(Long id,String packageCode,String carrierCode,String trackingCode,String state,java.time.OffsetDateTime shippedAt,String remark,java.time.OffsetDateTime createdAt){}
     record PackageLock(Long id,String state){}
     record WaveRow(Long id,String waveCode,String state,String remark,java.time.OffsetDateTime createdAt){}

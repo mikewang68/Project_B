@@ -5,6 +5,7 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,23 @@ class InventoryRepository {
     long createBalance(long c,long w,long o,long l,long g,String batch,String quality,String supplier,LocalDate product,LocalDate expire,String lpn){return jdbc.sql("INSERT INTO inv_balance(company_id,warehouse_id,owner_id,location_id,good_id,batch_code,quality_type,supplier_code,product_date,expire_date,lpn) VALUES(:c,:w,:o,:l,:g,:b,:q,:s,:p,:e,:lpn) RETURNING id").param("c",c).param("w",w).param("o",o).param("l",l).param("g",g).param("b",batch).param("q",quality).param("s",supplier).param("p",product).param("e",expire).param("lpn",lpn).query(Long.class).single();}
     void updateQuantities(long id,BigDecimal available,BigDecimal allocated,BigDecimal frozen){int n=jdbc.sql("UPDATE inv_balance SET available_qty=:a,allocated_qty=:al,frozen_qty=:f,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("a",available).param("al",allocated).param("f",frozen).param("id",id).update();if(n!=1)throw new IllegalArgumentException("库存更新失败");}
     boolean processed(long c,String key){return jdbc.sql("SELECT count(*) FROM inv_transaction WHERE company_id=:c AND idempotency_key IN (:key,:outKey,:inKey)").param("c",c).param("key",key).param("outKey",key+":OUT").param("inKey",key+":IN").query(Integer.class).single()>0;}
+
+    String nextMoveCode(long companyId) {
+        String prefix = "IM" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM")) + "-";
+        // Inventory operation codes are unique across the company, including older moves.
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('wms.inventory.move'), hashtext(CAST(:companyId AS text)))")
+                .param("companyId", companyId).query((row, index) -> 1).single();
+        long last = jdbc.sql("""
+                SELECT COALESCE(MAX(CASE WHEN suffix ~ '^[0-9]{1,18}$' THEN CAST(suffix AS BIGINT) END), 0)
+                FROM (
+                    SELECT substring(operation_code FROM :offset) AS suffix
+                    FROM inv_operation WHERE company_id=:companyId AND operation_code LIKE :pattern
+                ) AS move_codes
+                """).param("offset", prefix.length() + 1).param("companyId", companyId)
+                .param("pattern", prefix + "%").query(Long.class).single();
+        return prefix + String.format(java.util.Locale.ROOT, "%03d", last + 1);
+    }
+
     long operation(long c,long w,long o,String code,String type,long userId,String remark){return operation(c,w,o,code,type,userId,remark,null);}
     long operation(long c,long w,long o,String code,String type,long userId,String remark,String idempotencyKey){return jdbc.sql("INSERT INTO inv_operation(company_id,warehouse_id,owner_id,operation_code,operation_type,state,operator_user_id,remark,idempotency_key,completed_at) VALUES(:c,:w,:o,:code,:type,'EXECUTED',:u,:remark,:key,CURRENT_TIMESTAMP) RETURNING id").param("c",c).param("w",w).param("o",o).param("code",code).param("type",type).param("u",userId).param("remark",remark).param("key",idempotencyKey).query(Long.class).single();}
     boolean operationProcessed(long c,String key){return jdbc.sql("SELECT count(*) FROM inv_operation WHERE company_id=:c AND idempotency_key=:key").param("c",c).param("key",key).query(Integer.class).single()>0;}
@@ -48,6 +66,74 @@ class InventoryRepository {
 
     List<InventoryModels.TransactionView> transactions(long c,long w,long o){return jdbc.sql("SELECT t.id,t.transaction_type,t.operation_code,g.code AS good_code,l.code AS location_code,t.quantity_before,t.quantity_change,t.quantity_after,rl.code AS related_location_code,t.remark,u.display_name AS operator_name,t.created_at FROM inv_transaction t JOIN wms_good g ON g.id=t.good_id JOIN wms_location l ON l.id=t.location_id LEFT JOIN wms_location rl ON rl.id=t.related_location_id JOIN auth_user u ON u.id=t.operator_user_id WHERE t.company_id=:c AND t.warehouse_id=:w AND t.owner_id=:o ORDER BY t.id DESC LIMIT 200").param("c",c).param("w",w).param("o",o).query(InventoryModels.TransactionView.class).list();}
     List<InventoryModels.WarningView> warnings(long c,long w,long o){return jdbc.sql("SELECT CASE WHEN COALESCE(sum(b.available_qty+b.allocated_qty+b.frozen_qty),0)<g.min_quantity THEN 'LOW' ELSE 'HIGH' END AS level,g.code AS good_code,g.name AS good_name,COALESCE(sum(b.available_qty+b.allocated_qty+b.frozen_qty),0) AS current_qty,CASE WHEN COALESCE(sum(b.available_qty+b.allocated_qty+b.frozen_qty),0)<g.min_quantity THEN g.min_quantity ELSE g.max_quantity END AS threshold_qty FROM wms_good g LEFT JOIN inv_balance b ON b.good_id=g.id AND b.warehouse_id=:w WHERE g.company_id=:c AND g.owner_id=:o AND g.status='ENABLED' AND (g.min_quantity>0 OR g.max_quantity>0) GROUP BY g.id,g.code,g.name,g.min_quantity,g.max_quantity HAVING COALESCE(sum(b.available_qty+b.allocated_qty+b.frozen_qty),0)<g.min_quantity OR (g.max_quantity>0 AND COALESCE(sum(b.available_qty+b.allocated_qty+b.frozen_qty),0)>g.max_quantity) ORDER BY g.code").param("c",c).param("w",w).param("o",o).query(InventoryModels.WarningView.class).list();}
+    List<InventoryModels.BatchLocation> batchLocations(long c, long w, long o, String code) {
+        return jdbc.sql("""
+            SELECT b.batch_code, g.code AS good_code, g.name AS good_name, g.specification, g.unit,
+                   l.code AS location_code, SUM(b.available_qty+b.allocated_qty+b.frozen_qty) AS quantity
+            FROM inv_balance b
+            JOIN wms_good g ON g.id=b.good_id
+            JOIN wms_location l ON l.id=b.location_id
+            WHERE b.company_id=:c AND b.warehouse_id=:w AND b.owner_id=:o AND b.batch_code=:code
+            GROUP BY b.batch_code,g.code,g.name,g.specification,g.unit,l.code
+            HAVING SUM(b.available_qty+b.allocated_qty+b.frozen_qty)>0
+            ORDER BY g.code,l.code
+            """).param("c",c).param("w",w).param("o",o).param("code",code)
+            .query(InventoryModels.BatchLocation.class).list();
+    }
+
+    List<InventoryModels.LabelLocation> labelLocation(long c, long w, long o, String code) {
+        return jdbc.sql("""
+            WITH matched AS (
+                SELECT s.serial_code, NULLIF(NULLIF(b.batch_code,'-'),'') AS batch_code,
+                       g.code AS good_code,g.name AS good_name,g.specification,g.unit,s.quantity,
+                       l.code AS last_location_code,
+                       CASE
+                         WHEN s.state='VOID' THEN 'VOID'
+                         WHEN s.state='OUTBOUND' THEN
+                           CASE WHEN EXISTS (
+                             SELECT 1 FROM stockout_serial_pick p JOIN stockout_allocation a ON a.id=p.allocation_id
+                             WHERE p.serial_id=s.id AND p.cancelled_at IS NULL
+                               AND (p.shipped_at IS NOT NULL OR (a.shipped_qty>0 AND a.shipped_qty>=a.picked_qty))
+                           ) THEN 'SHIPPED'
+                           WHEN EXISTS (SELECT 1 FROM stockout_serial_pick p WHERE p.serial_id=s.id AND p.cancelled_at IS NULL)
+                             THEN 'PICKED'
+                           ELSE 'REVIEW' END
+                         WHEN COALESCE(b.batch_code,'-') IN ('','-') OR s.location_id<>b.location_id
+                             OR b.available_qty+b.allocated_qty+b.frozen_qty < (
+                               SELECT COALESCE(SUM(x.quantity),0) FROM inv_serial x
+                               WHERE x.balance_id=b.id AND x.state='ACTIVE'
+                             ) THEN 'REVIEW'
+                         ELSE 'IN_STOCK'
+                       END AS status
+                FROM inv_serial s
+                JOIN inv_balance b ON b.id=s.balance_id AND b.company_id=s.company_id
+                     AND b.warehouse_id=s.warehouse_id AND b.owner_id=s.owner_id AND b.good_id=s.good_id
+                JOIN wms_good g ON g.id=s.good_id
+                JOIN wms_location l ON l.id=s.location_id
+                WHERE s.company_id=:c AND s.warehouse_id=:w AND s.owner_id=:o AND s.serial_code=:code
+            )
+            SELECT *, CASE WHEN status='IN_STOCK' THEN last_location_code END AS location_code FROM matched
+            """).param("c",c).param("w",w).param("o",o).param("code",code)
+            .query(InventoryModels.LabelLocation.class).list();
+    }
+
+    List<TrackedLabel> lockActiveLabels(long balance) {
+        return jdbc.sql("""
+            SELECT id,serial_code,quantity FROM inv_serial WHERE balance_id=:balance AND state='ACTIVE'
+            ORDER BY id FOR UPDATE
+            """).param("balance",balance).query(TrackedLabel.class).list();
+    }
+
+    void moveLabels(List<Long> ids, long source, long destination, long location) {
+        if (ids.isEmpty()) return;
+        int updated = jdbc.sql("""
+            UPDATE inv_serial SET balance_id=:destination, location_id=:location, updated_at=CURRENT_TIMESTAMP
+            WHERE id IN (:ids) AND balance_id=:source AND state='ACTIVE'
+            """).param("ids",ids).param("source",source).param("destination",destination).param("location",location).update();
+        if (updated != ids.size()) throw new IllegalArgumentException("标签库存已变化，请刷新后重新移库");
+    }
+
+    record TrackedLabel(Long id, String serialCode, BigDecimal quantity) {}
     BigDecimal serialTracked(long balance){return jdbc.sql("SELECT COALESCE(sum(quantity),0) FROM inv_serial WHERE balance_id=:b AND state='ACTIVE'").param("b",balance).query(BigDecimal.class).single();}
     long createSerial(long c,long w,long o,BalanceRow b,String code,BigDecimal qty,BigDecimal weight,String source){return jdbc.sql("INSERT INTO inv_serial(company_id,warehouse_id,owner_id,balance_id,good_id,location_id,serial_code,quantity,weight_kg,source) VALUES(:c,:w,:o,:b,:g,:l,:code,:qty,:weight,:source) RETURNING id").param("c",c).param("w",w).param("o",o).param("b",b.id()).param("g",b.goodId()).param("l",b.locationId()).param("code",code).param("qty",qty).param("weight",weight).param("source",source).query(Long.class).single();}
     InventoryModels.SerialView serial(long id,long c,long w,long o){return jdbc.sql("SELECT s.id,s.serial_code,g.code AS good_code,g.name AS good_name,l.code AS location_code,s.quantity,s.weight_kg,s.source,s.state,s.printed,s.created_at FROM inv_serial s JOIN wms_good g ON g.id=s.good_id JOIN wms_location l ON l.id=s.location_id WHERE s.id=:id AND s.company_id=:c AND s.warehouse_id=:w AND s.owner_id=:o").param("id",id).param("c",c).param("w",w).param("o",o).query(InventoryModels.SerialView.class).optional().orElseThrow(()->new IllegalArgumentException("标签不存在"));}

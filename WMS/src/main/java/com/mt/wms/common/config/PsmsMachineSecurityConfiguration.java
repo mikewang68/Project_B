@@ -23,7 +23,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class PsmsMachineSecurityConfiguration {
     @Bean @Order(1)
     SecurityFilterChain psmsMachineChain(HttpSecurity http,PsmsInboundSettings settings,ObjectMapper mapper)throws Exception{
-        http.securityMatcher("/api/v1/integrations/psms/inbound-tasks", "/api/v1/integrations/psms/inbound-tasks/**")
+        http.securityMatcher("/api/v1/integrations/psms/inbound-tasks", "/api/v1/integrations/psms/inbound-tasks/**",
+                             "/api/v1/integrations/psms/ex/**")
                 .sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(s->s.requireExplicitSave(true))
                 .csrf(c->c.disable()).requestCache(c->c.disable()).httpBasic(c->c.disable())
@@ -33,10 +34,15 @@ public class PsmsMachineSecurityConfiguration {
             @Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)throws ServletException,IOException{
                 SecurityContextHolder.clearContext();
                 if(!settings.enabled()) {reject(res,mapper,503,"PSMS_DISABLED","调度入库联动尚未启用");return;}
-                if(!directLoopback(req)){reject(res,mapper,403,"PSMS_DIRECT_ONLY","服务接口仅接受本机直接连接");return;}
+                if(!directLoopback(req)&&!settings.approvedPeer(req.getRemoteAddr())){
+                    reject(res,mapper,403,"PSMS_DIRECT_ONLY","来源不在服务授权范围");return;
+                }
                 if(!settings.accepts(req.getHeader("Authorization"))) {reject(res,mapper,401,"PSMS_UNAUTHENTICATED","服务身份验证失败");return;}
                 var context=SecurityContextHolder.createEmptyContext();
-                context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated("PSMS",null,List.of(new SimpleGrantedAuthority("psms:inbound"))));
+                var roles=new java.util.ArrayList<SimpleGrantedAuthority>();
+                roles.add(new SimpleGrantedAuthority("psms:inbound"));
+                if(settings.exchange())roles.add(new SimpleGrantedAuthority("psms:exchange"));
+                context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated("PSMS",null,roles));
                 SecurityContextHolder.setContext(context);
                 try{chain.doFilter(req,res);}finally{SecurityContextHolder.clearContext();}
             }

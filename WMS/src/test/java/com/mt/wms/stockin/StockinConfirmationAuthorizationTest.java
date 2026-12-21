@@ -18,7 +18,7 @@ class StockinConfirmationAuthorizationTest {
   final StockinRepository repo=mock(StockinRepository.class);
   final TenantContextService tenants=mock(TenantContextService.class);
   final BusinessSequenceService sequences=mock(BusinessSequenceService.class);
-  final StockinService service=new StockinService(repo,tenants,sequences,mock(PsmsReceiptRecorder.class),mock(StockinReceiptIdempotency.class));
+  final StockinService service=new StockinService(repo,tenants,sequences,mock(PsmsReceiptRecorder.class),mock(StockinReceiptIdempotency.class),mock(com.mt.wms.weighing.BulkWeighingService.class));
   final MockHttpSession session=new MockHttpSession();
   final WmsPrincipal actor=new WmsPrincipal(71L,11L,"test-company","Company","operator","Operator",List.of("OPERATOR"),Set.of("stockin:read","stockin:write"),false);
   final AtomicReference<String> state=new AtomicReference<>("NEW");

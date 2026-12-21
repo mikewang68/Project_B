@@ -5,6 +5,8 @@ import com.mt.wms.auth.TenantContextService;
 import com.mt.wms.auth.WmsPrincipal;
 import com.mt.wms.auth.sso.WmsCentralScope;
 import com.mt.wms.masterdata.BusinessSequenceService;
+import com.mt.wms.weighing.BulkWeighing;
+import com.mt.wms.weighing.BulkWeighingService;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,7 +24,12 @@ class StockinService {
     private static final Set<String> QUALITIES=Set.of("ZP","CC","DJ","ZT","JS","XS");
     private final StockinRepository repository;private final TenantContextService tenants;private final BusinessSequenceService sequences;
     private final PsmsReceiptRecorder psms;private final StockinReceiptIdempotency idempotency;
-    StockinService(StockinRepository repository,TenantContextService tenants,BusinessSequenceService sequences,PsmsReceiptRecorder psms,StockinReceiptIdempotency idempotency){this.repository=repository;this.tenants=tenants;this.sequences=sequences;this.psms=psms;this.idempotency=idempotency;}
+    private final BulkWeighingService weighing;
+    StockinService(StockinRepository repository,TenantContextService tenants,BusinessSequenceService sequences,
+                   PsmsReceiptRecorder psms,StockinReceiptIdempotency idempotency,BulkWeighingService weighing){
+        this.repository=repository;this.tenants=tenants;this.sequences=sequences;
+        this.psms=psms;this.idempotency=idempotency;this.weighing=weighing;
+    }
 
     List<StockinModels.OrderSummary> list(WmsPrincipal principal,HttpSession session){Scope s=scope(principal,session);return repository.orders(s.c,s.w,s.o);}
     StockinModels.OrderDetail detail(long id,WmsPrincipal principal,HttpSession session){Scope s=scope(principal,session);return detail(id,s);}
@@ -70,6 +77,39 @@ class StockinService {
     StockinModels.ReceiveResult receive(long orderId,StockinModels.ReceiveRequest request,WmsPrincipal principal,HttpSession session){
         return receiveInternal(orderId,request,principal,scope(principal,session),"RECEIVE",request,request.idempotencyKey());
     }
+
+    BulkWeighing.OrderWeighing weighing(long orderId,WmsPrincipal principal,HttpSession session) {
+        Scope s=scope(principal,session);
+        repository.order(orderId,s.c,s.w,s.o);
+        return weighing.list(s.c,s.w,s.o,BulkWeighing.Direction.INBOUND,orderId);
+    }
+
+    @Transactional
+    BulkWeighing.Posting receiveWeighed(long orderId,BulkWeighing.Ticket ticket,WmsPrincipal principal,HttpSession session) {
+        Scope s=scope(principal,session);
+        repository.lockOrder(orderId,s.c,s.w,s.o);
+        return weighing.confirm(s.c,s.w,s.o,BulkWeighing.Direction.INBOUND,orderId,principal.userId(),ticket,
+                (net,key)->weighedReceipt(orderId,ticket,principal,s,net,key));
+    }
+
+    @Transactional
+    BulkWeighing.Posting receiveSimulatedWeighed(long orderId, BulkWeighing.Ticket ticket,
+                                                 WmsPrincipal principal,HttpSession session) {
+        Scope s=scope(principal,session);
+        repository.lockOrder(orderId,s.c,s.w,s.o);
+        return weighing.confirmSimulatedInbound(s.c,s.w,s.o,orderId,principal.userId(),ticket,
+                (net,key)->weighedReceipt(orderId,ticket,principal,s,net,key));
+    }
+
+    private String weighedReceipt(long orderId, BulkWeighing.Ticket ticket, WmsPrincipal principal,
+                                  Scope s, BigDecimal net, String key) {
+        var line=repository.lockLine(ticket.lineId(),orderId);
+        weighing.requireTonneGood(s.c,s.o,line.goodId());
+        var receiptLine=new StockinModels.ReceiveLineRequest(line.id(),net,ticket.locationCode().strip(),null,
+                List.of(),"按核对磅单收货");
+        var receipt=new StockinModels.ReceiveRequest(key,false,List.of(receiptLine));
+        return receiveInternal(orderId,receipt,principal,s,"WEIGHING",receipt,key).operationCode();
+    }
     private StockinModels.ReceiveResult receiveInternal(long orderId,StockinModels.ReceiveRequest request,WmsPrincipal principal,Scope s,String kind,Object original,String replayKey){
         StockinRepository.OrderLock order=repository.lockOrder(orderId,s.c,s.w,s.o);
         var prior=idempotency.replay(s.c,s.w,s.o,orderId,replayKey,kind,original);
@@ -87,7 +127,13 @@ class StockinService {
             StockinRepository.BalanceRow balance=repository.lockBalance(s.c,s.w,s.o,location,line.goodId(),batch,quality,supplier,lpn).orElseGet(()->{long id=repository.createBalance(s.c,s.w,s.o,location,line.goodId(),batch,quality,supplier,line.productDate(),line.expireDate(),lpn);return repository.lockBalance(s.c,s.w,s.o,location,line.goodId(),batch,quality,supplier,lpn).orElseThrow();});
             List<String> serials=input.serialCodes()==null?List.of():input.serialCodes().stream().map(String::trim).filter(x->!x.isEmpty()).toList();
             if(BigDecimal.valueOf(serials.size()).compareTo(input.quantity())>0)throw new IllegalArgumentException("RFID/唯一标签数量不能超过本次收货数量");
-            for(String serial:serials)if(!requestSerials.add(serial))throw new IllegalArgumentException("同一收货请求中存在重复标签");
+            if (!serials.isEmpty() && repository.bundledSteel(line.goodId())
+                    && ("-".equals(batch) || BigDecimal.valueOf(serials.size()).compareTo(input.quantity()) != 0))
+                throw new IllegalArgumentException("贴签钢材收货须填写有效批次，并为每捆提交一个唯一标签");
+            for (String serial : serials) {
+                if (!requestSerials.add(serial)) throw new IllegalArgumentException("同一收货请求中存在重复标签");
+                if (repository.labelRegistered(s.c, serial)) throw new IllegalArgumentException("该唯一标签已登记");
+            }
             BigDecimal before=balance.total();repository.addInventory(balance.id(),input.quantity());repository.operationLine(operationId,line.goodId(),location,balance.id(),before,input.quantity(),batch,quality,input.remark());
             String key=request.idempotencyKey()+":L"+line.id();repository.transaction(s.c,s.w,s.o,balance.id(),line.goodId(),location,operationCode,before,input.quantity(),balance.availableQty(),balance.frozenQty(),key,principal.userId(),input.remark());
             repository.receipt(s.c,s.w,s.o,orderId,line.id(),operationCode,balance.id(),line.goodId(),location,input.quantity(),batch,quality,supplier,lpn,serials.size(),principal.userId(),key,input.remark());

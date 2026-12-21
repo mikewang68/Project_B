@@ -67,7 +67,7 @@ class PsmsInboundServiceTest {
     }
     @Test void firstConfirmationCreatesOneNormalOrderAndAnAtomicWarehouseReceipt(){
         when(repository.find("TASK",1,2,true)).thenReturn(Optional.of(row("h",null,null,"WAITING_WAREHOUSE")));
-        var line=new PsmsInboundRepository.TaskLine(100,"L1",90,"STEEL","捆",new BigDecimal("100"),BigDecimal.ZERO,new BigDecimal("100"),"B1",null,null);
+        var line=new PsmsInboundRepository.TaskLine(100,"L1",90,"STEEL","螺纹钢","12 mm","捆",new BigDecimal("100"),BigDecimal.ZERO,new BigDecimal("100"),"B1",null,null);
         when(repository.lines(10)).thenReturn(List.of(line));when(repository.validateGood(eq(1L),eq(2L),any())).thenReturn(90L);
         var order=mock(StockinModels.OrderDetail.class);var orderLine=mock(StockinModels.LineView.class);
         when(order.id()).thenReturn(20L);when(order.orderCode()).thenReturn("R001");when(orderLine.id()).thenReturn(501L);when(order.lines()).thenReturn(List.of(orderLine));
@@ -81,7 +81,7 @@ class PsmsInboundServiceTest {
     }
     @Test void materialIdentityChangesBetweenIntakeAndConfirmationBlockCreation(){
         when(repository.find("TASK",1,2,true)).thenReturn(Optional.of(row("h",null,null,"WAITING_WAREHOUSE")));
-        when(repository.lines(10)).thenReturn(List.of(new PsmsInboundRepository.TaskLine(100,"L1",90,"STEEL","捆",BigDecimal.TEN,BigDecimal.ZERO,BigDecimal.TEN,null,null,null)));
+        when(repository.lines(10)).thenReturn(List.of(new PsmsInboundRepository.TaskLine(100,"L1",90,"STEEL","螺纹钢","12 mm","捆",BigDecimal.TEN,BigDecimal.ZERO,BigDecimal.TEN,null,null,null)));
         when(repository.validateGood(eq(1L),eq(2L),any())).thenReturn(99L);
         assertEquals("PSMS_MATERIAL_CHANGED",assertThrows(PsmsInboundException.class,()->service.confirm("TASK",new PsmsInboundModels.ConfirmRequest("WH","OWNER"),principal,session)).code());verifyNoInteractions(stockin,recorder);
     }

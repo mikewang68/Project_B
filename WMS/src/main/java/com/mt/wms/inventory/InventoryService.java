@@ -48,6 +48,25 @@ class InventoryService {
         return repository.serials(scope.companyId(), scope.warehouseId(), scope.ownerId());
     }
 
+    List<InventoryModels.BatchLocation> batchLocations(String code, WmsPrincipal principal, HttpSession session) {
+        Scope scope = scope(principal, session);
+        return repository.batchLocations(scope.companyId(), scope.warehouseId(), scope.ownerId(),
+                lookupCode(code, 64, "批次"));
+    }
+
+    List<InventoryModels.LabelLocation> labelLocation(String code, WmsPrincipal principal, HttpSession session) {
+        Scope scope = scope(principal, session);
+        return repository.labelLocation(scope.companyId(), scope.warehouseId(), scope.ownerId(),
+                lookupCode(code, 128, "标签"));
+    }
+
+    private String lookupCode(String code, int maxLength, String field) {
+        String value = text(code);
+        if (value.isEmpty() || value.equals("-") || value.length() > maxLength)
+            throw new IllegalArgumentException("请输入有效的" + field + "编码");
+        return value;
+    }
+
     List<InventoryModels.ReplenishmentRuleView> replenishmentRules(WmsPrincipal principal, HttpSession session) {
         Scope scope = scope(principal, session);
         return repository.replenishmentRules(scope.companyId(), scope.warehouseId(), scope.ownerId());
@@ -82,7 +101,7 @@ class InventoryService {
             boolean ruleMoved = false;
             for (InventoryRepository.BalanceRow source : repository.replenishSources(scope.companyId(), scope.warehouseId(), scope.ownerId(), rule.goodId(), rule.locationId())) {
                 if (remaining.signum() <= 0) break;
-                BigDecimal quantity = source.availableQty().min(remaining);
+                BigDecimal quantity = source.availableQty().subtract(repository.serialTracked(source.id())).min(remaining);
                 if (quantity.signum() <= 0) continue;
                 if (operationCode == null) {
                     operationCode = sequences.next("RP", principal, session);
@@ -135,6 +154,8 @@ class InventoryService {
         BigDecimal delta = request.quantityAfter().subtract(before);
         BigDecimal availableAfter = balance.availableQty().add(delta);
         requireNonNegative(availableAfter, "调整后数量不能小于已分配量与冻结量之和");
+        if (delta.signum() < 0 && repository.serialTracked(balance.id()).compareTo(request.quantityAfter()) > 0)
+            throw new IllegalArgumentException("调整后数量不能小于有效标签对应的库存数量");
         String operationCode = sequences.next("IA", principal, session);
         long operationId = repository.operation(scope.companyId(), scope.warehouseId(), scope.ownerId(), operationCode, "ADJUST", principal.userId(), request.remark());
         repository.updateQuantities(balance.id(), availableAfter, balance.allocatedQty(), balance.frozenQty());
@@ -182,6 +203,7 @@ class InventoryService {
         rejectDuplicate(scope.companyId(), request.idempotencyKey());
         InventoryRepository.BalanceRow source = lock(request.balanceId(), scope);
         if (source.availableQty().compareTo(request.quantity()) < 0) throw new IllegalArgumentException("可用库存不足");
+        List<Long> selectedLabels = labelsForMove(source, request);
         long destinationLocationId = repository.locationId(scope.companyId(), scope.warehouseId(), request.destinationLocationCode().trim());
         if (destinationLocationId == source.locationId()) throw new IllegalArgumentException("目标库位不能与原库位相同");
         InventoryRepository.BalanceRow destination = repository.lockDimension(scope.companyId(), scope.warehouseId(), scope.ownerId(), destinationLocationId, source.goodId(), source.batchCode(), source.qualityType(), source.supplierCode(), source.lpn())
@@ -189,12 +211,13 @@ class InventoryService {
                     long id = repository.createBalance(scope.companyId(), scope.warehouseId(), scope.ownerId(), destinationLocationId, source.goodId(), source.batchCode(), source.qualityType(), source.supplierCode(), source.productDate(), source.expireDate(), source.lpn());
                     return repository.lock(id, scope.companyId(), scope.warehouseId(), scope.ownerId()).orElseThrow();
                 });
-        String operationCode = sequences.next("IM", principal, session);
+        String operationCode = repository.nextMoveCode(scope.companyId());
         long operationId = repository.operation(scope.companyId(), scope.warehouseId(), scope.ownerId(), operationCode, "MOVE", principal.userId(), request.remark());
         BigDecimal sourceAvailableAfter = source.availableQty().subtract(request.quantity());
         BigDecimal destinationAvailableAfter = destination.availableQty().add(request.quantity());
         repository.updateQuantities(source.id(), sourceAvailableAfter, source.allocatedQty(), source.frozenQty());
         repository.updateQuantities(destination.id(), destinationAvailableAfter, destination.allocatedQty(), destination.frozenQty());
+        repository.moveLabels(selectedLabels, source.id(), destination.id(), destinationLocationId);
         repository.line(operationId, source.goodId(), source.locationId(), destinationLocationId, source.id(), source.total(), request.quantity(), request.quantity(), ZERO, source.batchCode(), source.qualityType(), request.remark());
         repository.transaction(scope.companyId(), scope.warehouseId(), scope.ownerId(), source.id(), source.goodId(), source.locationId(), "MOVE_OUT", operationCode,
                 source.total(), request.quantity().negate(), source.total().subtract(request.quantity()), source.availableQty(), request.quantity().negate(), sourceAvailableAfter,
@@ -205,6 +228,29 @@ class InventoryService {
         return new InventoryModels.MoveResult(operationCode,
                 repository.view(source.id(), scope.companyId(), scope.warehouseId(), scope.ownerId()),
                 repository.view(destination.id(), scope.companyId(), scope.warehouseId(), scope.ownerId()));
+    }
+
+    private List<Long> labelsForMove(InventoryRepository.BalanceRow source, InventoryModels.MoveRequest request) {
+        var labels = repository.lockActiveLabels(source.id());
+        List<String> codes = request.serialCodes() == null ? List.of() :
+                request.serialCodes().stream().map(String::trim).toList();
+        Set<String> requested = new java.util.HashSet<>(codes);
+        if (requested.size() != codes.size() || requested.contains(""))
+            throw new IllegalArgumentException("移库标签不能为空或重复");
+        BigDecimal tracked = labels.stream().map(InventoryRepository.TrackedLabel::quantity).reduce(ZERO, BigDecimal::add);
+        if (tracked.compareTo(source.total()) > 0)
+            throw new IllegalArgumentException("标签数量与库存不一致，请先核对库存");
+        var selected = codes.isEmpty() && request.quantity().compareTo(source.total()) == 0 ? labels :
+                labels.stream().filter(label -> requested.contains(label.serialCode())).toList();
+        if (!codes.isEmpty() && selected.size() != codes.size())
+            throw new IllegalArgumentException("标签不在当前来源库存或已失效");
+        if (!selected.isEmpty() && (source.allocatedQty().signum() > 0 || source.frozenQty().signum() > 0))
+            throw new IllegalArgumentException("当前库存有分配或冻结，请先释放后再移库指定标签");
+        BigDecimal taggedMove = selected.stream().map(InventoryRepository.TrackedLabel::quantity).reduce(ZERO, BigDecimal::add);
+        BigDecimal untaggedMove = request.quantity().subtract(taggedMove);
+        if (untaggedMove.signum() < 0 || untaggedMove.compareTo(source.availableQty().subtract(tracked).max(ZERO)) > 0)
+            throw new IllegalArgumentException("请按本次移库数量选择对应标签");
+        return selected.stream().map(InventoryRepository.TrackedLabel::id).toList();
     }
 
     @Transactional

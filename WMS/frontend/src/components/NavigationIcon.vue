@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 const props = defineProps<{ path: string }>()
 const paths: Record<string, string> = {
+  '/silos': 'M3 6l4-3 4 3v10l-4 3-4-3z M3 7h8 M7 19v3 M14 6l4-3 3 3v10l-3 3-4-3z M14 7h7 M18 19v3',
+  '/spans': 'M2 4h20v4H2z M5 8v13 M19 8v13 M12 8v4a2 2 0 1 1-2 2 M8 19h8 M8 22h8',
   '/agent': 'M4 4h16v12H9l-5 4z M8 9h1 M12 9h1 M16 9h1',
   '/': 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   '/inventory': 'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10',

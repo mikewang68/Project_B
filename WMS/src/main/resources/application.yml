@@ -42,7 +42,16 @@ logging:
       console: logstash
 
 wms:
+  device-inbox:
+    mq-enabled: ${WMS_DEVICE_MQ_ENABLED:false}
+    consumer-group: ${WMS_DEVICE_MQ_GROUP:b-device-committed-wms-v1}
+    api-timeout-ms: ${WMS_DEVICE_MQ_API_TIMEOUT_MS:3000}
+    nameserver: ${WMS_DEVICE_MQ_NAMESERVER:}
+    access-key: ${WMS_DEVICE_MQ_ACCESS_KEY:}
+    secret-key: ${WMS_DEVICE_MQ_SECRET_KEY:}
   timezone: Asia/Shanghai
+  bulk-weighing:
+    authorized-sources: ${WMS_BULK_WEIGHING_SOURCES:}
   agent:
     enabled: ${WMS_AGENT_ENABLED:true}
     mail-enabled: ${WMS_MAIL_ENABLED:false}

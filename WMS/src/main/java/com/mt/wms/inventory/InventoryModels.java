@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 public final class InventoryModels {
     private InventoryModels() {}
@@ -26,6 +27,11 @@ public final class InventoryModels {
     public record SerialView(Long id,String serialCode,String goodCode,String goodName,String locationCode,
                              BigDecimal quantity,BigDecimal weightKg,String source,String state,boolean printed,
                              OffsetDateTime createdAt) {}
+    public record BatchLocation(String batchCode, String goodCode, String goodName, String specification,
+                                String unit, String locationCode, BigDecimal quantity) {}
+    public record LabelLocation(String serialCode, String batchCode, String goodCode, String goodName,
+                                String specification, String unit, BigDecimal quantity, String status,
+                                String locationCode, String lastLocationCode) {}
     public record ReplenishmentRuleView(Long id,String goodCode,String goodName,String locationCode,
                                         BigDecimal minQty,BigDecimal maxQty,BigDecimal currentQty,
                                         BigDecimal suggestedQty,String status,String remark) {}
@@ -36,7 +42,13 @@ public final class InventoryModels {
                                     String lpn,@NotBlank @Size(max=80) String idempotencyKey,String remark) {}
     public record MoveRequest(@NotNull Long balanceId,@NotBlank String destinationLocationCode,
                               @NotNull @DecimalMin(value="0",inclusive=false) BigDecimal quantity,
-                              @NotBlank @Size(max=80) String idempotencyKey,String remark) {}
+                              @NotBlank @Size(max=80) String idempotencyKey,String remark,
+                              @Size(max=1000) List<@NotBlank @Size(max=128) String> serialCodes) {
+        public MoveRequest(Long balanceId, String destinationLocationCode, BigDecimal quantity,
+                           String idempotencyKey, String remark) {
+            this(balanceId, destinationLocationCode, quantity, idempotencyKey, remark, null);
+        }
+    }
     public record QuantityRequest(@NotNull Long balanceId,
                                   @NotNull @DecimalMin(value="0",inclusive=false) BigDecimal quantity,
                                   @NotBlank @Size(max=80) String idempotencyKey,String remark) {}

@@ -141,7 +141,7 @@ public final class WmsCentralScope {
         else if(suffix.matches("/psms-tasks/[^/]+/confirm"))op="ADD";
         else if(suffix.matches("/psms-tasks/[^/]+/retry-delivery"))op="EDIT";
         else if(suffix.matches("/[^/]+/complete"))op="CONFIRM";
-        else if(suffix.matches("/[^/]+/(receipts|scan|cancel)"))op="EDIT";
+        else if(suffix.matches("/[^/]+/(receipts|scan|cancel|weighing|device-scan)"))op="EDIT";
         else return false;
       }else if(resource.equals("stockout")) {
         if(Set.of("","/","/waves").contains(suffix))op="ADD";

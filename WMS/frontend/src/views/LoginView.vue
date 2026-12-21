@@ -12,7 +12,19 @@ const formRef = ref<FormInstance>()
 const submitting = ref(false)
 // This public hint is opt-in for lab demos. Never commit a real password here.
 const demoLoginHint = import.meta.env.VITE_DEMO_LOGIN_HINT?.trim()
-const form = reactive({ company: 'default', username: 'admin', password: '' })
+const joint = import.meta.env.VITE_WMS_JOINT === '1'
+const lab = !joint && !!import.meta.env.VITE_PANEL_LOCAL_PASSWORD && import.meta.env.VITE_PANEL_LAB === '1' && ['localhost','127.0.0.1'].includes(location.hostname)
+const form = reactive({ company: lab || joint ? 'LAB' : 'default', username: joint ? '' : lab ? 'operator' : 'admin', password: '' })
+async function enter(target: string, username = 'operator') {
+  if (!lab || submitting.value) return
+  submitting.value = true
+  try {
+    await auth.signIn({ company:'LAB', username, password:(import.meta.env.VITE_PANEL_LOCAL_PASSWORD || '') })
+    await router.replace(target)
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '无法登录本机演示库')
+  } finally { submitting.value = false }
+}
 const rules: FormRules = {
   company: [{ required: true, message: '请输入公司代码', trigger: 'blur' }],
   username: [{ required: true, message: '请输入账号', trigger: 'blur' }],
@@ -37,7 +49,18 @@ async function submit(): Promise<void> {
 
 <template>
   <main class="login-page">
-    <section class="login-intro">
+    <section v-if="lab" class="login-intro lab-intro">
+      <div class="login-brand"><span>W</span><strong>装卸区仓储系统</strong></div>
+      <p class="eyebrow">WMS · 本机演示</p>
+      <h1>仓储作业看板</h1>
+      <p>选择一个入口，以本机操作员身份登录。</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:26px">
+        <el-button size="large" :loading="submitting" @click="enter('/silos')">筒仓管理 →</el-button>
+        <el-button size="large" :loading="submitting" @click="enter('/spans')">钢材跨位 →</el-button>
+        <el-button size="large" plain :disabled="submitting" @click="enter(route.query.redirect === '/spans' ? '/spans' : '/silos','auditor')">只读体验</el-button>
+      </div>
+    </section>
+    <section v-else class="login-intro">
       <div class="login-brand"><span>W</span><strong>仓储管理系统</strong></div>
       <p class="eyebrow">WAREHOUSE MANAGEMENT</p>
       <h1>让仓储作业清晰、可靠、可追踪</h1>
@@ -56,3 +79,12 @@ async function submit(): Promise<void> {
     </section>
   </main>
 </template>
+
+<style scoped>
+.lab-intro .el-button{margin-left:0}
+@media(max-width:700px){
+  .login-page .lab-intro{display:flex;padding:24px}
+  .lab-intro .login-brand{margin-bottom:22px}
+  .lab-intro h1{font-size:26px}
+}
+</style>
