@@ -5,6 +5,7 @@ import com.bproject.safety.module.fence.repository.InMemoryFenceRepository;
 import com.bproject.safety.module.ops.repository.InMemoryEdgeNodeRepository;
 import com.bproject.safety.module.ops.service.OpsInventory;
 import com.bproject.safety.module.personnel.repository.InMemoryPersonnelRepository;
+import com.bproject.safety.module.personnel.service.PersonnelZoneRiskService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -34,6 +35,7 @@ public class DemoSeedInitializer implements CommandLineRunner {
     private final ObjectProvider<InMemoryPersonnelRepository> personnelRepositoryProvider;
     private final ObjectProvider<InMemoryCollisionRepository> collisionRepositoryProvider;
     private final ObjectProvider<InMemoryEdgeNodeRepository> edgeNodeRepositoryProvider;
+    private final ObjectProvider<PersonnelZoneRiskService> zoneRiskServiceProvider;
     private final OpsInventory opsInventory;
 
     public DemoSeedInitializer(DemoFeatureGuard guard,
@@ -41,12 +43,14 @@ public class DemoSeedInitializer implements CommandLineRunner {
                                ObjectProvider<InMemoryPersonnelRepository> personnelRepositoryProvider,
                                ObjectProvider<InMemoryCollisionRepository> collisionRepositoryProvider,
                                ObjectProvider<InMemoryEdgeNodeRepository> edgeNodeRepositoryProvider,
+                               ObjectProvider<PersonnelZoneRiskService> zoneRiskServiceProvider,
                                OpsInventory opsInventory) {
         this.guard = guard;
         this.fenceRepositoryProvider = fenceRepositoryProvider;
         this.personnelRepositoryProvider = personnelRepositoryProvider;
         this.collisionRepositoryProvider = collisionRepositoryProvider;
         this.edgeNodeRepositoryProvider = edgeNodeRepositoryProvider;
+        this.zoneRiskServiceProvider = zoneRiskServiceProvider;
         this.opsInventory = opsInventory;
     }
 
@@ -60,6 +64,7 @@ public class DemoSeedInitializer implements CommandLineRunner {
         personnelRepositoryProvider.ifAvailable(DemoResettableStore::resetDemoData);
         collisionRepositoryProvider.ifAvailable(DemoResettableStore::resetDemoData);
         edgeNodeRepositoryProvider.ifAvailable(DemoResettableStore::resetDemoData);
+        zoneRiskServiceProvider.ifAvailable(PersonnelZoneRiskService::resetAll);
         opsInventory.reset();
         log.info("Demo 基础台账种子初始化完成（Fence/Personnel/Collision/Edge/Ops）");
     }

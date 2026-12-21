@@ -53,11 +53,13 @@ watch(() => props.index, () => {
       <strong v-if="hasGap">已跳过无效定位，断点之间不推算进出。</strong>
     </div>
     <ol v-if="events.length" ref="list" class="review-events" aria-label="围栏进出事件">
-      <li v-for="(event, order) in events" :key="`${event.fenceId}-${event.frame}-${order}`">
+      <li v-for="(event, order) in events" :key="`${event.fenceId}-${event.frame}-${order}`" class="review-event-row">
         <button type="button" class="review-event" :aria-current="event.frame === index ? 'step' : undefined"
           :aria-label="`跳到第${order + 1}次${event.action}${event.name}，${event.label}，${event.time}`" @click="emit('jump', event.frame)">
           <b>{{ event.action }}</b><span class="review-name">{{ event.name }}</span><span>{{ event.label }}</span><span>{{ event.time }}</span>
         </button>
+        <RouterLink class="review-fence-link" :to="{ path: '/fences', query: { fence: event.fenceId } }"
+          :title="`查看电子围栏 ${event.name} 详情`" :aria-label="`查看电子围栏 ${event.name} 详情`">详情 ↗</RouterLink>
       </li>
     </ol>
     <p v-else class="review-empty">{{ empty }}</p>
@@ -78,10 +80,14 @@ watch(() => props.index, () => {
 .review-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; }
 .review-summary h3 { margin: 0; color: var(--color-text-primary); font-size: 13px; }
 .review-events { position: relative; max-height: 76px; overflow-y: auto; padding-left: 32px; }
+.review-event-row { display: flex; align-items: center; gap: 2px; }
 .review-events .review-event {
-  display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; width: 100%; margin: 2px 0;
+  display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; flex: 1; min-width: 0; margin: 2px 0;
   min-block-size: 33px; padding: 5px 9px; border-left: 3px solid transparent; text-align: left;
 }
+.review-fence-link { flex: none; padding: 4px 6px; border-radius: 6px; color: var(--color-primary); font-size: 11px; font-weight: 650; text-decoration: none; }
+.review-fence-link:hover, .review-fence-link:focus-visible { background: var(--color-primary-soft); }
+.review-fence-link:focus-visible { outline: 2px solid #155b91; outline-offset: -2px; }
 .review-event:hover, .review-event[aria-current] { color: #155b91; background: var(--color-primary-soft); }
 .review-event[aria-current] { border-left-color: currentColor; font-weight: 650; }
 .review-name { flex: 1 1 110px; overflow-wrap: anywhere; }

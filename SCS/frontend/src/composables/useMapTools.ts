@@ -17,7 +17,7 @@ export function useMapTools(
   location: () => MapLocation | null | undefined,
 ) {
   const { zoom, center, focus, dragging, width } = viewport
-  const layers = reactive<MapLayers>({ people: true, equipment: true, fences: true, risks: true, labels: true, track: true, minimap: true })
+  const layers = reactive<MapLayers>({ people: true, equipment: true, collision: true, fences: true, railTracks: false, risks: true, labels: true, track: true, minimap: true })
   function toggleLayer(key: MapLayer) { layers[key] = !layers[key] }
   const measuring = shallowRef(false)
   const marks = shallowRef<FencePoint[]>([])

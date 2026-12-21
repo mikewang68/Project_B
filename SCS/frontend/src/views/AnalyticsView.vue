@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { createLatestGuard } from '@/composables/useLatestGuard'
 import { ElMessage } from 'element-plus/es'
 import AnalyticsOverview from '@/components/analytics/AnalyticsOverview.vue'
@@ -17,6 +18,7 @@ import { analyticsApi, type AnalyticsQuery } from '@/api/analytics'
 import { isLiveEvent, sharedLiveSocket } from '@/api/live'
 import type { AnalyticsDataset, AnalyticsEventItem, DrillFilter } from '@/types/analytics'
 
+const router = useRouter()
 const surge = ref(false)
 const loading = ref(false)
 const dataset = ref<AnalyticsDataset>(emptyDataset())
@@ -159,6 +161,10 @@ const offMessage = sharedLiveSocket.onMessage((raw) => {
   if (isLiveEvent(raw) && String(raw.type).startsWith('alert.')) scheduleReload()
 })
 
+function openAlert(id: string): void {
+  void router.push({ path: '/alarms', query: { eventId: id } })
+}
+
 onMounted(() => {
   sharedLiveSocket.connect()
   void loadDataset()
@@ -197,6 +203,6 @@ onUnmounted(() => {
     </div>
 
     <AnalyticsDrilldown :chips="buildChips()" @remove="removeChip" @clear="clearChips" />
-    <EventDetailTable :events="events" />
+    <EventDetailTable :events="events" @open="openAlert" />
   </section>
 </template>

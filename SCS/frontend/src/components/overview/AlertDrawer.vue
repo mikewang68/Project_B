@@ -49,7 +49,8 @@ defineEmits<{ 'update:modelValue': [value: boolean]; locate: [] }>()
         </div>
       </section>
 
-      <div class="drawer-notice">本阶段仅展示事件概览，完整处置闭环将在告警中心模块中实现。</div>
+      <RouterLink class="drawer-notice drawer-link" :to="{ path: '/alarms', query: { keyword: alert.id } }"
+        @click="$emit('update:modelValue', false)">前往告警中心查看处置详情 →</RouterLink>
     </template>
   </ElDrawer>
 </template>

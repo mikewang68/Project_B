@@ -163,6 +163,16 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
         return repository.findById(id).orElseThrow(() -> ApiException.notFound("AI 事件不存在: " + id));
     }
 
+    /** 按关联告警反查 AI 原始事件；无关联时 404（历史/非 AI 告警正常无原始事件）。 */
+    public DemoAiEvent findByLinkedAlert(String alertId) {
+        if (alertId == null || alertId.isBlank()) {
+            throw ApiException.badRequest("告警编号不能为空");
+        }
+        return repository.findByLinkedAlertId(alertId.trim()).stream()
+                .findFirst()
+                .orElseThrow(() -> ApiException.notFound("该告警暂无关联 AI 原始事件: " + alertId.trim()));
+    }
+
     public List<CameraInfo> cameras() {
         if(com.bproject.safety.config.ScsCentralScope.current()!=null)
             return centralReferences==null?List.of():centralReferences.visible(com.bproject.safety.config.ScsCentralScope.Root.CAMERA,cameras,CameraInfo::cameraId);

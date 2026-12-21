@@ -9,7 +9,10 @@ spring:
 
 app:
   security:
+    # 本地开发不启用认证：REST 不鉴权，/api/v1/auth/me 返回带全部 SCS 权限的本地开发用户
     enabled: ${APP_SECURITY_ENABLED:false}
+    browser-sso-only: false
+    ws-auth-enabled: false
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,http://localhost:4178,http://127.0.0.1:4178}
   demo:

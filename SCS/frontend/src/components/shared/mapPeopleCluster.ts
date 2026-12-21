@@ -18,7 +18,7 @@ function stateForPerson(person: PersonnelPoint): PersonnelPoint['state'] {
 }
 
 function riskRankForState(state: PersonnelPoint['state']): number {
-  return state === 'danger' ? 3 : state === 'warning' ? 2 : state === 'offline' ? 1 : 0
+  return state === 'danger' ? 3 : state === 'warning' ? 2 : state === 'normal' ? 1 : 0
 }
 
 function pixelPosition(person: PersonnelPoint, width: number, height: number): { x: number; y: number } {
@@ -37,10 +37,11 @@ export function personnelPixelDistance(
 }
 
 export function highestPersonnelRiskState(people: PersonnelPoint[]): PersonnelPoint['state'] {
+  if (!people.length) return 'normal'
   return people.reduce<PersonnelPoint['state']>((highest, person) => {
     const state = stateForPerson(person)
     return riskRankForState(state) > riskRankForState(highest) ? state : highest
-  }, 'normal')
+  }, 'offline')
 }
 
 /**

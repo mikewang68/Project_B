@@ -33,4 +33,18 @@ describe('clusterPersonnel', () => {
     expect(clusters[0]?.people).toHaveLength(3)
     expect(clusters[0]?.state).toBe('danger')
   })
+
+  it('uses offline tone only when every person in the cluster is offline', () => {
+    const mixed = clusterPersonnel([
+      person({ id: 'P-1', x: 10, y: 10, state: 'offline', status: '离线' }),
+      person({ id: 'P-2', x: 12, y: 10, state: 'normal', status: '在线' }),
+    ], 1000, 500)
+    expect(mixed[0]?.state).toBe('normal')
+
+    const allOffline = clusterPersonnel([
+      person({ id: 'P-1', x: 10, y: 10, state: 'offline', status: '离线' }),
+      person({ id: 'P-2', x: 12, y: 10, state: 'offline', status: '离线' }),
+    ], 1000, 500)
+    expect(allOffline[0]?.state).toBe('offline')
+  })
 })

@@ -390,6 +390,13 @@ function openRule(ruleId: string): void {
   void router.push({ name: 'rules', query: { rule: ruleId } })
 }
 
+function locateOnMap(): void {
+  const id = current.value?.id
+  if (!id) return
+  drawerVisible.value = false
+  void router.push({ path: '/overview', query: { alert: id } })
+}
+
 onMounted(() => {
   // 支持按设备/人员跳转预填关键字（如碰撞页「查看历史风险」、人员抽屉「查看相关告警」）
   const prefill = route.query.keyword
@@ -427,15 +434,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page-view">
-    <header class="page-head">
-      <div>
-        <h1>告警中心</h1>
-        <p>统一管理人员、设备、AI 与系统安全事件</p>
-      </div>
+  <section class="page-content alert-center-page">
+    <div class="alert-page-toolbar">
       <el-button v-permission="{permission:'safety:module:alert:export',menu:'SCS:alarms',action:'EXPORT'}"
         :loading="exporting" @click="exportLedger">导出台账</el-button>
-    </header>
+    </div>
 
     <div v-if="deepLinkError" class="dashboard-card alert-list-error" role="alert">
       <p>{{ deepLinkError }}</p>
@@ -483,10 +486,11 @@ onBeforeUnmount(() => {
       @simulate-fail="onSimulateFail"
       @takeover="onTakeover"
       @open-rule="openRule"
+      @locate="locateOnMap"
     />
 
     <AlertAssignDialog v-model="assignVisible" :mode="assignMode" :current="current?.assignee" @confirm="onAssignConfirm" />
     <TreatmentDialog v-model="treatmentVisible" @confirm="onTreatmentConfirm" />
     <AlertReviewDialog v-model="reviewVisible" :alert="current" @approve="onReviewApprove" @reject="onReviewReject" />
-  </div>
+  </section>
 </template>

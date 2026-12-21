@@ -1,4 +1,4 @@
-import { computed, nextTick, shallowRef, watch } from 'vue'
+import { computed, nextTick, shallowRef, watch, type Ref } from 'vue'
 import { mapAreas, type MapTarget } from '@/adapters/mapSearch'
 import { isMapPoint } from '@/adapters/overview'
 import type { EquipmentPoint, PersonnelPoint } from '@/types/overview'
@@ -22,6 +22,7 @@ export function useMapNavigation(
   tools: ReturnType<typeof useMapTools>,
   onPerson: (person: PersonnelPoint) => void,
   onScopeChange: () => void,
+  view25d?: Ref<boolean>,
 ) {
   const { layers, highlight, following, measuring, toggleFollow, dismissLocation, focusGroup } = tools
   const areaCode = shallowRef('')
@@ -35,7 +36,8 @@ export function useMapNavigation(
       if (measuring.value) tools.toggleMeasure()
       dismissLocation()
       onScopeChange()
-    })
+    },
+    view25d)
 
   // 搜索只在用户点击时聚焦。之后按 ID 读取坐标，避免上次搜索结果停在旧位置。
   const destination = computed<MapTarget | undefined>(() => {
@@ -59,6 +61,18 @@ export function useMapNavigation(
     areaCode.value = ''
     picked.value = undefined
     pendingFollow.value = false
+  }
+  function clearPicked() {
+    picked.value = undefined
+    pendingFollow.value = false
+  }
+  function selectArea(code: string) {
+    if (!code) {
+      resetMap()
+      return
+    }
+    const target = mapAreas.find(area => area.id === code)
+    if (target) void navigate(target)
   }
   function beginPan() {
     following.value = false
@@ -106,5 +120,5 @@ export function useMapNavigation(
   watch(destination, target => {
     if (!target && picked.value && !pendingFollow.value) picked.value = undefined
   })
-  return { areaCode, destination, clearDestination, beginPan, resetMap, navigate }
+  return { areaCode, destination, clearDestination, clearPicked, beginPan, resetMap, navigate, selectArea }
 }

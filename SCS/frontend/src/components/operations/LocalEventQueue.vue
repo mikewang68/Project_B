@@ -27,7 +27,11 @@ const earliest = computed(() => (pending.value.length ? (pending.value[pending.v
         <span class="queue-row__type">{{ e.type }}</span>
         <span class="queue-row__node">{{ e.node }}</span>
         <span class="mono queue-row__time">{{ e.time }}</span>
-        <em>{{ e.status }}</em>
+        <div class="queue-row__status">
+          <em>{{ e.status }}</em>
+          <RouterLink v-if="e.alertId" class="queue-row__alert" :to="{ path: '/alarms', query: { eventId: e.alertId } }"
+            :title="`查看补传生成的告警 ${e.alertId}`">告警 ↗</RouterLink>
+        </div>
       </div>
     </div>
   </div>

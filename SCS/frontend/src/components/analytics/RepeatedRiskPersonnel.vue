@@ -36,7 +36,7 @@ function open(p: RepeatPerson): void {
         <header class="person-mini-header">
           <div><span>PERSONNEL PROFILE</span>
             <h2><i>{{ current.name.slice(0, 1) }}</i>{{ current.name }}<small>{{ current.personId }}</small></h2>
-            <p>安全辅导记录（Mock，非违规黑名单）</p>
+            <p>{{ current.ledgerMatched ? '实时人员台账已匹配 · 安全辅导记录' : '未匹配实时人员台账 · 安全辅导记录' }}</p>
           </div>
           <button type="button" aria-label="关闭" @click="drawerOpen = false"><el-icon><Close /></el-icon></button>
         </header>
@@ -52,6 +52,13 @@ function open(p: RepeatPerson): void {
               <li v-for="(r, i) in current.recent" :key="i"><span></span>{{ r }}</li>
             </ul>
           </section>
+          <RouterLink v-if="current.ledgerMatched" class="analytics-cross-link analytics-cross-link--primary"
+            :to="{ path: '/people', query: { person: current.personId } }">
+            进入人员定位详情 →
+          </RouterLink>
+          <RouterLink class="analytics-cross-link" :to="{ path: '/alarms', query: { keyword: current.personId } }">
+            查看该人员相关告警 →
+          </RouterLink>
           <p class="person-mini-note">建议：班前安全提醒、作业路线复核与同伴互保，数据仅用于安全管理改进。</p>
         </div>
       </template>

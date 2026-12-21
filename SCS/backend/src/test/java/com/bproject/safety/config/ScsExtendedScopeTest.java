@@ -21,6 +21,15 @@ class ScsExtendedScopeTest {
     Map<String,String> paths=Map.ofEntries(Map.entry("overview","overview/summary"),Map.entry("alarms","alerts"),Map.entry("people","personnel"),Map.entry("devices","collision/devices"),Map.entry("ai","ai-events"),Map.entry("ai-models","ai/models"),Map.entry("operations","ops/overview"),Map.entry("analytics","analytics/dataset"),Map.entry("mobile-home","mobile/home"),Map.entry("mobile-alerts","alerts"),Map.entry("safety-screen","screen/overview"));
     paths.forEach((menu,path)->{assertTrue(allows("SCS:"+menu,"VIEW","GET",path),menu);assertFalse(allows("SCS:rules","VIEW","GET",path),menu);});
   }
+  @Test void aiEventByAlertRequiresAiViewAndAnExactReadPath(){
+    String path="ai-events/by-alert/ALM-1";
+    assertTrue(allows("SCS:ai","VIEW","GET",path));
+    assertTrue(ScsCentralScope.permits(context("SCS:ai",Set.of("VIEW"),true,"L1_READONLY"),"GET","/api/v1/"+path));
+    assertFalse(allows("SCS:alarms","VIEW","GET",path));
+    assertFalse(allows("SCS:ai-models","VIEW","GET",path));
+    assertFalse(allows("SCS:ai","VIEW","POST",path));
+    assertFalse(allows("SCS:ai","VIEW","GET",path+"/other"));
+  }
   @Test void confirmEditAndAlarmAreNotInterchangeable(){
     assertTrue(allows("SCS:alarms","CONFIRM","POST","alerts/a/confirm"));
     assertFalse(allows("SCS:alarms","EDIT","POST","alerts/a/confirm"));

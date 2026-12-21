@@ -111,7 +111,7 @@ describe('地图定位来源与时效', () => {
     expect(info.text()).toContain('较低')
     expect(info.text()).toContain('15 米')
     expect(info.text()).toContain('10:00:00')
-    expect(Number(wrapper.get('.map-distance line').attributes('x2'))).toBeCloseTo(32.834)
+    expect(wrapper.find('.map-distance').exists()).toBe(false)
     await wrapper.setProps({ people: [{ ...person, x: 34 }] })
     expect(info.text()).toContain('围栏内')
     await wrapper.setProps({ dataAvailable: false })
@@ -122,7 +122,7 @@ describe('地图定位来源与时效', () => {
     expect(wrapper.find('.area-count').exists()).toBe(false)
   })
 
-  it('关闭围栏图层隐藏距离线，主动查看人员与围栏时恢复图层并避让信息卡', async () => {
+  it('关闭围栏图层隐藏围栏，主动查看人员与围栏时恢复图层并避让信息卡', async () => {
     const wrapper = mount(SafetyMapCanvas, {
       props: { people: [person], fences, selectedPersonId: person.id },
       slots: { overlay: '<template #overlay="{ popupStyle }"><div class="popup" :style="popupStyle" /></template>' },
@@ -132,9 +132,10 @@ describe('地图定位来源与时效', () => {
     await nextTick()
     const layer = wrapper.findAll('.layer-list label').find(row => row.text().includes('围栏'))!.get('input')
     await layer.setValue(false)
-    expect(wrapper.find('.map-distance').exists()).toBe(false)
+    expect(wrapper.findAll('.fence-polygon')).toHaveLength(0)
     await wrapper.get('.map-safety-panel button').trigger('click')
-    expect(wrapper.get('.map-distance line').attributes('x2')).toBeDefined()
+    expect(wrapper.findAll('.fence-polygon')).toHaveLength(1)
+    expect(wrapper.find('.map-distance').exists()).toBe(false)
     const plan = wrapper.get<HTMLElement>('.shared-map__viewport').element
     const left = parseFloat(wrapper.get<HTMLElement>('.popup').element.style.left)
     expect(left + 222).toBeLessThan(person.x / Number(plan.style.getPropertyValue('--map-unit')))

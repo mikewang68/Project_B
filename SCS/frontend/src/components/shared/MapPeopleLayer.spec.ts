@@ -42,15 +42,26 @@ describe('MapPeopleLayer', () => {
 
     expect(wrapper.findAll('.personnel-marker')).toHaveLength(1)
     expect(wrapper.get('.personnel-marker').attributes('aria-label')).toContain('甲')
-    expect(wrapper.get('.map-people__cluster').attributes('data-count')).toBe('3')
+    expect(wrapper.get('.map-people__cluster').attributes('data-count')).toBe('2')
 
     await wrapper.get('.map-people__cluster').trigger('click')
-    expect(wrapper.emitted('focus')).toEqual([[[people[0], people[1], people[2]]]])
-    expect(wrapper.findAll('.map-people__person-option')).toHaveLength(3)
+    expect(wrapper.emitted('focus')).toEqual([[[people[1], people[2]]]])
+    expect(wrapper.findAll('.map-people__person-option')).toHaveLength(2)
 
     await wrapper.get('[data-person-id="P-3"]').trigger('click')
     expect(wrapper.emitted('select')).toEqual([[people[2]]])
     expect(wrapper.find('.map-people__list').exists()).toBe(false)
+  })
+
+  it('renders a single overlapping peer beside the selected person without creating a cluster of 2', () => {
+    const people = [
+      person({ id: 'P-1', name: '甲', x: 20, y: 20 }),
+      person({ id: 'P-2', name: '乙', x: 20, y: 20, state: 'offline', status: '离线' }),
+    ]
+    const wrapper = mount(MapPeopleLayer, { global: { stubs: { ElIcon: true } }, props: { people, selectedId: 'P-1', width: 1000, height: 500 } })
+
+    expect(wrapper.findAll('.personnel-marker')).toHaveLength(2)
+    expect(wrapper.findAll('.map-people__cluster')).toHaveLength(0)
   })
 
   it('keeps an open list alive when zooming splits its render cluster', async () => {
@@ -83,7 +94,7 @@ describe('MapPeopleLayer', () => {
     const wrapper = mount(MapPeopleLayer, { global: { stubs: { ElIcon: true } }, props: { people, selectedId: 'P-1', width: 1000, height: 500 } })
 
     expect(wrapper.findAll('.map-people__cluster').map(item => item.attributes('data-count')))
-      .toEqual(['3', '2'])
+      .toEqual(['2', '2'])
   })
 
   it('keeps every person in a same-point cluster available from the list', async () => {

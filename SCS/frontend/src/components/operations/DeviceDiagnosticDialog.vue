@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElDialog } from 'element-plus/es'
 import { CircleCheckFilled, Loading } from '@element-plus/icons-vue'
 import type { OpsDevice } from '@/types/operations'
 import OpsHealthBadge from './OpsHealthBadge.vue'
 
 const props = defineProps<{ modelValue: boolean; device: OpsDevice | null }>()
+const isCamera = computed(() => props.device?.kind === '摄像头' || /^CAM-\d+$/.test(props.device?.id ?? ''))
 const emit = defineEmits<{
   'update:modelValue': [v: boolean]
   reconnect: [device: OpsDevice]
@@ -70,6 +71,10 @@ onUnmounted(clearDiagTimers)
         <div><small>设备类型</small><b>{{ device.kind }}</b></div>
         <div><small>挂载节点</small><b class="mono">{{ device.edgeId }}</b></div>
         <div><small>当前状态</small><OpsHealthBadge :state="device.state" :label="device.issue || '正常'" /></div>
+      </div>
+      <div class="diag-cross-links">
+        <RouterLink v-if="isCamera" :to="{ path: '/ai', query: { camera: device.id } }">查看该摄像头 AI 事件 →</RouterLink>
+        <RouterLink :to="{ path: '/alarms', query: { keyword: device.id } }">查看相关告警 →</RouterLink>
       </div>
       <ul class="diag-steps">
         <li v-for="c in checks" :key="c.label" :data-state="c.state">

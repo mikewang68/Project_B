@@ -94,6 +94,20 @@ export const useIncidentStore = defineStore('incident', () => {
     refreshTimer = window.setTimeout(() => { void loadAll() }, 280)
   }
 
+  let overviewTimer: number | undefined
+  /** 非告警领域事件（设备健康/围栏/区域/运维）只轻量刷新大屏总览，不重拉告警列表。 */
+  function scheduleOverviewRefresh(): void {
+    if (overviewTimer) window.clearTimeout(overviewTimer)
+    overviewTimer = window.setTimeout(() => {
+      overviewTimer = undefined
+      void screenApi.getOverview()
+        .then((result) => { overview.value = result })
+        .catch(() => {
+          // 大屏保留上一帧总览，避免单次失败把指标清空
+        })
+    }, 800)
+  }
+
   // ---- 大屏紧急事件 ----
   function acknowledgeCritical(): void {
     if (criticalIncident.value) acknowledged.value.add(criticalIncident.value.id)
@@ -172,7 +186,7 @@ export const useIncidentStore = defineStore('incident', () => {
     incidents, overview, home, loading, error, loaded, syncAt,
     pendingCount, handlingCount, criticalCount, closedToday,
     criticalIncident, breachActive,
-    byId, loadAll, loadDetail, scheduleRefresh,
+    byId, loadAll, loadDetail, scheduleRefresh, scheduleOverviewRefresh,
     acknowledgeCritical, spotlightCritical,
     accept, arrive, startHandle, submitTreatment, reviewClose, escalate, requestLinkage,
     makePhoto,

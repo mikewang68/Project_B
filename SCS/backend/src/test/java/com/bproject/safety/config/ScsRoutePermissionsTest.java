@@ -89,6 +89,7 @@ class ScsRoutePermissionsTest {
 
     assertEquals("safety:module:collision:execute", ScsRoutePermissions.required("POST", "/api/v1/collision/takeover"));
     assertEquals("safety:module:ops:execute", ScsRoutePermissions.required("POST", "/api/v1/ops/simulate"));
+    assertEquals("safety:person:detail:execute", ScsRoutePermissions.required("POST", "/api/v1/personnel/P-ZHAO/zone-review"));
   }
 
   @Test

@@ -28,7 +28,9 @@ const cards = computed(() => [
 const userName = computed(() => store.home?.userName ?? '')
 const userMeta = computed(() => {
   const h = store.home
-  return h ? `${h.role} · ${h.team} · ${h.shift}班 22:00-06:00` : '安全员 · 装卸一班 · 夜班 22:00-06:00'
+  if (!h) return '安全员 · 装卸一班 · 夜班 22:00-06:00'
+  const shift = h.shift.endsWith('班') ? h.shift : `${h.shift}班`
+  return `${h.role} · ${h.team} · ${shift} 22:00-06:00`
 })
 </script>
 
@@ -48,7 +50,7 @@ const userMeta = computed(() => {
     </header>
 
     <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:mobile-alerts',action:'EDIT'}"
-      type="button" class="m-btn m-btn--primary m-btn--block" style="min-height: 48px" @click="router.push('/mobile/hazards')">现场异常填报</button>
+      type="button" class="m-btn m-btn--primary m-btn--block m-home__report-btn" @click="router.push('/mobile/hazards')">现场异常填报</button>
 
     <section class="m-stat-grid">
       <div v-for="c in cards" :key="c.label" class="m-stat" :data-tone="c.tone">

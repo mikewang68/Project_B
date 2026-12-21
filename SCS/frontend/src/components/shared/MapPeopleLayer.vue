@@ -73,17 +73,23 @@ const items = computed<RenderItem[]>(() => {
   clusters.forEach((cluster, clusterIndex) => {
     const selectedOverlaps = selected !== undefined && clusterIndex === selectedOverlapIndex
     if (selectedOverlaps) {
-      const people = [selected, ...cluster.people]
       const direction = selected.x > 75 ? -1 : 1
-      const offset = props.width ? (24 / props.width) * 100 * direction : 0
+      const offset = props.width ? (26 / props.width) * 100 * direction : 0
+      const shiftedX = Math.max(2, Math.min(98, selected.x + offset))
+      // 选中人员已单独绘制，聚合点仅统计其余重叠人员，避免 1 + 2 看起来像 3 人。
+      if (cluster.people.length === 1) {
+        const other = cluster.people[0]
+        if (other) {
+          rendered.push({ kind: 'person', key: other.id, person: { ...other, x: shiftedX, y: selected.y } })
+        }
+        return
+      }
       rendered.push({
         kind: 'cluster',
         ...cluster,
-        key: `${selected.id}|${cluster.key}`,
-        people,
-        x: Math.max(2, Math.min(98, selected.x + offset)),
+        x: shiftedX,
         y: selected.y,
-        state: highestPersonnelRiskState(people),
+        state: highestPersonnelRiskState(cluster.people),
       })
       return
     }
@@ -235,18 +241,18 @@ onBeforeUnmount(() => {
         @click="selectPerson(person)"
       >
         <i :class="`is-${personnelRiskState(person)}`"></i>
-        <span><b>{{ person.name }} · {{ sourceLabel(person) }}</b><small>{{ person.area }} · {{ person.risk }}</small></span>
+        <span><b>{{ person.name }} · {{ sourceLabel(person) }}</b><small>{{ person.area }} · {{ person.zoneStatusLabel || person.risk }}</small></span>
       </button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.map-people-layer { position: absolute; inset: 0; z-index: 11; pointer-events: none; }
+.map-people-layer { position: absolute; inset: 0; z-index: 14; pointer-events: none; }
 .map-people-layer :deep(.personnel-marker) { pointer-events: auto; }
 .map-people__cluster {
   width: 34px; height: 34px; display: grid; place-items: center; position: absolute; z-index: 12;
-  padding: 0; border: 3px solid #fff; border-radius: 50%; color: #fff; background: var(--color-primary);
+  padding: 0; border: 3px solid #fff; border-radius: 50%; color: #fff; background: var(--color-success);
   box-shadow: 0 5px 13px rgb(31 45 61 / 24%); cursor: pointer; pointer-events: auto;
   transform: translate(-50%, -50%); transition: left .25s ease, top .25s ease, transform .18s ease;
 }
@@ -264,7 +270,7 @@ onBeforeUnmount(() => {
 .map-people__list.is-fallback { position: absolute; }
 .map-people__list-heading { display: flex; flex-direction: column; gap: 2px; padding: 5px 8px 7px; border-bottom: 1px solid var(--color-border-light); }
 .map-people__list-heading b { font-size: 12px; }
-.map-people__list-heading span { color: var(--color-text-tertiary); font-size: 10px; }
+.map-people__list-heading span { color: var(--color-text-tertiary); font-size: 13px; }
 .map-people__person-option {
   width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px; border: 0; border-radius: 7px;
   color: var(--color-text); background: transparent; text-align: left; cursor: pointer; font: inherit;
@@ -276,8 +282,8 @@ onBeforeUnmount(() => {
 .map-people__person-option > i.is-offline { background: var(--color-info); }
 .map-people__person-option span { min-width: 0; }
 .map-people__person-option b, .map-people__person-option small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-people__person-option b { font-size: 11px; }
-.map-people__person-option small { margin-top: 2px; color: var(--color-text-tertiary); font-size: 9px; }
+.map-people__person-option b { font-size: 13px; }
+.map-people__person-option small { margin-top: 2px; color: var(--color-text-tertiary); font-size: 12px; }
 
 @supports not selector(:popover-open) {
   .map-people__list[popover] { display: block; }

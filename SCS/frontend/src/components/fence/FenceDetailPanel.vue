@@ -23,7 +23,8 @@ const props = withDefaults(defineProps<{
   snapThresholdPx?: number
   geometryMetrics?: { area: number; perimeter: number } | null
   cadRisks?: CadRisk[]
-}>(), { isEditingExisting: false, selectedVertexIndex: null, snapMode: 'auto', snapThresholdPx: SNAP_RADIUS_PX, geometryMetrics: null, cadRisks: () => [] })
+  deviceOptions?: Array<{ id: string; name: string; type?: string; status?: string }>
+}>(), { isEditingExisting: false, selectedVertexIndex: null, snapMode: 'auto', snapThresholdPx: SNAP_RADIUS_PX, geometryMetrics: null, cadRisks: () => [], deviceOptions: () => [] })
 
 const emit = defineEmits<{
   'update:draft': [draft: FenceDraft]
@@ -145,6 +146,29 @@ const snapModes: Array<{ mode: SnapMode; label: string }> = [
             <el-option v-for="item in ['危险区域','设备区域','临时围栏','预警区域','授权区域']" :key="item" :label="item" :value="item" />
           </el-select>
         </label>
+        <label v-if="draft.kind === '设备区域'">
+          关联设备（任一运行时自动激活为禁区）
+          <el-select
+            :model-value="draft.linkedDeviceIds ?? []"
+            multiple
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="留空则仅按设备空间落入判定"
+            style="width: 100%"
+            @update:model-value="$emit('update:draft', { ...draft, linkedDeviceIds: Array.isArray($event) ? $event : [] })"
+          >
+            <el-option
+              v-for="dev in deviceOptions"
+              :key="dev.id"
+              :label="`${dev.name}（${dev.id}${dev.status ? ` · ${dev.status}` : ''}）`"
+              :value="dev.id"
+            />
+          </el-select>
+          <small style="color: var(--color-text-tertiary); display: block; margin-top: 4px; font-size: 13px;">
+            已生效的设备区域在关联设备运行或区域内有设备作业时，自动转为红/橙动态禁区并触发人员越界判定。
+          </small>
+        </label>
         <label>
           外围逻辑缓冲区（隔离带距离 · 米）
           <el-input-number
@@ -156,7 +180,7 @@ const snapModes: Array<{ mode: SnapMode; label: string }> = [
             style="width: 100%"
             @update:model-value="$emit('update:draft', { ...draft, bufferDistance: $event == null ? undefined : Number($event) })"
           />
-          <small style="color: var(--color-text-tertiary); display: block; margin-top: 4px; font-size: 11px;">
+          <small style="color: var(--color-text-tertiary); display: block; margin-top: 4px; font-size: 13px;">
             人员进入隔离带时触发黄色手环震动预警。告警与处置规则以现场配置为准，本模块不直接控制设备。距离须人工核定
           </small>
         </label>
@@ -214,6 +238,21 @@ const snapModes: Array<{ mode: SnapMode; label: string }> = [
         </template>
         <div><dt>当前版本</dt><dd>{{ fence.version }}</dd></div>
         <div><dt>状态</dt><dd><StatusBadge :status="fence.status" /></dd></div>
+        <template v-if="fence.kind === '设备区域'">
+          <div class="wide">
+            <dt>动态禁区联动</dt>
+            <dd>
+              <span :style="{ color: fence.dynamicActive ? '#f56c6c' : '#409eff', fontWeight: 700 }">
+                {{ fence.dynamicActive ? '运行中 · 禁入' : '待机 · 允许进入' }}
+              </span>
+              <small v-if="fence.activeReason" style="color: var(--color-text-secondary); margin-left: 8px;">{{ fence.activeReason }}</small>
+            </dd>
+          </div>
+          <div class="wide">
+            <dt>关联设备</dt>
+            <dd>{{ fence.linkedDeviceIds?.length ? fence.linkedDeviceIds.map((id) => deviceOptions.find((d) => d.id === id)?.name ? `${deviceOptions.find((d) => d.id === id)!.name}（${id}）` : id).join('、') : '未绑定（仅检测落入区域内的运行设备）' }}</dd>
+          </div>
+        </template>
         <div class="wide">
           <dt>外围逻辑缓冲区（隔离带）</dt>
           <dd>
@@ -249,10 +288,15 @@ const snapModes: Array<{ mode: SnapMode; label: string }> = [
       </div>
 
       <div class="edge-node-grid">
-        <span v-for="node in fence.nodes" :key="node.id" :data-state="node.state">
+        <RouterLink v-for="node in fence.nodes" :key="node.id" :to="{ path: '/operations', query: { node: node.id } }"
+          :data-state="node.state" :title="`在运维监控查看 ${node.id}`">
           <i></i>{{ node.id }}
           <b>{{ node.state === 'success' ? '✓' : node.state === 'failed' ? '失败' : node.state === 'syncing' ? '下发中' : '待下发' }}</b>
-        </span>
+        </RouterLink>
+      </div>
+
+      <div class="fence-related-links">
+        <RouterLink :to="{ path: '/alarms', query: { keyword: fence.id } }">查看该围栏相关告警 →</RouterLink>
       </div>
 
       <div class="fence-panel-actions">
@@ -300,11 +344,11 @@ const snapModes: Array<{ mode: SnapMode; label: string }> = [
 .cad-risk-option { display: grid; gap: 3px; width: 100%; padding: 8px; text-align: left; color: var(--color-text-primary); background: var(--color-primary-faint); border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; }
 .cad-risk-option:hover, .cad-risk-option:focus-visible { border-color: #155b91; outline: 0; }
 .cad-risk-option__title { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
-.cad-risk-option__title small, .cad-risk-option__alias { color: var(--color-text-secondary); font-size: 11px; }
-.cad-risk-option__note { color: var(--color-text-secondary); font-size: 11px; line-height: 1.4; }
-.cad-risk-warning { margin: 8px 0 0; color: #8b5e00; font-size: 11px; line-height: 1.45; }
+.cad-risk-option__title small, .cad-risk-option__alias { color: var(--color-text-secondary); font-size: 13px; }
+.cad-risk-option__note { color: var(--color-text-secondary); font-size: 13px; line-height: 1.4; }
+.cad-risk-warning { margin: 8px 0 0; color: #8b5e00; font-size: 13px; line-height: 1.45; }
 .cad-risk-empty { margin: 8px 0; color: var(--color-text-secondary); font-size: 12px; }
-.cad-risk-reopen { width: 100%; padding: 7px 8px; text-align: left; color: #155b91; background: var(--color-primary-faint); border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-size: 11px; }
+.cad-risk-reopen { width: 100%; padding: 7px 8px; text-align: left; color: #155b91; background: var(--color-primary-faint); border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-size: 13px; }
 .fence-geometry-summary, .fence-vertex-adjust__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-size: 12px; }
 .fence-geometry-summary { background: var(--color-primary-faint); padding: 10px; font-variant-numeric: tabular-nums; }
 .fence-geometry-summary b { display: block; margin-top: 4px; font-size: 14px; }
@@ -315,5 +359,8 @@ const snapModes: Array<{ mode: SnapMode; label: string }> = [
 .fence-vertex-adjust button { width: 100%; margin-top: 8px; min-height: 32px; color: #155b91; background: var(--color-primary-soft); border: 0; border-radius: 6px; cursor: pointer; }
 .fence-vertex-adjust button:disabled { opacity: .55; cursor: default; }
 .fence-form + .fence-panel-actions { grid-template-columns: 1fr 1fr 1.2fr; gap: 4px; padding-inline: 10px; }
-.fence-form + .fence-panel-actions button { padding: 0 3px; font-size: 11px; }
+.fence-form + .fence-panel-actions button { padding: 0 3px; font-size: 13px; }
+.fence-related-links { padding: 0 15px 10px; }
+.fence-related-links a { display: block; padding: 8px 10px; border-radius: 9px; color: var(--color-primary); background: var(--color-primary-soft); font-size: 13px; font-weight: 650; text-align: center; }
+.fence-related-links a:hover { background: #e8f3ff; }
 </style>

@@ -62,11 +62,11 @@ class FenceModuleIntegrationTest {
     }
 
     @Test
-    @DisplayName("围栏列表：4 条种子（坐标包 CAD-ZSB-V1.1 里的真实围栏），首条已生效 4/4")
+    @DisplayName("围栏列表：25 条种子（全量基线围栏含镂空区与 4 条股道侵限带），首条已生效 4/4")
     void list() throws Exception {
         mvc.perform(get("/api/v1/fences"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.list", hasSize(4)))
+                .andExpect(jsonPath("$.list", hasSize(25)))
                 .andExpect(jsonPath("$.list[0].status", is("已生效")))
                 .andExpect(jsonPath("$.list[0].edgeSynced", is(4)));
     }

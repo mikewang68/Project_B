@@ -92,4 +92,13 @@ public class PersonnelController {
         return service.remind(id, message);
     }
 
+    @PostMapping("/{id}/zone-review")
+    @Operation(summary = "复核解除人员位置风险（并同步关闭关联越界/靠近告警）")
+    public PersonnelService.ZoneReviewResult reviewZoneRisk(@PathVariable String id,
+                                                            @RequestBody(required = false) Map<String, String> body) {
+        String operator = body == null ? null : body.get("operator");
+        String note = body == null ? null : body.get("note");
+        return service.reviewZoneRisk(id, operator, note);
+    }
+
 }

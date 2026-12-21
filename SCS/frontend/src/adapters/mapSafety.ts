@@ -192,6 +192,15 @@ function areaContains(point: FencePoint, area: MapTarget): boolean {
   return parts.some((part) => part.length >= 3 && part.every(isFencePoint) && pointInPolygon(point, part).inside)
 }
 
+/** 按 CAD 八个分区顺序查找坐标所属分区编号；区外或坐标无效返回空字符串。 */
+export function findAreaCode(point: FencePoint | null | undefined): string {
+  if (!isFencePoint(point)) return ''
+  for (const area of uniqueAreas()) {
+    if (areaContains(point, area)) return area.id
+  }
+  return ''
+}
+
 /** 按 CAD 八个独立分区统计人员，边界按 mapAreas 顺序确定归属。 */
 export function areaPresence(people: PersonnelPoint[]): AreaPresence {
   const areas = uniqueAreas().map(area => ({ area, people: [] as PersonnelPoint[] }))

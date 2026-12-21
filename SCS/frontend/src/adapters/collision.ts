@@ -65,6 +65,14 @@ export function mapPair(dto: unknown): CollisionPair {
     alertId: d.alertId,
     pairId: d.pairId,
     steps: mapSteps(d.steps),
+    lateralOffset: finiteNumber(d.lateralOffset),
+    verticalClearance: finiteNumber(d.verticalClearance),
+    hookHeight: finiteNumber(d.hookHeight),
+    vehicleHeight: finiteNumber(d.vehicleHeight),
+    collinear: typeof d.collinear === 'boolean' ? d.collinear : undefined,
+    ttcSeconds: finiteNumber(d.ttcSeconds),
+    mitigationCode: typeof d.mitigationCode === 'string' && d.mitigationCode.trim() ? d.mitigationCode.trim() : undefined,
+    mitigationLabel: typeof d.mitigationLabel === 'string' && d.mitigationLabel.trim() ? d.mitigationLabel.trim() : undefined,
   }
 }
 

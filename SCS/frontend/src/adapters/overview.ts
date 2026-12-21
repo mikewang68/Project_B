@@ -1,11 +1,14 @@
 import type {
+  CollisionPairState,
   EquipmentPoint,
+  MapCollisionPair,
   OverviewAlert,
   OverviewDistributionDto,
   OverviewMapDto,
   OverviewSummaryDto,
   OverviewTrendDto,
   PersonnelPoint,
+  ZoneRiskStatus,
 } from '@/types/overview'
 import type { FenceRecord } from '@/types/fence'
 import { validFenceBoundary } from '@/components/fence/fenceBoundary'
@@ -16,7 +19,9 @@ import { validFenceBoundary } from '@/components/fence/fenceBoundary'
  */
 
 const MARKER_STATES = ['normal', 'warning', 'danger', 'offline'] as const
+const PAIR_STATES: readonly CollisionPairState[] = ['normal', 'warning', 'danger', 'uncertain', 'mitigated']
 const PERSON_RISKS = ['正常', '关注', '高风险'] as const
+const ZONE_STATUSES: readonly ZoneRiskStatus[] = ['NORMAL', 'IN_DANGER', 'IN_BUFFER', 'PENDING_REVIEW', 'BUFFER_RECOVERING']
 const EQUIP_TYPES = ['crane', 'tipper', 'vehicle', 'camera'] as const
 
 function hhmmss(iso: unknown): string {
@@ -94,6 +99,15 @@ export function mapPerson(input: unknown): PersonnelPoint {
     x: typeof d.x === 'number' ? d.x : NaN,
     y: typeof d.y === 'number' ? d.y : NaN,
     liveOverlay: Boolean(d.liveOverlay),
+    ...(typeof d.zoneStatus === 'string' && (ZONE_STATUSES as readonly string[]).includes(d.zoneStatus)
+      ? { zoneStatus: d.zoneStatus as ZoneRiskStatus } : {}),
+    ...(text(d.zoneStatusLabel) ? { zoneStatusLabel: text(d.zoneStatusLabel) } : {}),
+    ...(text(d.zoneFence) ? { zoneFence: text(d.zoneFence) } : {}),
+    ...(typeof d.zoneRecoverInSeconds === 'number' && Number.isFinite(d.zoneRecoverInSeconds)
+      ? { zoneRecoverInSeconds: d.zoneRecoverInSeconds } : {}),
+    ...(typeof d.zoneReviewRequired === 'boolean' ? { zoneReviewRequired: d.zoneReviewRequired } : {}),
+    ...(text(d.zoneLastReviewBy) ? { zoneLastReviewBy: text(d.zoneLastReviewBy) } : {}),
+    ...(text(d.zoneLastReviewAt) ? { zoneLastReviewAt: text(d.zoneLastReviewAt) } : {}),
   }
 }
 
@@ -111,6 +125,9 @@ export function mapEquipment(input: unknown): EquipmentPoint {
     x: typeof d.x === 'number' ? d.x : NaN,
     y: typeof d.y === 'number' ? d.y : NaN,
     liveOverlay: Boolean(d.liveOverlay),
+    ...(typeof d.lengthM === 'number' && Number.isFinite(d.lengthM) && d.lengthM > 0 ? { lengthM: d.lengthM } : {}),
+    ...(typeof d.widthM === 'number' && Number.isFinite(d.widthM) && d.widthM > 0 ? { widthM: d.widthM } : {}),
+    ...(text(d.status) ? { status: text(d.status) } : {}),
   }
 }
 
@@ -143,7 +160,19 @@ export function mapFences(dto: unknown): FenceRecord[] {
       edgeSynced: 0,
       edgeTotal: 0,
       polygon: f.polygon.map(({ x, y }) => ({ x, y })),
+      ...(Array.isArray(f.holes) && f.holes.length
+        ? {
+            holes: f.holes
+              .filter((ring): ring is Array<{ x: number; y: number }> => Array.isArray(ring) && ring.length >= 3 && ring.every(isMapPoint))
+              .map((ring) => ring.map(({ x, y }) => ({ x, y }))),
+          }
+        : {}),
       nodes: [],
+      ...(typeof f.dynamicActive === 'boolean' ? { dynamicActive: f.dynamicActive } : {}),
+      ...(text(f.activeReason) ? { activeReason: text(f.activeReason) } : {}),
+      ...(Array.isArray(f.linkedDeviceIds)
+        ? { linkedDeviceIds: f.linkedDeviceIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0) }
+        : {}),
     }]
   })
 }
@@ -155,6 +184,41 @@ export function isMapPoint(value: unknown): value is { x: number; y: number } {
   return typeof x === 'number' && x >= 0 && x <= 100 && typeof y === 'number' && y >= 0 && y <= 100
 }
 
+export function mapCollisionPair(input: unknown): MapCollisionPair | null {
+  if (!input || typeof input !== 'object') return null
+  const d = input as Record<string, unknown>
+  const fromId = text(d.fromId)
+  const toId = text(d.toId)
+  if (!fromId || !toId) return null
+  const state = (typeof d.state === 'string' && (PAIR_STATES as readonly string[]).includes(d.state)
+    ? d.state : 'normal') as CollisionPairState
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+  const distance = num(d.distance)
+  const relSpeed = num(d.relSpeed)
+  const mitigationLabel = text(d.mitigationLabel)
+  return {
+    id: text(d.id) ?? `${fromId}:${toId}`,
+    fromId,
+    toId,
+    distance,
+    relSpeed,
+    direction: text(d.direction),
+    risk: text(d.risk) ?? (state === 'mitigated' ? (mitigationLabel ?? '空间安全') : state === 'uncertain' ? '待确认' : state === 'danger' ? '严重' : state === 'warning' ? '预警' : '安全'),
+    state,
+    radarDown: Boolean(d.radarDown),
+    alertId: text(d.alertId),
+    live: Boolean(d.live),
+    lateralOffset: num(d.lateralOffset),
+    verticalClearance: num(d.verticalClearance),
+    hookHeight: num(d.hookHeight),
+    vehicleHeight: num(d.vehicleHeight),
+    collinear: typeof d.collinear === 'boolean' ? d.collinear : undefined,
+    ttcSeconds: num(d.ttcSeconds),
+    mitigationCode: text(d.mitigationCode),
+    mitigationLabel,
+  }
+}
+
 export function mapOverviewMap(dto: unknown): OverviewMapDto {
   const d = (dto ?? {}) as OverviewMapDto
   return {
@@ -163,6 +227,9 @@ export function mapOverviewMap(dto: unknown): OverviewMapDto {
     people: Array.isArray(d.people) ? d.people.map(mapPerson).filter(isMapPoint) : [],
     equipment: Array.isArray(d.equipment) ? d.equipment.map(mapEquipment).filter(isMapPoint) : [],
     fences: Array.isArray(d.fences) ? d.fences : [],
+    collisionPairs: Array.isArray(d.collisionPairs)
+      ? d.collisionPairs.map(mapCollisionPair).filter((item): item is MapCollisionPair => item !== null)
+      : [],
   }
 }
 

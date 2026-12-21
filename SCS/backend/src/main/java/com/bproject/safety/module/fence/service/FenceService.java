@@ -55,6 +55,10 @@ public class FenceService {
     /** 复查-3.3：围栏级分段锁（check-then-act 竞态收敛；与 AiEventService 同款）。 */
     private final com.bproject.safety.support.concurrency.KeyedLock keyedLock =
             new com.bproject.safety.support.concurrency.KeyedLock();
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EquipmentZoneStatusService equipmentZoneStatus;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.bproject.safety.module.personnel.service.PersonnelPositionService> personnelPositions;
 
     /**
      * 复查-D1：编辑器视图——TO_REVIEW 且存在草稿时叠加草稿几何/版本号，
@@ -67,12 +71,18 @@ public class FenceService {
         return repository.findDraft(f.id)
                 .map(draft -> {
                     DemoFence view = f.copy();
+                    view.name = draft.name;
+                    view.kind = draft.kind;
+                    view.tone = draft.tone;
                     view.version = draft.version;
                     view.riskCode = draft.riskCode;
                     view.polygon = draft.polygon;
                     view.bufferDistance = draft.bufferDistance;
                     view.bufferPolygon = draft.bufferPolygon;
                     view.teams = draft.teams;
+                    view.linkedDeviceIds = draft.linkedDeviceIds == null
+                            ? new java.util.ArrayList<>()
+                            : new java.util.ArrayList<>(draft.linkedDeviceIds);
                     return view;
                 })
                 .orElse(f);
@@ -87,9 +97,13 @@ public class FenceService {
         }
     }
 
+    private DemoFence decorate(DemoFence f) {
+        return equipmentZoneStatus == null ? f : equipmentZoneStatus.decorate(f);
+    }
+
     public List<DemoFence> list(String keyword, String status, String kind) {
         String kw = keyword == null ? "" : keyword.trim();
-        return repository.findAll().stream().filter(f ->
+        List<DemoFence> result = repository.findAll().stream().filter(f ->
                 (kw.isEmpty() || f.name.contains(kw) || f.id.contains(kw))
                         && (status == null || status.isBlank()
                                 || (FenceStatuses.normalize(status) != null
@@ -97,10 +111,11 @@ public class FenceService {
                         && (kind == null || kind.isBlank() || kind.equals(f.kind)))
                 .map(this::withDraftOverlay)
                 .toList();
+        return equipmentZoneStatus == null ? result : equipmentZoneStatus.decorateAll(result);
     }
 
     public DemoFence get(String id) {
-        return withDraftOverlay(require(id));
+        return decorate(withDraftOverlay(require(id)));
     }
 
     @Transactional
@@ -117,7 +132,7 @@ public class FenceService {
         f.id = nextFenceId();
         applyBasics(f, req.name(), req.kind() == null ? "临时围栏" : req.kind(),
                 req.riskLevel(), req.teams(), req.startsAt(), req.endsAt(), req.polygon(),
-                req.bufferDistance());
+                req.bufferDistance(), req.linkedDeviceIds(), true);
         boolean review = Boolean.TRUE.equals(req.submitReview());
         f.version = "v1.0";
         f.statusCode = review ? FenceStatuses.TO_REVIEW : FenceStatuses.DRAFT;
@@ -147,7 +162,7 @@ public class FenceService {
             throw ApiException.unprocessable("非法围栏类型: " + req.kind());
         }
         applyBasics(f, req.name(), req.kind() == null ? f.kind : req.kind(), req.riskLevel(), req.teams(), req.startsAt(), req.endsAt(),
-                req.polygon(), req.bufferDistance());
+                req.polygon(), req.bufferDistance(), req.linkedDeviceIds(), false);
         // 已生效围栏被编辑后回到待评审，版本递增，需要重新发布（专业配置中心口径）
         if (FenceStatuses.EFFECTIVE.equals(f.statusCode) || FenceStatuses.MISMATCH.equals(f.statusCode)) {
             f.statusCode = FenceStatuses.TO_REVIEW;
@@ -203,8 +218,12 @@ public class FenceService {
         f.effectiveAt = "立即生效";
         f.updatedAt = OffsetDateTime.now(clock);
         repository.save(f);
+        if (personnelPositions != null) {
+            personnelPositions.ifAvailable(
+                    com.bproject.safety.module.personnel.service.PersonnelPositionService::reEvaluateAllOnline);
+        }
         publish(f, "publish");
-        return f;
+        return decorate(f);
     }
 
     /** 单节点重新下发：指定节点恢复 success；全部成功后围栏恢复已生效。
@@ -304,7 +323,7 @@ public class FenceService {
 
     private void applyBasics(DemoFence f, String name, String kind, String risk, String teams,
                              String startsAt, String endsAt, List<FencePoint> polygon,
-                             Double bufferDistance) {
+                             Double bufferDistance, List<String> linkedDeviceIds, boolean replaceWhenNull) {
         f.name = name;
         f.kind = kind;
         f.tone = toneOf(kind);
@@ -322,6 +341,15 @@ public class FenceService {
         }
         if (polygon != null) {
             f.polygon = List.copyOf(polygon);
+        }
+        if (linkedDeviceIds != null) {
+            f.linkedDeviceIds = new java.util.ArrayList<>(linkedDeviceIds.stream()
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(String::trim)
+                    .distinct()
+                    .toList());
+        } else if (replaceWhenNull || f.linkedDeviceIds == null) {
+            f.linkedDeviceIds = new java.util.ArrayList<>();
         }
         f.bufferDistance = (bufferDistance != null && bufferDistance > 0) ? bufferDistance : 5.0;
         f.bufferPolygon = com.bproject.safety.common.geo.Polygon2D.expandPolygon(f.polygon, f.bufferDistance);

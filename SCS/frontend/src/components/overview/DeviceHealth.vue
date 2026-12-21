@@ -29,7 +29,10 @@ const rate = computed(() => {
       <div><span>DEVICE HEALTH</span><h2>设备健康</h2>
         <p>{{ demo ? '设备台账为 Demo 数据' : '关键感知设备在线状态' }}</p>
       </div>
-      <span class="health-rate">{{ rate }}%</span>
+      <div class="device-health-head-actions">
+        <RouterLink class="chart-more-link" to="/operations">运维监控 →</RouterLink>
+        <span class="health-rate">{{ rate }}%</span>
+      </div>
     </header>
     <div class="device-health-list">
       <div v-for="device in devices" :key="device.label" class="device-health-row">

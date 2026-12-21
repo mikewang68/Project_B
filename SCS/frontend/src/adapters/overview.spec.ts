@@ -28,6 +28,17 @@ describe('overview adapter', () => {
     expect(map.people[0]!.liveOverlay).toBe(true)
     expect(map.people[0]!.state).toBe('danger')
     expect(map.equipment[0]!.type).toBe('crane')
+    expect(map.collisionPairs).toEqual([])
+    const withPairs = mapOverviewMap({
+      collisionPairs: [
+        { id: 'VEH-08:CRANE-01', fromId: 'VEH-08', toId: 'CRANE-01', distance: 7.4, relSpeed: 1.2, direction: '接近', risk: '预警', state: 'warning', radarDown: false, live: true },
+        { id: 'VEH-07:TIP-02', fromId: 'VEH-07', toId: 'TIP-02', risk: '待确认', state: 'uncertain', radarDown: true },
+        { fromId: '', toId: 'CRANE-01' },
+      ],
+    })
+    expect(withPairs.collisionPairs).toHaveLength(2)
+    expect(withPairs.collisionPairs?.[0]).toMatchObject({ fromId: 'VEH-08', toId: 'CRANE-01', distance: 7.4, state: 'warning', risk: '预警', live: true })
+    expect(withPairs.collisionPairs?.[1]).toMatchObject({ fromId: 'VEH-07', toId: 'TIP-02', distance: undefined, state: 'uncertain', radarDown: true })
     const fences = mapFences(map)
     expect(fences[0]!.polygon).toEqual(map.fences[0]!.polygon)
     expect(fences[0]!.tone).toBe('danger')

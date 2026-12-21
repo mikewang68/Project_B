@@ -1,5 +1,6 @@
 package com.bproject.safety.module.alert.repository;
 
+import com.bproject.safety.module.alert.model.AlertEvidence;
 import com.bproject.safety.module.alert.model.AlertPageResult;
 import com.bproject.safety.module.alert.model.AlertStatuses;
 import com.bproject.safety.module.alert.model.DemoAlert;
@@ -286,7 +287,8 @@ public class InMemoryAlertRepository implements AlertRepository, DemoClearableSt
             return true;
         }
         return contains(a.id, kw) || contains(a.title, kw) || contains(a.target, kw)
-                || contains(a.ruleId, kw) || contains(a.assignee, kw);
+                || contains(a.dedupKey, kw) || contains(a.ruleId, kw) || contains(a.assignee, kw)
+                || (a.evidence instanceof AlertEvidence.AiEvidence ai && kw.trim().equalsIgnoreCase(ai.camera()));
     }
 
     private boolean contains(String v, String kw) {

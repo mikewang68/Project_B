@@ -11,6 +11,7 @@ const incident = vi.hoisted(() => ({
   breachActive: false,
   loadAll: vi.fn().mockResolvedValue(undefined),
   scheduleRefresh: vi.fn(),
+  scheduleOverviewRefresh: vi.fn(),
   acknowledgeCritical: vi.fn(),
   spotlightCritical: vi.fn().mockResolvedValue(false),
 }))
@@ -48,6 +49,11 @@ describe('safety screen live refresh', () => {
 
     live.alert?.({ type: 'person.moved' })
     expect(incident.scheduleRefresh).not.toHaveBeenCalled()
+    expect(incident.scheduleOverviewRefresh).not.toHaveBeenCalled()
+
+    live.alert?.({ type: 'collision.changed' })
+    expect(incident.scheduleRefresh).not.toHaveBeenCalled()
+    expect(incident.scheduleOverviewRefresh).toHaveBeenCalledTimes(1)
 
     live.alert?.({ type: 'alert.changed' })
     expect(incident.scheduleRefresh).toHaveBeenCalledTimes(1)

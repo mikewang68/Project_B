@@ -57,12 +57,49 @@
       --fence-line: var(--map-warning);
       --fence-zone: rgb(242 189 103 / 18%);
     }
-    > polygon, > polyline { fill: var(--fence-zone); stroke: var(--fence-line); }
+    > polygon, > polyline, > .fence-core { fill: var(--fence-zone); stroke: var(--fence-line); }
     .fence-vertex { fill: var(--map-base); stroke: var(--fence-line); }
     .fence-buffer-zone { stroke: rgb(255 190 85 / 31%); }
     &.is-selected .fence-buffer-zone { stroke: rgb(255 190 85 / 48%); }
-    &.is-selected polygon { filter: drop-shadow(0 1px 2px #061522); }
+    &[data-kind="设备区域"]:not([data-dynamic-active="true"]) { --fence-line: #75d9ff; --fence-zone: rgb(72 187 224 / 14%); }
+    &[data-kind="设备区域"] .fence-buffer-zone { stroke: rgb(117 217 255 / 22%); }
+    &[data-kind="设备区域"].is-selected .fence-buffer-zone { stroke: rgb(117 217 255 / 38%); }
+    &[data-kind="设备区域"][data-dynamic-active="true"] { --fence-line: var(--map-danger); --fence-zone: rgb(255 96 105 / 22%); }
+    &[data-kind="设备区域"][data-dynamic-active="true"] .fence-buffer-zone { stroke: rgb(255 190 85 / 34%); }
+    &[data-kind="设备区域"][data-dynamic-active="true"].is-selected .fence-buffer-zone { stroke: rgb(255 190 85 / 50%); }
+    &[data-rail-track="true"] > :is(polygon, .fence-core) { fill: rgb(255 96 105 / 24%); stroke: var(--map-danger); stroke-dasharray: 6 3; }
+    &.is-selected :is(polygon, .fence-core) { filter: drop-shadow(0 1px 2px #061522); }
+    --curtain-color: #38bdf8;
+    --curtain-top: #7dd3fc;
+    --curtain-base-op: .36;
+    --curtain-mid-op: .18;
+    &[data-tone="danger"], &[data-kind="设备区域"][data-dynamic-active="true"] { --curtain-color: #ff5c66; --curtain-top: #ff8e95; --curtain-base-op: .44; --curtain-mid-op: .22; }
+    &:is([data-tone="warning"], [data-tone="temporary"]) { --curtain-color: #ffbd59; --curtain-top: #ffd68a; --curtain-base-op: .38; --curtain-mid-op: .18; }
+    &[data-kind="设备区域"]:not([data-dynamic-active="true"]) { --curtain-color: #38bdf8; --curtain-top: #7dd3fc; --curtain-base-op: .32; --curtain-mid-op: .14; }
   }
+  // 深色大屏 2.5D 建筑体块与高度差标尺
+  .ext-shadow { fill: rgb(2 10 18 / 45%); }
+  .ext-wall--front { fill: #1d3c56; stroke: #4b7494; }
+  .ext-wall--side { fill: #152e44; stroke: #3d6380; }
+  .ext-roof { fill: #2c5272; stroke: #76a6ca; }
+  .ext-roof--warehouse { fill: #2b5478; stroke: #8ec1e0; }
+  .ext-bay-ridge { stroke: #6ea1c4; }
+  .ext-silo__body { fill: #2a5574; stroke: #78adc9; }
+  .ext-silo__roof { fill: #43779a; stroke: #9fd2eb; }
+  .ext-silo__hatch { fill: #b7e2f7; }
+  .ext-room__wall { fill: #694534; stroke: #c4845a; }
+  .ext-room__roof { fill: #8c5d45; stroke: #f0ae7d; }
+  .ext-room__chute { fill: #7c543e; stroke: #e6a470; }
+  .ext-gantry__leg { stroke: #c97a2d; }
+  .ext-gantry__beam { stroke: #ffad54; }
+  .ext-gantry__trolley { fill: #102438; stroke: #ffd089; }
+  .collision-elev-pole, .collision-elev-beam { stroke: #7dd3fc; }
+  .collision-elev-hook { fill: #38bdf8; stroke: #0c2033; }
+  .collision-elev-group[data-elev-state="risk"] :is(.collision-elev-pole, .collision-elev-beam) { stroke: var(--map-danger); }
+  .collision-elev-group[data-elev-state="risk"] .collision-elev-hook { fill: var(--map-danger); }
+  .collision-elev-badge { border-color: #66b1ff; background: rgb(16 42 71 / 94%); color: #a8dcff; }
+  .collision-elev-badge[data-elev-state="risk"] { border-color: var(--map-danger); background: rgb(62 20 26 / 95%); color: #ffb3b8; }
+  .fence-label.is-dynamic-active .fence-status { color: var(--map-danger); font-weight: 700; }
   .map-distance line { stroke: var(--map-warning); }
   .map-distance-end { background: var(--map-warning); border-color: var(--map-base); }
   .map-annotations line { stroke: #ffe18b; }
@@ -77,6 +114,7 @@
     &:is([data-state="offline"], .is-offline) { --marker: #afbdcc; }
     > i { background: var(--marker); border-color: var(--map-base); }
   }
+  .personnel-marker[data-low-battery="true"]:not([data-state="offline"]):not([data-state="danger"]) > i { background: var(--map-warning); }
   .personnel-marker .personnel-marker__core, .map-people__cluster[class] {
     color: #071521;
     background: var(--marker);
@@ -88,6 +126,11 @@
   .personnel-marker.is-selected, .map-people__cluster[aria-expanded="true"] { outline: 2px solid white; outline-offset: 2px; }
   .equipment-marker > span { color: var(--map-accent); background: var(--map-base); border-color: var(--map-accent); }
   .equipment-marker:not([data-state="normal"]) > span { color: var(--marker); border-color: var(--marker); }
+  .equipment-marker__tag { color: var(--map-text); background: rgb(11 25 40 / 92%); border-color: var(--map-edge); }
+  .collision-distance-pill { color: var(--map-text); background: rgb(11 25 40 / 92%); border-color: var(--map-edge); }
+  .collision-distance-pill[data-state="mitigated"] { color: #8ec5ff; border-color: #66b1ff; border-style: dashed; background: rgb(16 42 71 / 92%); }
+  .collision-distance-pill[data-state="warning"], .collision-distance-pill[data-state="uncertain"] { color: var(--map-warning); border-color: var(--map-warning); }
+  .collision-distance-pill[data-state="danger"] { color: var(--map-danger); border-color: var(--map-danger); }
   .map-people__list-heading { border-color: var(--map-edge); }
   .map-people__person-option { color: var(--map-text); }
   .map-people__list-heading span, .map-people__person-option small, .marker-tooltip small { color: var(--map-secondary); }

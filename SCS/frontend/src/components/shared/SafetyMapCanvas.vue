@@ -3,6 +3,7 @@ import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { useMapViewport } from '@/composables/useMapViewport'
 import MapControls from './MapControls.vue'
 import EquipmentMarker from '@/components/overview/EquipmentMarker.vue'
+import MapCollisionLayer from './MapCollisionLayer.vue'
 import MapPeopleLayer from './MapPeopleLayer.vue'
 import FenceVertexHandles from './FenceVertexHandles.vue'
 import MapTools from './MapTools.vue'
@@ -23,13 +24,14 @@ import { useMapTools } from '@/composables/useMapTools'
 import type { MapLayer, MapLocation } from '@/types/mapLocation'
 import { PLAN_RATIO, toPlanView } from '@/adapters/sitePlan'
 import { sitePlan } from '@/generated/sitePlan'
-import type { EquipmentPoint, PersonnelPoint } from '@/types/overview'
+import type { EquipmentPoint, MapCollisionPair, PersonnelPoint } from '@/types/overview'
 import type { FencePoint, FenceRecord } from '@/types/fence'
 import type { TrackPoint } from '@/types/personnel'
 import { SNAP_RADIUS_PX, snapFencePoint } from '@/components/fence/fenceGeometry'
 import type { SnapMode } from '@/components/fence/fenceGeometry'
 import FencePolygon from './FencePolygon.vue'
 import SitePlanLayer from './SitePlanLayer.vue'
+import SafetyMap3DLayer from './SafetyMap3DLayer.vue'
 import { fenceLabelAnchor, fenceMapLabel } from './fenceMapLabel'
 import type { FenceLabelAnchor } from './fenceMapLabel'
 
@@ -47,8 +49,13 @@ const props = withDefaults(defineProps<{
   dataAvailable?: boolean
   theme?: 'light' | 'dark'
   equipment?: EquipmentPoint[]
+  collisionPairs?: MapCollisionPair[]
+  alwaysShowSafePairs?: boolean
+  highlightedEquipmentIds?: string[]
+  hideNavigator?: boolean
   fences?: FenceRecord[]
   selectedPersonId?: string | undefined
+  selectedEquipmentId?: string | undefined
   selectedFenceId?: string | undefined
   editPoints?: FencePoint[]
   /** 编辑预览的隔离带距离（米）。 */
@@ -63,14 +70,19 @@ const props = withDefaults(defineProps<{
   canUndo?: boolean | undefined
   location?: MapLocation | null | undefined
 }>(), {
-  dataAvailable: true, people: () => [], equipment: () => [], fences: () => [], selectedPersonId: '',
-  selectedFenceId: '', editPoints: () => [], editBufferDistance: undefined,
+  dataAvailable: true, people: () => [], equipment: () => [], collisionPairs: () => [],
+  alwaysShowSafePairs: false, highlightedEquipmentIds: () => [], hideNavigator: false,
+  fences: () => [], selectedPersonId: '',
+  selectedEquipmentId: '', selectedFenceId: '', editPoints: () => [], editBufferDistance: undefined,
   snapMode: 'auto', snapThresholdPx: SNAP_RADIUS_PX, selectedVertexIndex: null,
   track: () => [], trackIndex: 0, editing: false, showEquipment: true,
 })
 
 const emit = defineEmits<{
   selectPerson: [person: PersonnelPoint, mapOnly?: boolean]
+  selectEquipment: [equipment: EquipmentPoint]
+  selectPair: [pair: MapCollisionPair]
+  areaChange: [areaCode: string]
   clearSelection: []
   selectFence: [fence: FenceRecord]
   mapPoint: [point: FencePoint]
@@ -84,6 +96,7 @@ const emit = defineEmits<{
 const slots = defineSlots<{ overlay?: (props: { popupStyle: { left: string; top: string } }) => unknown }>()
 const canvas = useTemplateRef<HTMLDivElement>('canvas')
 const surface = useTemplateRef<HTMLDivElement>('surface')
+const map3d = useTemplateRef<InstanceType<typeof SafetyMap3DLayer>>('map3d')
 const exporter = useTemplateRef<InstanceType<typeof MapExportDialog>>('exporter')
 const { expanded, fallback, toggle: toggleFullscreen } = useMapFullscreen(canvas)
 const viewport = useMapViewport(surface)
@@ -91,18 +104,38 @@ const { zoom, maxZoom, planStyle, dragging, ruler, size, width, height, view, st
   wheel, start, drag, end, guardClick, keydown } = viewport
 const localId = shallowRef('')
 const selectedPerson = computed(() => props.people.find(p => p.id === (localId.value || props.selectedPersonId)))
+const selectedEquipment = computed(() => props.equipment.find(e => e.id === props.selectedEquipmentId))
+const selectedFenceAnchor = computed(() => {
+  const fence = props.fences.find(f => f.id === props.selectedFenceId)
+  if (!fence?.polygon.length) return undefined
+  const sum = fence.polygon.reduce((acc, point) => ({ x: acc.x + point.x, y: acc.y + point.y }), { x: 0, y: 0 })
+  return { x: sum.x / fence.polygon.length, y: sum.y / fence.polygon.length }
+})
 useMapLabelLayout(canvas)
 const tools = useMapTools(viewport, selectedPerson, () => props.location)
 const { layers, toggleLayer, measuring, marks, measureText, measure, toggleMeasure, following, toggleFollow,
   highlight, dismissLocation, jump, focusGroup } = tools
-const { areaCode, destination, clearDestination, beginPan, navigate, resetMap } = useMapNavigation(props, viewport, tools, person => {
+const urlViewParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null
+const view25d = shallowRef(urlViewParam === '25d')
+const freeView3d = shallowRef(false)
+const canToggle25d = computed(() => !props.editing && !measuring.value)
+const effective25d = computed(() => view25d.value && canToggle25d.value)
+watch(effective25d, (active) => { if (!active) freeView3d.value = false })
+function toggle25d() {
+  if (!canToggle25d.value) return
+  view25d.value = !view25d.value
+}
+const { areaCode, destination, clearDestination, clearPicked, beginPan, navigate, resetMap, selectArea } = useMapNavigation(props, viewport, tools, person => {
   if (!slots.overlay) localId.value = person.id
   emit('selectPerson', person, true)
 }, () => {
   localId.value = ''
   exporter.value?.close()
   emit('clearSelection')
-})
+}, view25d)
+if (urlViewParam === '25d') view25d.value = true
+else if (urlViewParam === '2d') view25d.value = false
+watch(areaCode, (code) => emit('areaChange', code), { immediate: true })
 const totals = computed(() => {
   const list = props.currentPeople ?? props.people
   return props.dataAvailable && (props.currentPeople !== undefined || list.length > 0) ? areaTotals(list) : undefined
@@ -133,14 +166,22 @@ const snapshotCaption = computed(() => {
   else if (!props.track.length && position.value && distance.value) parts.push(position.value.source, position.value.reading)
   return parts.join(' · ')
 })
+const isRailTrackFence = (fence: Pick<FenceRecord, 'id'>) => fence.id.startsWith('FENCE-TRACK-')
 const available = computed(() => {
-  const list: MapLayer[] = ['labels', 'fences', 'risks']
+  const list: MapLayer[] = ['labels', 'fences']
+  if (props.fences.some(isRailTrackFence)) list.push('railTracks')
+  list.push('risks')
   if (props.people.length) list.push('people')
   if (props.showEquipment && props.equipment.length) list.push('equipment')
+  if (props.showEquipment && props.collisionPairs.length) list.push('collision')
   if (props.track.length) list.push('track')
   list.push('minimap')
   return list
 })
+const highlightedSet = computed(() => new Set(props.highlightedEquipmentIds))
+const showOverlay = computed(() => !measuring.value && !highlight.value && !following.value
+  && (!destination.value || destination.value.kind === 'area')
+  && (layers.people || !!selectedEquipment.value || !!selectedFenceAnchor.value))
 const vertexPreview = shallowRef<FencePoint[] | null>(null)
 const draftPoints = computed(() => vertexPreview.value ?? props.editPoints)
 const showInset = computed(() => layers.minimap && zoom.value > 1 && width.value > 0 && size.value.width >= 300)
@@ -153,6 +194,20 @@ function selectPerson(person: PersonnelPoint) {
   if (expanded.value) emit('selectPerson', person, true)
   else emit('selectPerson', person)
 }
+function selectEquipment(equipment: EquipmentPoint) {
+  if (measuring.value || props.editing) return
+  dismissLocation()
+  clearPicked()
+  localId.value = ''
+  emit('selectEquipment', equipment)
+}
+function selectPair(pair: MapCollisionPair) {
+  if (measuring.value || props.editing) return
+  dismissLocation()
+  clearPicked()
+  localId.value = ''
+  emit('selectPair', pair)
+}
 watch(() => props.selectedPersonId, () => { localId.value = '' })
 watch(() => props.editing, () => {
   vertexPreview.value = null
@@ -160,17 +215,25 @@ watch(() => props.editing, () => {
 })
 function handleKey(event: KeyboardEvent) {
   if (event.altKey || event.metaKey || event.ctrlKey) return
-  if (event.key.startsWith('Arrow')) beginPan()
   if (event.key === '0' || event.key === 'Home') {
     event.preventDefault()
-    return resetMap()
+    return handleResetMap()
   }
+  if (effective25d.value) return
+  if (event.key.startsWith('Arrow')) beginPan()
   keydown(event)
 }
 function escape(event: KeyboardEvent) {
-  if (!measuring.value) return
-  event.preventDefault()
-  toggleMeasure()
+  if (measuring.value) {
+    event.preventDefault()
+    toggleMeasure()
+    return
+  }
+  if (localId.value || props.selectedPersonId || props.selectedEquipmentId || props.selectedFenceId) {
+    event.preventDefault()
+    localId.value = ''
+    emit('clearSelection')
+  }
 }
 const targetPoints = computed(() => {
   if (props.editing && props.editPoints.length) return props.editPoints
@@ -182,6 +245,73 @@ const targetLabel = computed(() => {
   if (props.editing) return '聚焦编辑区域'
   return selectedPerson.value ? '定位选中人员' : '聚焦选中围栏'
 })
+function handleStep(delta: number) {
+  if (effective25d.value) {
+    map3d.value?.stepZoom(delta)
+    return
+  }
+  step(delta)
+}
+function handleResetMap() {
+  resetMap()
+  if (effective25d.value) map3d.value?.resetView()
+}
+function handleLocate() {
+  locate()
+  if (effective25d.value && targetPoints.value.length) map3d.value?.focusPoints(targetPoints.value)
+}
+function handleNavigate(...args: Parameters<typeof navigate>) {
+  navigate(...args)
+  const choice = args[0]
+  if (effective25d.value && 'points' in choice && Array.isArray(choice.points) && choice.points.length) {
+    map3d.value?.focusPoints(choice.points)
+  } else if (effective25d.value && choice.kind === 'person') {
+    const person = props.people.find(p => p.id === choice.id)
+    if (person) map3d.value?.focusPoints([person])
+  } else if (effective25d.value && choice.kind === 'equipment') {
+    const eq = props.equipment.find(e => e.id === choice.id)
+    if (eq) map3d.value?.focusPoints([eq])
+  } else if (effective25d.value && choice.kind === 'fence') {
+    const fence = props.fences.find(f => f.id === choice.id)
+    if (fence?.polygon.length) map3d.value?.focusPoints(fence.polygon)
+  }
+}
+function handleSelectArea(code: string) {
+  selectArea(code)
+  if (!effective25d.value) return
+  if (!code || code === 'ALL') {
+    map3d.value?.resetView()
+    return
+  }
+  const area = sitePlan.areas.find(a => a.code === code || a.legacyCode === code)
+  const pts = area?.partsPct.flat().map(([x, y]) => ({ x, y })) ?? []
+  if (pts.length) map3d.value?.focusPoints(pts)
+}
+function handleFocusGroup(points: FencePoint[]) {
+  focusGroup(points)
+  if (effective25d.value && points.length) map3d.value?.focusPoints(points)
+}
+function handleSelectFence3d(fence: FenceRecord) {
+  if (props.editing || measuring.value) return
+  clearDestination()
+  emit('selectFence', fence)
+}
+function handleSurfaceWheel(event: WheelEvent) {
+  if (effective25d.value) return
+  wheel(event)
+}
+function handleSurfacePointerDown(event: PointerEvent) {
+  if (effective25d.value) return
+  start(event)
+}
+function handleSurfacePointerMove(event: PointerEvent) {
+  if (effective25d.value) return
+  drag(event)
+}
+function handleSurfacePointerEnd(event: PointerEvent) {
+  if (effective25d.value) return
+  end(event)
+}
 function locate() {
   clearDestination()
   if (props.track.length) {
@@ -194,34 +324,49 @@ function locate() {
 }
 function focusSafety(points: FencePoint[]) {
   if (position.value?.distance) layers.fences = true
-  focusGroup(points)
+  handleFocusGroup(points)
 }
-defineExpose({ locate })
+defineExpose({
+  locate: handleLocate,
+  navigateArea: handleSelectArea,
+  focusPoints: handleFocusGroup,
+  resetMap: handleResetMap,
+})
 // 只响应选择变化，实时上报和轨迹回放不抢回用户手动平移的视野。
 watch(() => props.selectedFenceId, (id, previous) => {
   if (previous && id && zoom.value > 1 && !highlight.value) locate()
 })
 
 const popupStyle = computed(() => {
-  const person = selectedPerson.value
-  if (!person) return { left: '0px', top: '0px' }
-  const x = width.value * person.x / 100, y = height.value * person.y / 100
+  const target = selectedPerson.value ?? selectedEquipment.value ?? selectedFenceAnchor.value
+  if (!target) return { left: '0px', top: '0px' }
+  const x = width.value * target.x / 100, y = height.value * target.y / 100
   const left = width.value * view.value.x - size.value.width / 2
   const top = height.value * view.value.y - size.value.height / 2
   // 优先把信息卡放在距离线的另一侧，靠近画布边缘时以卡片可见为先。
-  const lineToRight = distance.value && distance.value.nearest.x > person.x
-  const useLeft = x + 250 > left + size.value.width || (lineToRight && x - 250 >= left)
-  const preferred = useLeft ? x - 244 : x + 22
+  const lineToRight = !!selectedPerson.value && distance.value && distance.value.nearest.x > target.x
+  const isEquip = !selectedPerson.value && !!selectedEquipment.value
+  const reserveW = isEquip ? 318 : 268
+  const reserveH = isEquip ? 350 : 346
+  const minTop = isEquip ? 52 : 8
+  const useLeft = x + reserveW + 22 > left + size.value.width || (lineToRight && x - reserveW - 16 >= left)
+  const preferred = useLeft ? x - reserveW - 16 : x + 22
   return {
-    left: `${Math.max(left + 6, Math.min(preferred, left + size.value.width - 228))}px`,
-    top: `${Math.max(top + 8, Math.min(y - 48, top + size.value.height - 248))}px`,
+    left: `${Math.max(left + 6, Math.min(preferred, left + size.value.width - reserveW))}px`,
+    top: `${Math.max(top + minTop, Math.min(y - 48, top + size.value.height - reserveH))}px`,
   }
 })
 
-/** 围栏名称用 HTML 写，字号不跟着平面图缩放；落点见 fenceMapLabel.ts。 */
-const visibleFences = computed(() => layers.fences
-  ? props.fences.filter(fence => !props.editing || fence.id !== props.selectedFenceId)
-  : [])
+/** 围栏名称用 HTML 写，字号不跟着平面图缩放；落点见 fenceMapLabel.ts。铁路股道侵限带默认由专用图层筛选控制，被主动选中时始终显示。 */
+const visibleFences = computed(() => {
+  if (!layers.fences) return []
+  const focusedId = destination.value?.kind === 'fence' ? destination.value.id : props.selectedFenceId
+  return props.fences.filter(fence => {
+    if (props.editing && fence.id === props.selectedFenceId) return false
+    if (isRailTrackFence(fence) && !layers.railTracks && fence.id !== focusedId) return false
+    return true
+  })
+})
 const fenceLabels = computed(() => visibleFences.value
   .map((fence) => ({ fence, anchor: fenceLabelAnchor(fence) }))
   .filter((item): item is { fence: FenceRecord; anchor: FenceLabelAnchor } => item.anchor !== null))
@@ -247,7 +392,13 @@ function selectFence(event: MouseEvent, fence: FenceRecord) {
 }
 
 function addPoint(event: MouseEvent): void {
-  if (!props.editing && !measuring.value) return
+  if (!props.editing && !measuring.value) {
+    if (localId.value || props.selectedPersonId || props.selectedEquipmentId || props.selectedFenceId) {
+      localId.value = ''
+      emit('clearSelection')
+    }
+    return
+  }
   event.stopPropagation()
   const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
   if (!bounds.width || !bounds.height) return
@@ -266,18 +417,52 @@ function addPoint(event: MouseEvent): void {
 <template>
   <Teleport :to="fallback ?? 'body'" :disabled="!fallback">
     <div ref="canvas" class="shared-map-canvas" :data-theme="theme ?? 'light'"
-      :class="{ 'is-editing': editing, 'is-dragging': dragging, 'is-measuring': measuring, 'hide-labels': !layers.labels, 'has-inset': showInset }"
+      :class="{ 'is-editing': editing, 'is-dragging': dragging, 'is-measuring': measuring, 'is-25d': effective25d, 'no-navigator': hideNavigator, 'hide-labels': !layers.labels, 'has-inset': showInset }"
       :style="{ '--site-plan-ratio': PLAN_RATIO }" @keydown.esc="escape"
     >
       <div
         ref="surface" class="shared-map__surface" role="group" tabindex="0" aria-label="站场地图"
         aria-description="滚轮或加减键缩放，左键拖动或方向键平移，按 0 回到全图"
-        @wheel="wheel" @keydown.self="handleKey" @click.capture="guardClick"
-        @pointerdown="start" @pointermove="drag" @pointerup="end" @pointercancel="end"
-        @pointerleave="end" @lostpointercapture="end"
+        @wheel="handleSurfaceWheel" @keydown.self="handleKey" @click.capture="guardClick"
+        @pointerdown="handleSurfacePointerDown" @pointermove="handleSurfacePointerMove" @pointerup="handleSurfacePointerEnd" @pointercancel="handleSurfacePointerEnd"
+        @pointerleave="handleSurfacePointerEnd" @lostpointercapture="handleSurfacePointerEnd"
       >
+        <SafetyMap3DLayer
+          v-if="effective25d"
+          ref="map3d"
+          :theme="theme ?? 'light'"
+          :people="people"
+          :equipment="showEquipment ? equipment : []"
+          :collision-pairs="showEquipment ? collisionPairs : []"
+          :fences="visibleFences"
+          :track="track"
+          :track-index="trackIndex"
+          :selected-person-id="selectedPerson?.id"
+          :selected-equipment-id="selectedEquipmentId"
+          :selected-fence-id="destination?.kind === 'fence' ? destination.id : selectedFenceId"
+          :highlighted-equipment-ids="highlightedEquipmentIds"
+          :data-available="dataAvailable"
+          :show-labels="layers.labels"
+          :show-fences="layers.fences"
+          :show-people="layers.people"
+          :show-equipment="showEquipment && layers.equipment"
+          :show-collision="showEquipment && layers.equipment && layers.collision"
+          :show-track="layers.track"
+          :show-overlay="showOverlay"
+          @select-person="selectPerson"
+          @select-equipment="selectEquipment"
+          @select-pair="selectPair"
+          @select-fence="handleSelectFence3d"
+          @clear-selection="localId = ''; emit('clearSelection')"
+          @free-view-change="freeView3d = $event"
+        >
+          <template #overlay="{ popupStyle: pStyle }">
+            <slot name="overlay" :popup-style="pStyle" />
+          </template>
+        </SafetyMap3DLayer>
+        <div v-else class="shared-map__stage">
         <div class="shared-map__viewport" :style="planStyle" @click="addPoint">
-          <SitePlanLayer />
+          <SitePlanLayer :is25d="effective25d" />
           <MapRiskLayer v-if="layers.risks" :visible-fences="visibleFences" :selected="risk?.id" />
 
           <svg class="map-vector-layer" :viewBox="`0 0 100 ${sitePlan.viewHeight}`" aria-label="站场电子围栏">
@@ -285,9 +470,15 @@ function addPoint(event: MouseEvent): void {
               v-for="fence in visibleFences"
               :key="fence.id"
               :points="fence.polygon"
+              :holes="fence.holes"
               :buffer-distance="fence.bufferDistance"
               :view-height="sitePlan.viewHeight"
               :tone="fence.tone"
+              :is25d="effective25d"
+              :curtain-height="isRailTrackFence(fence) ? 0.22 : (fence.kind === '危险区域' || (fence.kind === '设备区域' && fence.dynamicActive) ? 1.15 : 0.85)"
+              :data-kind="fence.kind"
+              :data-rail-track="isRailTrackFence(fence) ? 'true' : undefined"
+              :data-dynamic-active="fence.kind === '设备区域' && fence.dynamicActive ? 'true' : undefined"
               :data-active="dataAvailable && fence.status === '已生效'"
               :selected="(destination?.kind === 'fence' ? destination.id : selectedFenceId) === fence.id"
               @click="selectFence($event, fence)"
@@ -316,9 +507,9 @@ function addPoint(event: MouseEvent): void {
             v-for="{ fence, anchor } in fenceLabels"
             :key="`fence-label-${fence.id}`"
             class="fence-label"
-            :class="[`is-${anchor.side}`, `is-${anchor.align}`, { 'is-selected': (destination?.kind === 'fence' ? destination.id : selectedFenceId) === fence.id }]"
+            :class="[`is-${anchor.side}`, `is-${anchor.align}`, { 'is-selected': (destination?.kind === 'fence' ? destination.id : selectedFenceId) === fence.id, 'is-dynamic-active': fence.kind === '设备区域' && fence.dynamicActive }]"
             :style="{ left: `${anchor.x}%`, top: `${anchor.y}%` }"
-          >{{ fenceMapLabel(fence) }}<small class="fence-status"> · {{ dataAvailable ? fence.status || '未知' : '待刷新' }}</small></span>
+          >{{ fenceMapLabel(fence) }}<small class="fence-status"> · {{ dataAvailable ? (fence.kind === '设备区域' && fence.dynamicActive ? '运行中 · 禁入' : fence.status || '未知') : '待刷新' }}</small></span>
           <span
             v-if="previewAnchor"
             class="fence-label is-preview"
@@ -326,15 +517,32 @@ function addPoint(event: MouseEvent): void {
             :style="{ left: `${previewAnchor.x}%`, top: `${previewAnchor.y}%` }"
           >围栏编辑预览</span>
 
-          <svg v-if="distance && position" class="map-distance" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <line :x1="position.person.x" :y1="position.person.y" :x2="distance.nearest.x" :y2="distance.nearest.y" vector-effect="non-scaling-stroke" />
-          </svg>
-          <i v-if="distance" class="map-distance-end" :style="{ left: `${distance.nearest.x}%`, top: `${distance.nearest.y}%` }" aria-hidden="true"></i>
           <MapPeopleLayer v-if="layers.people && people.length" :inert="measuring" :people="people" :selected-id="selectedPerson?.id"
             :data-available="dataAvailable" :playback="!!track.length"
             :width="width" :height="height" @select="selectPerson" @focus="focusGroup" />
+          <MapCollisionLayer
+            v-if="showEquipment && layers.equipment && layers.collision && collisionPairs.length"
+            :pairs="collisionPairs"
+            :equipment="equipment"
+            :selected-equipment-id="selectedEquipmentId"
+            :active-area-code="areaCode"
+            :zoom="zoom"
+            :is25d="effective25d"
+            :always-show-safe="alwaysShowSafePairs"
+            @select-pair="selectPair"
+          />
           <template v-if="showEquipment && layers.equipment">
-            <EquipmentMarker v-for="item in equipment" :key="item.id" :equipment="item" />
+            <EquipmentMarker
+              v-for="item in equipment"
+              :key="item.id"
+              :equipment="item"
+              :selected="selectedEquipmentId === item.id"
+              :highlighted="highlightedSet.has(item.id)"
+              :zoom="zoom"
+              :map-width="width"
+              :map-height="height"
+              @select="selectEquipment(item)"
+            />
           </template>
           <FenceVertexHandles
             v-if="editing && !measuring"
@@ -350,16 +558,18 @@ function addPoint(event: MouseEvent): void {
           <MapSearchHighlight v-if="destination && !risk" :target="destination" />
           <MapAlertContext v-if="highlight?.context" :context="highlight.context" />
           <MapAnnotations v-if="marks.length || highlight" :marks="marks" :location="highlight" />
-          <slot v-if="layers.people && !measuring && !highlight && !following && !destination" name="overlay" :popup-style="popupStyle" />
+          <slot v-if="showOverlay" name="overlay" :popup-style="popupStyle" />
+        </div>
         </div>
       </div>
 
-      <MapControls :zoom="zoom" :max-zoom="maxZoom" :target="targetLabel" @step="step" @reset="resetMap" @locate="locate" />
-      <MapNavigator :risks-visible="layers.risks" :totals="totals" :data-available="dataAvailable" :people="people" :equipment="showEquipment ? equipment : []" :fences="fences" :area-code="areaCode"
-        @choose="navigate" @reset="resetMap" />
+      <MapControls :zoom="zoom" :max-zoom="maxZoom" :target="targetLabel" @step="handleStep" @reset="handleResetMap" @locate="handleLocate" />
+      <MapNavigator v-if="!hideNavigator" :risks-visible="layers.risks" :totals="totals" :data-available="dataAvailable" :people="people" :equipment="showEquipment ? equipment : []" :fences="fences" :area-code="areaCode"
+        @choose="handleNavigate" @reset="handleResetMap" />
       <MapTools :layers="layers" :available="available" :expanded="expanded" :measuring="measuring"
+        :is25d="effective25d" :can-toggle-25d="canToggle25d"
         :follow-name="layers.people ? selectedPerson?.name ?? '' : ''" :following="following"
-        @toggle-layer="toggleLayer" @measure="toggleMeasure" @fullscreen="toggleFullscreen" @follow="toggleFollow" @capture="exporter?.open()" />
+        @toggle-layer="toggleLayer" @toggle25d="toggle25d" @measure="toggleMeasure" @fullscreen="toggleFullscreen" @follow="toggleFollow" @capture="exporter?.open()" />
       <MapExportDialog ref="exporter" :surface="surface" :caption="snapshotCaption" :ruler="ruler" :has-people="layers.people && !!people.length" />
       <MapOverviewInset v-if="showInset" :view="view" :size="size" :width="width" :height="height" @center="beginPan(); jump($event)" />
       <div v-if="measuring" class="map-edit-hint" @click.stop>
@@ -386,6 +596,9 @@ function addPoint(event: MouseEvent): void {
       <div v-else-if="destination" class="map-edit-hint map-search-hint" :class="{ 'is-person': destination.kind === 'person' }" @click.stop>
         <button type="button" :title="destination.name" @click="focusGroup(destination.points)">{{ destination.name }}<template v-if="areaCount"> · {{ areaCount.label }}</template></button>
         <button type="button" aria-label="清除地图定位" @click="clearDestination">×</button>
+      </div>
+      <div v-else-if="effective25d" class="map-gesture-hint">
+        {{ freeView3d ? '自由视角 · 左键环绕/俯仰 · 右键平移 · WASD 漫游 · 滚轮缩放' : '左键平移 · 右键旋转/俯仰 · 滚轮缩放' }}
       </div>
       <div v-else-if="zoom === 1" class="map-gesture-hint">滚轮缩放 · 左键拖动</div>
       <MapSafetyInfo v-if="!measuring && (position || highlight?.context)" :position="position" :alert="highlight"

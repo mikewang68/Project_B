@@ -686,6 +686,20 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
                     """);
             params.addValue("kw", kw);
         }
+        if (query.model() != null && !query.model().isBlank()) {
+            String model = query.model().trim();
+            sql.append(" AND (e.model_code = :modelExact");
+            params.addValue("modelExact", model);
+            int idx = 0;
+            for (String prefix : com.bproject.safety.module.ai.model.AiModelMapping.runtimePrefixes(model)) {
+                sql.append(" OR e.model_code LIKE :modelPrefix").append(idx);
+                params.addValue("modelPrefix" + idx, prefix + "%");
+                idx++;
+            }
+            // 直接传运行时模型名/前缀时也允许前缀匹配
+            sql.append(" OR e.model_code LIKE :modelLike)");
+            params.addValue("modelLike", model + "%");
+        }
         if (query.type() != null && !query.type().isBlank()) {
             sql.append(" AND e.event_type = :type ");
             params.addValue("type", query.type());

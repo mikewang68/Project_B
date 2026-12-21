@@ -43,7 +43,10 @@ export function useMapViewport(surface: Readonly<Ref<HTMLElement | null>>) {
     })
     observer.observe(surface.value)
   })
-  onBeforeUnmount(() => observer?.disconnect())
+  onBeforeUnmount(() => {
+    observer?.disconnect()
+    clearTimeout(suppressTimer)
+  })
 
   // 以画布中心为原点，使用屏幕实际像素，兼容安全大屏外层的 scale()。
   function position(event: MouseEvent, rect: DOMRect): Point {
@@ -95,14 +98,19 @@ export function useMapViewport(surface: Readonly<Ref<HTMLElement | null>>) {
 
   const pointers = new Map<number, Point>()
   let suppressClick = false
+  let suppressTimer: ReturnType<typeof setTimeout> | undefined
   function start(event: PointerEvent) {
     if (event.button !== 0 || !surface.value || pointers.size >= 2) return
-    if (!pointers.size) suppressClick = false
+    if (!pointers.size) {
+      clearTimeout(suppressTimer)
+      suppressClick = false
+    }
     pointers.set(event.pointerId, position(event, surface.value.getBoundingClientRect()))
     // 单击仍要由原来的人员按钮或围栏接收，越过拖动阈值后才捕获。
     if (pointers.size === 2) capture()
   }
   function capture() {
+    clearTimeout(suppressTimer)
     dragging.value = true
     suppressClick = true
     for (const id of pointers.keys()) surface.value?.setPointerCapture?.(id)
@@ -130,10 +138,21 @@ export function useMapViewport(surface: Readonly<Ref<HTMLElement | null>>) {
     if (event.type === 'lostpointercapture' && event.target !== surface.value) return
     if (event.type === 'pointerleave' && dragging.value) return
     pointers.delete(event.pointerId)
-    if (!pointers.size) dragging.value = false
+    if (!pointers.size) {
+      dragging.value = false
+      if (suppressClick) {
+        clearTimeout(suppressTimer)
+        suppressTimer = setTimeout(() => { suppressClick = false }, 0)
+      }
+    }
   }
   function guardClick(event: MouseEvent) {
     if (!suppressClick || event.detail === 0) return
+    if ((event.target as Element | null)?.closest?.('.person-popup')) {
+      suppressClick = false
+      return
+    }
+    suppressClick = false
     event.preventDefault()
     event.stopPropagation()
   }

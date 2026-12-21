@@ -48,6 +48,15 @@ export const personnelApi = {
   remind: async (id: string, message?: string): Promise<{ sent: boolean; time: string; message: string }> =>
     postJson(`/personnel/${encodeURIComponent(id)}/remind`, { message }),
 
+  reviewZoneRisk: async (id: string, note?: string): Promise<{
+    personnelId: string
+    status: string
+    reviewedBy: string
+    reviewedAt: string
+    note?: string
+    closedAlertIds: string[]
+  }> => postJson(`/personnel/${encodeURIComponent(id)}/zone-review`, { note }),
+
   getConfig: async (): Promise<PersonnelConfig> =>
     (await apiRequest(`/personnel/config`)) as PersonnelConfig,
 

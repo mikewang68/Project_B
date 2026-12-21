@@ -9,6 +9,7 @@ import { mapAiEvent, mapAiEventPage, mapCameraInfo, type AiEventPageDto, type Ca
 
 export interface AiListParams {
   keyword?: string | undefined
+  model?: string | undefined
   type?: string | undefined
   area?: string | undefined
   camera?: string | undefined
@@ -52,6 +53,10 @@ export const aiEventApi = {
 
   getAiEventDetail: async (id: string): Promise<AiEvent> =>
     mapAiEvent(await apiRequest(`/ai-events/${encodeURIComponent(id)}`)),
+
+  /** 按关联告警反查 AI 原始事件（告警详情回跳 AI 复核） */
+  getAiEventByAlert: async (alertId: string): Promise<AiEvent> =>
+    mapAiEvent(await apiRequest(`/ai-events/by-alert/${encodeURIComponent(alertId)}`)),
 
   confirmAiEvent: async (id: string, reviewer?: string): Promise<AiEvent> =>
     mapAiEvent(await postJson(`/ai-events/${encodeURIComponent(id)}/confirm`, { reviewer })),

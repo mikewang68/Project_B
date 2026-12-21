@@ -59,6 +59,8 @@ export interface HotDevice {
   recentRisk: string
   typeSplit: { type: string; count: number }[]
   recentEvents: DeviceRecentEvent[]
+  /** 编号是否已匹配实时设备台账（可跳转设备防碰撞详情） */
+  ledgerMatched?: boolean
 }
 
 export interface DeviceRecentEvent {
@@ -75,6 +77,8 @@ export interface RepeatPerson {
   count: number
   mainType: string
   recent: string[]
+  /** 编号是否已匹配实时人员台账（可跳转人员定位详情） */
+  ledgerMatched?: boolean
 }
 
 /** 等级分布 */
@@ -96,6 +100,11 @@ export interface AnalyticsEventItem {
   durationSec: number | undefined
   team: string
   deviceId: string | undefined
+  personId?: string | undefined
+  /** 设备编号已匹配实时设备台账，可直接跳转设备防碰撞详情 */
+  deviceLinked?: boolean
+  /** 人员编号已匹配实时人员台账，可直接跳转人员定位详情 */
+  personLinked?: boolean
 }
 
 export interface AnalyticsDataset {

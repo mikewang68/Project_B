@@ -25,6 +25,7 @@ async function loadMap(): Promise<void> {
     if (!mapGuard.isLatest(token)) return
     mapData.value = data
     mapAvailable.value = true
+    syncRecoverTimer(data.people ?? [])
   } catch {
     if (mapGuard.isLatest(token)) mapAvailable.value = false
     // 保留上一次数据，避免 WS/网络抖动导致大屏地图空白
@@ -42,6 +43,9 @@ const onDutyTotal = computed(
 const equipment = computed<EquipmentPoint[]>(
   () => (mapData.value.equipment ?? []).filter((e) => NON_TEST(e.id)),
 )
+const collisionPairs = computed(
+  () => (mapData.value.collisionPairs ?? []).filter((pair) => NON_TEST(pair.fromId) && NON_TEST(pair.toId)),
+)
 const fences = computed<FenceRecord[]>(() => mapFences(mapData.value))
 const location = computed(() => {
   const alert = props.incidents.find(i => i.id === props.locateId)
@@ -54,6 +58,16 @@ const activeRisk = computed(() => props.incidents.filter((i) => i.status !== '�
 
 let dispose: (() => void) | undefined
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
+let recoverTimer: ReturnType<typeof setTimeout> | undefined
+function syncRecoverTimer(list: PersonnelPoint[]): void {
+  if (recoverTimer) {
+    clearTimeout(recoverTimer)
+    recoverTimer = undefined
+  }
+  if (list.some((p) => p.zoneStatus === 'BUFFER_RECOVERING')) {
+    recoverTimer = setTimeout(() => { recoverTimer = undefined; void loadMap() }, 2000)
+  }
+}
 onMounted(() => {
   void loadMap()
   sharedLiveSocket.connect()
@@ -64,7 +78,7 @@ onMounted(() => {
     reloadTimer = setTimeout(() => { reloadTimer = undefined; void loadMap() }, 260)
   })
 })
-onBeforeUnmount(() => { dispose?.(); if (reloadTimer) clearTimeout(reloadTimer) })
+onBeforeUnmount(() => { dispose?.(); if (reloadTimer) clearTimeout(reloadTimer); if (recoverTimer) clearTimeout(recoverTimer) })
 watch(() => props.breachActive, loadMap)
 </script>
 
@@ -81,7 +95,7 @@ watch(() => props.breachActive, loadMap)
       </div>
     </div>
     <div class="bs-map__canvas">
-      <SafetyMapCanvas theme="dark" :data-available="mapAvailable" :people="people" :current-people="people" :equipment="equipment" :fences="fences" :location="location" />
+      <SafetyMapCanvas theme="dark" :data-available="mapAvailable" :people="people" :current-people="people" :equipment="equipment" :collision-pairs="collisionPairs" :fences="fences" :location="location" />
     </div>
   </section>
 </template>

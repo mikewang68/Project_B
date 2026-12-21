@@ -9,6 +9,7 @@ const iconMap: Record<string, unknown> = {
   定位基站: Cpu,
   摄像头: VideoCamera,
   雷达: Aim,
+  防碰撞设备: Aim,
   边缘节点: Connection,
 }
 

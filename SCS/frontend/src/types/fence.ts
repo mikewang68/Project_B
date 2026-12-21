@@ -26,9 +26,17 @@ export interface FenceRecord {
   edgeSynced: number
   edgeTotal: number
   polygon: FencePoint[]
+  /** 镂空内环列表（如露天堆放区扣维修间、轮胎起重机区扣卫生间、散料门吊跨区扣翻箱室）。 */
+  holes?: FencePoint[][] | undefined
   /** 外围逻辑缓冲区（隔离带）距离，米。图形由前端按距离画，不用后端算的外扩多边形。 */
   bufferDistance?: number | undefined
   nodes: EdgeNodeStatus[]
+  /** 关联设备编号（主要用于「设备区域」围栏）。 */
+  linkedDeviceIds?: string[] | undefined
+  /** 运行态派生：当前是否因设备运行而激活为动态禁区。 */
+  dynamicActive?: boolean | undefined
+  /** 运行态派生：动态激活原因（如「翻箱机 02 运行中」）。 */
+  activeReason?: string | undefined
 }
 
 export interface FenceDraft {
@@ -39,4 +47,5 @@ export interface FenceDraft {
   startsAt: string
   endsAt: string
   bufferDistance?: number | undefined
+  linkedDeviceIds?: string[] | undefined
 }

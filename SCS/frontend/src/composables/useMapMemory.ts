@@ -13,6 +13,7 @@ interface Memory extends View {
   scope: string
   layers: MapLayers
   areaCode: string
+  view25d?: boolean
 }
 
 const layerKeys = Object.keys(layerNames) as MapLayer[]
@@ -29,10 +30,13 @@ function fingerprint(parts: unknown[]) {
 }
 
 function validMemory(value: unknown, scope: string, maxZoom: number): value is Memory {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 7) return false
+  if (!value || typeof value !== 'object') return false
+  const keys = Object.keys(value)
+  if (keys.length !== 7 && !(keys.length === 8 && 'view25d' in value)) return false
   const saved = value as Memory
   const { zoom, x, y, layers } = saved
   if (saved.coordinateVersion !== sitePlan.coordinateVersion || saved.scope !== scope || !validArea(saved.areaCode)) return false
+  if ('view25d' in saved && typeof saved.view25d !== 'boolean') return false
   if (![zoom, x, y].every(Number.isFinite) || zoom < 1 || zoom > maxZoom) return false
   const edge = 0.5 / zoom
   return x >= edge && x <= 1 - edge && y >= edge && y <= 1 - edge
@@ -47,10 +51,11 @@ function readMemory(key: string, scope: string, maxZoom: number) {
   try {
     if (raw.length <= 2048) {
       const saved: unknown = JSON.parse(raw)
-      // 旧版只保存六个图层。补齐新键后仍按完整白名单校验。
+      // 旧版只保存部分图层。补齐新键后仍按完整白名单校验。
       if (saved && typeof saved === 'object' && 'layers' in saved && saved.layers
-        && typeof saved.layers === 'object' && !('risks' in saved.layers)) {
-        Object.assign(saved.layers, { risks: true })
+        && typeof saved.layers === 'object') {
+        if (!('risks' in saved.layers)) Object.assign(saved.layers, { risks: true })
+        if (!('railTracks' in saved.layers)) Object.assign(saved.layers, { railTracks: false })
       }
       if (validMemory(saved, scope, maxZoom)) return saved
     }
@@ -64,6 +69,7 @@ export function useMapMemory(
   areaCode: Ref<string>,
   suspended: () => boolean = () => false,
   onScopeChange?: () => void,
+  view25d?: Ref<boolean>,
 ) {
   // getActivePinia() 在独立挂载时可能退回到另一个应用的全局实例。
   const pinia = getCurrentInstance()?.appContext.config.globalProperties.$pinia
@@ -71,6 +77,7 @@ export function useMapMemory(
   const auth = useAuthStore(pinia)
   const route = inject(routeLocationKey, null)
   const defaults = Object.fromEntries(layerKeys.map(key => [key, layers[key]])) as MapLayers
+  const default25d = view25d ? view25d.value : false
   const overview = { zoom: 1, x: 0.5, y: 0.5 }
   let memory: Memory | undefined
   let storageKey = ''
@@ -112,10 +119,14 @@ export function useMapMemory(
     if (previous.length || saved) {
       Object.assign(layers, saved?.layers ?? defaults)
       areaCode.value = saved?.areaCode ?? ''
+      if (view25d && (previous.length || saved?.view25d !== undefined)) {
+        view25d.value = saved?.view25d ?? default25d
+      }
       if (previous.length || !suspended()) viewport.restore(saved ?? overview)
     }
     if (key) memory = saved ?? {
       ...overview, layers: { ...defaults }, areaCode: '', coordinateVersion: sitePlan.coordinateVersion, scope,
+      ...(view25d ? { view25d: view25d.value } : {}),
     }
   }, { immediate: true, flush: 'sync' })
 
@@ -137,6 +148,13 @@ export function useMapMemory(
     memory.areaCode = code
     schedule()
   }, { flush: 'sync' })
+  if (view25d) {
+    watch(view25d, enabled => {
+      if (!memory || suspended()) return
+      memory.view25d = enabled
+      schedule()
+    }, { flush: 'sync' })
+  }
 
   window.addEventListener('pagehide', flush)
   onScopeDispose(() => {

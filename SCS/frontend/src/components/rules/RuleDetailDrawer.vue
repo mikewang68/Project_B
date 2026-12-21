@@ -5,6 +5,7 @@ import RiskBadge from '@/components/shared/RiskBadge.vue'
 import RuleStatusBadge from './RuleStatusBadge.vue'
 import EdgeSyncPanel from './EdgeSyncPanel.vue'
 import RuleVersionHistory from './RuleVersionHistory.vue'
+import RuleVisualSummary from './RuleVisualSummary.vue'
 import { ruleActionsOf, type SafetyRule } from '@/types/rule'
 import { ruleActionPermission } from '@/permissions'
 
@@ -15,6 +16,19 @@ const emit = defineEmits<{
   edit: [rule: SafetyRule]
   simulate: [rule: SafetyRule]
 }>()
+
+const MODULE_ROUTES: Record<string, string> = {
+  人员定位: '/people',
+  电子围栏: '/fences',
+  设备防碰撞: '/devices',
+  告警中心: '/alarms',
+  AI违规识别: '/ai',
+  统计分析: '/analytics',
+  运维监控: '/operations',
+}
+function moduleRoute(name: string): string | undefined {
+  return MODULE_ROUTES[name]
+}
 </script>
 
 <template>
@@ -39,6 +53,8 @@ const emit = defineEmits<{
           <el-icon><WarningFilled /></el-icon>
           <span>检测到边缘节点规则版本与平台不一致，AI 判定与联动可能使用旧版本，请重新下发。</span>
         </div>
+
+        <RuleVisualSummary :rule="rule" />
 
         <dl class="rule-base-grid">
           <div><dt>规则类型</dt><dd>{{ rule.category }}</dd></div>
@@ -80,8 +96,12 @@ const emit = defineEmits<{
         <section class="rule-section">
           <h4>关联模块</h4>
           <div class="rule-related">
-            <span v-for="m in rule.relatedModules" :key="m">{{ m }}</span>
+            <template v-for="m in rule.relatedModules" :key="m">
+              <RouterLink v-if="moduleRoute(m)" :to="moduleRoute(m)!" class="rule-related-module">{{ m }} ↗</RouterLink>
+              <span v-else>{{ m }}</span>
+            </template>
           </div>
+          <RouterLink class="rule-related-link" :to="{ path: '/alarms', query: { keyword: rule.id } }">查看该规则命中的告警 →</RouterLink>
         </section>
 
         <EdgeSyncPanel :nodes="rule.edgeNodes" :platform-version="rule.platformVersion" />

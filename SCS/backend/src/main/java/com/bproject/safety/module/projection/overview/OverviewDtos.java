@@ -35,21 +35,38 @@ public final class OverviewDtos {
     public record MapPerson(String id, String name, String team, String status, int battery,
                             String area, String risk, String state, double x, double y, boolean liveOverlay,
                             String positioningQuality, String braceletStatus, String lastUpdated,
-                            String reportedAt, String positionSource) {
+                            String reportedAt, String positionSource,
+                            String zoneStatus, String zoneStatusLabel, String zoneFence,
+                            Integer zoneRecoverInSeconds, Boolean zoneReviewRequired,
+                            String zoneLastReviewBy, String zoneLastReviewAt) {
+    }
+
+    /** 设备地图标点；lengthM 为东西向（X 轴）尺寸（米），widthM 为南北向（Y 轴）尺寸（米），当前按设备类型取默认值。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record MapEquipment(String id, String name, String type, String state, double x, double y,
+                               boolean liveOverlay, Double lengthM, Double widthM, String status) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record MapEquipment(String id, String name, String type, String state, double x, double y,
-                               boolean liveOverlay) {
+    public record MapFence(String id, String name, String tone, String area, List<MapPoint> polygon,
+                           String kind, String status, double bufferDistance,
+                           Boolean dynamicActive, String activeReason, List<String> linkedDeviceIds,
+                           List<List<MapPoint>> holes) {
     }
 
-    public record MapFence(String id, String name, String tone, String area, List<MapPoint> polygon,
-                           String kind, String status, double bufferDistance) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record MapCollisionPair(String id, String fromId, String toId, Double distance, Double relSpeed,
+                                   String direction, String risk, String state, boolean radarDown,
+                                   String alertId, boolean live,
+                                   Double lateralOffset, Double verticalClearance, Double hookHeight,
+                                   Double vehicleHeight, Boolean collinear, Double ttcSeconds,
+                                   String mitigationCode, String mitigationLabel) {
     }
 
     /** baseDemo=true 表示人员/设备/围栏坐标为 Demo 底图；liveOverlay=true 表示风险覆盖来自真实 Alert。 */
     public record OverviewMap(boolean baseDemo, boolean liveOverlay,
-                              List<MapPerson> people, List<MapEquipment> equipment, List<MapFence> fences) {
+                              List<MapPerson> people, List<MapEquipment> equipment, List<MapFence> fences,
+                              List<MapCollisionPair> collisionPairs) {
     }
 
     public record FeedTimeline(String time, String title, String detail) {

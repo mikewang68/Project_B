@@ -1077,10 +1077,15 @@ public class JdbcAlertRepository implements AlertRepository {
                          OR title ILIKE :kwPattern
                          OR target_object_name_snapshot ILIKE :kwPattern
                          OR target_object_id ILIKE :kwPattern
+                         OR dedup_key ILIKE :kwPattern
                          OR rule_code ILIKE :kwPattern
-                         OR assignee_name_snapshot ILIKE :kwPattern)
+                         OR assignee_name_snapshot ILIKE :kwPattern
+                         OR id IN (SELECT alert_id FROM safety.safety_alert_evidence
+                                   WHERE evidence_type = 'AI'
+                                     AND lower(coalesce(nullif(source_code, ''), payload ->> 'camera')) = lower(:cameraId)))
                     """);
             params.addValue("kwPattern", pattern);
+            params.addValue("cameraId", q.keyword().trim());
         }
         if (q.risk() != null && !q.risk().isBlank()) {
             sql.append(" AND risk_level_code = :risk ");

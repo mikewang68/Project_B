@@ -35,18 +35,19 @@ public final class AnalyticsDtos {
 
     public record HotDevice(String deviceId, String name, long count, String primaryRisk, long primaryCount,
                             String trend, String recentRisk, List<TypeSplit> typeSplit,
-                            List<RecentEvent> recentEvents) {
+                            List<RecentEvent> recentEvents, boolean ledgerMatched) {
     }
 
     public record RepeatPerson(String personId, String name, String team, long count, String mainType,
-                               List<String> recent) {
+                               List<String> recent, boolean ledgerMatched) {
     }
 
     public record LevelCount(String level, long count) {
     }
 
     public record EventItem(String id, String time, String type, String area, String target, String level,
-                            String status, Integer durationSec, String team, String deviceId) {
+                            String status, Integer durationSec, String team, String deviceId,
+                            String personId, boolean deviceLinked, boolean personLinked) {
     }
 
     public record Dataset(List<Kpi> kpi, List<TrendPoint> trend, List<RiskTypeCount> riskTypes,

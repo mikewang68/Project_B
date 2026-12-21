@@ -37,4 +37,7 @@ export const collisionApi = {
       `/collision/release-request`,
       { deviceId, operator, checks },
     ),
+
+  setDeviceStatus: async (id: string, status: string): Promise<CollisionEquipment> =>
+    mapDevice(await postJson(`/collision/devices/${encodeURIComponent(id)}/status`, { status })),
 }

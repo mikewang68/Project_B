@@ -23,6 +23,8 @@ function fit(): void {
   scale.value = Math.min(window.innerWidth / 1920, window.innerHeight / 1080)
 }
 
+const OVERVIEW_EVENT_PREFIXES = ['collision.', 'fence.', 'zone.', 'ops.', 'rule.', 'person.config.']
+
 let unsubscribeLive: (() => void) | undefined
 let unsubscribeReconnect: (() => void) | undefined
 onMounted(() => {
@@ -30,9 +32,14 @@ onMounted(() => {
   window.addEventListener('resize', fit)
   void store.loadAll()
   // 告警变更（含移动端处置、管理端操作）经 WS 自动刷新大屏。
-  // 共享 WS 同时分发人员位置等事件，告警投影不应被 1Hz person.moved 触发重拉。
+  // 共享 WS 同时分发人员位置等事件，告警投影不应被 1Hz person.moved 触发重拉；
+  // 设备健康/围栏/运维等低频领域事件只轻量刷新总览指标，地图由 BigScreenMap 自行刷新。
   unsubscribeLive = liveStore.onAlertEvent((event) => {
-    if (isAlertEvent(event)) store.scheduleRefresh()
+    if (isAlertEvent(event)) {
+      store.scheduleRefresh()
+    } else if (OVERVIEW_EVENT_PREFIXES.some((prefix) => event.type.startsWith(prefix))) {
+      store.scheduleOverviewRefresh()
+    }
   })
   unsubscribeReconnect = liveStore.onReconnected(() => store.loadAll())
 })

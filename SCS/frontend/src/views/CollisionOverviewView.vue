@@ -12,14 +12,22 @@ import ManualTakeoverDialog from '@/components/collision/ManualTakeoverDialog.vu
 import RiskReleaseDialog from '@/components/collision/RiskReleaseDialog.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import type { CollisionEquipment, CollisionPair, CollisionRisk, CollisionSimulateResult, DistancePoint, LinkageStep } from '@/types/collision'
+import type { FenceRecord } from '@/types/fence'
+import type { PersonnelPoint } from '@/types/overview'
+import { mapFences } from '@/adapters/overview'
 import { collisionApi } from '@/api/collision'
+import { overviewApi } from '@/api/overview'
 import { sharedLiveSocket } from '@/api/live'
 import { useAuthStore } from '@/stores/auth'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 const devices = ref<CollisionEquipment[]>([])
+const contextFences = ref<FenceRecord[]>([])
+const contextPeople = ref<PersonnelPoint[]>([])
+let pendingDeviceId = typeof route?.query?.device === 'string' ? route.query.device.trim() : ''
 const selectedType = ref<'转运车辆' | '翻箱机' | '龙门吊'>('转运车辆')
 const selectedCurrentId = ref('')
 const pair = ref<CollisionPair>()
@@ -52,7 +60,12 @@ const currentEquipment = computed(() => decorate(devices.value.find((item) => it
 const selectedRelatedId = computed(() => currentEquipment.value?.relatedEquipmentId ?? '')
 const relatedEquipment = computed(() => decorate(devices.value.find((item) => item.id === selectedRelatedId.value)))
 const hasPair = computed(() => !!(currentEquipment.value && relatedEquipment.value))
-const selectedEquipment = computed(() => selectedEquipmentId.value ? decorate(devices.value.find((item) => item.id === selectedEquipmentId.value)) : undefined)
+const selectedEquipment = computed(() => {
+  const item = selectedEquipmentId.value ? decorate(devices.value.find((candidate) => candidate.id === selectedEquipmentId.value)) : undefined
+  if (!item || item.relatedEquipment || !item.relatedEquipmentId) return item
+  const related = devices.value.find((candidate) => candidate.id === item.relatedEquipmentId)
+  return related ? { ...item, relatedEquipment: related.name } : item
+})
 const currentChoices = computed(() => devices.value.filter((item) => item.type === selectedType.value))
 const summaryStats = computed(() => {
   const online = devices.value.filter((d) => d.communication && !d.communication.includes('离线')).length
@@ -94,6 +107,18 @@ function refreshReadings(): void {
 function refreshOverview(): void {
   void loadDevices()
   refreshReadings()
+  void loadMapContext()
+}
+
+async function loadMapContext(): Promise<void> {
+  if (!auth.canPage('/overview')) return
+  try {
+    const map = await overviewApi.getMap()
+    contextFences.value = mapFences(map)
+    contextPeople.value = map.people
+  } catch {
+    // 周边人员与围栏是增强上下文，加载失败不影响设备防碰撞主链
+  }
 }
 
 async function loadDevices(): Promise<void> {
@@ -102,6 +127,14 @@ async function loadDevices(): Promise<void> {
     const data = await collisionApi.devices()
     if (!devicesGuard.isLatest(token)) return
     devices.value = data
+    const requestedId = pendingDeviceId
+    pendingDeviceId = ''
+    const requested = requestedId ? data.find((item) => item.id === requestedId) : undefined
+    if (requested) {
+      selectedType.value = requested.type
+      selectedCurrentId.value = requested.id
+      return
+    }
     if (!data.some((item) => item.id === selectedCurrentId.value)) {
       const first = data.find((item) => item.type === selectedType.value) ?? data[0]
       if (first) selectedType.value = first.type
@@ -272,6 +305,21 @@ function openEquipment(equipment: CollisionEquipment): void {
   drawerOpen.value = true
 }
 
+/** 同页深链切换：例如从设备详情点击关联设备时，直接切到目标设备而不必整页刷新。 */
+function applyRequestedDevice(raw: unknown): void {
+  const id = typeof raw === 'string' ? raw.trim() : ''
+  if (!id) return
+  const requested = devices.value.find((item) => item.id === id)
+  if (!requested) {
+    pendingDeviceId = id
+    void loadDevices()
+    return
+  }
+  selectedType.value = requested.type
+  selectedCurrentId.value = requested.id
+  if (drawerOpen.value) selectedEquipmentId.value = requested.id
+}
+
 function updateType(type: typeof selectedType.value): void {
   selectedType.value = type
   selectedCurrentId.value = currentChoices.value[0]?.id ?? ''
@@ -293,8 +341,13 @@ watch([selectedCurrentId, selectedRelatedId, hasPair], () => {
   refreshReadings()
 })
 
+watch(() => route.query.device, (value) => {
+  applyRequestedDevice(value)
+})
+
 onMounted(() => {
   void loadDevices()
+  void loadMapContext()
   sharedLiveSocket.connect()
   disposeLive = sharedLiveSocket.onMessage((raw) => {
     if (typeof raw.type === 'string' && (raw.type.startsWith('collision.') || (pair.value?.pairId && raw.type.startsWith('alert.')))) {
@@ -332,13 +385,28 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="collision-core-grid">
-      <EquipmentRelationMap v-if="currentEquipment && relatedEquipment" :current="currentEquipment" :related="relatedEquipment" :distance="distance" :direction="pair?.direction" :risk="risk" :radar-down="radarDown" @select-equipment="openEquipment" />
+      <EquipmentRelationMap
+        v-if="currentEquipment && relatedEquipment"
+        :current="currentEquipment"
+        :related="relatedEquipment"
+        :all-devices="devices"
+        :fences="contextFences"
+        :people="contextPeople"
+        :distance="distance"
+        :rel-speed="pair?.relSpeed"
+        :direction="pair?.direction"
+        :risk="risk"
+        :radar-down="radarDown"
+        :mitigation-code="pair?.mitigationCode"
+        :mitigation-label="pair?.mitigationLabel"
+        @select-equipment="openEquipment"
+      />
       <RiskStatusPanel :risk="risk" :distance="distance" :pair="pair" :loading="pairLoading" :has-pair="hasPair" :device-stopped="deviceStopped" :plc-status="plcStatus" :control-failure="controlFailure" :takeover-done="takeoverDone" @refresh="refreshOverview" @takeover="takeoverOpen = true" @release="releaseOpen = true" />
     </div>
 
     <div class="collision-bottom-grid"><DistanceTrendChart :points="trendPoints" :risk="risk" /><SafetyLinkagePanel :steps="linkageSteps" :sound-light-only="!!pair?.pairId" /></div>
 
-    <EquipmentDetailDrawer v-model="drawerOpen" :equipment="selectedEquipment" @history="router.push({ path: '/alarms', query: { keyword: selectedEquipment?.id } })" @request-release="releaseOpen = true" />
+    <EquipmentDetailDrawer v-model="drawerOpen" :equipment="selectedEquipment" @history="router.push({ path: '/alarms', query: { keyword: selectedEquipment?.id } })" @locate="router.push({ path: '/overview', query: { device: selectedEquipment?.id } })" @request-release="releaseOpen = true" />
     <ManualTakeoverDialog v-model="takeoverOpen" @confirm="confirmTakeover" />
     <RiskReleaseDialog v-model="releaseOpen" :checks="releaseChecks" @confirm="releaseRisk" />
   </section>

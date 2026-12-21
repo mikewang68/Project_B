@@ -1,6 +1,8 @@
 export type MarkerState = 'normal' | 'warning' | 'danger' | 'offline'
 export type AlertLevel = '紧急' | '严重' | '一般'
 
+export type ZoneRiskStatus = 'NORMAL' | 'IN_DANGER' | 'IN_BUFFER' | 'PENDING_REVIEW' | 'BUFFER_RECOVERING'
+
 export interface PersonnelPoint {
   id: string
   name: string
@@ -21,8 +23,15 @@ export interface PersonnelPoint {
   state: MarkerState
   x: number
   y: number
-  /** 风险状态是否来自真实未关闭 Alert（LIVE RISK OVERLAY） */
+  /** 风险状态是否来自位置风险状态机 */
   liveOverlay?: boolean
+  zoneStatus?: ZoneRiskStatus | undefined
+  zoneStatusLabel?: string | undefined
+  zoneFence?: string | undefined
+  zoneRecoverInSeconds?: number | undefined
+  zoneReviewRequired?: boolean | undefined
+  zoneLastReviewBy?: string | undefined
+  zoneLastReviewAt?: string | undefined
 }
 
 export interface EquipmentPoint {
@@ -34,6 +43,36 @@ export interface EquipmentPoint {
   y: number
   /** 风险状态是否来自真实未关闭 Alert（LIVE RISK OVERLAY） */
   liveOverlay?: boolean
+  /** 东西向（X 轴）尺寸（米） */
+  lengthM?: number | undefined
+  /** 南北向（Y 轴）尺寸（米） */
+  widthM?: number | undefined
+  /** 设备实时作业状态（如：作业中 / 运行中 / 待机 / 停机） */
+  status?: string | undefined
+}
+
+export type CollisionPairState = 'normal' | 'warning' | 'danger' | 'uncertain' | 'mitigated'
+
+export interface MapCollisionPair {
+  id: string
+  fromId: string
+  toId: string
+  distance?: number | undefined
+  relSpeed?: number | undefined
+  direction?: string | undefined
+  risk: string
+  state: CollisionPairState
+  radarDown: boolean
+  alertId?: string | undefined
+  live?: boolean | undefined
+  lateralOffset?: number | undefined
+  verticalClearance?: number | undefined
+  hookHeight?: number | undefined
+  vehicleHeight?: number | undefined
+  collinear?: boolean | undefined
+  ttcSeconds?: number | undefined
+  mitigationCode?: string | undefined
+  mitigationLabel?: string | undefined
 }
 
 export interface OverviewAlert {
@@ -77,9 +116,14 @@ export interface OverviewMapDto {
     kind?: string | undefined
     status?: string | undefined
     bufferDistance?: number | undefined
+    dynamicActive?: boolean | undefined
+    activeReason?: string | undefined
+    linkedDeviceIds?: string[] | undefined
     area: string
     polygon: Array<{ x: number; y: number }>
+    holes?: Array<Array<{ x: number; y: number }>> | undefined
   }>
+  collisionPairs?: MapCollisionPair[] | undefined
 }
 
 export interface OverviewTrendDto {

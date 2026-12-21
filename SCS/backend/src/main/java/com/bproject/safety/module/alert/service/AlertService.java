@@ -327,6 +327,33 @@ public class AlertService {
         return closed;
     }
 
+    /** 人员位置风险复核解除时同步关闭关联的未关闭越界/靠近告警。 */
+    @Transactional
+    public DemoAlert closeByPersonnelZoneReview(String id, String reviewer, String note) {
+        String resolvedReviewer = pickOperator(reviewer);
+        List<String> openStatuses = List.of(
+                AlertStatuses.PENDING_CONFIRM, AlertStatuses.CONFIRMED, AlertStatuses.PENDING_ASSIGNMENT,
+                AlertStatuses.PENDING_PROCESS, AlertStatuses.PROCESSING, AlertStatuses.PENDING_REVIEW,
+                AlertStatuses.ESCALATED);
+        DemoAlert closed = mutate(id, null, "review", openStatuses, alert -> {
+            alert.statusCode = AlertStatuses.CLOSED;
+            alert.mobileStage = null;
+            alert.closedAt = OffsetDateTime.now(clock);
+            alert.reviewUser = resolvedReviewer;
+            alert.reviewTime = nowHms();
+            alert.reviewNote = firstNonBlank(note, "人员位置风险复核解除");
+            alert.slaDeadline = null;
+            alert.slaRemainingSec = null;
+            String detail = note != null && !note.isBlank()
+                    ? resolvedReviewer + " 复核解除人员位置风险（" + note + "），关联告警同步关闭"
+                    : resolvedReviewer + " 复核解除人员位置风险，关联告警同步关闭";
+            addEvent(alert, AlertTimelineEventTypes.CLOSED, "done", detail);
+            return alert;
+        });
+        fireClosed(closed);
+        return closed;
+    }
+
     /** 复查-D6：闭环监听器逐个通知（惰性解析）；单监听器异常不影响主链。 */
     private void fireClosed(DemoAlert alert) {
         if (closureListeners == null) {

@@ -1,8 +1,19 @@
 package com.bproject.safety.module.personnel.service;
 
+import com.bproject.safety.common.geo.Polygon2D;
 import com.bproject.safety.common.realtime.DomainLivePublisher;
 import com.bproject.safety.common.realtime.LiveEventTypes;
+import com.bproject.safety.config.ScsCentralScope;
+import com.bproject.safety.config.ScsMachineRegistry;
+import com.bproject.safety.module.alert.model.AlertEvidence;
+import com.bproject.safety.module.alert.model.AlertEvidence.PersonnelEvidence;
+import com.bproject.safety.module.alert.model.DecisionSources;
+import com.bproject.safety.module.alert.model.RiskLevels;
+import com.bproject.safety.module.alert.service.AlertService;
+import com.bproject.safety.module.fence.model.DemoFence;
+import com.bproject.safety.module.personnel.model.BraceletStatuses;
 import com.bproject.safety.module.personnel.model.DemoPersonnel;
+import com.bproject.safety.module.personnel.model.PersonStatuses;
 import com.bproject.safety.module.personnel.repository.PersonnelRepository;
 import com.bproject.safety.module.personnel.repository.PersonnelTrackRepository;
 import com.bproject.safety.module.rule.service.RuleRuntimeService;
@@ -63,6 +74,10 @@ public class PersonnelPositionService {
     private final PersonnelTrackRepository trackRepository;
     @Autowired(required = false)
     private RuleRuntimeService ruleRuntime;
+    @Autowired(required = false)
+    private PersonnelZoneRiskService zoneRisk;
+    @Autowired(required = false)
+    private AlertService alertService;
 
     /** 测试/旧调用方兼容构造：不落轨迹。 */
     public PersonnelPositionService(PersonnelRepository repository, DomainLivePublisher publisher, Clock clock) {
@@ -110,6 +125,13 @@ public class PersonnelPositionService {
                 qualityOf(accuracy),
                 OffsetDateTime.now(clock.withZone(ZONE)).toString(), validPoint(x, y)));
         appendTrackSample(key, round(px), round(py), area);
+        if (zoneRisk != null) {
+            boolean valid = validPoint(x, y);
+            var transition = zoneRisk.evaluateTransition(key, round(px), round(py), !valid);
+            if (valid) {
+                emitZoneAlertIfEntered(person, round(px), round(py), transition);
+            }
+        }
         if (ruleRuntime != null) {
             ruleRuntime.evaluateIntrusion(person, round(px), round(py), area);
         }
@@ -137,6 +159,65 @@ public class PersonnelPositionService {
         }
     }
 
+    /** 实时上报首次进入危险区/缓冲区时自动生成去重告警，便于与「复核解除」闭环联动。 */
+    private void emitZoneAlertIfEntered(DemoPersonnel person, double x, double y,
+                                        PersonnelZoneRiskService.Transition transition) {
+        if (alertService == null || transition == null || transition.fence() == null) {
+            return;
+        }
+        String prev = transition.previousStatus();
+        String curr = transition.current().status();
+        boolean enteredDanger = !PersonnelZoneRiskService.IN_DANGER.equals(prev)
+                && PersonnelZoneRiskService.IN_DANGER.equals(curr);
+        boolean enteredBuffer = (PersonnelZoneRiskService.NORMAL.equals(prev)
+                || PersonnelZoneRiskService.BUFFER_RECOVERING.equals(prev))
+                && PersonnelZoneRiskService.IN_BUFFER.equals(curr);
+        if (!enteredDanger && !enteredBuffer) {
+            return;
+        }
+        var machine = ScsMachineRegistry.current();
+        if (enteredBuffer && machine != null) {
+            return;
+        }
+        DemoFence fence = transition.fence();
+        if (machine != null) {
+            ScsCentralScope.bindDerivedMachineAuth(
+                    ScsCentralScope.Root.PERSONNEL, person.id, ScsCentralScope.Root.ALERT);
+        }
+        try {
+            if (enteredDanger) {
+                String dedup = "PERSON_INTRUSION:" + person.id + ":" + fence.id;
+                String riskCode = RiskLevels.normalize(fence.riskCode);
+                if (riskCode == null) riskCode = RiskLevels.SEVERE;
+                alertService.createRiskAlert(new AlertService.NewRiskAlert(
+                        "人员安全", dedup,
+                        person.name + "进入" + fence.name, "人员越界", riskCode, fence.area,
+                        person.name + "（" + person.jobNo + "）", null, null,
+                        DecisionSources.FENCE, fence.id, fence.version, 0,
+                        PersonnelEvidence.of(List.of(new AlertEvidence.Point((int) x, (int) y)),
+                                fence.area + " · 围栏内", fence.name, person.braceletId, "在线 · 持续震动提醒中", "—"),
+                        person.name + " 进入电子围栏 " + fence.name + " 范围",
+                        "实时定位空间判定命中（围栏 " + fence.id + " v" + fence.version + "），生成人员越界告警"));
+            } else {
+                String dedup = "PERSON_BUFFER_WARNING:" + person.id + ":" + fence.id;
+                double dist = Polygon2D.distanceToPolygon(x, y, fence.polygon);
+                alertService.createRiskAlert(new AlertService.NewRiskAlert(
+                        "人员安全", dedup,
+                        person.name + "靠近" + fence.name + "隔离带", "靠近禁区", RiskLevels.WARNING, fence.area,
+                        person.name + "（" + person.jobNo + "）", null, null,
+                        DecisionSources.FENCE, fence.id, fence.version, 0,
+                        PersonnelEvidence.of(List.of(new AlertEvidence.Point((int) x, (int) y)),
+                                fence.area + " · 隔离缓冲带", fence.name, person.braceletId, "在线 · 预警震动提醒中", "—"),
+                        person.name + " 进入外围逻辑缓冲区（距禁区红线约 " + dist + "m）",
+                        "实时定位缓冲判定命中（围栏 " + fence.id + " 缓冲区 " + fence.bufferDistance + "m），生成预警告警"));
+            }
+        } catch (RuntimeException ex) {
+            log.warn("zone alert emit failed for {} ({}): {}", person.id, curr, ex.getMessage());
+        } finally {
+            if (machine != null) ScsCentralScope.clearDerivedMachineAuth();
+        }
+    }
+
     /** 一批上报应用完成后统一广播一次，避免 1~5Hz × N 人把 WS 打成事件风暴。 */
     public void announceMoved(List<String> appliedIds) {
         if (appliedIds == null || appliedIds.isEmpty()) {
@@ -147,6 +228,32 @@ public class PersonnelPositionService {
         data.put("personnelIds", new ArrayList<>(appliedIds));
         data.put("source", "ingest");
         publisher.publish(LiveEventTypes.PERSON_MOVED, data);
+    }
+
+    /** 当设备运行状态或围栏动态联动状态变化时，重评全部在线人员的位置风险。 */
+    public void reEvaluateAllOnline() {
+        if (zoneRisk == null) {
+            return;
+        }
+        List<DemoFence> fences = zoneRisk.currentFences();
+        List<String> changedIds = new ArrayList<>();
+        for (DemoPersonnel raw : repository.findAll()) {
+            if (raw == null || raw.isDeleted || PersonStatuses.OFFLINE.equals(raw.statusCode)) {
+                continue;
+            }
+            DemoPersonnel p = overlay(raw);
+            boolean valid = !p.missingPosition && validPoint(p.x, p.y);
+            var transition = zoneRisk.evaluateTransition(p.id, p.x, p.y, !valid, fences);
+            if (valid) {
+                emitZoneAlertIfEntered(p, p.x, p.y, transition);
+            }
+            if (!java.util.Objects.equals(transition.previousStatus(), transition.current().status())) {
+                changedIds.add(p.id);
+            }
+        }
+        if (!changedIds.isEmpty()) {
+            announceMoved(changedIds);
+        }
     }
 
     /**
@@ -172,6 +279,12 @@ public class PersonnelPositionService {
         copy.area = live.area();
         if (live.battery() != null) {
             copy.battery = live.battery();
+            if (!PersonStatuses.OFFLINE.equals(copy.statusCode)
+                    && !BraceletStatuses.OFFLINE.equals(copy.braceletStatusCode)) {
+                copy.braceletStatusCode = live.battery() < 20
+                        ? BraceletStatuses.LOW_BATTERY
+                        : BraceletStatuses.ONLINE;
+            }
         }
         copy.positioningQuality = live.quality();
         copy.coordinate = copy.missingPosition ? null : "UWB / " + trim(live.x()) + ", " + trim(live.y());

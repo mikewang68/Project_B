@@ -27,6 +27,29 @@
 .site-plan__tipper-rail { fill: #e8b78c; stroke: #bf7039; stroke-width: .4; vector-effect: non-scaling-stroke; }
 .site-plan__weighbridge { fill: #fde0c4; stroke: #c2561a; stroke-width: .7; vector-effect: non-scaling-stroke; }
 
+/* 2.5D 建筑、筒仓、仓库、翻箱室与龙门吊立体挤出着色 */
+.site-plan__extrusion { pointer-events: none; }
+.ext-shadow { fill: rgb(26 45 66 / 16%); stroke: none; }
+.ext-wall--front { fill: #9fb4ca; stroke: #6a8098; stroke-width: .55; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ext-wall--side { fill: #849cb5; stroke: #62778e; stroke-width: .55; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ext-roof { fill: #dce6f1; stroke: #6d8299; stroke-width: .75; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ext-building[data-category="utility"] .ext-wall--front { fill: #d8a693; }
+.ext-building[data-category="utility"] .ext-roof { fill: #f2ddd4; stroke: #b87359; }
+.ext-building[data-category="office"] .ext-roof,
+.ext-building[data-category="dorm"] .ext-roof { fill: #e3ecf5; stroke: #5d7794; }
+.ext-roof--warehouse { fill: #d0deee; stroke: #546c87; stroke-width: .9; }
+.ext-bay-ridge { stroke: #8aa0b8; stroke-width: .6; vector-effect: non-scaling-stroke; }
+.ext-silo__body { stroke: #6c839b; stroke-width: .5; vector-effect: non-scaling-stroke; }
+.ext-silo__roof { fill: #f2f7fc; stroke: #687f98; stroke-width: .55; vector-effect: non-scaling-stroke; }
+.ext-silo__hatch { fill: #9bb1c7; }
+.ext-room__wall { fill: #c98657; stroke: #945224; stroke-width: .6; vector-effect: non-scaling-stroke; }
+.ext-room__roof { fill: #f5dac3; stroke: #b5652d; stroke-width: .75; vector-effect: non-scaling-stroke; }
+.ext-room__chute { fill: #e8b588; stroke: #ad612c; stroke-width: .45; vector-effect: non-scaling-stroke; }
+.ext-gantry__leg { stroke: #b86214; stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.ext-gantry__brace { stroke: #d9822b; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ext-gantry__beam { stroke: #f08a24; stroke-width: 3.4; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.ext-gantry__trolley { fill: #fff6ea; stroke: #b86214; stroke-width: .8; vector-effect: non-scaling-stroke; }
+
 /*
  * 标注（底图标注和围栏名称）用 HTML 写，字号按屏幕像素定：平面图是等比缩放的，SVG 里的字会跟着缩，
  * 窄卡片上只有五六个像素。字号、行高、留白和下面的断点与 tools/cad/build_site_plan.py 的 LABEL_* 一致，

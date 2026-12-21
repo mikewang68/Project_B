@@ -23,6 +23,17 @@ const message = computed(() => {
   if (props.takeoverDone) return ['人工接管完成', '现场已确认设备停止']
   if (!props.hasPair) return ['暂无设备对', '请选择已配置配对的设备']
   if (props.risk === '待确认') return ['风险待确认', props.loading ? '正在查询设备对回执' : '当前距离或风险状态不可用']
+  if (props.pair?.mitigationCode === 'HEIGHT_CLEAR') {
+    const clearance = props.pair.verticalClearance?.toFixed(1)
+    return ['高空错层 · 无碰撞风险', clearance ? `垂直净空 ${clearance}m 大于安全余量，立体通行安全` : '吊具高度处于安全净空上方']
+  }
+  if (props.pair?.mitigationCode === 'PARALLEL_PASS') {
+    const offset = props.pair.lateralOffset?.toFixed(1)
+    return ['平行错车 · 无碰撞风险', offset ? `横向偏距 ${offset}m，不在同一冲突通道` : '两设备处于平行通道无交叉']
+  }
+  if (props.pair?.mitigationCode === 'RECEDING') {
+    return ['设备正在远离', '相对间距扩大中，持续监测']
+  }
   if (props.risk === '紧急') return props.deviceStopped ? ['风险控制成功', 'PLC 已确认设备停止'] : ['紧急碰撞风险', '系统建议立即停止设备运行']
   if (props.risk === '严重') return ['严重碰撞风险', props.pair?.pairId ? '请检查声光示警回执及设备间距' : '请关注减速请求回执']
   if (props.risk === '预警') return ['设备距离进入预警范围', '建议减速并持续关注运行趋势']
@@ -39,13 +50,61 @@ const receiptTime = computed(() => {
 const relativeSpeed = computed(() => {
   if (props.pair?.radarDown) return '数据中断'
   const speed = props.pair?.relSpeed
-  return speed === undefined ? '待确认' : speed.toFixed(1) + ' m/s'
+  return speed === undefined ? '待确认' : `${Math.abs(speed).toFixed(1)} m/s`
 })
 
 const radarQuality = computed(() => {
   if (props.pair?.radarDown) return '数据中断'
   const quality = props.pair?.radarQuality
   return quality === undefined ? '待确认' : quality + '%'
+})
+
+interface FactorBadge {
+  label: string
+  value: string
+  tone: 'safe' | 'info' | 'warn'
+}
+
+const multiFactors = computed<FactorBadge[]>(() => {
+  const p = props.pair
+  if (!p || p.radarDown) return []
+  const items: FactorBadge[] = []
+  const parallel = p.collinear === false || p.mitigationCode === 'PARALLEL_PASS' || (p.lateralOffset !== undefined && p.lateralOffset > 2.5)
+  const clear = p.mitigationCode === 'HEIGHT_CLEAR' || (p.verticalClearance !== undefined && p.verticalClearance > 1.5)
+  const spatialClear = parallel || clear
+  if (p.lateralOffset !== undefined || p.collinear !== undefined) {
+    items.push({
+      label: '轨迹关系',
+      value: parallel
+        ? `平行错车${p.lateralOffset !== undefined ? ` · 偏距 ${p.lateralOffset.toFixed(1)}m` : ''}`
+        : `共线通道${p.lateralOffset !== undefined ? ` · 偏距 ${p.lateralOffset.toFixed(1)}m` : ''}`,
+      tone: parallel ? 'info' : 'warn',
+    })
+  }
+  if (p.verticalClearance !== undefined || p.hookHeight !== undefined) {
+    items.push({
+      label: '高度净空',
+      value: clear
+        ? `高空错层 · 净空 ${(p.verticalClearance ?? 0).toFixed(1)}m`
+        : p.hookHeight !== undefined
+          ? `吊具 ${p.hookHeight.toFixed(1)}m / 车高 ${(p.vehicleHeight ?? 3.8).toFixed(1)}m`
+          : `同平面 · 净空 ${(p.verticalClearance ?? 0).toFixed(1)}m`,
+      tone: clear ? 'info' : 'warn',
+    })
+  }
+  if (p.direction || p.ttcSeconds !== undefined) {
+    const receding = p.mitigationCode === 'RECEDING' || p.direction === '远离'
+    items.push({
+      label: '运动趋势',
+      value: receding
+        ? '远离安全'
+        : p.ttcSeconds !== undefined && !p.mitigationCode && !spatialClear
+          ? `${p.direction ?? '接近'} · TTC ${p.ttcSeconds.toFixed(1)}s`
+          : p.direction ?? '实时监测',
+      tone: receding ? 'safe' : (p.mitigationCode || spatialClear) ? 'info' : 'warn',
+    })
+  }
+  return items
 })
 </script>
 
@@ -64,6 +123,12 @@ const radarQuality = computed(() => {
       <strong>{{ distance?.toFixed(1) ?? '—' }}<em v-if="distance !== undefined">m</em></strong>
       <h3>{{ message[0] }}</h3><p>{{ message[1] }}</p>
     </section>
+    <div v-if="multiFactors.length" class="risk-factors" aria-label="多维联合判定因子">
+      <div v-for="item in multiFactors" :key="item.label" class="risk-factor-chip" :data-tone="item.tone">
+        <small>{{ item.label }}</small>
+        <b>{{ item.value }}</b>
+      </div>
+    </div>
     <dl class="risk-metric-grid">
       <div><dt>相对速度</dt><dd>{{ relativeSpeed }}</dd></div>
       <div><dt>雷达质量</dt><dd>{{ radarQuality }}</dd></div>

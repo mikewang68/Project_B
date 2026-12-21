@@ -60,9 +60,9 @@ function chipState(): string {
         <b>{{ shift }}</b>
       </div>
 
-      <div class="connection-chip" :data-state="chipState()">
+      <RouterLink class="connection-chip" to="/operations" :data-state="chipState()" :title="`${connectionText()} · 查看运维监控`">
         <i></i><span>{{ connectionText() }}</span>
-      </div>
+      </RouterLink>
 
       <ElDropdown trigger="click" @command="onUserCommand">
         <button class="header-user" type="button" aria-label="当前用户菜单">

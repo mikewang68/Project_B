@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { buildTrackReview } from '@/components/personnel/trackReview'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es'
 import { Search, Timer } from '@element-plus/icons-vue'
 import SafetyMapCanvas from '@/components/shared/SafetyMapCanvas.vue'
@@ -15,12 +15,15 @@ import type { PersonnelPoint } from '@/types/overview'
 import type { FenceRecord } from '@/types/fence'
 
 const router = useRouter()
+const route = useRoute()
 import { personnelApi } from '@/api/personnel'
 import { fenceApi } from '@/api/fences'
 import { isDomainLiveEvent, sharedLiveSocket } from '@/api/live'
 
-const query = ref(''), team = ref(''), area = ref(''), state = ref(''), bracelet = ref(''), onlyAbnormal = ref(false)
-const selectedId = ref('P-ZHAO'), drawerOpen = ref(false)
+let pendingPersonId = typeof route?.query?.person === 'string' ? route.query.person.trim() : ''
+const initialArea = typeof route?.query?.area === 'string' ? route.query.area.trim() : ''
+const query = ref(''), team = ref(''), area = ref(initialArea), state = ref(''), bracelet = ref(''), onlyAbnormal = ref(false)
+const selectedId = ref(pendingPersonId || 'P-ZHAO'), drawerOpen = ref(false), reviewing = ref(false)
 const map = ref<InstanceType<typeof SafetyMapCanvas> | null>(null)
 function locatePerson() {
   drawerOpen.value = false
@@ -217,6 +220,21 @@ async function remind(): Promise<void> {
   }
 }
 
+async function reviewZoneRisk(): Promise<void> {
+  if (!selectedId.value || reviewing.value) return
+  reviewing.value = true
+  try {
+    const res = await personnelApi.reviewZoneRisk(selectedId.value)
+    const closed = res.closedAlertIds?.length ?? 0
+    ElMessage.success(closed > 0 ? `已复核解除，并同步关闭 ${closed} 条关联告警` : '已复核解除，状态恢复正常')
+    void loadList()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '复核解除失败')
+  } finally {
+    reviewing.value = false
+  }
+}
+
 function showAlerts(): void {
   if (!selectedId.value) return
   void router.push({ path: '/alarms', query: { keyword: selectedId.value } })
@@ -236,17 +254,27 @@ watch(trackReview, (review, previous) => {
   trackIndex.value = exact >= 0 ? exact : Math.max(0, review.frames.findIndex(f => f.sample === last.sample))
 })
 
+function focusRoutePerson(): void {
+  if (!pendingPersonId) return
+  const id = pendingPersonId
+  pendingPersonId = ''
+  if (!people.value.some(person => person.id === id)) return
+  selectedId.value = id
+  drawerOpen.value = true
+  void nextTick(() => map.value?.locate())
+}
+
 onMounted(() => {
   void loadUwbStations()
   uwbTimer = setInterval(() => { void loadUwbStations() }, 5000)
-  void loadList()
+  void loadList().then(focusRoutePerson)
   void loadFences()
   void loadConfig()
   sharedLiveSocket.connect()
   disposeLive = sharedLiveSocket.onMessage((raw) => {
     if (!isDomainLiveEvent(raw)) return
     if (['person.config.changed', 'person.config_changed'].includes(String(raw.type))) void loadConfig()
-    if (String(raw.type).startsWith('person.')) void loadList()
+    if (String(raw.type).startsWith('person.') || String(raw.type).startsWith('alert.')) void loadList()
     if (String(raw.type) === 'fence.changed') void loadFences()
   })
 })
@@ -294,7 +322,7 @@ onBeforeUnmount(() => {
     <div class="compact-filter-bar dashboard-card">
       <el-input v-model="query" clearable placeholder="搜索人员姓名/工号"><template #prefix><el-icon><Search /></el-icon></template></el-input>
       <el-select v-model="team" clearable placeholder="班组"><el-option v-for="item in ['装卸一班','装卸二班','安全管理','设备保障','外协单位']" :key="item" :label="item" :value="item" /></el-select>
-      <el-select v-model="area" clearable placeholder="当前区域"><el-option v-for="item in ['装卸区 A','装卸区 B','龙门吊作业区','翻箱机作业区','车辆通道']" :key="item" :label="item" :value="item" /></el-select>
+      <el-select v-model="area" clearable placeholder="当前区域"><el-option v-for="item in ['装卸区 A','装卸区 B','龙门吊作业区','翻箱机区','车辆通道']" :key="item" :label="item" :value="item" /></el-select>
       <el-select v-model="state" clearable placeholder="人员状态"><el-option label="正常" value="正常" /><el-option label="异常" value="异常" /></el-select>
       <el-select v-model="bracelet" clearable placeholder="手环状态"><el-option label="在线" value="在线" /><el-option label="低电量" value="低电量" /><el-option label="离线" value="离线" /></el-select>
       <label>仅看异常<el-switch v-model="onlyAbnormal" /></label>
@@ -330,7 +358,7 @@ onBeforeUnmount(() => {
       <PersonnelList :people="filteredPeople" :selected-id="selectedId" @select="selectPerson" />
     </div>
 
-    <PersonnelDetailDrawer v-model="drawerOpen" :person="selectedPerson" :fences="fences" :data-available="dataAvailable" @locate="locatePerson" @playback="startPlayback" @remind="remind" @alerts="showAlerts" />
+    <PersonnelDetailDrawer v-model="drawerOpen" :person="selectedPerson" :fences="fences" :data-available="dataAvailable" :reviewing="reviewing" @locate="locatePerson" @playback="startPlayback" @remind="remind" @review="reviewZoneRisk" @alerts="showAlerts" />
   </section>
 </template>
 

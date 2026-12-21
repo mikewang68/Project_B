@@ -56,9 +56,9 @@ function assigneesOf(alerts: AlertEvent[]): string[] {
     <label><small>来源</small>
       <el-select v-model="filters.source"><el-option label="全部" value="全部" /><el-option v-for="c in ALERT_SOURCES" :key="c" :label="c" :value="c" /></el-select>
     </label>
-    <button type="button" class="alert-filter-reset" @click="emit('reset')">重置筛选</button>
     <label><small>设备编号</small><el-input v-model="filters.deviceCode" aria-label="设备编号" placeholder="精确设备编号" /></label>
     <label class="alert-filter-datetime"><small>开始时间</small><input v-model="filters.from" type="datetime-local" /></label>
     <label class="alert-filter-datetime"><small>结束时间</small><input v-model="filters.to" type="datetime-local" /></label>
+    <button type="button" class="alert-filter-reset" @click="emit('reset')">重置筛选</button>
   </div>
 </template>

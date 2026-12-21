@@ -8,10 +8,12 @@ defineProps<{
   available: MapLayer[]
   expanded: boolean
   measuring: boolean
+  is25d?: boolean
+  canToggle25d?: boolean
   followName: string
   following: boolean
 }>()
-defineEmits<{ toggleLayer: [layer: MapLayer]; measure: []; fullscreen: []; follow: []; capture: [] }>()
+defineEmits<{ toggleLayer: [layer: MapLayer]; toggle25d: []; measure: []; fullscreen: []; follow: []; capture: [] }>()
 const panel = useTemplateRef<HTMLDetailsElement>('panel')
 function dismiss(event: Event) {
   if (panel.value?.open && !event.composedPath().includes(panel.value)) panel.value.open = false
@@ -38,6 +40,20 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismiss, true)
         </label>
       </div>
     </details>
+    <button
+      type="button"
+      class="map-tools__25d"
+      :aria-label="is25d ? '切换回 2D 俯视图' : '切换至 2.5D 立体视图'"
+      :title="canToggle25d === false ? '编辑或测距模式下自动保持 2D 俯视' : (is25d ? '切换回 2D 俯视图' : '切换至 2.5D 立体视图（查看建筑、光幕围墙与吊具高度差）')"
+      :aria-pressed="!!is25d"
+      :disabled="canToggle25d === false"
+      @click="$emit('toggle25d')"
+    >
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 2.5 17 6.3v7.4L10 17.5 3 13.7V6.3L10 2.5Z" />
+        <path d="M10 10 17 6.3M10 10 3 6.3M10 10v7.5" />
+      </svg><span>2.5D</span>
+    </button>
     <button type="button" aria-label="测距" :aria-pressed="measuring" @click="$emit('measure')">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
         <path d="m2 13 11-11 5 5L7 18zM5 10l3 3m0-6 2 2m1-5 3 3" />
@@ -72,9 +88,10 @@ summary::-webkit-details-marker { display: none; }
 summary::after { content: ''; width: 5px; height: 5px; margin: -2px 1px 0 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 details[open] summary::after { transform: rotate(225deg); margin-top: 2px; }
 svg { width: 16px; height: 16px; flex: none; }
-button:hover, summary:hover, label:hover, details[open] summary { background: #edf6ff; color: #065a82; }
+button:hover:enabled, summary:hover, label:hover, details[open] summary { background: #edf6ff; color: #065a82; }
+button:disabled { opacity: .45; cursor: not-allowed; }
 button[aria-pressed=true] { background: #065a82; color: white; }
-.layer-list { top: calc(100% + 5px); left: 0; width: 144px; max-height: calc(100cqh - 72px); overflow: auto; overscroll-behavior: contain; padding: 5px; }
+.layer-list { top: calc(100% + 5px); left: 0; width: 168px; max-height: calc(100cqh - 72px); overflow: auto; overscroll-behavior: contain; padding: 5px; }
 label { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 8px; border-radius: 5px; cursor: pointer; }
 input { margin: 0; accent-color: #065a82; width: 15px; height: 15px; }
 @container site-map (max-width: 620px) {

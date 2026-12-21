@@ -10,6 +10,7 @@ import AlertTimeline from '@/components/alerts/AlertTimeline.vue'
 import MobileTreatmentForm from './MobileTreatmentForm.vue'
 import MobileEscalateDialog from './MobileEscalateDialog.vue'
 import { useIncidentStore } from '@/stores/incident'
+import { useAuthStore } from '@/stores/auth'
 import type { OverviewMapDto } from '@/types/overview'
 import type { AlertRisk } from '@/types/alert'
 import type { IncidentStatus } from '@/types/incident'
@@ -21,6 +22,7 @@ import { missingAlertLocation, resolveAlertLocation } from '@/adapters/alertLoca
 const route = useRoute()
 const router = useRouter()
 const store = useIncidentStore()
+const auth = useAuthStore()
 const detailId = computed(() => String(route.params.id))
 const acting = ref(false)
 
@@ -204,6 +206,8 @@ async function onSubmitted(): Promise<void> {
         <div v-if="incident.acceptTime"><dt>接单时间</dt><dd>{{ incident.acceptTime }}</dd></div>
         <div v-if="incident.arriveTime"><dt>到场时间</dt><dd>{{ incident.arriveTime }}</dd></div>
       </dl>
+      <RouterLink v-if="auth.canPage('/alarms')" class="m-console-link"
+        :to="{ path: '/alarms', query: { eventId: incident.id } }">在管理后台查看该告警 →</RouterLink>
     </section>
 
     <section class="m-info-card">

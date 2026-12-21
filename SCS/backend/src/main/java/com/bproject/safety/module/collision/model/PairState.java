@@ -30,6 +30,15 @@ public class PairState {
     public List<CollisionStep> steps = new ArrayList<>();
     public String activeAlertId;
     public OffsetDateTime updatedAt;
+    /** 多维防碰撞判定因子（横向偏距、垂直净空、吊具/车高、是否共线、预计碰撞时间、缓解原因）。 */
+    public Double lateralOffset;
+    public Double verticalClearance;
+    public Double hookHeight;
+    public Double vehicleHeight;
+    public Boolean collinear;
+    public Double ttcSeconds;
+    public String mitigationCode;
+    public String mitigationLabel;
 
     public PairState(String currentId, String relatedId, double initDistance, List<DistancePoint> initTrend) {
         this(currentId, relatedId, null, initDistance, initTrend);

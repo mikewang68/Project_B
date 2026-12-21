@@ -11,9 +11,6 @@ import com.bproject.safety.module.alert.repository.AlertQuery;
 import com.bproject.safety.module.alert.repository.JdbcAlertRepository;
 import com.bproject.safety.support.masterdata.DemoMasterData;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -27,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 多态证据 JSONB、现场处置、联动会话与事务原子性。
  *
  * <p>安全原则：仅在环境变量 RUN_OPENGAUSS_STEP2=true 时激活，测试数据具有明确的前缀
- * {@code scs_step2_it_}，并在完成后精确删除自身测试记录，严禁影响正式数据。</p>
+ * {@code scs_step2_it_}，每个用例在独立事务中执行并回滚，避免污染测试库。</p>
  */
 @EnabledIfEnvironmentVariable(named = OpenGaussStep2AlertIntegrationTest.ENV_STEP2_ENABLED, matches = "true")
 @DisplayName("Phase 1 / Step 2: openGauss 6.0.5 真实数据库 Alert 聚合持久化与事务集成验收测试")
@@ -46,12 +45,11 @@ public class OpenGaussStep2AlertIntegrationTest extends OpenGaussSpikeSupport {
     public static final String ENV_STEP2_ENABLED = "RUN_OPENGAUSS_STEP2";
 
     private static final String TEST_ALERT_NO = "scs_step2_it_alm01";
-    private static final String TX_COMMIT_ALERT = "scs_step2_it_tx_commit";
     private static final String TX_ROLLBACK_ALERT = "scs_step2_it_tx_rollback";
 
     private NamedParameterJdbcTemplate jdbcTemplate;
     private DataSourceTransactionManager transactionManager;
-    private TransactionTemplate transactionTemplate;
+    private TransactionStatus testTransaction;
     private JdbcAlertRepository alertRepository;
 
     @BeforeEach
@@ -61,7 +59,6 @@ public class OpenGaussStep2AlertIntegrationTest extends OpenGaussSpikeSupport {
         }
         jdbcTemplate = new NamedParameterJdbcTemplate(dataSource);
         transactionManager = new DataSourceTransactionManager(dataSource);
-        transactionTemplate = new TransactionTemplate(transactionManager);
 
         DemoMasterData masterData = new DemoMasterData();
         Clock clock = Clock.system(ZoneId.of("Asia/Shanghai"));
@@ -69,25 +66,13 @@ public class OpenGaussStep2AlertIntegrationTest extends OpenGaussSpikeSupport {
 
         alertRepository = new JdbcAlertRepository(jdbcTemplate, objectMapper, masterData, clock);
 
-        cleanupTestData();
+        testTransaction = transactionManager.getTransaction(TransactionDefinition.withDefaults());
     }
 
     @AfterEach
     void tearDown() {
-        cleanupTestData();
-    }
-
-    private void cleanupTestData() {
-        if (dataSource == null) {
-            return;
-        }
-        try (Connection conn = getConnection()) {
-            // 因外键定义为 ON DELETE CASCADE，删除 safety_alert 会级联清空 5 张子表自身的测试记录
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "DELETE FROM safety.safety_alert WHERE alert_no LIKE 'scs_step2_it_%'")) {
-                ps.executeUpdate();
-            }
-        } catch (Exception ignored) {
+        if (testTransaction != null && !testTransaction.isCompleted()) {
+            transactionManager.rollback(testTransaction);
         }
     }
 
@@ -179,16 +164,27 @@ public class OpenGaussStep2AlertIntegrationTest extends OpenGaussSpikeSupport {
         assertThat(loaded.linkage.get(2).id()).isEqualTo("slowdown");
         assertThat(loaded.linkage.get(2).state()).isEqualTo("running");
 
-        // 物理数据库直接校验
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(
-                     "SELECT count(*) FROM safety.safety_alert WHERE alert_no = ?")) {
-            ps.setString(1, TEST_ALERT_NO);
-            try (ResultSet rs = ps.executeQuery()) {
-                assertThat(rs.next()).isTrue();
-                assertThat(rs.getInt(1)).isEqualTo(1);
-            }
-        }
+        // 通过本次测试事务的同一连接校验落库记录。
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM safety.safety_alert WHERE alert_no = :id",
+                java.util.Map.of("id", TEST_ALERT_NO), Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("摄像头回查按 AI 证据匹配，计数和分页一致，人员对象保持不变")
+    void cameraKeywordFindsAiAlertWithPersonTarget() {
+        DemoAlert alert = new DemoAlert();
+        alert.id = "scs_step2_it_camera";
+        alert.title = "安全帽识别";
+        alert.target = "作业人员 P-1042";
+        alert.statusCode = AlertStatuses.PENDING_CONFIRM;
+        alert.occurredAt = OffsetDateTime.now(ZoneId.of("Asia/Shanghai"));
+        alert.evidence = AlertEvidence.AiEvidence.of("helmet", List.of(), 95, "PPE", "CAM-IT-099", "12:00");
+        alertRepository.save(alert);
+        AlertQuery query = AlertQuery.of("cam-it-099", null, null, null, null, null, null, null, null, null, null, null, null, 1, 10);
+        var page = alertRepository.page(query);
+        assertThat(page.total()).isEqualTo(1);
+        assertThat(page.list()).extracting(a -> a.target).containsExactly(alert.target);
+        assertThat(alertRepository.filter(query)).extracting(a -> a.id).containsExactly(alert.id);
     }
 
     @Test
@@ -244,6 +240,9 @@ public class OpenGaussStep2AlertIntegrationTest extends OpenGaussSpikeSupport {
     @Test
     @DisplayName("Transaction: 数据库事务回滚验收（主表与 5 个子表完全回滚不留痕）")
     void testTransactionRollbackAcrossAggregate() {
+        // 业务回滚必须在断言之前完成，独立于用例结束时的回滚。
+        TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
+        transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         try {
             transactionTemplate.execute(status -> {
                 DemoAlert alert = new DemoAlert();

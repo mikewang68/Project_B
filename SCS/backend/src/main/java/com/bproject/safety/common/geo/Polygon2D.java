@@ -16,6 +16,28 @@ public final class Polygon2D {
     private Polygon2D() {
     }
 
+    /** 带镂空内环的包含判定：在外环内部且不在任何镂空内环内部。 */
+    public static boolean contains(double px, double py, List<FencePoint> outer, List<List<FencePoint>> holes) {
+        if (outer == null || outer.size() < 3) {
+            return false;
+        }
+        List<double[]> outerCoords = outer.stream().map(FencePoint::xy).toList();
+        if (!contains(px, py, outerCoords)) {
+            return false;
+        }
+        if (holes != null) {
+            for (List<FencePoint> hole : holes) {
+                if (hole != null && hole.size() >= 3) {
+                    List<double[]> holeCoords = hole.stream().map(FencePoint::xy).toList();
+                    if (contains(px, py, holeCoords)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
     /** 点是否在多边形内部（射线法，边界点按内部处理）。coords 为按顺序排列的顶点。 */
     public static boolean contains(double px, double py, List<double[]> coords) {
         if (coords == null || coords.size() < 3) {

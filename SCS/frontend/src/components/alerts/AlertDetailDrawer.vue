@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Close, WarningFilled } from '@element-plus/icons-vue'
 import { ElDrawer } from 'element-plus/es'
 import RiskBadge from '@/components/shared/RiskBadge.vue'
@@ -8,10 +8,15 @@ import AlertEvidence from './AlertEvidence.vue'
 import AlertLinkageStatus from './AlertLinkageStatus.vue'
 import AlertTimeline from './AlertTimeline.vue'
 import AlertActionBar from './AlertActionBar.vue'
+import AlertLocationMiniMap from './AlertLocationMiniMap.vue'
 import AlertReviewPack from './AlertReviewPack.vue'
 import SLAIndicator from './SLAIndicator.vue'
 import type { AlertEvent, AlertStatus } from '@/types/alert'
+import type { AiEvent } from '@/types/ai'
 import { alertPhotoUrl } from '@/api/http'
+import { aiEventApi } from '@/api/aiEvents'
+import { canonicalModelIdForRuntime } from '@/adapters/aiModelLink'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ modelValue: boolean; alert: AlertEvent | undefined; detailLoading?: boolean; actionPending?: boolean }>()
 const emit = defineEmits<{
@@ -27,6 +32,7 @@ const emit = defineEmits<{
   'simulate-fail': []
   takeover: []
   'open-rule': [ruleId: string]
+  locate: []
 }>()
 
 const progressText: Record<AlertStatus, string> = {
@@ -55,6 +61,60 @@ function duration(sec: number): string {
   if (!sec) return '瞬时'
   return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`
 }
+
+// 告警 → AI 原始事件反向查找：AI 复核确认生成的告警可回到原始 AI 识别事件
+const auth = useAuthStore()
+const canViewAi = computed(() => auth.canPage('/ai'))
+const linkedAiEvent = ref<AiEvent>()
+let linkedAiRequest = 0
+watch(
+  [() => props.modelValue, () => props.alert?.id, () => props.alert?.source, () => props.alert?.evidence?.kind, canViewAi],
+  ([open, id, source, evidenceKind, allowed]) => {
+    const token = ++linkedAiRequest
+    if (!allowed || !open || !id || (source !== 'AI违规' && evidenceKind !== 'ai')) {
+      linkedAiEvent.value = undefined
+      return
+    }
+    linkedAiEvent.value = undefined
+    void aiEventApi.getAiEventByAlert(id)
+      .then((event) => { if (token === linkedAiRequest) linkedAiEvent.value = event })
+      .catch(() => {
+        // 无关联原始事件或当前账号无 AI 模块权限时保留普通入口
+      })
+  },
+  { immediate: true },
+)
+
+/** 告警 → 业务模块深链：与地图定位互补，直接把用户带到人员定位 / 设备防碰撞 / 电子围栏 / AI 原始事件与摄像头诊断。 */
+const relatedLinks = computed(() => {
+  const alert = props.alert
+  if (!alert) return [] as Array<{ label: string; to: { path: string; query: Record<string, string> } }>
+  const links: Array<{ label: string; to: { path: string; query: Record<string, string> } }> = []
+  const key = (alert.dedupKey ?? '').trim()
+  const collision = /^COLLISION:([^:]+):([^:]+)$/.exec(key)
+  if (collision) {
+    links.push({ label: `设备防碰撞 · ${collision[1]}`, to: { path: '/devices', query: { device: collision[1]! } } })
+  }
+  const person = /^PERSON_(?:INTRUSION|BUFFER_WARNING):([^:]+)(?::([^:]+))?$/.exec(key)
+  if (person) {
+    links.push({ label: `人员定位 · ${person[1]}`, to: { path: '/people', query: { person: person[1]! } } })
+    if (person[2]) links.push({ label: `电子围栏 · ${person[2]}`, to: { path: '/fences', query: { fence: person[2]! } } })
+  }
+  if (linkedAiEvent.value) {
+    links.push({ label: `AI 原始事件 · ${linkedAiEvent.value.id}`, to: { path: '/ai', query: { eventId: linkedAiEvent.value.id } } })
+    const modelId = canonicalModelIdForRuntime(linkedAiEvent.value.model)
+    if (modelId) links.push({ label: `AI 模型 · ${modelId}`, to: { path: '/ai/models', query: { model: modelId } } })
+  } else if (alert.source === 'AI违规') {
+    links.push({ label: 'AI违规识别', to: { path: '/ai', query: {} } })
+  }
+  const rawCamera = linkedAiEvent.value?.camera
+    ?? (alert.evidence?.kind === 'ai' ? alert.evidence.camera : '')
+  const cameraId = (rawCamera ?? '').trim().toUpperCase()
+  if (/^CAM-\d{2}$/.test(cameraId)) {
+    links.push({ label: `摄像头诊断 · ${cameraId}`, to: { path: '/operations', query: { device: cameraId } } })
+  }
+  return links.filter(link => auth.canPage(link.to.path))
+})
 </script>
 
 <template>
@@ -88,14 +148,23 @@ function duration(sec: number): string {
 
         <AlertReviewPack :key="alert.id" :event-id="alert.id" />
 
+        <AlertLocationMiniMap :alert="alert" @locate="emit('locate')" />
+
         <dl class="alert-base-grid">
           <div><dt>发生时间</dt><dd>{{ alert.time }}</dd></div>
           <div><dt>区域</dt><dd>{{ alert.area }}</dd></div>
           <div><dt>对象</dt><dd>{{ alert.target }}</dd></div>
           <div><dt>来源</dt><dd>{{ alert.source }}</dd></div>
           <div><dt>持续时间</dt><dd>{{ duration(alert.durationSec) }}</dd></div>
-          <div><dt>规则编号</dt><dd><button type="button" class="rule-link" @click="emit('open-rule', alert.ruleId)">{{ alert.ruleId }} ↗</button></dd></div>
-          <div><dt>规则版本</dt><dd>{{ alert.ruleVersion }}</dd></div>
+          <div><dt>规则编号</dt><dd>
+            <button v-if="alert.ruleId" type="button" class="rule-link" @click="emit('open-rule', alert.ruleId)">{{ alert.ruleId }} ↗</button>
+            <span v-else class="alert-muted">未关联规则</span>
+          </dd></div>
+          <div><dt>规则版本</dt><dd>{{ alert.ruleVersion || '—' }}</dd></div>
+          <div class="wide"><dt>地图定位</dt><dd><button type="button" class="rule-link" @click="emit('locate')">在安全态势地图中查看 ↗</button></dd></div>
+          <div v-if="relatedLinks.length" class="wide"><dt>关联业务</dt><dd class="alert-related-links">
+            <RouterLink v-for="link in relatedLinks" :key="link.label" :to="link.to">{{ link.label }} ↗</RouterLink>
+          </dd></div>
           <div v-if="alert.confirmUser" class="wide"><dt>确认人 / 时间</dt><dd>{{ alert.confirmUser }} · {{ alert.confirmTime }}</dd></div>
           <div v-if="alert.acceptedAt"><dt>接单时间</dt><dd>{{ alert.acceptedAt.slice(11, 19) }}</dd></div>
           <div v-if="alert.arrivedAt"><dt>到场时间</dt><dd>{{ alert.arrivedAt.slice(11, 19) }}</dd></div>

@@ -47,6 +47,13 @@ public class CollisionController {
         return service.get(id);
     }
 
+    @PostMapping("/devices/{id}/status")
+    @Operation(summary = "切换设备运行状态（作业中/运行中/待机/停机/检修/auto，联动设备区域动态禁区）")
+    public DemoCollisionDevice updateStatus(@PathVariable String id, @RequestBody(required = false) Map<String, String> body) {
+        String status = body == null ? null : body.get("status");
+        return service.setDeviceStatus(id, status);
+    }
+
     @GetMapping("/pair")
     @Operation(summary = "设备对实时距离 / 相对速度 / 风险")
     public PairView pair(@RequestParam(required = false) String currentId,

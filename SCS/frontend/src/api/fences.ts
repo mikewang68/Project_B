@@ -29,6 +29,7 @@ export interface FenceSavePayload {
   endsAt?: string
   polygon: FencePoint[]
   bufferDistance?: number
+  linkedDeviceIds?: string[]
   submitReview?: boolean
 }
 
@@ -42,6 +43,9 @@ export function draftToPayload(draft: FenceDraft & { polygon: FencePoint[] }): F
     endsAt: draft.endsAt,
     polygon: draft.polygon,
     bufferDistance: draft.bufferDistance ?? 5.0,
+    ...(draft.linkedDeviceIds !== undefined
+      ? { linkedDeviceIds: draft.kind === '设备区域' ? [...draft.linkedDeviceIds] : [] }
+      : {}),
   }
 }
 

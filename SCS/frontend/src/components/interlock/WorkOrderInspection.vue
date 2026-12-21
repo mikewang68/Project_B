@@ -17,6 +17,11 @@ const permits = computed(() => [...(props.work.permits ?? [])].reverse())
 const latestPermit = computed(() => permits.value[0])
 const recentRevocation = computed(() => permits.value.find(permit => permit.permit_state === 'REVOKED'))
 const completedGates = computed(() => Object.keys(props.work.verified_gate_receipts ?? {}).sort())
+const fenceIds = computed(() => [...new Set([
+  ...(props.work.current_conditions ?? []),
+  ...props.work.events.flatMap(event => event.conditions ?? []),
+].map(condition => condition.object_id)
+  .filter((id): id is string => !!id && id.startsWith('FENCE-')))])
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
 watch([() => props.work, step], () => { page.value = 1 })
 watch(() => props.work.task_id, () => { step.value = '' })
@@ -81,6 +86,13 @@ function timestamp(value: string): string {
         <h2 id="work-summary">工单状态</h2>
         <span class="work-source" :data-source="work.data_source">{{ work.data_source === 'RECORDED_SIMULATION' ? '归档仿真数据' : '本机实时仿真' }}</span>
       </header>
+      <div class="work-cross-links">
+        <RouterLink v-for="fenceId in fenceIds" :key="fenceId" :to="{ path: '/fences', query: { fence: fenceId } }">
+          查看电子围栏 · {{ fenceId }} ↗
+        </RouterLink>
+        <RouterLink v-if="auth.canPage('/operations')" to="/operations">运维监控 ↗</RouterLink>
+        <RouterLink v-if="auth.canPage('/alarms')" to="/alarms">告警中心 ↗</RouterLink>
+      </div>
       <dl class="work-summary-grid">
         <div v-if="work.work_step"><dt>当前关口</dt><dd>{{ work.work_step }}</dd></div>
         <div v-if="work.action_state"><dt>动作状态</dt><dd><span :data-tone="stateTone(work.action_state)">{{ label(work.action_state) }}</span></dd></div>
@@ -128,7 +140,11 @@ function timestamp(value: string): string {
         </summary>
         <dl class="work-detail-grid">
           <div><dt>条件代码</dt><dd>{{ condition.condition_key }}</dd></div>
-          <div v-if="condition.object_id"><dt>实测对象</dt><dd>{{ condition.object_id }}</dd></div>
+          <div v-if="condition.object_id"><dt>实测对象</dt><dd>
+            <RouterLink v-if="condition.object_id.startsWith('FENCE-') && auth.canPage('/fences')"
+              :to="{ path: '/fences', query: { fence: condition.object_id } }">{{ condition.object_id }} ↗</RouterLink>
+            <template v-else>{{ condition.object_id }}</template>
+          </dd></div>
           <div><dt>实测值</dt><dd>{{ display(condition.observed) }}</dd></div>
           <div v-if="condition.result"><dt>判定代码</dt><dd>{{ condition.result }}</dd></div>
           <div v-if="condition.quality_code"><dt>质量代码</dt><dd>{{ condition.quality_code }}</dd></div>
@@ -229,4 +245,6 @@ function timestamp(value: string): string {
 .work-detail-grid dd { margin: 0; }
 .work-revocation { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: var(--color-danger-soft); color: var(--color-danger-text, #a52834); }
 .work-inspection nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.work-cross-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+.work-cross-links a { padding: 5px 10px; border-radius: 7px; color: var(--color-primary); background: var(--color-primary-soft); font-size: 12px; font-weight: 650; }
 </style>

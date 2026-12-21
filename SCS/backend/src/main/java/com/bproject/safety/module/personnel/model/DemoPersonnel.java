@@ -60,6 +60,18 @@ public class DemoPersonnel {
     /** 关联的未关闭告警编号摘要（不复制完整 Alert）。 */
     public List<String> activeAlertIds;
 
+    /** 位置风险（只读投影，见 PersonnelZoneRiskService）：NORMAL/IN_DANGER/IN_BUFFER/PENDING_REVIEW/BUFFER_RECOVERING。 */
+    public String zoneStatus;
+    public String zoneStatusLabel;
+    /** 触发当前位置风险的围栏名称。 */
+    public String zoneFence;
+    /** 离开缓冲区后距自动恢复的剩余秒数。 */
+    public Integer zoneRecoverInSeconds;
+    /** 是否需要值班员复核解除。 */
+    public Boolean zoneReviewRequired;
+    public String zoneLastReviewBy;
+    public String zoneLastReviewAt;
+
     /** 种子基线（用于异常模拟后恢复，均为机器 code）。 */
     public transient int baseBattery;
     public transient String baseBraceletStatusCode;
@@ -133,6 +145,13 @@ public class DemoPersonnel {
         p.updatedAt = updatedAt;
         p.isDeleted = isDeleted;
         p.activeAlertIds = activeAlertIds == null ? null : new java.util.ArrayList<>(activeAlertIds);
+        p.zoneStatus = zoneStatus;
+        p.zoneStatusLabel = zoneStatusLabel;
+        p.zoneFence = zoneFence;
+        p.zoneRecoverInSeconds = zoneRecoverInSeconds;
+        p.zoneReviewRequired = zoneReviewRequired;
+        p.zoneLastReviewBy = zoneLastReviewBy;
+        p.zoneLastReviewAt = zoneLastReviewAt;
         p.baseBattery = baseBattery;
         p.baseBraceletStatusCode = baseBraceletStatusCode;
         p.basePositioningQuality = basePositioningQuality;

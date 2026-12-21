@@ -1,24 +1,30 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
+import { useRoute } from 'vue-router'
 import { validFenceBoundary } from '@/components/fence/fenceBoundary'
 import { fenceMetrics, offsetVertex, type SnapMode } from '@/components/fence/fenceGeometry'
 import { sitePlan } from '@/generated/sitePlan'
 import { ElMessage, ElMessageBox } from 'element-plus/es'
 import { Delete, RefreshRight } from '@element-plus/icons-vue'
 import SafetyMapCanvas from '@/components/shared/SafetyMapCanvas.vue'
-import FenceList from '@/components/fence/FenceList.vue'
+import FenceList, { type FenceFilterKey } from '@/components/fence/FenceList.vue'
 import FenceDetailPanel from '@/components/fence/FenceDetailPanel.vue'
 import FencePublishDialog from '@/components/fence/FencePublishDialog.vue'
 import type { FenceDraft, FencePoint, FenceRecord } from '@/types/fence'
 import type { CadRisk, PlanPoint } from '@/types/sitePlan'
 import { draftToPayload, fenceApi } from '@/api/fences'
+import { collisionApi } from '@/api/collision'
 import { isDomainLiveEvent, sharedLiveSocket } from '@/api/live'
 
+const route = useRoute()
+let pendingFenceId = typeof route?.query?.fence === 'string' ? route.query.fence.trim() : ''
 const fences = ref<FenceRecord[]>([])
 const fencesLoaded = ref(false)
+const deviceOptions = ref<Array<{ id: string; name: string; type?: string; status?: string }>>([])
 /** 已停用围栏默认不进入列表和地图；保留开关用于审计查看。 */
 const showDisabled = ref(false)
-const selectedId = ref('FENCE-REBAR-HANDOVER')
+const activeFilter = ref<FenceFilterKey>('all')
+const selectedId = ref(pendingFenceId || 'FENCE-REBAR-HANDOVER')
 const editing = ref(false)
 const editingId = ref<string | null>(null)
 const cadRiskSelected = ref(false)
@@ -38,11 +44,27 @@ const draft = reactive<FenceDraft>({
   startsAt: '2026-09-03 08:00',
   endsAt: '2026-09-03 18:00',
   bufferDistance: 5.0,
+  linkedDeviceIds: [],
 })
 let disposeLive: (() => void) | undefined
 const visibleFences = computed(() => showDisabled.value
   ? fences.value
   : fences.value.filter((fence) => fence.status !== '已停用'))
+const filteredFences = computed(() => {
+  const list = visibleFences.value
+  switch (activeFilter.value) {
+    case 'tracks':
+      return list.filter((f) => f.id.startsWith('FENCE-TRACK-'))
+    case 'danger':
+      return list.filter((f) => f.kind === '危险区域' && !f.id.startsWith('FENCE-TRACK-'))
+    case 'equipment':
+      return list.filter((f) => f.kind === '设备区域')
+    case 'warning':
+      return list.filter((f) => f.kind === '预警区域' || f.kind === '临时围栏' || f.kind === '授权区域')
+    default:
+      return list
+  }
+})
 const disabledCount = computed(() => fences.value.filter((fence) => fence.status === '已停用').length)
 const selectedFence = computed(() => visibleFences.value.find((fence) => fence.id === selectedId.value))
 const isEditingExisting = computed(() => Boolean(editingId.value))
@@ -131,6 +153,15 @@ async function loadFences(): Promise<void> {
     }
     fences.value = records
     fencesLoaded.value = true
+    if (pendingFenceId) {
+      const requested = fences.value.find(fence => fence.id === pendingFenceId)
+      pendingFenceId = ''
+      if (requested) {
+        if (requested.status === '已停用') showDisabled.value = true
+        selectedId.value = requested.id
+        return
+      }
+    }
     selectFirstVisible()
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '围栏数据加载失败')
@@ -155,6 +186,13 @@ function upsert(record: FenceRecord): void {
   selectedId.value = record.id
 }
 
+function changeFilter(key: FenceFilterKey): void {
+  activeFilter.value = key
+  if (filteredFences.value.length && !filteredFences.value.some((f) => f.id === selectedId.value)) {
+    selectedId.value = filteredFences.value[0]!.id
+  }
+}
+
 function selectFence(fence: FenceRecord): void {
   selectedId.value = fence.id
   cancelEdit()
@@ -174,6 +212,7 @@ function createFence(): void {
     startsAt: '2026-09-03 08:00',
     endsAt: '2026-09-03 18:00',
     bufferDistance: 5.0,
+    linkedDeviceIds: [],
   })
 }
 
@@ -191,6 +230,7 @@ function editFence(fence: FenceRecord): void {
     startsAt: fence.effectiveAt,
     endsAt: fence.expiresAt,
     bufferDistance: fence.bufferDistance ?? 5.0,
+    linkedDeviceIds: [...(fence.linkedDeviceIds ?? [])],
   })
 }
 
@@ -340,11 +380,25 @@ async function published(): Promise<void> {
   }
 }
 
+function loadDevices(): void {
+  void collisionApi.devices()
+    .then((list) => {
+      deviceOptions.value = list.map((d) => ({ id: d.id, name: d.name, type: d.type, status: d.status }))
+    })
+    .catch(() => {})
+}
+
 onMounted(() => {
   void loadFences()
+  loadDevices()
   sharedLiveSocket.connect()
   disposeLive = sharedLiveSocket.onMessage((raw) => {
-    if (isDomainLiveEvent(raw) && String(raw.type) === 'fence.changed') void loadFences()
+    if (!isDomainLiveEvent(raw)) return
+    const type = String(raw.type)
+    if (type === 'fence.changed') void loadFences()
+    if (type === 'collision.changed') {
+      loadDevices()
+    }
   })
 })
 onBeforeUnmount(() => disposeLive?.())
@@ -355,13 +409,15 @@ onBeforeUnmount(() => disposeLive?.())
     <header class="module-intro header-actions-only"><div class="fence-summary"><span><i></i><b>4 / 4</b>边缘节点在线</span><span>规则版本已受控</span></div></header>
     <div class="fence-workspace">
       <FenceList
-        :fences="visibleFences"
+        :fences="filteredFences"
         :selected-id="selectedId"
         :disabled-count="disabledCount"
         :show-disabled="showDisabled"
+        :active-filter="activeFilter"
         @select="selectFence"
         @create="createFence"
         @toggle-disabled="toggleDisabled"
+        @change-filter="changeFilter"
       />
       <article class="dashboard-card fence-map-card">
         <header class="workspace-card-header">
@@ -406,6 +462,7 @@ onBeforeUnmount(() => disposeLive?.())
         :selected-point="selectedVertex == null ? undefined : editPoints[selectedVertex]"
         :geometry-metrics="metrics"
         :cad-risks="cadRiskReferences"
+        :device-options="deviceOptions"
         v-model:snap-mode="snapMode"
         @nudge="nudge"
         @use-cad-risk="useCadRisk"

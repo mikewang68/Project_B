@@ -44,15 +44,15 @@ public class InMemoryPersonnelRepository implements PersonnelRepository, DemoRes
                 person("P-002", "P-23007", "李娜", "安全管理组", "装卸区 A", "WB-007", 91,
                         "在线", "在线", "优秀", "正常", "normal", "warehouse-bay-11", 4.2, 0, "3秒前"),
                 person("P-003", "P-22032", "王强", "设备维保班", "翻箱机区", "WB-032", 56,
-                        "在线", "在线", "较低", "关注", "warning", "tipper-unit-02", 6.1, 1, "12秒前"),
+                        "在线", "在线", "较低", "正常", "normal", "tipper-unit-01", 6.1, 1, "12秒前"),
                 person("P-004", "V-10012", "陈晨", "外协单位", "装卸区 B", "WB-112", 84,
-                        "在线", "在线", "良好", "高风险", "danger", "silo-cement", 3.7, 2, "5秒前"),
+                        "在线", "在线", "良好", "正常", "normal", "silo-cement", 3.7, 2, "5秒前"),
                 person("P-005", "P-24021", "孙磊", "装卸二班", "车辆通道", "WB-021", 16,
-                        "在线", "低电量", "良好", "关注", "warning", "main-road-silo", 7.3, 1, "7秒前"),
+                        "在线", "低电量", "良好", "正常", "normal", "main-road-silo", 7.3, 1, "7秒前"),
                 person("P-006", "P-21015", "周静", "质量管理", "装卸区 B", "WB-015", 73,
                         "在线", "在线", "优秀", "正常", "normal", "silo-fly-ash", 2.9, 0, "4秒前"),
                 person("P-007", "P-23026", "吴昊", "设备维保班", "龙门吊作业区", "WB-026", 0,
-                        "离线", "离线", "无信号", "关注", "offline", "apron-bay-05", 1.8, 1, "18分钟前"));
+                        "离线", "离线", "无信号", "正常", "offline", "apron-bay-05", 1.8, 1, "18分钟前"));
     }
 
     private static DemoPersonnel person(String id, String jobNo, String name, String team, String area,

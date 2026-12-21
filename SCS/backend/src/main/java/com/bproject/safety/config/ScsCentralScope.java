@@ -103,11 +103,11 @@ public final class ScsCentralScope {
     if(post&&p.matches("alerts/[^/]+/(assign|start|treatment|transfer)"))return action(c,"EDIT","SCS:alarms","SCS:mobile-alerts");
     if(post&&p.matches("alerts/[^/]+/escalate"))return action(c,"FAULT_ALARM","SCS:alarms","SCS:mobile-alerts");
     if(read&&p.matches("personnel(?:/[^/]+(?:/(track|alerts))?)?"))return action(c,"VIEW","SCS:people");
-    if(post&&p.matches("personnel/[^/]+/remind"))return action(c,"CONFIRM","SCS:people");
+    if(post&&p.matches("personnel/[^/]+/(remind|zone-review)"))return action(c,"CONFIRM","SCS:people");
     if(method.equals("PUT")&&p.equals("personnel/config"))return c.adminLevel().equals("L1_SUPER")&&action(c,"EDIT","SCS:people");
     if(read&&p.matches("collision/(devices(?:/[^/]+(?:/distance-trend)?)?|pair)"))return action(c,"VIEW","SCS:devices");
-    if(post&&p.matches("collision/(linkage|takeover|release-request|simulate)"))return action(c,"CONFIRM","SCS:devices");
-    if(read&&(p.matches("ai-events(?:/[^/]+)?")||p.matches("ai-events/snapshots/[^/]+")||p.equals("cameras")))return action(c,"VIEW","SCS:ai");
+    if(post&&p.matches("collision/(linkage|takeover|release-request|simulate|devices/[^/]+/status)"))return action(c,"CONFIRM","SCS:devices");
+    if(read&&(p.matches("ai-events(?:/[^/]+)?")||p.matches("ai-events/(?:snapshots|by-alert)/[^/]+")||p.equals("cameras")))return action(c,"VIEW","SCS:ai");
     if(post&&p.matches("ai-events/[^/]+/(confirm|close)"))return action(c,"CONFIRM","SCS:ai");
     if(post&&p.matches("ai-events/[^/]+/(false-positive|uncertain|assign|process)"))return action(c,"EDIT","SCS:ai");
     if(post&&(p.equals("ai-events/simulate")||p.equals("ai-events/trigger-edge")||p.matches("ai-events/edge-stream/[a-z]+")))

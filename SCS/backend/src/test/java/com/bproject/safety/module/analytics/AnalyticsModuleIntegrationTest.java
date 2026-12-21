@@ -85,21 +85,62 @@ class AnalyticsModuleIntegrationTest {
     }
 
     @Test
-    @DisplayName("设备详情：G-CRANE-01 聚合 2 条")
+    @DisplayName("设备详情：旧编号 G-CRANE-01 归一为实时台账 CRANE-01，聚合 2 条并标记已匹配台账")
     void deviceDetail() throws Exception {
-        mvc.perform(get("/api/v1/analytics/devices/G-CRANE-01"))
+        mvc.perform(get("/api/v1/analytics/devices/CRANE-01"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.detail.deviceId", is("G-CRANE-01")))
-                .andExpect(jsonPath("$.detail.count", is(2)));
+                .andExpect(jsonPath("$.detail.deviceId", is("CRANE-01")))
+                .andExpect(jsonPath("$.detail.count", is(2)))
+                .andExpect(jsonPath("$.detail.ledgerMatched", is(true)));
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+                        .param("deviceId", "CRANE-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total", is(2)))
+                .andExpect(jsonPath("$.list[0].deviceId", is("CRANE-01")))
+                .andExpect(jsonPath("$.list[0].deviceLinked", is(true)));
     }
 
     @Test
-    @DisplayName("人员详情：P-1003 聚合 1 条")
+    @DisplayName("人员详情：旧编号 P-1003 按姓名归一为实时台账 P-ZHAO，聚合 1 条并标记已匹配台账")
     void personDetail() throws Exception {
-        mvc.perform(get("/api/v1/analytics/persons/P-1003"))
+        mvc.perform(get("/api/v1/analytics/persons/P-ZHAO"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.detail.personId", is("P-1003")))
-                .andExpect(jsonPath("$.detail.count", is(1)));
+                .andExpect(jsonPath("$.detail.personId", is("P-ZHAO")))
+                .andExpect(jsonPath("$.detail.count", is(1)))
+                .andExpect(jsonPath("$.detail.ledgerMatched", is(true)));
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+                        .param("person", "P-ZHAO"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total", is(1)))
+                .andExpect(jsonPath("$.list[0].personId", is("P-ZHAO")))
+                .andExpect(jsonPath("$.list[0].personLinked", is(true)));
+    }
+
+    @Test
+    @DisplayName("结构化碰撞告警按去重键归一到设备台账编号，不再把人员工号误识别为设备")
+    void structuredAlertResolvesLedgerDevice() throws Exception {
+        com.bproject.safety.module.alert.model.DemoAlert alert =
+                new com.bproject.safety.module.alert.model.DemoAlert();
+        alert.id = "ALM-TEST-LEDGER-DEVICE";
+        alert.title = "转运车辆 07距离翻箱机 02过近";
+        alert.target = "转运车辆 07 / 翻箱机 02";
+        alert.eventType = "设备距离风险";
+        alert.dedupKey = "COLLISION:VEH-07:TIP-02";
+        alert.riskCode = com.bproject.safety.module.alert.model.RiskLevels.SEVERE;
+        alert.statusCode = com.bproject.safety.module.alert.model.AlertStatuses.PENDING_CONFIRM;
+        alert.occurredAt = java.time.OffsetDateTime.parse("2026-09-04T12:00:00+08:00");
+        alertRepository.save(alert);
+
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+                        .param("deviceId", "VEH-07"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total", is(1)))
+                .andExpect(jsonPath("$.list[0].deviceId", is("VEH-07")))
+                .andExpect(jsonPath("$.list[0].deviceLinked", is(true)));
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.devices[?(@.deviceId=='VEH-07')].ledgerMatched")
+                        .value(org.hamcrest.Matchers.contains(true)));
     }
 
     @Test

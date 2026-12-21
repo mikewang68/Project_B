@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { createLatestGuard } from '@/composables/useLatestGuard'
 import { ElMessage, ElMessageBox } from 'element-plus/es'
 import { Search } from '@element-plus/icons-vue'
@@ -18,6 +19,13 @@ import { AI_EVENT_TYPES, REVIEW_STATUSES, type AiEvent, type EdgeScenario } from
 // 复核人不在此写死：后端以会话主体（真实登录人）作为审计兜底。
 // 前端若传人名会覆盖真实身份，因此所有写操作只传业务参数。
 
+// ---------- 迭代/联调深链：?model=、?camera=、?eventId= ----------
+const route = useRoute()
+const router = useRouter()
+const initialModelFilter = typeof route?.query?.model === 'string' ? route.query.model.trim() : ''
+const initialCamera = typeof route?.query?.camera === 'string' ? route.query.camera.trim() : ''
+const initialEventId = typeof route?.query?.eventId === 'string' ? route.query.eventId.trim() : ''
+
 // ---------- 列表 / 指标（主数据来自后端，不再使用 mock/aiEvents.ts） ----------
 const events = ref<AiEvent[]>([])
 const total = ref(0)
@@ -29,9 +37,10 @@ const facetCameras = ref<string[]>([])
 
 // ---------- 筛选（变化后重新请求后端） ----------
 const keyword = ref('')
+const modelFilter = ref(initialModelFilter)
 const filterType = ref('全部')
 const filterArea = ref('全部')
-const filterCamera = ref('全部')
+const filterCamera = ref(initialCamera || '全部')
 const filterStatus = ref('全部')
 const filterRisk = ref('全部')
 const filterConfidence = ref('全部')
@@ -49,6 +58,7 @@ async function loadList(): Promise<void> {
   try {
     const page = await aiEventApi.getAiEvents({
       keyword: keyword.value.trim() || undefined,
+      model: modelFilter.value || undefined,
       type: filterType.value === '全部' ? undefined : filterType.value,
       area: filterArea.value === '全部' ? undefined : filterArea.value,
       camera: filterCamera.value === '全部' ? undefined : filterCamera.value,
@@ -72,7 +82,7 @@ async function loadList(): Promise<void> {
   }
 }
 
-watch([filterType, filterArea, filterCamera, filterStatus, filterRisk, filterConfidence, filterTime], () => {
+watch([modelFilter, filterType, filterArea, filterCamera, filterStatus, filterRisk, filterConfidence, filterTime], () => {
   void loadList()
 })
 watch(keyword, () => {
@@ -80,9 +90,27 @@ watch(keyword, () => {
   searchTimer = setTimeout(() => void loadList(), 260)
 })
 
+function clearRouteQuery(keys: string[]): void {
+  const query = { ...route.query }
+  let changed = false
+  for (const key of keys) {
+    if (key in query) {
+      delete query[key]
+      changed = true
+    }
+  }
+  if (changed) void router.replace({ path: route.path, query })
+}
+
+function clearModelFilter(): void {
+  modelFilter.value = ''
+  clearRouteQuery(['model'])
+}
+
 function resetFilters(): void {
-  keyword.value = ''; filterType.value = '全部'; filterArea.value = '全部'; filterCamera.value = '全部'
+  keyword.value = ''; modelFilter.value = ''; filterType.value = '全部'; filterArea.value = '全部'; filterCamera.value = '全部'
   filterStatus.value = '全部'; filterRisk.value = '全部'; filterConfidence.value = '全部'; filterTime.value = '全部时段'
+  clearRouteQuery(['model', 'camera', 'eventId'])
 }
 
 // ---------- 详情 Drawer（打开时从后端拉取权威详情） ----------
@@ -91,15 +119,15 @@ const selectedId = ref<string>()
 const selectedEvent = ref<AiEvent>()
 const detailLoading = ref(false)
 
-async function openEvent(event: AiEvent): Promise<void> {
+async function openEventById(id: string): Promise<void> {
   // 详情竞态守卫：快速连点两条事件时，先发后到的响应不得覆盖当前选中项，
   // 否则「确认违规 / 误报 / 派单 / 处理中 / 关闭」会作用在错误的事件上。
   const token = detailGuard.next()
-  selectedId.value = event.id
+  selectedId.value = id
   drawerOpen.value = true
   detailLoading.value = true
   try {
-    const detail = await aiEventApi.getAiEventDetail(event.id)
+    const detail = await aiEventApi.getAiEventDetail(id)
     if (!detailGuard.isLatest(token)) return
     selectedEvent.value = detail
   } catch (error) {
@@ -108,6 +136,10 @@ async function openEvent(event: AiEvent): Promise<void> {
   } finally {
     if (detailGuard.isLatest(token)) detailLoading.value = false
   }
+}
+
+function openEvent(event: AiEvent): void {
+  void openEventById(event.id)
 }
 
 /** 写操作成功后：用返回值更新当前详情/列表项，并重新拉取列表与指标（保证 Timeline/指标权威） */
@@ -300,6 +332,7 @@ let disposeReconnect: (() => void) | undefined
 
 onMounted(() => {
   void loadList()
+  if (initialEventId) void openEventById(initialEventId)
   void checkEdgeStatus()
   edgePollTimer = setInterval(() => void checkEdgeStatus(), 15000)
   disposeLive = liveStore.onAlertEvent((event) => {
@@ -384,6 +417,9 @@ const listCountText = computed(() => (loading.value ? '加载中…' : `共 <b>$
 
     <div class="ai-list-meta">
       <span v-html="listCountText"></span>
+      <span v-if="modelFilter" class="ai-model-filter-chip">模型：{{ modelFilter }}
+        <button type="button" aria-label="清除模型筛选" @click="clearModelFilter">×</button>
+      </span>
       <small v-if="loadError" class="ai-list-error">{{ loadError }}</small>
       <small v-else>AI 识别结果来自后端 Demo 接口；视频流与模型推理为模拟数据</small>
     </div>

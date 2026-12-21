@@ -45,7 +45,7 @@ public class InMemoryCollisionRepository implements CollisionRepository, DemoRes
                 device("VEH-08", "运行中", 4.8, "正北",
                         "自动控制可用", "在线 · 31ms", "正常", "CRANE-01", "10:24 进入预警距离，已自动恢复", "truck-loading-road"),
                 device("TIP-02", "作业中", 0, "固定工位",
-                        "PLC 联锁可用", "在线 · 18ms", "正常", "VEH-07", "今日无未处理告警", "tipper-unit-01"),
+                        "PLC 联锁可用", "在线 · 18ms", "正常", "VEH-07", "今日无未处理告警", "tipper-unit-02"),
                 device("CRANE-01", "作业中", 0, "轨道东西向",
                         "PLC 联锁可用", "在线 · 22ms", "正常", "VEH-08", "09:42 安全区接近预警", "gantry-cr-02"));
     }

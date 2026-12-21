@@ -1,3 +1,22 @@
+/**
+ * 本地开发（Vite dev，没有 IAM）时使用的完整 SCS 操作权限，
+ * 与后端 dev profile 的本地开发用户一致。生产构建不走这份列表。
+ */
+export const localDevPermissions: string[] = [
+  'safety:home:map:view', 'safety:home:map:edit',
+  'safety:person:map:view', 'safety:person:config:edit', 'safety:person:detail:execute',
+  'safety:fence:list:view', 'safety:fence:edit', 'safety:fence:publish',
+  'safety:module:collision:view', 'safety:module:collision:execute',
+  'safety:module:ai:view', 'safety:module:ai:edit', 'safety:module:ai:assign',
+  'safety:module:ai:model:view', 'safety:module:ai:model:edit', 'safety:module:ai:model:execute',
+  'safety:module:alert:view', 'safety:module:alert:handle', 'safety:module:alert:approve', 'safety:module:alert:export',
+  'safety:module:rule:view', 'safety:module:rule:edit', 'safety:module:rule:approve', 'safety:module:rule:execute',
+  'safety:module:stat:view', 'safety:module:stat:export',
+  'safety:module:ops:view', 'safety:module:ops:execute',
+  'safety:screen:view', 'safety:mobile:view', 'safety:mobile:execute',
+  'safety:event:view', 'safety:work:view', 'safety:sys:view',
+]
+
 export const pagePermissions: Record<string,string> = {
   '/overview':'safety:home:map:view','/people':'safety:person:map:view',
   '/fences':'safety:fence:list:view','/devices':'safety:module:collision:view',

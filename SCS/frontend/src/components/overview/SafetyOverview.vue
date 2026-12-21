@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, markRaw, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { useRoute } from 'vue-router'
 import { alertApi } from '@/api/alerts'
 import { useAuthStore } from '@/stores/auth'
 import { missingAlertLocation, resolveAlertLocation, type AlertLocationInput } from '@/adapters/alertLocation'
@@ -16,12 +17,15 @@ import { useMapPositions } from '@/composables/useMapPositions'
 import SafetyMap from './SafetyMap.vue'
 import SafetyStatCard from './SafetyStatCard.vue'
 import { overviewApi } from '@/api/overview'
+import { collisionApi } from '@/api/collision'
+import { personnelApi } from '@/api/personnel'
 import { screenApi } from '@/api/screen'
 import { mapFences } from '@/adapters/overview'
 import { ApiError } from '@/api/http'
 import { useLiveStore } from '@/stores/live'
 import type {
   EquipmentPoint,
+  MapCollisionPair,
   OverviewAlert,
   OverviewDistributionDto,
   OverviewSummaryDto,
@@ -41,6 +45,7 @@ const people = useMapPositions(() => mapPeople.value)
 const deviceHealthItems = ref<{ label: string; online: number; total: number }[]>([])
 const deviceHealthDemo = ref(true)
 const equipment = ref<EquipmentPoint[]>([])
+const collisionPairs = ref<MapCollisionPair[]>([])
 const fences = ref<FenceRecord[]>([])
 const liveOverlay = ref(false)
 const alerts = ref<OverviewAlert[]>([])
@@ -49,6 +54,8 @@ const distribution = ref<OverviewDistributionDto>({ items: [] })
 
 const selectedAlert = ref<OverviewAlert>()
 const drawerOpen = ref(false)
+const reviewingPersonId = ref('')
+const togglingEquipmentId = ref('')
 
 async function loadSummary(): Promise<void> {
   summary.value = await overviewApi.getSummary()
@@ -72,8 +79,10 @@ async function loadMap(): Promise<void> {
   mapAvailable.value = true
   mapPeople.value = map.people
   equipment.value = map.equipment
+  collisionPairs.value = map.collisionPairs ?? []
   fences.value = mapFences(map)
   liveOverlay.value = map.liveOverlay
+  syncRecoverTimer()
 }
 async function loadFeed(): Promise<void> {
   alerts.value = await overviewApi.getFeed(10)
@@ -109,6 +118,43 @@ function scheduleRefresh(): void {
  * 拉取失败不弹提示——下一批上报很快会再触发，弹窗会连成一片；重连时仍走全量同步兜底。
  */
 let mapTimer: ReturnType<typeof setTimeout> | undefined
+let recoverTimer: ReturnType<typeof setTimeout> | undefined
+function syncRecoverTimer(): void {
+  if (recoverTimer) {
+    clearTimeout(recoverTimer)
+    recoverTimer = undefined
+  }
+  if (mapPeople.value.some((p) => p.zoneStatus === 'BUFFER_RECOVERING')) {
+    recoverTimer = setTimeout(() => { recoverTimer = undefined; scheduleMapRefresh() }, 2000)
+  }
+}
+async function reviewPersonZone(personId: string): Promise<void> {
+  if (!personId || reviewingPersonId.value) return
+  reviewingPersonId.value = personId
+  try {
+    const res = await personnelApi.reviewZoneRisk(personId)
+    const closed = res.closedAlertIds?.length ?? 0
+    ElMessage.success(closed > 0 ? `已复核解除，并同步关闭 ${closed} 条关联告警` : '已复核解除，状态恢复正常')
+    void refreshAll()
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '复核解除失败')
+  } finally {
+    reviewingPersonId.value = ''
+  }
+}
+async function toggleEquipmentStatus(equipmentId: string, nextStatus: string): Promise<void> {
+  if (!equipmentId || togglingEquipmentId.value) return
+  togglingEquipmentId.value = equipmentId
+  try {
+    const updated = await collisionApi.setDeviceStatus(equipmentId, nextStatus)
+    ElMessage.success(`${updated.name} 已切换为「${updated.status}」`)
+    void refreshAll()
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '设备状态切换失败')
+  } finally {
+    togglingEquipmentId.value = ''
+  }
+}
 async function refreshMapOnly(): Promise<void> {
   const token = overviewGuard.next()
   try {
@@ -181,11 +227,26 @@ const stats = computed(() => {
 
 // ---------- WebSocket：告警/AI 变化后按需刷新；重连后全量同步 ----------
 const liveStore = useLiveStore()
+const route = useRoute()
+const focusEquipmentId = computed(() => typeof route?.query?.device === 'string' ? route.query.device.trim() : '')
 let disposeLive: (() => void) | undefined
 let disposeReconnect: (() => void) | undefined
 
+/** 告警中心「地图定位」入口：/overview?alert=<id> 自动打开事件详情并定位到地图对象。 */
+async function openAlertFromRoute(): Promise<void> {
+  const id = typeof route?.query?.alert === 'string' ? route.query.alert.trim() : ''
+  if (!id) return
+  try {
+    const detail = await overviewApi.getAlertDetail(id)
+    if (detail?.id) await openAlert(detail)
+  } catch {
+    // 深链加载失败不阻塞首页其余数据展示
+  }
+}
+
 onMounted(() => {
   void refreshAll()
+  void openAlertFromRoute()
   disposeLive = liveStore.onAlertEvent((event) => {
     if (event.type.startsWith('alert.') || event.type.startsWith('ai.')) {
       scheduleRefresh()
@@ -198,6 +259,7 @@ onMounted(() => {
   onUnmounted(() => {
     if (refreshTimer) clearTimeout(refreshTimer)
     if (mapTimer) clearTimeout(mapTimer)
+    if (recoverTimer) clearTimeout(recoverTimer)
   })
 })
 
@@ -214,8 +276,10 @@ onUnmounted(() => {
     </div>
 
     <div class="safety-core-grid">
-      <SafetyMap :people="people" :equipment="equipment" :fences="fences"
-        :data-available="mapAvailable" :live-overlay="liveOverlay" :location="location ?? null" :location-message="locationMessage" />
+      <SafetyMap :people="people" :equipment="equipment" :collision-pairs="collisionPairs" :fences="fences"
+        :data-available="mapAvailable" :live-overlay="liveOverlay" :location="location ?? null" :location-message="locationMessage"
+        :focus-equipment-id="focusEquipmentId" :reviewing-person-id="reviewingPersonId" :toggling-equipment-id="togglingEquipmentId"
+        @review-person="reviewPersonZone" @toggle-equipment-status="toggleEquipmentStatus" />
       <RealtimeAlertFeed :alerts="alerts" :pending="summary.processingAlerts" @select="openAlert" />
     </div>
 

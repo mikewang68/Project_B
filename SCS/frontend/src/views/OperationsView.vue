@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es'
 import OpsOverview, { type OpsKpi } from '@/components/operations/OpsOverview.vue'
 import OpsToolbar from '@/components/operations/OpsToolbar.vue'
@@ -29,8 +30,11 @@ import { createLatestGuard } from '@/composables/useLatestGuard'
 import { sharedLiveSocket } from '@/api/live'
 import { LOCAL_RISK_POOL, type DeviceCategory, type EdgeNode, type LocalEvent, type OpsDevice, type OpsEvent, type OpsInterface } from '@/types/operations'
 
+const route = useRoute()
 const opsStore = useOperationsStore()
 const link = computed(() => opsStore.linkState)
+let pendingNodeId = typeof route?.query?.node === 'string' ? route.query.node.trim() : ''
+let pendingDeviceId = typeof route?.query?.device === 'string' ? route.query.device.trim() : ''
 
 // 复查：数据源从 mock/opsData 切换为后端 /ops + /edge（adapters/operations 已有完整映射）
 const nodes = ref<EdgeNode[]>([])
@@ -69,6 +73,17 @@ async function loadAll(): Promise<void> {
   if (interfacesRes) interfaces.value = toOpsInterfaces(interfacesRes.list)
   if (eventsRes) opsEvents.value = toOpsEvents(eventsRes.list)
   if (queueRes) queue.value = toLocalEvents(queueRes.list)
+  if (pendingNodeId) {
+    const target = nodes.value.find((node) => node.id === pendingNodeId)
+    pendingNodeId = ''
+    if (target) openNode(target)
+  }
+  if (pendingDeviceId) {
+    const target = categories.value.flatMap((category) => category.devices)
+      .find((device) => device.id === pendingDeviceId)
+    pendingDeviceId = ''
+    if (target) openDeviceDiagnostic(target)
+  }
 }
 
 function scheduleReload(): void {
@@ -96,6 +111,11 @@ const recovering = ref(false)
 const diagOpen = ref(false)
 const diagDevice = ref<OpsDevice | null>(null)
 const timeDriftPending = ref(false)
+
+function openDeviceDiagnostic(device: OpsDevice): void {
+  diagDevice.value = device
+  diagOpen.value = true
+}
 
 let riskSeq = 0
 let riskPoolIdx = 0
@@ -254,10 +274,7 @@ async function simulateDeviceFault(): Promise<void> {
   }
   await loadAll()
   const cam = categories.value.find((c) => c.kind === '摄像头')?.devices.find((d) => d.id === 'CAM-12')
-  if (cam) {
-    diagDevice.value = cam
-    diagOpen.value = true
-  }
+  if (cam) openDeviceDiagnostic(cam)
   ElMessage.error('CAM-12 网络中断，已打开设备诊断')
 }
 async function reconnectDevice(d: OpsDevice): Promise<void> {
@@ -330,7 +347,10 @@ async function onRecoveryFinished(): Promise<void> {
 
 <template>
   <div class="operations-page">
-    <RouterLink class="el-button" to="/operations/interlocks">工单联锁工作台</RouterLink>
+    <div class="ops-quick-entry">
+      <span>支持跨系统工艺工单许可核查与四链联锁仿真回放</span>
+      <RouterLink class="ops-interlock-link" to="/operations/interlocks">进入工单联锁工作台 ↗</RouterLink>
+    </div>
     <OpsToolbar
       :link="link"
       :recovering="recovering"
@@ -361,7 +381,7 @@ async function onRecoveryFinished(): Promise<void> {
         </div>
 
         <div class="ops-layout__row">
-          <DeviceHealthPanel :categories="categories" @reconnect="reconnectDevice" />
+          <DeviceHealthPanel :categories="categories" @reconnect="reconnectDevice" @diagnose="openDeviceDiagnostic" />
           <InterfaceMonitor :list="interfaces" :link="link" />
         </div>
       </div>

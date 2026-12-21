@@ -34,6 +34,14 @@ export interface CollisionPair {
   alertId?: string | null | undefined
   pairId?: string | null | undefined
   steps: LinkageStep[]
+  lateralOffset?: number | undefined
+  verticalClearance?: number | undefined
+  hookHeight?: number | undefined
+  vehicleHeight?: number | undefined
+  collinear?: boolean | undefined
+  ttcSeconds?: number | undefined
+  mitigationCode?: string | undefined
+  mitigationLabel?: string | undefined
 }
 
 /** 模拟 / 联动推进结果（POST /collision/simulate） */

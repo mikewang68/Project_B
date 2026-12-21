@@ -23,7 +23,7 @@ export interface MapLocation {
 }
 
 export const layerNames = {
-  people: '人员', equipment: '设备', fences: '电子围栏', risks: 'CAD 风险参考', labels: '建筑名称', track: '人员轨迹', minimap: '鹰眼小地图',
+  people: '人员', equipment: '设备', collision: '防碰撞连线', fences: '电子围栏', railTracks: '铁路股道侵限带', risks: 'CAD 风险参考', labels: '建筑名称', track: '人员轨迹', minimap: '鹰眼小地图',
 } as const
 export type MapLayer = keyof typeof layerNames
 export type MapLayers = Record<MapLayer, boolean>

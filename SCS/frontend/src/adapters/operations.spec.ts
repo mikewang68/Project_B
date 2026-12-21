@@ -172,6 +172,8 @@ describe('operations adapter', () => {
     expect(mapped[1]!.type).toBe('设备距离风险')
     expect(mapped[0]!.localActions).toHaveLength(2)
     expect(mapped[0]!.dedupKey).toBe('idem-1')
+    expect(mapped[0]!.alertId).toBeUndefined()
+    expect(mapped[1]!.alertId).toBe('ALM-1')
   })
 
   it('maps failed replay back to pending-looking status for retry', () => {

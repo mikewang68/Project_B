@@ -46,9 +46,19 @@ describe('fenceLabelAnchor', () => {
 })
 
 describe('fenceMapLabel', () => {
-  it('uses the short name for the four real fences and the full name for any other', () => {
+  it('uses the short name for seeded fences and the full name for any other', () => {
     const outline = box(40, 50, 50, 60)
-    expect(fenceMapLabel(fence('FENCE-TIPPER-ZONE', outline))).toBe('翻箱卸料')
+    expect(fenceMapLabel(fence('FENCE-TIPPER-ZONE', outline))).toBe('1# 翻箱')
+    expect(fenceMapLabel(fence('FENCE-TIPPER-02', outline))).toBe('2# 翻箱')
+    expect(fenceMapLabel(fence('FENCE-REBAR-CRANE-ZONE', outline))).toBe('钢材门吊跨区')
     expect(fenceMapLabel(fence('FENCE-999', outline))).toBe('围栏全称')
+  })
+
+  it('staggers adjacent silo and tipper fence labels to avoid collisions', () => {
+    const flyAsh = fenceLabelAnchor(fence('FENCE-FLY-ASH-SILO', box(38, 75, 55, 82)))
+    expect(flyAsh?.side).toBe('above')
+    expect(flyAsh?.align).toBe('end')
+    const tip2 = fenceLabelAnchor(fence('FENCE-TIPPER-02', box(41, 85, 43, 88)))
+    expect(tip2?.side).toBe('above')
   })
 })

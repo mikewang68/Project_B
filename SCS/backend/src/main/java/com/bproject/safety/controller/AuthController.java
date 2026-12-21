@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 当前服务端认证主体。固定演示用户仅限显式关闭安全的 demo/test profile。
+ * 当前服务端认证主体。固定演示用户仅限显式关闭安全的 dev/demo/test profile。
+ * 本地开发用 dev profile：不启用认证和 IAM，返回带全部 SCS 权限的本地开发用户，
+ * 前端无需登录即可进入全部页面；server profile 仍按 IAM 鉴权，不走上图分支。
  * 成功响应严格按接口清单直接返回业务对象，不做 {code,data} 包装。
  */
 @RestController
@@ -17,6 +19,24 @@ import org.springframework.web.bind.annotation.RestController;
 @EnableConfigurationProperties(DemoUserProperties.class)
 @Tag(name = "Auth", description = "演示用户")
 public class AuthController {
+    /**
+     * 本地开发（dev profile）未启用安全时的完整 SCS 操作权限。
+     * 本地没有 IAM，不能只返回空权限集，否则前端路由守卫会把所有页面拦到 /forbidden。
+     */
+    private static final java.util.Set<String> LOCAL_DEV_PERMISSIONS = java.util.Set.of(
+            "safety:home:map:view", "safety:home:map:edit",
+            "safety:person:map:view", "safety:person:config:edit", "safety:person:detail:execute",
+            "safety:fence:list:view", "safety:fence:edit", "safety:fence:publish",
+            "safety:module:collision:view", "safety:module:collision:execute",
+            "safety:module:ai:view", "safety:module:ai:edit", "safety:module:ai:assign",
+            "safety:module:ai:model:view", "safety:module:ai:model:edit", "safety:module:ai:model:execute",
+            "safety:module:alert:view", "safety:module:alert:handle", "safety:module:alert:approve", "safety:module:alert:export",
+            "safety:module:rule:view", "safety:module:rule:edit", "safety:module:rule:approve", "safety:module:rule:execute",
+            "safety:module:stat:view", "safety:module:stat:export",
+            "safety:module:ops:view", "safety:module:ops:execute",
+            "safety:screen:view", "safety:mobile:view", "safety:mobile:execute",
+            "safety:event:view", "safety:work:view", "safety:sys:view");
+
     private final DemoUserProperties user;
     @org.springframework.beans.factory.annotation.Value("${app.security.enabled:true}")
     private boolean securityEnabled;
@@ -32,6 +52,8 @@ public class AuthController {
     public CurrentUser me(jakarta.servlet.http.HttpServletRequest request) {
         Object sub=request.getAttribute(com.bproject.safety.config.SecurityInterceptor.ATTR_USER_SUB);
         if(!(sub instanceof String subject)||subject.isBlank()) {
+            if (!securityEnabled && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("dev")))
+                return new CurrentUser(user.id(),user.name(),user.role(),user.team(),user.shift(),user.online(),"",LOCAL_DEV_PERMISSIONS,false,"",null,null,false);
             if (!securityEnabled && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("demo", "test")))
                 return new CurrentUser(user.id(),user.name(),user.role(),user.team(),user.shift(),user.online(),"",java.util.Set.of(),false,"",null,null,false);
             throw new com.bproject.safety.common.error.ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED,"UNAUTHORIZED","请先登录统一入口");

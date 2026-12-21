@@ -95,7 +95,7 @@ describe('useMapMemory', () => {
     const [key, raw] = writes.mock.calls[2]!
     expect(key + raw).not.toMatch(/account-private|保密姓名|secret-token|敏感搜索词|private-person|safety:home/)
     expect(JSON.parse(raw)).toEqual({ ...manual, coordinateVersion: sitePlan.coordinateVersion, scope: expect.any(String),
-      layers: { people: true, equipment: true, fences: true, risks: true, labels: false, track: true, minimap: true }, areaCode: area })
+      layers: { people: true, equipment: true, collision: true, fences: true, railTracks: false, risks: true, labels: false, track: true, minimap: true }, areaCode: area })
     const restored = render()
     expect(restored.viewport.view.value).toEqual(manual)
     expect(restored.tools.layers.labels).toBe(false)
@@ -263,5 +263,36 @@ describe('useMapMemory', () => {
     full.viewport.step(5)
     full.unmount()
     expect(window.localStorage.length).toBe(0)
+  })
+
+  it('persists and restores 2.5D view preference across mounts', () => {
+    const route = reactive({ name: 'overview', path: '/overview', query: {} })
+    const mountWith25d = () => {
+      const areaCode = shallowRef('')
+      const view25d = shallowRef(false)
+      let viewport!: ReturnType<typeof useMapViewport>
+      let tools!: ReturnType<typeof useMapTools>
+      const wrapper = mount({
+        setup() {
+          viewport = useMapViewport(shallowRef(null))
+          tools = useMapTools(viewport, computed(() => undefined), () => undefined)
+          useMapMemory(viewport, tools.layers, areaCode, () => false, undefined, view25d)
+          return () => null
+        },
+      }, { global: { plugins: [pinia], provide: { [routeLocationKey]: route } } })
+      viewport.size.value = { width: 1330, height: 420 }
+      const unmount = () => { wrapper.unmount(); unmounts.delete(unmount) }
+      unmounts.add(unmount)
+      return { view25d, unmount }
+    }
+    const first = mountWith25d()
+    expect(first.view25d.value).toBe(false)
+    first.view25d.value = true
+    first.unmount()
+    const restored = mountWith25d()
+    expect(restored.view25d.value).toBe(true)
+    restored.view25d.value = false
+    restored.unmount()
+    expect(mountWith25d().view25d.value).toBe(false)
   })
 })
