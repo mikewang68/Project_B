@@ -134,6 +134,13 @@ public class SecurityPolicyService {
   private Map<String, String> loadFromSharedDb() {
     if (db == null) return null;
     try {
+      // Split-DB PostgreSQL (e.g. bn4 iam_identity_dev without sys schema): check metadata first so
+      // a missing sys.sys_config never triggers an SQL error that aborts the caller's PG transaction (25P02).
+      Integer hasSysConfig = db.queryForObject(
+          "SELECT count(*) FROM information_schema.tables"
+              + " WHERE table_schema='sys' AND table_name='sys_config'",
+          Integer.class);
+      if (hasSysConfig == null || hasSysConfig == 0) return null;
       var rows = db.queryForList(
           "SELECT config_key, config_value FROM sys.sys_config"
               + " WHERE scope_kind IN ('GLOBAL','LEGACY')"

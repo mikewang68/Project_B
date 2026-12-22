@@ -34,6 +34,7 @@ public class PersonnelProfileService {
 
   public void hydrate(User user) {
     if (db == null || user == null || user.getId() == null) return;
+    if (!hasProfileColumns()) return;
     try {
       var rows = db.queryForList(
           "SELECT employee_no, job_type, work_area, qualification_no, qualification_expire_at,"
@@ -104,6 +105,7 @@ public class PersonnelProfileService {
 
   public void bindMobileDevice(String userId, String deviceId) {
     if (db == null || deviceId == null || deviceId.isBlank()) return;
+    if (!hasProfileColumns()) return;
     try {
       String cleanDev = clean(deviceId, 128);
       if (cleanDev != null) {
@@ -125,6 +127,7 @@ public class PersonnelProfileService {
           "SELECT username FROM iam.iam_user WHERE lower(trim(username))=lower(trim(?)) AND deleted=0",
           String.class, trimmed);
       if (!byUser.isEmpty()) return byUser.get(0);
+      if (!hasProfileColumns()) return trimmed;
       var byEmp = db.queryForList(
           "SELECT username FROM iam.iam_user WHERE lower(trim(employee_no))=lower(trim(?)) AND deleted=0",
           String.class, trimmed);
@@ -205,6 +208,19 @@ public class PersonnelProfileService {
     }
     sql.append(" ORDER BY employee_no NULLS LAST, display_name ASC, id ASC");
     return db.queryForList(sql.toString(), args.toArray());
+  }
+
+  private boolean hasProfileColumns() {
+    if (db == null) return false;
+    try {
+      Integer cnt = db.queryForObject(
+          "SELECT count(*) FROM information_schema.columns"
+              + " WHERE table_schema='iam' AND table_name='iam_user' AND column_name='employee_no'",
+          Integer.class);
+      return cnt != null && cnt > 0;
+    } catch (Exception ignored) {
+      return false;
+    }
   }
 
   private static String clean(String raw, int max) {

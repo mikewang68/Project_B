@@ -142,8 +142,13 @@ public final class ScopeMigration {
     require(List.of("iam", "sys").contains(module), "INVALID_MODULE");
     require(List.of("inspect", "rehearse", "apply").contains(mode), "INVALID_MODE");
     require(expectedDb != null && expectedDb.equals(value(db,"SELECT current_database()")), "DATABASE_MISMATCH");
-    require(value(db,"SELECT version()").contains("openGauss 6.0."), "UNREHEARSED_DATABASE_VERSION");
-    require("PG".equals(value(db,"SELECT current_setting('sql_compatibility')")), "PG_COMPATIBILITY_REQUIRED");
+    String version = value(db,"SELECT version()");
+    boolean openGauss = version != null && version.contains("openGauss 6.0.");
+    boolean nativePg = version != null && (version.contains("PostgreSQL 16.") || version.contains("PostgreSQL 17."));
+    require(openGauss || nativePg, "UNREHEARSED_DATABASE_VERSION");
+    if (openGauss) {
+      require("PG".equals(value(db,"SELECT current_setting('sql_compatibility')")), "PG_COMPATIBILITY_REQUIRED");
+    }
     require("on".equals(value(db,"SHOW standard_conforming_strings")), "STANDARD_STRINGS_REQUIRED");
     db.setAutoCommit(false);
     if (mode.equals("inspect")) {

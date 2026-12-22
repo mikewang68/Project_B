@@ -324,9 +324,14 @@ public class ProjectOnboardingService {
 
     int sysConfigOverrides = -1;
     try {
-      Integer cnt = db.queryForObject(
-          "SELECT count(*) FROM sys.sys_config WHERE scope_kind='PROJECT' AND project_id=?", Integer.class, pid);
-      sysConfigOverrides = cnt == null ? 0 : cnt;
+      Integer hasSysConfig = db.queryForObject(
+          "SELECT count(*) FROM information_schema.tables WHERE table_schema='sys' AND table_name='sys_config'",
+          Integer.class);
+      if (hasSysConfig != null && hasSysConfig > 0) {
+        Integer cnt = db.queryForObject(
+            "SELECT count(*) FROM sys.sys_config WHERE scope_kind='PROJECT' AND project_id=?", Integer.class, pid);
+        sysConfigOverrides = cnt == null ? 0 : cnt;
+      }
     } catch (Exception ignored) {
       // 分库场景下 SYS 表不在本库中
     }

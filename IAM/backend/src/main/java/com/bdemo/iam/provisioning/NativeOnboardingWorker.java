@@ -69,7 +69,13 @@ public final class NativeOnboardingWorker {
       props.setProperty("connectTimeout","5");props.setProperty("socketTimeout","15");props.setProperty("ApplicationName","iam-native-onboarding");
       Connection db=DriverManager.getConnection(c.path("url").asText(),props);
       try{
-        var rows=rows(db,"SELECT oid::text AS oid,datcompatibility AS compatibility,pg_encoding_to_char(encoding) AS encoding FROM pg_database WHERE datname=current_database()");
+        List<Map<String,Object>> rows;
+        try{
+          rows=rows(db,"SELECT oid::text AS oid,datcompatibility AS compatibility,pg_encoding_to_char(encoding) AS encoding FROM pg_database WHERE datname=current_database()");
+        }catch(SQLException ex){
+          if(!"42703".equals(ex.getSQLState())&&(ex.getMessage()==null||!ex.getMessage().toLowerCase(Locale.ROOT).contains("datcompatibility")))throw ex;
+          rows=rows(db,"SELECT oid::text AS oid,'PG' AS compatibility,pg_encoding_to_char(encoding) AS encoding FROM pg_database WHERE datname=current_database()");
+        }
         require(rows.size()==1&&String.valueOf(rows.get(0).get("oid")).equals(c.path("oid").asText())
           &&String.valueOf(rows.get(0).get("compatibility")).equals(c.path("compatibility").asText())
           &&"UTF8".equals(rows.get(0).get("encoding")),"DATABASE_FINGERPRINT_MISMATCH");return db;

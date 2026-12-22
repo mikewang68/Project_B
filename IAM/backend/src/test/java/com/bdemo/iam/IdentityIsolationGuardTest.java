@@ -121,6 +121,31 @@ class IdentityIsolationGuardTest {
     }
   }
 
+  @Test void isolatedProfileSupportsNativePostgreSqlWithoutDatcompatibilityColumn()throws Exception {
+    var env=valid().withProperty("spring.datasource.password","offline-fixture");
+    item(env,"deploymentProfile","ISOLATED");item(env,"databaseOid",12345L);
+    var connection=mock(Connection.class);var statement=mock(Statement.class);var result=mock(ResultSet.class);
+    when(connection.createStatement()).thenReturn(statement);
+    when(statement.executeQuery(contains("datcompatibility")))
+        .thenThrow(new SQLException("ERROR: column \"datcompatibility\" does not exist", "42703"));
+    when(statement.executeQuery(contains("pg_encoding_to_char"))).thenReturn(result);
+    when(result.next()).thenReturn(true);when(result.getLong(1)).thenReturn(12345L,99999L);
+    try(var driver=mockStatic(DriverManager.class)) {
+      driver.when(()->DriverManager.getConnection(anyString(),anyString(),anyString())).thenReturn(connection);
+      assertDoesNotThrow(()->new IamIsolationGuard().postProcessEnvironment(env,null));
+      assertThrows(IllegalStateException.class,()->new IamIsolationGuard().postProcessEnvironment(env,null));
+    }
+  }
+
+  @Test void explicitBindAddressAllowsContainerPodBindingWhileRejectingUnlistedAddresses()throws Exception {
+    var env=valid().withProperty("server.address","0.0.0.0");
+    item(env,"bindAddress","0.0.0.0");
+    assertDoesNotThrow(()->new IamIsolationGuard().postProcessEnvironment(env,null));
+    var invalid=valid().withProperty("server.address","10.0.0.5");
+    item(invalid,"bindAddress","10.0.0.5");
+    assertThrows(IllegalStateException.class,()->new IamIsolationGuard().postProcessEnvironment(invalid,null));
+  }
+
   @Test void restoreProfileCannotSendIdentityAuditOrLogoutTraffic()throws Exception {
     for(String property:List.of("iam.identity.delivery-enabled","iam.audit.public.enabled","sys.audit.public.enabled","app.sso.logout-endpoints")) {
       var env=valid().withProperty("iam.identity.delivery-enabled","false")

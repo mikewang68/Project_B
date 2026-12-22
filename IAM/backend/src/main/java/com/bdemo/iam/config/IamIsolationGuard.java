@@ -23,8 +23,10 @@ public final class IamIsolationGuard implements EnvironmentPostProcessor, Ordere
       var item = config.path("instances").path(e.getRequiredProperty("iam.instance"));
       String root = item.path("root").asText(),
           url = item.path("databaseUrl").asText(),
-          role = item.path("appRole").asText();
+          role = item.path("appRole").asText(),
+          bindAddress = item.path("bindAddress").asText("127.0.0.1");
       int port = item.path("port").asInt();
+      boolean validBindAddress = "127.0.0.1".equals(bindAddress) || "0.0.0.0".equals(bindAddress);
       String profile=item.path("deploymentProfile").asText();
       boolean candidate="ISOLATED".equals(profile),restore="RESTORE".equals(profile);
       if(!url.startsWith("jdbc:postgresql://"))throw new IllegalArgumentException();
@@ -59,7 +61,8 @@ public final class IamIsolationGuard implements EnvironmentPostProcessor, Ordere
           || !config.path("blockedPorts").isArray()
           || !url.equals(e.getProperty("spring.datasource.url"))
           || !role.equals(e.getProperty("spring.datasource.username"))
-          || !"127.0.0.1".equals(e.getProperty("server.address"))
+          || !validBindAddress
+          || !bindAddress.equals(e.getProperty("server.address"))
           || port != e.getProperty("server.port", Integer.class, 0)
           || !root.equals(e.getProperty("iam.root"))
           || e.getProperty("app.jwt.secret", "").length() < 32
@@ -76,15 +79,32 @@ public final class IamIsolationGuard implements EnvironmentPostProcessor, Ordere
           throw new IllegalArgumentException();
       if(candidate || restoreTarget) {
         // The explicitly registered isolated database must match its immutable OID.
+        // Supports both openGauss (pg_database.datcompatibility='PG') and native PostgreSQL 17+ (no datcompatibility column).
         Class.forName("org.postgresql.Driver");
         try(var connection=java.sql.DriverManager.getConnection(url,role,e.getRequiredProperty("spring.datasource.password"));
-            var statement=connection.createStatement();
-            var result=statement.executeQuery("SELECT oid FROM pg_database WHERE datname=current_database() AND datcompatibility='PG'")) {
-          if(!result.next()||result.getLong(1)!=item.path("databaseOid").asLong())throw new IllegalArgumentException();
+            var statement=connection.createStatement()) {
+          if(queryVerifiedDatabaseOid(statement)!=item.path("databaseOid").asLong())throw new IllegalArgumentException();
         }
       }
     } catch (Exception ex) {
       throw new IllegalStateException("IAM 隔离启动被拒绝：实例、库、账号、回环端口或独立认证配置不匹配", ex);
+    }
+  }
+
+  private static long queryVerifiedDatabaseOid(java.sql.Statement statement) throws java.sql.SQLException {
+    try(var result=statement.executeQuery("SELECT oid FROM pg_database WHERE datname=current_database() AND datcompatibility='PG'")) {
+      if(!result.next())throw new IllegalArgumentException();
+      return result.getLong(1);
+    } catch (java.sql.SQLException ex) {
+      if(!"42703".equals(ex.getSQLState())
+          && (ex.getMessage()==null || !ex.getMessage().toLowerCase(java.util.Locale.ROOT).contains("datcompatibility"))) {
+        throw ex;
+      }
+      // Native PostgreSQL (e.g. PostgreSQL 17.12 on bn4) has no datcompatibility column; verify OID and UTF8 encoding.
+      try(var fallback=statement.executeQuery("SELECT oid FROM pg_database WHERE datname=current_database() AND pg_encoding_to_char(encoding)='UTF8'")) {
+        if(!fallback.next())throw new IllegalArgumentException();
+        return fallback.getLong(1);
+      }
     }
   }
 }

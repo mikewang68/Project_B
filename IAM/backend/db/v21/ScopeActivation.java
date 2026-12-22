@@ -138,7 +138,16 @@ public final class ScopeActivation {
       connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
       try {
         var db=new JdbcTemplate(new SingleConnectionDataSource(connection,true));
-        var actual=db.queryForMap("SELECT oid,datname,pg_get_userbyid(datdba) AS owner,datcompatibility,pg_encoding_to_char(encoding) AS encoding FROM pg_database WHERE datname=current_database()");
+        Map<String,Object> actual;
+        try {
+          actual=db.queryForMap("SELECT oid,datname,pg_get_userbyid(datdba) AS owner,datcompatibility,pg_encoding_to_char(encoding) AS encoding FROM pg_database WHERE datname=current_database()");
+        } catch (org.springframework.dao.DataAccessException ex) {
+          Throwable root=ex.getMostSpecificCause();
+          boolean missingCompat=(root instanceof SQLException sql && "42703".equals(sql.getSQLState()))
+              || (root!=null && root.getMessage()!=null && root.getMessage().toLowerCase(Locale.ROOT).contains("datcompatibility"));
+          if(!missingCompat)throw ex;
+          actual=db.queryForMap("SELECT oid,datname,pg_get_userbyid(datdba) AS owner,'PG' AS datcompatibility,pg_encoding_to_char(encoding) AS encoding FROM pg_database WHERE datname=current_database()");
+        }
         var expected=manifest.path("databaseFingerprint");
         for(String key:List.of("oid","datname","owner","datcompatibility","encoding"))
           require(Objects.toString(actual.get(key),"").equals(text(expected,key)),"DATABASE_FINGERPRINT_MISMATCH:"+key);

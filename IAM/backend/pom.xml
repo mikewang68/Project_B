@@ -52,12 +52,7 @@
       <version>3.0.4</version>
     </dependency>
 
-    <!-- openGauss 官方 JDBC（兼容 PostgreSQL 协议，驱动类 org.postgresql.Driver，与 WMS 模块一致） -->
-    <dependency>
-      <groupId>org.opengauss</groupId>
-      <artifactId>opengauss-jdbc</artifactId>
-      <version>${opengauss-jdbc.version}</version>
-    </dependency>
+    <!-- 数据库驱动通过 Maven profiles 管理：默认使用 PostgreSQL 官方 JDBC（兼容 bn4 PostgreSQL 17.12 与标准 PG 协议，消除 08P01）；如需 openGauss sha256 专用驱动请使用 -Popengauss -->
 
     <!-- JWT (HS256) -->
     <dependency>
@@ -96,6 +91,31 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <profiles>
+    <profile>
+      <id>postgresql</id>
+      <activation>
+        <activeByDefault>true</activeByDefault>
+      </activation>
+      <dependencies>
+        <dependency>
+          <groupId>org.postgresql</groupId>
+          <artifactId>postgresql</artifactId>
+        </dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>opengauss</id>
+      <dependencies>
+        <dependency>
+          <groupId>org.opengauss</groupId>
+          <artifactId>opengauss-jdbc</artifactId>
+          <version>${opengauss-jdbc.version}</version>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
 
   <build>
     <finalName>iam-backend</finalName>
