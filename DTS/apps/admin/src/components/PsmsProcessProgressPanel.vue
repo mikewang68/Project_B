@@ -10,6 +10,7 @@ import {
   formatPsmsTimestamp,
   type PsmsMergedTaskItem,
   type PsmsNormalizedException,
+  type PsmsObservedException,
   type PsmsProgressState,
 } from '@/services/psmsProcessClient'
 
@@ -70,6 +71,15 @@ function getExceptionEntries(task: PsmsMergedTaskItem): PsmsNormalizedException[
 
 function getPsmsExceptionHref(ex: PsmsNormalizedException): string | null {
   return buildPsmsExceptionJumpUrl(resolvedPsmsBaseUrl.value, ex.exceptionId, ex.owner)
+}
+
+const observedExceptions = computed<PsmsObservedException[]>(() => {
+  const list = props.state.observedExceptions ?? []
+  return props.compact ? list.slice(0, 6) : list.slice(0, 20)
+})
+
+function getObservedExceptionHref(ex: PsmsObservedException): string | null {
+  return buildPsmsExceptionJumpUrl(resolvedPsmsBaseUrl.value, ex.exceptionId, 'PSMS')
 }
 
 function getWmsExceptionHref(task: PsmsMergedTaskItem, ex: PsmsNormalizedException): string | null {
@@ -312,6 +322,46 @@ function formatStepSummary(task: PsmsMergedTaskItem): string {
           <span v-if="!task.device && !task.storage" class="psms-no-3d-hint">未绑三维装备(不推断位置)</span>
         </div>
       </article>
+    </div>
+
+    <!-- 联调复核区：网关/会话轮询期间实际观察到的工艺异常号，恢复清空当前异常后仍可按原 exceptionId 点开复核（非上游全量历史表） -->
+    <div
+      v-if="observedExceptions.length > 0"
+      class="psms-observed-box"
+      data-testid="psms-observed-exceptions"
+      @click.stop
+    >
+      <div class="psms-observed-head">
+        <b>已观察工艺异常（{{ observedExceptions.length }}）</b>
+        <small>网关观察记录 · 恢复后保留原号复核</small>
+      </div>
+      <ul class="psms-observed-list">
+        <li
+          v-for="ex in observedExceptions"
+          :key="`obs-${ex.taskId}-${ex.exceptionId}`"
+          class="psms-observed-item"
+          :data-exception-id="ex.exceptionId"
+        >
+          <div class="psms-observed-meta">
+            <b>{{ ex.exceptionId }}</b>
+            <span class="psms-observed-state" :class="{ live: ex.isCurrent }">
+              {{ ex.isCurrent ? '当前异常' : '历史已恢复/非当前' }}
+            </span>
+            <small>{{ ex.taskId }} · {{ formatPsmsTimestamp(ex.lastObservedAt) }}</small>
+          </div>
+          <a
+            v-if="getObservedExceptionHref(ex)"
+            :href="getObservedExceptionHref(ex)!"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="psms-jump-link danger"
+            data-testid="psms-observed-jump"
+          >
+            复核异常 →
+          </a>
+          <span v-else class="psms-jump-disabled">无异常号</span>
+        </li>
+      </ul>
     </div>
   </div>
 </template>
@@ -669,6 +719,83 @@ function formatStepSummary(task: PsmsMergedTaskItem): string {
 
   &:hover {
     text-decoration: underline;
+  }
+}
+
+.psms-observed-box {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(250, 204, 21, 0.28);
+
+  .psms-observed-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 5px;
+
+    b {
+      font-size: 11px;
+      color: #fde68a;
+    }
+
+    small {
+      font-size: 10px;
+      color: #94a3b8;
+    }
+  }
+
+  .psms-observed-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 150px;
+    overflow-y: auto;
+  }
+
+  .psms-observed-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: rgba(30, 41, 59, 0.75);
+    border-left: 2px solid #f59e0b;
+  }
+
+  .psms-observed-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    color: #e2e8f0;
+
+    b {
+      font-size: 10.5px;
+    }
+
+    small {
+      font-size: 10px;
+      color: #94a3b8;
+    }
+  }
+
+  .psms-observed-state {
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(100, 116, 139, 0.35);
+    color: #cbd5e1;
+    font-size: 9.5px;
+
+    &.live {
+      background: rgba(14, 116, 144, 0.45);
+      color: #bae6fd;
+    }
   }
 }
 

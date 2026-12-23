@@ -5,6 +5,7 @@ DTS ↔ S1 (PSMS) 只读适配器自动化契约与全场景集成测试（可�
 运行命令：
   python -m unittest discover -s deploy -p "test_psms_readonly_adapter.py" -v
 """
+import copy
 import http.server
 import json
 import os
@@ -39,6 +40,13 @@ class MockPsmsState:
         self.delay_sec = 0.0
         self.mismatch_countdown = 0
         self.received_requests = []
+
+    def revision_sync(self, rev, plans, execs):
+        with self.lock:
+            self.plans_rev = rev
+            self.execs_rev = rev
+            self.plans = plans
+            self.executions = execs
 
     def reset_default(self):
         with self.lock:
@@ -697,6 +705,90 @@ class TestPsmsReadonlyAdapter(unittest.TestCase):
         st_dup, b_dup, _ = http_json(self._dts_url("/api/v1/dts/process/progress?taskId=A&taskId=B"))
         self.assertEqual(st_dup, 400)
         self.assertEqual(b_dup["code"], "INVALID_TASK_ID_PARAM")
+
+    def test_11_observed_psms_exceptions_survive_recovery_and_never_record_wms(self):
+        """对齐李润泽 2026-12-23 确认单：同一工单两次挂起保留两个 exceptionId，恢复后均可点击复核；WMS 异常/空编号不入工艺列表。"""
+        # 为隔离测试使用独立适配器实例（避免影响后续用例的缓存）
+        cfg = PsmsAdapterConfig(
+            enabled=True,
+            base_url=f"http://127.0.0.1:{self.psms_port}",
+            plans_path="/api/v1/process/plans",
+            executions_path="/api/v1/process/executions",
+            read_token=TEST_READ_TOKEN,
+            timeout_sec=0.8,
+            refresh_interval_ms=3000,
+            page_base_url="https://psms.bpoc.internal",
+            snapshot_max_retries=2,
+        )
+        adapter = PsmsReadonlyAdapter(cfg)
+        prev_adapter = dts_srv.PSMS_ADAPTER
+        dts_srv.PSMS_ADAPTER = adapter
+        try:
+            tid = "TL-HIST-001"
+            base_plans = [{"taskId": tid, "planId": "PLN-H1", "cargo": "螺纹钢"}]
+
+            def push(rev, exec_row):
+                self.psms_state.revision_sync(rev, base_plans, [exec_row] if exec_row else [])
+                st, body, raw = http_json(self._dts_url("/api/v1/dts/process/progress?regionId=SHEN_TIE"))
+                self.assertEqual(st, 200)
+                self.assertNotIn(TEST_READ_TOKEN, raw)
+                return body
+
+            # 1) 第 1 次挂起：YC-HIST-001
+            b1 = push(900, {
+                "taskId": tid, "status": "异常挂起", "blocked": True, "progress": 30,
+                "exceptionOwner": "PSMS", "exceptionId": "YC-HIST-001", "exception": "第一次挂起原因",
+            })
+            self.assertTrue(b1["ok"])
+            self.assertEqual([x["exceptionId"] for x in b1["observedExceptions"]], ["YC-HIST-001"])
+            self.assertTrue(b1["observedExceptions"][0]["isCurrent"])
+
+            # 2) 第 2 次挂起：YC-HIST-002（第 1 个已恢复）
+            b2 = push(901, {
+                "taskId": tid, "status": "异常挂起", "blocked": True, "progress": 45,
+                "exceptionOwner": "PSMS", "exceptionId": "YC-HIST-002", "exception": "第二次挂起原因",
+            })
+            self.assertEqual(len(b2["observedExceptions"]), 2)
+            by_eid = {x["exceptionId"]: x for x in b2["observedExceptions"]}
+            self.assertFalse(by_eid["YC-HIST-001"]["isCurrent"])
+            self.assertTrue(by_eid["YC-HIST-002"]["isCurrent"])
+
+            # 3) WMS 归属异常（无正式 exceptionId + 对象内含 WMS 仓储编号）绝不混入工艺异常观察列表
+            b3 = push(902, {
+                "taskId": tid, "status": "装卸中", "blocked": False, "progress": 50,
+                "exceptionOwner": "WMS", "exceptionId": None,
+                "exception": [{"owner": "WMS", "message": "仓储差异", "exceptionId": "WMS-EX-999", "eventId": "EVT-999"}],
+            })
+            self.assertEqual({x["exceptionId"] for x in b3["observedExceptions"]}, {"YC-HIST-001", "YC-HIST-002"})
+
+            # 4) 复核恢复：当前 exceptionId 清空为 null，但两个历史 exceptionId 仍保留在观察列表供复核
+            b4 = push(903, {
+                "taskId": tid, "status": "装卸中", "blocked": False, "progress": 60,
+                "exceptionOwner": None, "exceptionId": None, "exception": None,
+            })
+            self.assertIsNone(b4["items"][0]["exceptionId"])
+            obs = {x["exceptionId"]: x for x in b4["observedExceptions"]}
+            self.assertEqual(set(obs.keys()), {"YC-HIST-001", "YC-HIST-002"})
+            self.assertFalse(obs["YC-HIST-001"]["isCurrent"])
+            self.assertFalse(obs["YC-HIST-002"]["isCurrent"])
+
+            # 5) 区域隔离：其他区域不串数
+            b_iso = adapter.get_progress_snapshot("XIZANG_TIE")
+            self.assertEqual(b_iso["observedExceptions"], [])
+
+            # 6) stale 故障期间观察列表仍保留，绝不切模拟值
+            old_base = cfg.base_url
+            cfg.base_url = "http://127.0.0.1:1"
+            cfg.timeout_sec = 0.3
+            try:
+                s_stale = adapter.get_progress_snapshot("SHEN_TIE")
+                self.assertTrue(s_stale["stale"])
+                self.assertEqual({x["exceptionId"] for x in s_stale["observedExceptions"]}, {"YC-HIST-001", "YC-HIST-002"})
+            finally:
+                cfg.base_url = old_base
+                cfg.timeout_sec = 0.8
+        finally:
+            dts_srv.PSMS_ADAPTER = prev_adapter
 
 
 if __name__ == "__main__":

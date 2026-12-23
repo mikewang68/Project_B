@@ -480,6 +480,10 @@ class PsmsReadonlyAdapter:
         self._lock = threading.Lock()
         self._last_good_progress: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self._last_good_raw: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        # 会话内观察到的工艺异常登记簿（按 region 隔离，仅来自真实轮询到的正式 exceptionId 且归属 PSMS）：
+        # 支撑 2026-12-23 李润泽首轮联调要求“同一工单两次挂起保留各自 exceptionId、恢复后分别点开复核”；
+        # 纯内存只读观察记录，不调用任何 S1 历史写/读额外接口，上游恢复后当前异常清空也不丢失已观察编号。
+        self._observed_psms_exceptions: Dict[str, Dict[Tuple[str, str], Dict[str, Any]]] = {}
         self._last_status_summary: Dict[str, Any] = {
             "enabled": self.config.enabled,
             "configured": bool(self.config.base_url),
@@ -702,6 +706,55 @@ class PsmsReadonlyAdapter:
             "errorMessage": err_msg,
         }
 
+    def _record_and_list_observed_psms(self, region_id: str, items: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+        """在锁内更新并返回当前区域已观察到的工艺异常列表（按 taskId + exceptionId 去重，最新观察在前）。"""
+        with self._lock:
+            if region_id != self.config.active_region:
+                return []
+            bucket = self._observed_psms_exceptions.setdefault(region_id, {})
+            if items:
+                now_iso = _now_iso()
+                for it in items:
+                    tid = _clean_str(it.get("taskId"))
+                    if not tid:
+                        continue
+                    for ex in (it.get("exceptions") or []):
+                        if not isinstance(ex, dict):
+                            continue
+                        ex_id = _clean_str(ex.get("exceptionId"))
+                        ex_owner = ex.get("owner")
+                        # 严格只登记正式工艺异常（owner=='PSMS' 且有正式 exceptionId）；绝不登记 WMS 异常或空编号原因
+                        if ex_id and ex_owner == "PSMS":
+                            key = (tid, ex_id)
+                            prev = bucket.get(key)
+                            entry = {
+                                "taskId": tid,
+                                "exceptionId": ex_id,
+                                "summary": _clean_str(ex.get("summary")) or _clean_str(it.get("exception")),
+                                "owner": "PSMS",
+                                "isCurrent": bool(it.get("exceptionId") == ex_id and not it.get("isArchived")),
+                                "status": _clean_str(it.get("status")),
+                                "firstObservedAt": prev["firstObservedAt"] if prev else now_iso,
+                                "lastObservedAt": now_iso,
+                                "lastRevision": it.get("observedRevision"),
+                            }
+                            bucket[key] = entry
+            # 精确重算每条观察记录的 isCurrent（仅覆盖本批次真实拉到的工单；未拉到的工单保持原标志）
+            if items is not None:
+                current_by_task = {}
+                for it in (items or []):
+                    tid = _clean_str(it.get("taskId"))
+                    if tid:
+                        current_by_task[tid] = (None if it.get("isArchived") else _clean_str(it.get("exceptionId")))
+                for key in list(bucket.keys()):
+                    if key[0] in current_by_task:
+                        cur_id = current_by_task[key[0]]
+                        bucket[key]["isCurrent"] = bool(cur_id and cur_id == key[1])
+            result = list(bucket.values())
+            # 最新观察时间倒序，同时间按 taskId/exceptionId 稳定排序
+            result.sort(key=lambda x: (x.get("lastObservedAt") or "", x.get("taskId") or "", x.get("exceptionId") or ""), reverse=True)
+            return [dict(x) for x in result]
+
     def get_progress_snapshot(
         self,
         region_id: str,
@@ -735,6 +788,7 @@ class PsmsReadonlyAdapter:
                 "items": [],
                 "activeItems": [],
                 "archivedItems": [],
+                "observedExceptions": [],
                 "counts": {"total": 0, "active": 0, "archived": 0, "blocked": 0, "withException": 0},
             }
 
@@ -759,6 +813,7 @@ class PsmsReadonlyAdapter:
                 "items": [],
                 "activeItems": [],
                 "archivedItems": [],
+                "observedExceptions": [],
                 "counts": {"total": 0, "active": 0, "archived": 0, "blocked": 0, "withException": 0},
             }
 
@@ -807,6 +862,9 @@ class PsmsReadonlyAdapter:
                     "blocked": sum(1 for x in active_items if x.get("blocked") is True),
                     "withException": sum(1 for x in items if x.get("exceptionId") or x.get("exception")),
                 }
+                for it in items:
+                    it["observedRevision"] = rev
+                observed = self._record_and_list_observed_psms(norm_region, items)
                 result = {
                     "ok": True,
                     "enabled": True,
@@ -826,6 +884,7 @@ class PsmsReadonlyAdapter:
                     "items": items,
                     "activeItems": active_items,
                     "archivedItems": archived_items,
+                    "observedExceptions": observed,
                     "counts": counts,
                 }
                 with self._lock:
@@ -863,6 +922,7 @@ class PsmsReadonlyAdapter:
                 "lastErrorCode": last_err_code,
             }
 
+        observed_now = self._record_and_list_observed_psms(norm_region, None)
         if prev:
             prev["ok"] = False
             prev["stale"] = True
@@ -870,6 +930,7 @@ class PsmsReadonlyAdapter:
             prev["attempts"] = attempts_used
             prev["errorCode"] = last_err_code
             prev["errorMessage"] = last_err_msg
+            prev["observedExceptions"] = observed_now
             return prev
 
         return {
@@ -891,6 +952,7 @@ class PsmsReadonlyAdapter:
             "items": [],
             "activeItems": [],
             "archivedItems": [],
+            "observedExceptions": observed_now,
             "counts": {"total": 0, "active": 0, "archived": 0, "blocked": 0, "withException": 0},
         }
 

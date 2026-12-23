@@ -34,6 +34,7 @@ public class PersonnelDirectoryController {
       @RequestParam(required = false) String subsystemCode,
       @RequestParam(required = false) String jobType,
       @RequestParam(required = false) String workArea,
+      @RequestParam(required = false) String teamId,
       @RequestParam(required = false) String dutyStatus,
       @RequestParam(required = false) Boolean dispatchable,
       @RequestParam(required = false) String keyword,
@@ -79,7 +80,7 @@ public class PersonnelDirectoryController {
     }
 
     List<Map<String, Object>> items = profiles.queryDirectory(
-        effectiveProject, effectiveRegion, subsystemCode, jobType, workArea, dutyStatus, dispatchable, keyword);
+        effectiveProject, effectiveRegion, subsystemCode, jobType, workArea, dutyStatus, dispatchable, keyword, teamId);
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("projectId", effectiveProject);
     out.put("regionId", effectiveRegion);

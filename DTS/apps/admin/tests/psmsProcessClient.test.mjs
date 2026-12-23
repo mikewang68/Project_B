@@ -19,6 +19,7 @@ import {
   formatPsmsTimestamp,
   isArchivedPsmsStatus,
   mergePsmsPlansAndExecutions,
+  mergeObservedPsmsExceptions,
 } from '../src/services/psmsProcessClient.ts'
 
 test('1. 按 taskId 精确合并（不按 planId / 下标 / version 匹配），分列三项进度并诚实置空', () => {
@@ -460,4 +461,35 @@ test('7. 对齐 S1 状态枚举分栏、closeReason 及数值 0 与 null 严格�
   assert.equal(closed.progress, 0)
   assert.equal(closed.receivedQty, null)
   assert.equal(closed.cargo, '钢筋')
+})
+
+test('8. 对齐 2026-12-23 PSMS 确认：两次挂起的 exceptionId 在恢复后均保留可复核，WMS 异常绝不混入', () => {
+  // Simulated poller state in aggregated mode with backend observedExceptions payload
+  const mergedItems1 = [
+    { taskId: 'TL-1', isArchived: false, exceptionId: 'YC-1', exception: '堵料A', exceptionOwner: 'PSMS',
+      exceptions: [{ exceptionId: 'YC-1', summary: '堵料A', owner: 'PSMS' }] },
+  ]
+  let obs = mergeObservedPsmsExceptions([], undefined, mergedItems1)
+  assert.equal(obs.length, 1)
+  assert.equal(obs[0].isCurrent, true)
+
+  const mergedItems2 = [
+    { taskId: 'TL-1', isArchived: false, exceptionId: 'YC-2', exception: '错位B', exceptionOwner: 'PSMS',
+      exceptions: [{ exceptionId: 'YC-2', summary: '错位B', owner: 'PSMS' }] },
+  ]
+  obs = mergeObservedPsmsExceptions(obs, undefined, mergedItems2)
+  assert.equal(obs.length, 2)
+  assert.equal(obs.find((x) => x.exceptionId === 'YC-1').isCurrent, false)
+  assert.equal(obs.find((x) => x.exceptionId === 'YC-2').isCurrent, true)
+
+  // WMS exception mixed in never enters observed PSMS exceptions
+  const mergedItemsWms = [
+    { taskId: 'TL-1', isArchived: false, exceptionId: null, exception: null, exceptionOwner: null,
+      exceptions: [{ exceptionId: 'WMS-EX-9', summary: '仓储差异', owner: 'WMS' }] },
+  ]
+  obs = mergeObservedPsmsExceptions(obs, undefined, mergedItemsWms)
+  assert.deepEqual(obs.map((x) => x.exceptionId).sort(), ['YC-1', 'YC-2'])
+  assert.ok(obs.every((x) => x.isCurrent === false))
+  assert.equal(buildPsmsExceptionJumpUrl('https://psms.bpoc.internal', 'YC-1', 'PSMS'),
+    'https://psms.bpoc.internal/process/exceptions?exceptionId=YC-1&from=dts')
 })

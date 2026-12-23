@@ -15,6 +15,7 @@ const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const DIST_DIR = path.resolve(__dirname, '..', 'dist')
 const DTS_SERVER_PY = path.resolve(__dirname, '..', '..', '..', 'deploy', 'dts_readonly_server.py')
 const SCREENSHOT_OUT = process.argv[2] || ''
+const SCREENSHOT_OUT_2 = process.argv[3] || ''
 const EPHEMERAL_TOKEN = 'E2E-EPHEMERAL-S1-TOKEN-776655'
 
 const MIME = {
@@ -353,9 +354,61 @@ async function main() {
       console.log(`E2E SCREENSHOT SAVED: ${SCREENSHOT_OUT}`)
     }
 
+    // Check B2: 对齐李润泽 2026-12-23 确认单——同一工单两次挂起、恢复后当前异常清空，两个历史 exceptionId 仍可在复核区点开
+    // 2nd suspension on TL-GY000101 with a NEW formal exceptionId (first one YC-TL-GY000001-3 already restored by PSMS)
+    s1State.revision = 631
+    s1State.executions[0].version = 18
+    s1State.executions[0].status = '异常挂起'
+    s1State.executions[0].blocked = true
+    s1State.executions[0].exceptionOwner = 'PSMS'
+    s1State.executions[0].exceptionId = 'YC-TL-GY000001-4'
+    s1State.executions[0].exception = '第二次挂起：翻箱机交接等待超时'
+    s1State.executions[1].exceptionOwner = null
+    s1State.executions[1].exception = null
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="psms-revision"]')?.textContent?.includes('rev:631'),
+      { timeout: 10000 },
+    )
+
+    // Recovery: current exception cleared to null
+    s1State.revision = 632
+    s1State.executions[0].version = 19
+    s1State.executions[0].status = '装卸作业'
+    s1State.executions[0].blocked = false
+    s1State.executions[0].exceptionOwner = null
+    s1State.executions[0].exceptionId = null
+    s1State.executions[0].exception = null
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="psms-revision"]')?.textContent?.includes('rev:632'),
+      { timeout: 10000 },
+    )
+    await page.waitForSelector('[data-testid="psms-observed-exceptions"]', { timeout: 10000 })
+    const snapB2 = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid="psms-observed-exceptions"]')
+      const e3 = box?.querySelector('[data-exception-id="YC-TL-GY000001-3"]')
+      const e4 = box?.querySelector('[data-exception-id="YC-TL-GY000001-4"]')
+      return {
+        text: box?.textContent || '',
+        href3: e3?.querySelector('[data-testid="psms-observed-jump"]')?.getAttribute('href'),
+        href4: e4?.querySelector('[data-testid="psms-observed-jump"]')?.getAttribute('href'),
+        wmsInObserved: Boolean(box?.querySelector('[data-exception-id="WMS-EVT-888"]')),
+        cardExcCleared: !document.querySelector('[data-task-id="TL-GY000101"] [data-testid="psms-exception-jump"]'),
+      }
+    })
+    assert.ok(snapB2.cardExcCleared, 'Current exception link must clear after recovery')
+    assert.equal(snapB2.href3, 'https://psms.bpoc.internal/process/exceptions?exceptionId=YC-TL-GY000001-3&from=dts')
+    assert.equal(snapB2.href4, 'https://psms.bpoc.internal/process/exceptions?exceptionId=YC-TL-GY000001-4&from=dts')
+    assert.ok(!snapB2.wmsInObserved, 'WMS event/id must never enter observed PSMS exception list')
+    assert.ok(snapB2.text.includes('网关观察记录'))
+    console.log('E2E PASS [B2]: two suspensions YC-...-3 and YC-...-4 both clickable for review after current exception cleared')
+    if (SCREENSHOT_OUT_2) {
+      await page.screenshot({ path: SCREENSHOT_OUT_2, fullPage: false })
+      console.log(`E2E SCREENSHOT 2 SAVED: ${SCREENSHOT_OUT_2}`)
+    }
+
     // Check C: archive TL-GY000101 (已归档) & cancel TL-GY000102 (已取消 with closeReason and progress=0) -> rev=64
     s1State.revision = 64
-    s1State.executions[0].version = 18
+    s1State.executions[0].version = 20
     s1State.executions[0].status = '已归档'
     s1State.executions[0].progress = 100
     s1State.executions[0].completedQty = 20

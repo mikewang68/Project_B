@@ -145,6 +145,19 @@ export interface PsmsProgressCounts {
   withException: number
 }
 
+/** 会话/网关进程内已观察到的正式工艺异常（供两次挂起恢复后按原 exceptionId 分别复核；非上游全量历史表） */
+export interface PsmsObservedException {
+  taskId: string
+  exceptionId: string
+  summary: string | null
+  owner: 'PSMS'
+  isCurrent: boolean
+  status?: string | null
+  firstObservedAt?: string | null
+  lastObservedAt?: string | null
+  lastRevision?: number | null
+}
+
 export interface PsmsProgressSnapshotResponse {
   ok: boolean
   enabled?: boolean
@@ -165,6 +178,7 @@ export interface PsmsProgressSnapshotResponse {
   activeItems?: PsmsMergedTaskItem[]
   archivedItems?: PsmsMergedTaskItem[]
   counts?: PsmsProgressCounts
+  observedExceptions?: PsmsObservedException[]
 }
 
 export interface PsmsProgressState {
@@ -185,6 +199,67 @@ export interface PsmsProgressState {
   activeItems: PsmsMergedTaskItem[]
   archivedItems: PsmsMergedTaskItem[]
   counts: PsmsProgressCounts
+  observedExceptions: PsmsObservedException[]
+}
+
+/**
+ * 合并已观察工艺异常（严格只收 owner 非 WMS 且有正式 exceptionId 的工艺异常，按 taskId+exceptionId 去重）。
+ * 用于：① paired 直连模式下端侧保留历史挂起异常号；② aggregated 模式下补齐上游返回快照并刷新 isCurrent。
+ */
+export function mergeObservedPsmsExceptions(
+  prev: PsmsObservedException[] | undefined,
+  serverList: PsmsObservedException[] | undefined,
+  currentItems: PsmsMergedTaskItem[],
+): PsmsObservedException[] {
+  const map = new Map<string, PsmsObservedException>()
+  const put = (raw: Partial<PsmsObservedException> & { taskId?: string | null; exceptionId?: string | null }) => {
+    const tid = cleanStr(raw.taskId)
+    const eid = cleanStr(raw.exceptionId)
+    const own = normalizeExplicitOwner(raw.owner)
+    if (!tid || !eid || own === 'WMS') return
+    const key = `${tid}::${eid}`
+    const old = map.get(key)
+    map.set(key, {
+      taskId: tid,
+      exceptionId: eid,
+      summary: cleanStr(raw.summary) ?? old?.summary ?? null,
+      owner: 'PSMS',
+      isCurrent: Boolean(raw.isCurrent ?? old?.isCurrent ?? false),
+      status: cleanStr(raw.status) ?? old?.status ?? null,
+      firstObservedAt: cleanStr(raw.firstObservedAt) ?? old?.firstObservedAt ?? new Date().toISOString(),
+      lastObservedAt: cleanStr(raw.lastObservedAt) ?? old?.lastObservedAt ?? new Date().toISOString(),
+      lastRevision: raw.lastRevision ?? old?.lastRevision ?? null,
+    })
+  }
+  for (const e of prev ?? []) put(e)
+  // Record current items' formal PSMS exceptions
+  for (const item of currentItems) {
+    const candidates = item.exceptions?.length
+      ? item.exceptions
+      : [{ exceptionId: item.exceptionId, summary: item.exception, owner: item.exceptionOwner }]
+    for (const ex of candidates) {
+      if (ex && ex.owner !== 'WMS' && ex.exceptionId) {
+        put({
+          taskId: item.taskId,
+          exceptionId: ex.exceptionId,
+          summary: ex.summary ?? item.exception,
+          owner: 'PSMS',
+          isCurrent: item.exceptionId === ex.exceptionId && !item.isArchived,
+          status: item.status,
+          lastRevision: null,
+        })
+      }
+    }
+  }
+  for (const e of serverList ?? []) put(e)
+  // Exact isCurrent refresh from latest currentItems snapshot
+  for (const [key, val] of map.entries()) {
+    const item = currentItems.find((it) => it.taskId === val.taskId)
+    if (item) {
+      map.set(key, { ...val, isCurrent: Boolean(!item.isArchived && item.exceptionId === val.exceptionId) })
+    }
+  }
+  return Array.from(map.values())
 }
 
 export const EMPTY_DATA_LABEL = '暂无数据'
@@ -658,6 +733,7 @@ export function createInitialPsmsProgressState(
     activeItems: [],
     archivedItems: [],
     counts: { total: 0, active: 0, archived: 0, blocked: 0, withException: 0 },
+    observedExceptions: [],
   }
 }
 
@@ -708,6 +784,7 @@ export class PsmsProcessPoller {
       activeItems: [...this.state.activeItems],
       archivedItems: [...this.state.archivedItems],
       counts: { ...this.state.counts },
+      observedExceptions: [...(this.state.observedExceptions ?? [])],
     }
   }
 
@@ -971,6 +1048,7 @@ export class PsmsProcessPoller {
           activeItems,
           archivedItems,
           counts,
+          observedExceptions: mergeObservedPsmsExceptions(this.state.observedExceptions, payload.observedExceptions, items),
         }
       } else {
         // 不可达 / 超时 / 403 / revision 不一致：严格保留上次完整快照与最后成功时间，绝不切回模拟值
@@ -999,6 +1077,9 @@ export class PsmsProcessPoller {
           activeItems: preservedActive,
           archivedItems: preservedArchived,
           counts: computePsmsCounts(preservedItems),
+          observedExceptions: payload.observedExceptions && payload.observedExceptions.length
+            ? payload.observedExceptions
+            : (this.state.observedExceptions ?? []),
         }
       }
       this.emit()
