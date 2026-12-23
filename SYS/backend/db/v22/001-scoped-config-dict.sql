@@ -8,24 +8,58 @@ BEGIN;
 SET LOCAL search_path TO sys, public;
 
 -- 0. 前置列自举（幂等，兼容尚未执行 004-resource-ownership.sql / v21/001-region-scope.sql 的实例；字典沿用 GLOBAL 共享模式）
-ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
-ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
-ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
+-- 注：openGauss 6.0.x 不支持 ALTER TABLE ... ADD COLUMN IF NOT EXISTS 语法，统一使用 PL/pgSQL DO 块显式判断 information_schema.columns
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_config' AND column_name='owner_app_code') THEN
+    ALTER TABLE sys.sys_config ADD COLUMN owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_type' AND column_name='owner_app_code') THEN
+    ALTER TABLE sys.sys_dict_type ADD COLUMN owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_item' AND column_name='owner_app_code') THEN
+    ALTER TABLE sys.sys_dict_item ADD COLUMN owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
+  END IF;
 
-ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS project_id VARCHAR(64);
-ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS region_id VARCHAR(64);
-ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS subsystem_code VARCHAR(32);
-ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_config' AND column_name='project_id') THEN
+    ALTER TABLE sys.sys_config ADD COLUMN project_id VARCHAR(64);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_config' AND column_name='region_id') THEN
+    ALTER TABLE sys.sys_config ADD COLUMN region_id VARCHAR(64);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_config' AND column_name='subsystem_code') THEN
+    ALTER TABLE sys.sys_config ADD COLUMN subsystem_code VARCHAR(32);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_config' AND column_name='scope_kind') THEN
+    ALTER TABLE sys.sys_config ADD COLUMN scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+  END IF;
 
-ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS project_id VARCHAR(64);
-ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS region_id VARCHAR(64);
-ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS subsystem_code VARCHAR(32);
-ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_type' AND column_name='project_id') THEN
+    ALTER TABLE sys.sys_dict_type ADD COLUMN project_id VARCHAR(64);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_type' AND column_name='region_id') THEN
+    ALTER TABLE sys.sys_dict_type ADD COLUMN region_id VARCHAR(64);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_type' AND column_name='subsystem_code') THEN
+    ALTER TABLE sys.sys_dict_type ADD COLUMN subsystem_code VARCHAR(32);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_type' AND column_name='scope_kind') THEN
+    ALTER TABLE sys.sys_dict_type ADD COLUMN scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+  END IF;
 
-ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS project_id VARCHAR(64);
-ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS region_id VARCHAR(64);
-ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS subsystem_code VARCHAR(32);
-ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_item' AND column_name='project_id') THEN
+    ALTER TABLE sys.sys_dict_item ADD COLUMN project_id VARCHAR(64);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_item' AND column_name='region_id') THEN
+    ALTER TABLE sys.sys_dict_item ADD COLUMN region_id VARCHAR(64);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_item' AND column_name='subsystem_code') THEN
+    ALTER TABLE sys.sys_dict_item ADD COLUMN subsystem_code VARCHAR(32);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sys' AND table_name='sys_dict_item' AND column_name='scope_kind') THEN
+    ALTER TABLE sys.sys_dict_item ADD COLUMN scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+  END IF;
+END $$;
 
 -- 1. 放宽 sys_config / sys_dict_type / sys_dict_item 的 global_only 约束（同时清理早期草稿或列级约束命名变体，保证幂等）
 ALTER TABLE sys.sys_config DROP CONSTRAINT IF EXISTS ck_v21_sys_config_global_only;
