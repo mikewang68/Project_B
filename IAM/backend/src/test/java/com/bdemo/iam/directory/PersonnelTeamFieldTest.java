@@ -186,6 +186,35 @@ class PersonnelTeamFieldTest {
     }
 
     @Test
+    void updateProfileWithBlankTeamIdClearsGroupAndKeepsUpperOrgChain() {
+        when(db.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenAnswer(inv -> {
+            String sql = inv.getArgument(0);
+            return sql.contains("employee_no=? AND id<>?") ? 0 : 1;
+        });
+        when(db.queryForList(contains("zone_code, company_code, dept_code, group_code, org_codes FROM iam.iam_user WHERE id=?"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("zone_code", "Z_NE", "company_code", "C_STEEL", "dept_code", "D_WH", "group_code", "G_TEAM_1", "org_codes", "Z_NE,C_STEEL,D_WH,G_TEAM_1")));
+        when(db.queryForList(contains("FROM iam.iam_org WHERE org_code=?"), any(Object[].class))).thenAnswer(inv -> {
+            Object[] a = inv.getArguments();
+            Object val = a.length == 2 && a[1] instanceof Object[] arr ? arr[0] : a[1];
+            return "G_TEAM_1".equals(String.valueOf(val))
+                    ? List.of(Map.of("org_code", "G_TEAM_1"))
+                    : List.of();
+        });
+
+        var clearTeam = new PersonnelProfileService.ProfileUpdate(
+                "EMP-001", "GANTRY_DRIVER", "粉煤灰卸料区", null, null, "ON_DUTY", true, null, "");
+        service.updateProfile("u-psms-001", clearTeam);
+
+        ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+        verify(db).update(contains("group_name=?, zone_code="), args.capture());
+        Object[] vals = args.getValue();
+        assertThat(vals[3]).isNull();   // group_name
+        assertThat(vals[7]).isNull();   // group_code
+        assertThat(vals[9]).isEqualTo("Z_NE,C_STEEL,D_WH");  // org_codes keeps zone/company/dept
+        assertThat(String.valueOf(vals[8])).doesNotContain("班组");
+    }
+
+    @Test
     void directoryControllerExposesTeamIdQueryParameter() throws Exception {
         PersonnelProfileService svc = mock(PersonnelProfileService.class);
         when(svc.queryDirectory(any(), any(), any(), any(), any(), any(), any(), any(), eq("G_TEAM_1")))
