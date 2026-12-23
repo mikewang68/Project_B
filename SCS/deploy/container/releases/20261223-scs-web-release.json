@@ -1,0 +1,76 @@
+{
+  "releaseId": "scs-web-20261223-68cd7d1",
+  "releasedAtUtc": "2026-12-23T05:13:20Z",
+  "service": "scs-web",
+  "module": "SCS/frontend",
+  "cluster": {
+    "namespace": "bpoc-cloud",
+    "deployment": "scs-web",
+    "container": "web",
+    "service": "scs-web",
+    "serviceClusterIP": "10.96.158.117",
+    "publicEntry": "https://scs.bpoc.internal"
+  },
+  "source": {
+    "gitBranch": "main",
+    "gitCommit": "68cd7d1d3a1102131b1df3b79b92c6b1abaec2e3",
+    "giteaRepo": "ssh://git@192.168.101.42:2222/bpoc/project-b.git"
+  },
+  "image": {
+    "platform": "linux/amd64",
+    "harborRepository": "harbor.bpoc.internal/bpoc/scs-web",
+    "releaseTag": "release-318ac0d5e0f1f59f",
+    "manifestDigest": "sha256:318ac0d5e0f1f59fa32b0b7623aaeb53fefbaf74105f15746ff11e260f3dfbb0",
+    "configDigest": "sha256:6af8ab79ca830dd5f76f4bcf4419f16c81dfc83bf9df3f8c320a19b7a544f6b7",
+    "deployImageRef": "harbor.bpoc.internal/bpoc/scs-web@sha256:318ac0d5e0f1f59fa32b0b7623aaeb53fefbaf74105f15746ff11e260f3dfbb0",
+    "runtimeLayerSha256": "e851bec8a09318fbbc1e8f2dc3c91e1b69378b46c363f6f10758aa769adad668"
+  },
+  "rollback": {
+    "previousImageRef": "harbor.bpoc.internal/bpoc/scs-web@sha256:b91b0efe9588781b9def6e49855b26a67212dd890255c3f689e14e93f29ec144",
+    "previousDigestVerifiedPullable": true,
+    "rollbackCommand": "kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud set image deployment/scs-web web=harbor.bpoc.internal/bpoc/scs-web@sha256:b91b0efe9588781b9def6e49855b26a67212dd890255c3f689e14e93f29ec144",
+    "rollbackStatusCommand": "kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud rollout status deployment/scs-web --timeout=180s",
+    "verifyAfterRollback": [
+      "kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud get deploy,pods -l app=scs-web -o wide",
+      "curl -fsS http://10.96.158.117/ >/dev/null"
+    ]
+  },
+  "verification": {
+    "bn2OfflineBuild": {
+      "networkMode": "none",
+      "pullPolicy": "never",
+      "pnpmOfflinePackages": 423,
+      "typecheckPassed": true,
+      "vitestFilesPassed": 79,
+      "vitestTestsPassed": 428,
+      "distFileCount": 70,
+      "sourceMapCount": 0,
+      "loopbackSelfTestUid": "65534:65534",
+      "loopbackSelfTestReadOnly": true,
+      "loopbackSelfTestPassed": true
+    },
+    "harborPush": {
+      "pushedDigestMatchesReceipt": true,
+      "remotePullByDigestVerified": true
+    },
+    "k8sRollout": {
+      "readyReplicas": "2/2",
+      "nodes": [
+        "bpoc-node4",
+        "bpoc-node5"
+      ],
+      "restarts": 0,
+      "serviceAndPodChecksPassed": true,
+      "httpsEntryChecked": "https://scs.bpoc.internal",
+      "checkedRoutes": [
+        "/",
+        "/overview",
+        "/alarms",
+        "/operations/interlocks",
+        "/health/frontend"
+      ],
+      "checkedAsset": "/assets/index-BXbSNhDW.js",
+      "sourceMapBlockedHttpCode": 404
+    }
+  }
+}
