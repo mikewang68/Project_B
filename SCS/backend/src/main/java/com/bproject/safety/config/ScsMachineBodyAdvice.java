@@ -36,7 +36,7 @@ public class ScsMachineBodyAdvice extends RequestBodyAdviceAdapter {
       String code=camera.asText().trim();
       if(!binding.owns(ScsCentralScope.Root.CAMERA,code))throw ScsMachineRegistry.denied();
       var scope=binding.scope();
-      Long count=jdbc.queryForObject("SELECT count(*) FROM safety."+ScsCentralScope.Root.CAMERA.table+" WHERE "+ScsCentralScope.Root.CAMERA.key+"=:c AND project_id=:p AND region_id=:r AND subsystem_code=:s",Map.of("c",code,"p",scope.projectId(),"r",scope.regionId(),"s",scope.subsystemCode()),Long.class);
+      Long count=jdbc.queryForObject("SELECT count(*) FROM "+ScsDatabaseSchemas.legacyTable(ScsCentralScope.Root.CAMERA.table)+" WHERE "+ScsCentralScope.Root.CAMERA.key+"=:c AND project_id=:p AND region_id=:r AND subsystem_code=:s",Map.of("c",code,"p",scope.projectId(),"r",scope.regionId(),"s",scope.subsystemCode()),Long.class);
       if(count==null||count!=1)throw ScsMachineRegistry.denied();
       return;
     }
@@ -52,7 +52,7 @@ public class ScsMachineBodyAdvice extends RequestBodyAdviceAdapter {
     var entries=body.path(array);if(!entries.isArray()||entries.isEmpty()||entries.size()>1000)throw ScsMachineRegistry.denied();
     Set<String> ids=new HashSet<>();for(var item:entries){String id=prefix+item.path(key).asText();if(!binding.owns(root,id)||!ids.add(id))throw ScsMachineRegistry.denied();}
     var scope=binding.scope();
-    Long count=jdbc.queryForObject("SELECT count(*) FROM safety."+root.table+" WHERE "+root.key+" IN (:ids) AND project_id=:p AND region_id=:r AND subsystem_code=:s",Map.of("ids",ids,"p",scope.projectId(),"r",scope.regionId(),"s",scope.subsystemCode()),Long.class);
+    Long count=jdbc.queryForObject("SELECT count(*) FROM "+ScsDatabaseSchemas.legacyTable(root.table)+" WHERE "+root.key+" IN (:ids) AND project_id=:p AND region_id=:r AND subsystem_code=:s",Map.of("ids",ids,"p",scope.projectId(),"r",scope.regionId(),"s",scope.subsystemCode()),Long.class);
     if(count==null||count!=ids.size())throw ScsMachineRegistry.denied();
   }
   private boolean forgedTuple(JsonNode node){

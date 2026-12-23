@@ -99,6 +99,11 @@ info:
     version: "@project.version@"
 
 app:
+  db:
+    # 存量监控/告警/围栏/规则等业务表所在 Schema（默认 safety；整合库 bpoc_integrated_v10 为 safety_legacy）
+    legacy-schema: ${APP_DB_LEGACY_SCHEMA:safety}
+    # 新版 57 表安全联锁模型所在 Schema（默认 safety_interlock；整合库 bpoc_integrated_v10 为 safety）
+    interlock-schema: ${APP_DB_INTERLOCK_SCHEMA:safety_interlock}
   security:
     enabled: ${APP_SECURITY_ENABLED:true}
     # 边缘节点机器凭据（X-API-Key）

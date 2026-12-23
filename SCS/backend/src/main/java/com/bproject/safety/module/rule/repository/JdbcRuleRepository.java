@@ -78,9 +78,13 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
         this.rowMapper = new RuleRowMapper();
     }
 
+    private static String sql(String raw) {
+        return com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(raw);
+    }
+
     @Override
     public List<DemoRule> findAll() {
-        String sql = BASE_SELECT + " WHERE is_deleted = false"+centralScope()+" ORDER BY updated_at DESC NULLS LAST, rule_code ASC";
+        String sql = sql(BASE_SELECT + " WHERE is_deleted = false"+centralScope()+" ORDER BY updated_at DESC NULLS LAST, rule_code ASC");
         List<RuleRowDto> dtos = jdbcTemplate.query(sql, Collections.emptyMap(), rowMapper);
         return dtos.stream().map(this::toDemoRule).sorted(ORDER).toList();
     }
@@ -118,7 +122,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
 
         sql.append(" ORDER BY updated_at DESC NULLS LAST, rule_code ASC");
 
-        List<RuleRowDto> dtos = jdbcTemplate.query(sql.toString(), params, rowMapper);
+        List<RuleRowDto> dtos = jdbcTemplate.query(sql(sql.toString()), params, rowMapper);
         return dtos.stream().map(this::toDemoRule).sorted(ORDER).toList();
     }
 
@@ -128,7 +132,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
             return Optional.empty();
         }
         try {
-            String sql = BASE_SELECT + " WHERE rule_code = :ruleCode AND is_deleted = false"+centralScope();
+            String sql = sql(BASE_SELECT + " WHERE rule_code = :ruleCode AND is_deleted = false"+centralScope());
             RuleRowDto dto = jdbcTemplate.queryForObject(
                     sql,
                     Map.of("ruleCode", id.trim()),
@@ -160,7 +164,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
     @Override
     public long count() {
         Long c = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM safety.safety_rule WHERE is_deleted = false"+centralScope(),
+                sql("SELECT count(*) FROM safety.safety_rule WHERE is_deleted = false"+centralScope()),
                 Collections.emptyMap(),
                 Long.class
         );
@@ -169,7 +173,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
 
     @Override
     public void clearDemoData() {
-        jdbcTemplate.update("UPDATE safety.safety_rule SET is_deleted = true, updated_at = now() WHERE is_deleted = false", Collections.emptyMap());
+        jdbcTemplate.update(sql("UPDATE safety.safety_rule SET is_deleted = true, updated_at = now() WHERE is_deleted = false"), Collections.emptyMap());
     }
 
     // ---------- 内部持久化操作 ----------
@@ -209,7 +213,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                 .addValue("updatedAt", updatedTs);
 
         List<Long> ids = jdbcTemplate.query(
-                "SELECT id FROM safety.safety_rule WHERE rule_code = :ruleCode",
+                sql("SELECT id FROM safety.safety_rule WHERE rule_code = :ruleCode"),
                 Map.of("ruleCode", r.id),
                 (rs, rowNum) -> rs.getLong("id")
         );
@@ -217,7 +221,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
         if (!ids.isEmpty()) {
             Long existingId = ids.get(0);
             params.addValue("id", existingId);
-            String updateSql = """
+            String updateSql = sql("""
                     UPDATE safety.safety_rule
                     SET rule_name = :ruleName,
                         category = :category,
@@ -236,11 +240,11 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                         is_deleted = false,
                         updated_at = :updatedAt
                     WHERE id = :id
-                    """;
+                    """);
             jdbcTemplate.update(updateSql, params);
             return existingId;
         } else {
-            String insertSql = """
+            String insertSql = sql("""
                     INSERT INTO safety.safety_rule (
                         rule_code, rule_name, category, rule_type, scope_desc,
                         active_version, platform_version, risk_level_code, status_code,
@@ -254,7 +258,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                         :effectiveAt, :description, :relatedModules, 0,
                         false, now(), :updatedAt
                     ) RETURNING id
-                    """;
+                    """);
             return jdbcTemplate.queryForObject(insertSql, params, Long.class);
         }
     }
@@ -264,7 +268,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
             return;
         }
         List<String> existing = jdbcTemplate.query(
-                "SELECT area_code FROM safety.safety_rule_area WHERE rule_id = :ruleId",
+                sql("SELECT area_code FROM safety.safety_rule_area WHERE rule_id = :ruleId"),
                 Map.of("ruleId", ruleId),
                 (rs, rowNum) -> rs.getString("area_code")
         );
@@ -272,7 +276,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
         for (String area : areas) {
             if (area != null && !area.isBlank() && !existing.contains(area.trim())) {
                 jdbcTemplate.update(
-                        "INSERT INTO safety.safety_rule_area (rule_id, area_code) VALUES (:ruleId, :areaCode)",
+                        sql("INSERT INTO safety.safety_rule_area (rule_id, area_code) VALUES (:ruleId, :areaCode)"),
                         Map.of("ruleId", ruleId, "areaCode", area.trim())
                 );
             }
@@ -321,7 +325,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
             PGobject diffsPg = toPgJsonb(diffsJson);
 
             List<Long> existingIds = jdbcTemplate.query(
-                    "SELECT id FROM safety.safety_rule_version WHERE rule_id = :ruleId AND version_no = :versionNo",
+                    sql("SELECT id FROM safety.safety_rule_version WHERE rule_id = :ruleId AND version_no = :versionNo"),
                     Map.of("ruleId", ruleId, "versionNo", versionNo),
                     (rs, rowNum) -> rs.getLong("id")
             );
@@ -338,7 +342,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                     .addValue("authorName", v.author() != null ? v.author() : r.owner);
 
             if (!existingIds.isEmpty()) {
-                String updateSql = """
+                String updateSql = sql("""
                         UPDATE safety.safety_rule_version
                         SET status_code = :statusCode,
                             params = :params,
@@ -348,10 +352,10 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                             version_diffs = :versionDiffs,
                             author_name_snapshot = :authorName
                         WHERE rule_id = :ruleId AND version_no = :versionNo
-                        """;
+                        """);
                 jdbcTemplate.update(updateSql, p);
             } else {
-                String insertSql = """
+                String insertSql = sql("""
                         INSERT INTO safety.safety_rule_version (
                             rule_id, version_no, status_code, params, actions,
                             source_version, version_note, version_diffs,
@@ -361,7 +365,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                             :sourceVersion, :versionNote, :versionDiffs,
                             :authorName, now()
                         )
-                        """;
+                        """);
                 jdbcTemplate.update(insertSql, p);
             }
         }
@@ -381,7 +385,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
 
         for (EdgeNode node : nodesToSync) {
             List<Long> syncIds = jdbcTemplate.query(
-                    "SELECT id FROM safety.safety_rule_edge_sync WHERE rule_id = :ruleId AND edge_node_code = :nodeCode",
+                    sql("SELECT id FROM safety.safety_rule_edge_sync WHERE rule_id = :ruleId AND edge_node_code = :nodeCode"),
                     Map.of("ruleId", ruleId, "nodeCode", node.node()),
                     (rs, rowNum) -> rs.getLong("id")
             );
@@ -394,23 +398,23 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                     .addValue("syncStatus", node.state() != null ? node.state() : RuleStatuses.EDGE_SYNCED);
 
             if (!syncIds.isEmpty()) {
-                String updateSql = """
+                String updateSql = sql("""
                         UPDATE safety.safety_rule_edge_sync
                         SET expected_version = :expectedVersion,
                             edge_version = :edgeVersion,
                             sync_status = :syncStatus,
                             synced_at = now()
                         WHERE rule_id = :ruleId AND edge_node_code = :nodeCode
-                        """;
+                        """);
                 jdbcTemplate.update(updateSql, params);
             } else {
-                String insertSql = """
+                String insertSql = sql("""
                         INSERT INTO safety.safety_rule_edge_sync (
                             rule_id, edge_node_code, expected_version, edge_version, sync_status, synced_at
                         ) VALUES (
                             :ruleId, :nodeCode, :expectedVersion, :edgeVersion, :syncStatus, now()
                         )
-                        """;
+                        """);
                 jdbcTemplate.update(insertSql, params);
             }
         }
@@ -450,19 +454,19 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
 
         // Query areas
         r.areas = jdbcTemplate.query(
-                "SELECT area_code FROM safety.safety_rule_area WHERE rule_id = :ruleId ORDER BY id ASC",
+                sql("SELECT area_code FROM safety.safety_rule_area WHERE rule_id = :ruleId ORDER BY id ASC"),
                 Map.of("ruleId", dto.id),
                 (rs, rowNum) -> rs.getString("area_code")
         );
 
         // Query versions
-        String verSql = """
+        String verSql = sql("""
                 SELECT version_no, status_code, params, actions, source_version,
                        version_note, version_diffs, author_name_snapshot, created_at
                 FROM safety.safety_rule_version
                 WHERE rule_id = :ruleId
                 ORDER BY id DESC
-                """;
+                """);
         List<VersionRowDto> verDtos = jdbcTemplate.query(
                 verSql,
                 Map.of("ruleId", dto.id),
@@ -523,12 +527,12 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
         }
 
         // Query edge sync nodes
-        String edgeSql = """
+        String edgeSql = sql("""
                 SELECT edge_node_code, expected_version, edge_version, sync_status
                 FROM safety.safety_rule_edge_sync
                 WHERE rule_id = :ruleId
                 ORDER BY edge_node_code ASC
-                """;
+                """);
         List<EdgeNode> edgeNodes = jdbcTemplate.query(
                 edgeSql,
                 Map.of("ruleId", dto.id),

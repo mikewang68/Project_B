@@ -20,13 +20,17 @@ public class JdbcRuleConflictIgnoreStore implements RuleConflictIgnoreStore {
         this.jdbc = jdbc;
     }
 
+    private static String sql(String raw) {
+        return com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(raw);
+    }
+
     @Override
     public boolean ignore(String ruleA, String ruleB, String param, String operator) {
         int updated = jdbc.update(
-                "INSERT INTO safety.rule_conflict_ignore (rule_a, rule_b, param, ignored_by) "
+                sql("INSERT INTO safety.rule_conflict_ignore (rule_a, rule_b, param, ignored_by) "
                         + "SELECT :ruleA, :ruleB, :param, :operator "
                         + "WHERE NOT EXISTS (SELECT 1 FROM safety.rule_conflict_ignore "
-                        + "WHERE rule_a=:ruleA AND rule_b=:ruleB AND param=:param)",
+                        + "WHERE rule_a=:ruleA AND rule_b=:ruleB AND param=:param)"),
                 Map.of("ruleA", ruleA, "ruleB", ruleB, "param", param,
                         "operator", operator == null ? "" : operator));
         return updated > 0;
@@ -35,8 +39,8 @@ public class JdbcRuleConflictIgnoreStore implements RuleConflictIgnoreStore {
     @Override
     public List<IgnoredConflict> list() {
         var rows = jdbc.queryForList(
-                "SELECT rule_a, rule_b, param, ignored_by, ignored_at FROM safety.rule_conflict_ignore "
-                        + "ORDER BY ignored_at DESC",
+                sql("SELECT rule_a, rule_b, param, ignored_by, ignored_at FROM safety.rule_conflict_ignore "
+                        + "ORDER BY ignored_at DESC"),
                 Map.of());
         return rows.stream().map(row -> new IgnoredConflict(
                 String.valueOf(row.get("rule_a")),
@@ -49,7 +53,7 @@ public class JdbcRuleConflictIgnoreStore implements RuleConflictIgnoreStore {
     @Override
     public boolean isIgnored(String ruleA, String ruleB, String param) {
         var rows = jdbc.queryForList(
-                "SELECT 1 FROM safety.rule_conflict_ignore WHERE rule_a=:ruleA AND rule_b=:ruleB AND param=:param",
+                sql("SELECT 1 FROM safety.rule_conflict_ignore WHERE rule_a=:ruleA AND rule_b=:ruleB AND param=:param"),
                 Map.of("ruleA", ruleA, "ruleB", ruleB, "param", param));
         return !rows.isEmpty();
     }

@@ -92,13 +92,16 @@ public class JdbcBusinessNumberStore {
         Map<String, Object> params = Map.of("type", numberType, "date", businessDate);
 
         // 1. 常规路径：尝试原子递增已有行
-        List<Long> updated = jdbcTemplate.query(SQL_INCREMENT_RETURNING, params, (rs, rowNum) -> rs.getLong(1));
+        List<Long> updated = jdbcTemplate.query(
+                com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(SQL_INCREMENT_RETURNING),
+                params, (rs, rowNum) -> rs.getLong(1));
         if (!updated.isEmpty()) {
             return updated.get(0);
         }
 
         // 2. 初始路径：当日尚未建立计数行，尝试插入初值 1
-        jdbcTemplate.update(SQL_INSERT_INITIAL, params);
+        jdbcTemplate.update(
+                com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(SQL_INSERT_INITIAL), params);
         return 1L;
     }
 
@@ -107,7 +110,9 @@ public class JdbcBusinessNumberStore {
      */
     public Optional<Long> getCurrentValue(String numberType, String businessDate) {
         Map<String, Object> params = Map.of("type", numberType, "date", businessDate);
-        List<Long> list = jdbcTemplate.query(SQL_QUERY_CURRENT, params, (rs, rowNum) -> rs.getLong(1));
+        List<Long> list = jdbcTemplate.query(
+                com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(SQL_QUERY_CURRENT),
+                params, (rs, rowNum) -> rs.getLong(1));
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
     }
 }

@@ -36,11 +36,11 @@ public class JdbcPersonnelTrackRepository implements PersonnelTrackRepository {
     @Override
     public void append(String personnelCode, double x, double y, String area, OffsetDateTime recordedAt) {
         if (personnelCode == null || personnelCode.isBlank() || recordedAt == null) return;
-        jdbcTemplate.update("""
+        jdbcTemplate.update(com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql("""
                 INSERT INTO safety.safety_personnel_track
                     (personnel_code, pos_x, pos_y, area_code, source, recorded_at)
                 VALUES (:personnelCode, :x, :y, :area, 'uwb', :recordedAt)
-                """, new MapSqlParameterSource()
+                """), new MapSqlParameterSource()
                 .addValue("personnelCode", personnelCode)
                 .addValue("x", x)
                 .addValue("y", y)
@@ -54,14 +54,14 @@ public class JdbcPersonnelTrackRepository implements PersonnelTrackRepository {
             return List.of();
         }
         int capped = Math.max(1, Math.min(limit, 10_000));
-        return jdbcTemplate.query("""
+        return jdbcTemplate.query(com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql("""
                         SELECT pos_x, pos_y, recorded_at
                         FROM safety.safety_personnel_track
                         WHERE personnel_code = :personnelCode
                           AND recorded_at BETWEEN :from AND :to
                         ORDER BY recorded_at ASC
                         LIMIT :limit
-                        """,
+                        """),
                 Map.of("personnelCode", personnelCode,
                         "from", Timestamp.from(from.toInstant()),
                         "to", Timestamp.from(to.toInstant()),

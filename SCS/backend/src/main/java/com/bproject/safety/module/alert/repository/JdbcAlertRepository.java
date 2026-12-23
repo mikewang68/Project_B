@@ -208,7 +208,8 @@ public class JdbcAlertRepository implements AlertRepository {
     public int stampScope(String alertNo, com.bproject.iam.context.ScopeTriple scope) {
         if (alertNo == null || alertNo.isBlank() || scope == null) return 0;
         return rawJdbcTemplate.update(
-                "UPDATE safety.safety_alert SET project_id = :p, region_id = :r, subsystem_code = :s "
+                "UPDATE " + com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("safety_alert")
+                        + " SET project_id = :p, region_id = :r, subsystem_code = :s "
                         + "WHERE alert_no = :alertNo AND project_id IS NULL AND region_id IS NULL "
                         + "AND subsystem_code IS NULL",
                 Map.of("p", scope.projectId(), "r", scope.regionId(),
@@ -219,7 +220,7 @@ public class JdbcAlertRepository implements AlertRepository {
     public Optional<String> findOpenLegacyCollisionAlertNo(String dedupKey) {
         if (dedupKey == null || dedupKey.isBlank()) return Optional.empty();
         var rows = rawJdbcTemplate.query(
-                "SELECT alert_no FROM safety.safety_alert "
+                "SELECT alert_no FROM " + com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("safety_alert") + " "
                         + "WHERE dedup_key = :dedupKey AND dedup_key LIKE 'COLLISION:%' "
                         + "AND status_code <> 'CLOSED' AND status_code <> 'CANCELLED' "
                         + "AND (project_id IS NULL OR project_id = 'LEGACY') "
@@ -235,7 +236,8 @@ public class JdbcAlertRepository implements AlertRepository {
     public int claimLegacyCollisionAlert(String alertNo, com.bproject.iam.context.ScopeTriple scope) {
         if (alertNo == null || alertNo.isBlank() || scope == null) return 0;
         return rawJdbcTemplate.update(
-                "UPDATE safety.safety_alert SET project_id = :p, region_id = :r, subsystem_code = :s "
+                "UPDATE " + com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("safety_alert")
+                        + " SET project_id = :p, region_id = :r, subsystem_code = :s "
                         + "WHERE alert_no = :alertNo AND dedup_key LIKE 'COLLISION:%' "
                         + "AND status_code <> 'CLOSED' AND status_code <> 'CANCELLED' "
                         + "AND (project_id IS NULL OR project_id = 'LEGACY') "

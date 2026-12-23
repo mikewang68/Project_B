@@ -25,8 +25,8 @@ public class JdbcConfigurationNumberGenerator implements RuleNumberGenerator,Fen
         // Existing legacy keys are checked without loading or returning their payload.
         for(int i=0;i<100000;i++){
             String id=prefix+String.format(java.util.Locale.ROOT,"%03d",numbers.nextSequence(type,"GLOBAL"));
-            String sql=rule?"SELECT count(*) FROM safety.safety_rule WHERE rule_code=?":
-                "SELECT count(*) FROM safety.safety_fence WHERE fence_code=?";
+            String sql=rule?"SELECT count(*) FROM "+com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("safety_rule")+" WHERE rule_code=?":
+                "SELECT count(*) FROM "+com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("safety_fence")+" WHERE fence_code=?";
             if(Long.valueOf(0).equals(jdbc.queryForObject(sql,Long.class,id)))return id;
         }
         throw new IllegalStateException("Configuration number allocation exceeded collision budget");

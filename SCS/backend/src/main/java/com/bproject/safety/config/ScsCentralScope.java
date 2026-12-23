@@ -139,7 +139,7 @@ public final class ScsCentralScope {
     if(!Set.of(root.table,"f").contains(outer))throw new IllegalArgumentException("Unregistered SQL alias");
     var filter=ScopeSql.build(context.scopeMode(),context.activeScope(),ScopeSql.Columns.ORDER);
     // Only fixed server-owned identifiers and SDK-validated tuple values enter SQL.
-    return " AND EXISTS (SELECT 1 FROM safety."+root.table+" o WHERE o.id="+outer+".id"+filter.my_info()+") ";
+    return " AND EXISTS (SELECT 1 FROM "+ScsDatabaseSchemas.legacyTable(root.table)+" o WHERE o.id="+outer+".id"+filter.my_info()+") ";
   }
   public record Stamp(Root root,String key,ScopeTriple scope,boolean created){}
   public static Stamp beforeWrite(NamedParameterJdbcTemplate db,Root root,String key){
@@ -169,7 +169,7 @@ public final class ScsCentralScope {
     var context=current();
     if(context==null){
       if(legacyMachineIngress()){
-        var rows=db.getJdbcTemplate().queryForList("SELECT project_id,region_id,subsystem_code FROM safety."+root.table+" WHERE "+root.key+"=? FOR UPDATE",key);
+        var rows=db.getJdbcTemplate().queryForList("SELECT project_id,region_id,subsystem_code FROM "+ScsDatabaseSchemas.legacyTable(root.table)+" WHERE "+root.key+"=? FOR UPDATE",key);
         if(rows.stream().anyMatch(row->row.get("project_id")!=null||row.get("region_id")!=null||row.get("subsystem_code")!=null))
           throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,"机器来源尚未绑定该对象范围");
       }
@@ -190,10 +190,10 @@ public final class ScsCentralScope {
     // Extended roots also constrain UPDATE atomically and only lock the exact
     // conflicting row, avoiding a table lock on the live AI-event stream.
     if(root==Root.RULE||root==Root.FENCE)
-      db.getJdbcTemplate().execute("LOCK TABLE safety."+root.table+" IN SHARE ROW EXCLUSIVE MODE");
+      db.getJdbcTemplate().execute("LOCK TABLE "+ScsDatabaseSchemas.legacyTable(root.table)+" IN SHARE ROW EXCLUSIVE MODE");
     // Deliberately inspect the raw identity row: a hidden conflicting key must be
     // rejected, never treated as a fresh object by the scoped SELECT adapter.
-    var rows=db.getJdbcTemplate().queryForList("SELECT project_id,region_id,subsystem_code FROM safety."+root.table+" WHERE "+root.key+"=? FOR UPDATE",key);
+    var rows=db.getJdbcTemplate().queryForList("SELECT project_id,region_id,subsystem_code FROM "+ScsDatabaseSchemas.legacyTable(root.table)+" WHERE "+root.key+"=? FOR UPDATE",key);
     var scope=context.activeScope().get(0);
     if(!rows.isEmpty()){
       var row=rows.get(0);
@@ -221,12 +221,12 @@ public final class ScsCentralScope {
     var tuple=writeScope();
     // L1_SUPER 全局权威写（writeScope 豁免返回 null）：可见范围即全库，无需唯一范围校验
     if(tuple==null)return;
-    Integer count=db.getJdbcTemplate().queryForObject("SELECT count(*) FROM safety."+root.table+" WHERE "+root.key+"=? AND project_id=? AND region_id=? AND subsystem_code=?",Integer.class,key,tuple.projectId(),tuple.regionId(),tuple.subsystemCode());
+    Integer count=db.getJdbcTemplate().queryForObject("SELECT count(*) FROM "+ScsDatabaseSchemas.legacyTable(root.table)+" WHERE "+root.key+"=? AND project_id=? AND region_id=? AND subsystem_code=?",Integer.class,key,tuple.projectId(),tuple.regionId(),tuple.subsystemCode());
     if(count==null||count!=1)throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,"关联对象不存在或不在当前范围");
   }
   public static void afterWrite(NamedParameterJdbcTemplate db,Stamp stamp){
     if(stamp==null||!stamp.created())return;
-    int n=db.getJdbcTemplate().update("UPDATE safety."+stamp.root().table+" SET project_id=?,region_id=?,subsystem_code=? WHERE "+stamp.root().key+"=? AND (project_id IS NULL OR project_id='LEGACY') AND (region_id IS NULL OR region_id='UNASSIGNED')",
+    int n=db.getJdbcTemplate().update("UPDATE "+ScsDatabaseSchemas.legacyTable(stamp.root().table)+" SET project_id=?,region_id=?,subsystem_code=? WHERE "+stamp.root().key+"=? AND (project_id IS NULL OR project_id='LEGACY') AND (region_id IS NULL OR region_id='UNASSIGNED')",
       stamp.scope().projectId(),stamp.scope().regionId(),stamp.scope().subsystemCode(),stamp.key());
     if(n!=1)throw new IllegalStateException("New root tuple was not stamped atomically");
   }

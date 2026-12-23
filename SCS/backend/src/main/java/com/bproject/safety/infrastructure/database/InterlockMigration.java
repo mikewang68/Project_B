@@ -18,11 +18,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 一笔事务安装联锁数据模型及配套的 CAD 坐标包。 */
 public final class InterlockMigration {
     private static final Logger log = LoggerFactory.getLogger(InterlockMigration.class);
-    private static final String SCHEMA = "safety_interlock";
 
     private InterlockMigration() {}
 
     public static void apply(DataSource source) throws IOException {
+        apply(source, com.bproject.safety.config.ScsDatabaseSchemas.interlock());
+    }
+
+    public static void apply(DataSource source, String targetSchema) throws IOException {
+        String schema = com.bproject.safety.config.ScsDatabaseSchemas.validateSchema(targetSchema, "interlock-schema");
         String ddl = resource("001-schema.sql");
         String seed = resource("002-site-geometry.sql");
         String cad = resource("CAD-ZSB-V1.1.json");
@@ -34,23 +38,23 @@ public final class InterlockMigration {
             db.execute("SELECT pg_catalog.pg_advisory_xact_lock(1396921088, 1)");
             if (Boolean.TRUE.equals(db.queryForObject(
                     "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = ?)",
-                    Boolean.class, SCHEMA))) {
+                    Boolean.class, schema))) {
                 if (!Boolean.TRUE.equals(db.queryForObject("""
                         SELECT EXISTS (SELECT 1 FROM information_schema.tables
                                        WHERE table_schema = ? AND table_name = 'schema_migration')
-                        """, Boolean.class, SCHEMA))) {
-                    throw new IllegalStateException("已有 safety_interlock 模式缺少迁移记录，请核对其来源");
+                        """, Boolean.class, schema))) {
+                    throw new IllegalStateException("已有 " + schema + " 模式缺少迁移记录，请核对其来源");
                 }
                 var saved = db.queryForList(
-                        "SELECT sha256 FROM safety_interlock.schema_migration WHERE version = 1", String.class);
+                        "SELECT sha256 FROM " + schema + ".schema_migration WHERE version = 1", String.class);
                 if (!saved.equals(List.of(checksum))) {
                     throw new IllegalStateException("联锁迁移记录与当前发布包不符，请核对版本");
                 }
                 return false;
             }
 
-            db.execute("CREATE SCHEMA safety_interlock");
-            db.execute("SET LOCAL search_path = safety_interlock, pg_catalog, pg_temp");
+            db.execute("CREATE SCHEMA " + schema);
+            db.execute("SET LOCAL search_path = " + schema + ", pg_catalog, pg_temp");
             db.execute("SET LOCAL TIME ZONE 'UTC'");
             db.execute("SET LOCAL standard_conforming_strings = on");
             executeScript(db, ddl);
@@ -58,16 +62,16 @@ public final class InterlockMigration {
             db.update("INSERT INTO pg_temp.interlock_cad_seed VALUES (CAST(? AS jsonb), ?)", cad, sha256(cad));
             executeScript(db, seed);
             db.execute("""
-                    CREATE TABLE safety_interlock.schema_migration (
+                    CREATE TABLE %s.schema_migration (
                         version integer PRIMARY KEY,
                         sha256 varchar(64) NOT NULL,
                         applied_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )
-                    """);
-            db.update("INSERT INTO safety_interlock.schema_migration (version, sha256) VALUES (1, ?)", checksum);
+                    """.formatted(schema));
+            db.update("INSERT INTO " + schema + ".schema_migration (version, sha256) VALUES (1, ?)", checksum);
             return true;
         }));
-        log.info("联锁数据库 {} 版本 1 {}", SCHEMA, installed ? "已安装" : "已核对");
+        log.info("联锁数据库 {} 版本 1 {}", schema, installed ? "已安装" : "已核对");
     }
 
     private static void executeScript(JdbcTemplate db, String script) {

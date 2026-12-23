@@ -81,9 +81,13 @@ public class JdbcFenceRepository implements FenceRepository {
         this.rowMapper = new FenceRowMapper();
     }
 
+    private static String sql(String raw) {
+        return com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(raw);
+    }
+
     @Override
     public List<DemoFence> findAll() {
-        List<FenceRowDto> dtos = jdbcTemplate.query(BASE_SELECT+" WHERE f.is_deleted=false"+centralScope("f")+" ORDER BY f.fence_code ASC", Collections.emptyMap(), rowMapper);
+        List<FenceRowDto> dtos = jdbcTemplate.query(sql(BASE_SELECT+" WHERE f.is_deleted=false"+centralScope("f")+" ORDER BY f.fence_code ASC"), Collections.emptyMap(), rowMapper);
         return dtos.stream().map(this::toDemoFence).toList();
     }
 
@@ -94,7 +98,7 @@ public class JdbcFenceRepository implements FenceRepository {
         }
         try {
             FenceRowDto dto = jdbcTemplate.queryForObject(
-                    SELECT_BY_CODE+centralScope("f"),
+                    sql(SELECT_BY_CODE+centralScope("f")),
                     Map.of("fenceCode", id.trim()),
                     rowMapper
             );
@@ -129,8 +133,8 @@ public class JdbcFenceRepository implements FenceRepository {
             return null;
         }
         List<String> prior = jdbcTemplate.query(
-                "SELECT status_code, active_version FROM safety.safety_fence "
-                        + "WHERE fence_code = :code AND is_deleted = false",
+                sql("SELECT status_code, active_version FROM safety.safety_fence "
+                        + "WHERE fence_code = :code AND is_deleted = false"),
                 java.util.Collections.singletonMap("code", (Object) incoming.id),
                 (rs, n) -> rs.getString(1) + "|" + rs.getString(2));
         if (prior.isEmpty()) {
@@ -154,12 +158,12 @@ public class JdbcFenceRepository implements FenceRepository {
             return java.util.Optional.empty();
         }
         List<FenceRowDto> rows = jdbcTemplate.query(
-                BASE_SELECT.replace("f.active_version,", "v.version_no AS active_version,")
+                sql(BASE_SELECT.replace("f.active_version,", "v.version_no AS active_version,")
                         .replace("f.buffer_distance,", "v.buffer_distance,")
                         .replace("v.version_no = f.active_version", "v.version_no <> f.active_version")
                         + " WHERE f.fence_code = :code AND f.is_deleted = false "
                         + "AND f.status_code = 'TO_REVIEW' AND v.status_code = 'TO_REVIEW'"
-                        + centralScope("f") + " ORDER BY v.created_at DESC, v.id DESC LIMIT 1",
+                        + centralScope("f") + " ORDER BY v.created_at DESC, v.id DESC LIMIT 1"),
                 java.util.Collections.singletonMap("code", (Object) id.trim()),
                 rowMapper);
         return rows.stream().findFirst().map(this::toDemoFence);
@@ -168,7 +172,7 @@ public class JdbcFenceRepository implements FenceRepository {
     @Override
     public long count() {
         Long c = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM safety.safety_fence WHERE is_deleted = false"+centralScope("safety_fence"),
+                sql("SELECT count(*) FROM safety.safety_fence WHERE is_deleted = false"+centralScope("safety_fence")),
                 Collections.emptyMap(),
                 Long.class
         );
@@ -205,7 +209,7 @@ public class JdbcFenceRepository implements FenceRepository {
                 .addValue("bufferDistance", f.bufferDistance > 0 ? f.bufferDistance : 5.0);
 
         List<Long> ids = jdbcTemplate.query(
-                "SELECT id FROM safety.safety_fence WHERE fence_code = :fenceCode",
+                sql("SELECT id FROM safety.safety_fence WHERE fence_code = :fenceCode"),
                 Map.of("fenceCode", f.id),
                 (rs, rowNum) -> rs.getLong("id")
         );
@@ -213,7 +217,7 @@ public class JdbcFenceRepository implements FenceRepository {
         if (!ids.isEmpty()) {
             Long existingId = ids.get(0);
             params.addValue("id", existingId);
-            String updateSql = """
+            String updateSql = sql("""
                     UPDATE safety.safety_fence
                     SET fence_name = :fenceName,
                         fence_kind = :fenceKind,
@@ -228,11 +232,11 @@ public class JdbcFenceRepository implements FenceRepository {
                         is_deleted = false,
                         updated_at = now()
                     WHERE id = :id
-                    """;
+                    """);
             jdbcTemplate.update(updateSql, params);
             return existingId;
         } else {
-            String insertSql = """
+            String insertSql = sql("""
                     INSERT INTO safety.safety_fence (
                         fence_code, fence_name, fence_kind, tone, area_code, active_version,
                         status_code, effective_at, expires_at, approver_name_snapshot,
@@ -242,7 +246,7 @@ public class JdbcFenceRepository implements FenceRepository {
                         :statusCode, :effectiveAt, :expiresAt, :approverName,
                         :bufferDistance, 0, false, now(), now()
                     ) RETURNING id
-                    """;
+                    """);
             return jdbcTemplate.queryForObject(insertSql, params, Long.class);
         }
     }
@@ -267,7 +271,7 @@ public class JdbcFenceRepository implements FenceRepository {
         PGobject teamsPg = toPgJsonb(teamsJson);
 
         List<Long> versionIds = jdbcTemplate.query(
-                "SELECT id FROM safety.safety_fence_version WHERE fence_id = :fenceId AND version_no = :versionNo",
+                sql("SELECT id FROM safety.safety_fence_version WHERE fence_id = :fenceId AND version_no = :versionNo"),
                 Map.of("fenceId", fenceId, "versionNo", versionNo),
                 (rs, rowNum) -> rs.getLong("id")
         );
@@ -282,7 +286,7 @@ public class JdbcFenceRepository implements FenceRepository {
                 .addValue("teamScope", teamsPg);
 
         if (!versionIds.isEmpty()) {
-            String updateSql = """
+            String updateSql = sql("""
                     UPDATE safety.safety_fence_version
                     SET risk_level_code = :riskLevelCode,
                         status_code = :statusCode,
@@ -290,10 +294,10 @@ public class JdbcFenceRepository implements FenceRepository {
                         buffer_distance = :bufferDistance,
                         team_scope = :teamScope
                     WHERE fence_id = :fenceId AND version_no = :versionNo
-                    """;
+                    """);
             jdbcTemplate.update(updateSql, params);
         } else {
-            String insertSql = """
+            String insertSql = sql("""
                     INSERT INTO safety.safety_fence_version (
                         fence_id, version_no, risk_level_code, status_code, polygon,
                         buffer_distance, team_scope, created_at
@@ -301,7 +305,7 @@ public class JdbcFenceRepository implements FenceRepository {
                         :fenceId, :versionNo, :riskLevelCode, :statusCode, :polygon,
                         :bufferDistance, :teamScope, now()
                     )
-                    """;
+                    """);
             jdbcTemplate.update(insertSql, params);
         }
     }
@@ -316,7 +320,7 @@ public class JdbcFenceRepository implements FenceRepository {
         for (EdgeNode node : nodesToSync) {
             String syncStatus = EdgeNode.SUCCESS.equals(node.state()) ? "synced" : "syncing";
             List<Long> syncIds = jdbcTemplate.query(
-                    "SELECT id FROM safety.safety_fence_edge_sync WHERE fence_id = :fenceId AND edge_node_code = :nodeCode",
+                    sql("SELECT id FROM safety.safety_fence_edge_sync WHERE fence_id = :fenceId AND edge_node_code = :nodeCode"),
                     Map.of("fenceId", fenceId, "nodeCode", node.id()),
                     (rs, rowNum) -> rs.getLong("id")
             );
@@ -329,23 +333,23 @@ public class JdbcFenceRepository implements FenceRepository {
                     .addValue("syncStatus", syncStatus);
 
             if (!syncIds.isEmpty()) {
-                String updateSql = """
+                String updateSql = sql("""
                         UPDATE safety.safety_fence_edge_sync
                         SET expected_version = :expectedVersion,
                             edge_version = :edgeVersion,
                             sync_status = :syncStatus,
                             synced_at = now()
                         WHERE fence_id = :fenceId AND edge_node_code = :nodeCode
-                        """;
+                        """);
                 jdbcTemplate.update(updateSql, params);
             } else {
-                String insertSql = """
+                String insertSql = sql("""
                         INSERT INTO safety.safety_fence_edge_sync (
                             fence_id, edge_node_code, expected_version, edge_version, sync_status, synced_at
                         ) VALUES (
                             :fenceId, :nodeCode, :expectedVersion, :edgeVersion, :syncStatus, now()
                         )
-                        """;
+                        """);
                 jdbcTemplate.update(insertSql, params);
             }
         }
@@ -409,7 +413,7 @@ public class JdbcFenceRepository implements FenceRepository {
 
         // Load edge nodes
         List<EdgeNode> nodes = jdbcTemplate.query(
-                "SELECT edge_node_code, sync_status FROM safety.safety_fence_edge_sync WHERE fence_id = :fenceId ORDER BY edge_node_code ASC",
+                sql("SELECT edge_node_code, sync_status FROM safety.safety_fence_edge_sync WHERE fence_id = :fenceId ORDER BY edge_node_code ASC"),
                 Map.of("fenceId", dto.id),
                 (rs, rowNum) -> {
                     String nodeCode = rs.getString("edge_node_code");

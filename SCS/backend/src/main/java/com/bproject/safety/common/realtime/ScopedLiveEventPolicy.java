@@ -78,7 +78,7 @@ public class ScopedLiveEventPolicy {
     }
     if(jdbc==null)return Audience.denied();
     try{
-      var rows=jdbc.queryForList("SELECT "+key+",project_id,region_id,subsystem_code FROM safety."+table+" WHERE "+key+" IN (:ids)",Map.of("ids",ids));
+      var rows=jdbc.queryForList("SELECT "+key+",project_id,region_id,subsystem_code FROM "+ScsDatabaseSchemas.legacyTable(table)+" WHERE "+key+" IN (:ids)",Map.of("ids",ids));
       if(rows.size()!=ids.size())return Audience.denied();
       Set<ScopeTriple> scopes=new HashSet<>();int legacy=0;
       for(var row:rows){

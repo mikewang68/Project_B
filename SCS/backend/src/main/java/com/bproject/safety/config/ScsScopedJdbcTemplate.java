@@ -6,6 +6,6 @@ import org.springframework.jdbc.core.namedparam.*;
 public final class ScsScopedJdbcTemplate extends NamedParameterJdbcTemplate {
   public ScsScopedJdbcTemplate(NamedParameterJdbcTemplate original){super(original.getJdbcTemplate());}
   @Override protected ParsedSql getParsedSql(String sql){
-    return super.getParsedSql(ScsScopedSql.apply(sql,ScsCentralScope.current()));
+    return super.getParsedSql(ScsScopedSql.apply(ScsDatabaseSchemas.qualifyLegacySql(sql),ScsCentralScope.current()));
   }
 }

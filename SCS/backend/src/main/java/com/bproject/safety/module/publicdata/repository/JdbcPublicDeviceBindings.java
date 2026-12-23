@@ -29,7 +29,8 @@ public class JdbcPublicDeviceBindings implements PublicDeviceBindings {
     @Override
     public List<Binding> list() {
         var rows = jdbc.queryForList(
-                "SELECT device_id, template_id, scs_domain, scs_object_code, enabled FROM safety.public_device_binding ORDER BY device_id",
+                com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(
+                        "SELECT device_id, template_id, scs_domain, scs_object_code, enabled FROM safety.public_device_binding ORDER BY device_id"),
                 Map.of());
         return rows.stream().map(row -> new Binding(
                 String.valueOf(row.get("device_id")),
@@ -41,8 +42,9 @@ public class JdbcPublicDeviceBindings implements PublicDeviceBindings {
 
     private Optional<Binding> query(String deviceId) {
         var rows = jdbc.queryForList(
-                "SELECT device_id, template_id, scs_domain, scs_object_code, enabled FROM safety.public_device_binding "
-                        + "WHERE device_id=:deviceId AND enabled=true",
+                com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(
+                        "SELECT device_id, template_id, scs_domain, scs_object_code, enabled FROM safety.public_device_binding "
+                                + "WHERE device_id=:deviceId AND enabled=true"),
                 Map.of("deviceId", deviceId));
         if (rows.isEmpty()) {
             return Optional.empty();

@@ -17,7 +17,10 @@ public class SafetyApplication {
         if (Arrays.asList(args).contains("--migrate-interlock")) {
             try (var context = new SpringApplicationBuilder(DataSourceAutoConfiguration.class)
                     .web(WebApplicationType.NONE).run(args)) {
-                InterlockMigration.apply(context.getBean(DataSource.class));
+                String schema = context.getEnvironment().getProperty(
+                        "app.db.interlock-schema",
+                        com.bproject.safety.config.ScsDatabaseSchemas.DEFAULT_INTERLOCK_SCHEMA);
+                InterlockMigration.apply(context.getBean(DataSource.class), schema);
             }
             return;
         }

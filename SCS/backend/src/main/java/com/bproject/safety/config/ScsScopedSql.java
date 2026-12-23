@@ -12,6 +12,7 @@ public final class ScsScopedSql {
   private static final Set<String> ALIASES=Set.of("e","q","sa","a","f","n","c","p","o","s","r","d");
 
   public static String apply(String sql,UserContext context) {
+    sql=ScsDatabaseSchemas.qualifyLegacySql(sql);
     if(context==null&&!ScsCentralScope.legacyMachineIngress())return sql;
     List<Token> tokens=lex(sql);
     if(tokens.isEmpty())return sql;
@@ -43,7 +44,7 @@ public final class ScsScopedSql {
         }
       }
       String filter=context==null?unassigned("o."):ScopeSql.build(context.scopeMode(),context.activeScope(),ScopeSql.Columns.ORDER).my_info();
-      String source="(SELECT * FROM safety."+root.table+" o WHERE 1=1"+filter+ScsMachineRegistry.sqlObjectFilter(root,"o.")+")"+(alias?"":" "+root.table);
+      String source="(SELECT * FROM "+ScsDatabaseSchemas.legacyTable(root.table)+" o WHERE 1=1"+filter+ScsMachineRegistry.sqlObjectFilter(root,"o.")+")"+(alias?"":" "+root.table);
       edits.add(new Edit(first.start(),last.end(),source));
     }
     edits.sort(Comparator.comparingInt(Edit::start).reversed());
@@ -83,7 +84,8 @@ public final class ScsScopedSql {
   }
 
   private static ScsCentralScope.Root rootAt(List<Token> tokens,int i) {
-    if(i+2>=tokens.size()||!tokens.get(i).word().equals("SAFETY")||!tokens.get(i+1).word().equals("."))return null;
+    String legacyUpper=ScsDatabaseSchemas.legacy().toUpperCase(Locale.ROOT);
+    if(i+2>=tokens.size()||!(tokens.get(i).word().equals(legacyUpper)||tokens.get(i).word().equals("SAFETY"))||!tokens.get(i+1).word().equals("."))return null;
     String table=tokens.get(i+2).word();
     return Arrays.stream(ScsCentralScope.Root.values()).filter(r->r.table.equalsIgnoreCase(table)).findFirst().orElse(null);
   }

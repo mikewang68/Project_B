@@ -54,7 +54,7 @@ final class PsmsPilotStore {
 
     <T> T transaction(Supplier<T> work) {
         return transactions.execute(status -> {
-            db.execute("SET LOCAL search_path = safety_interlock, pg_catalog, pg_temp");
+            db.execute("SET LOCAL search_path = " + com.bproject.safety.config.ScsDatabaseSchemas.interlock() + ", pg_catalog, pg_temp");
             // Serialize the pilot's task, fact, permit and outbox transitions at the site row.
             db.queryForObject("SELECT current_writer_epoch FROM site WHERE site_id = ? FOR UPDATE", Long.class, SITE);
             return work.get();
@@ -255,8 +255,8 @@ final class PsmsPilotStore {
     }
 
     List<JsonNode> zoneIntrusionRevocations() {
-        return db.query("""
-                SELECT payload FROM safety_interlock.event_outbox
+        return db.query("SELECT payload FROM " + com.bproject.safety.config.ScsDatabaseSchemas.interlockTable("event_outbox") + """
+
                 WHERE site_id = ? AND recipient_source_id = ? AND message_type = 'PERMIT_REVOKED'
                   AND (payload -> 'reason_codes') @> CAST(? AS jsonb)
                 ORDER BY created_at, message_id

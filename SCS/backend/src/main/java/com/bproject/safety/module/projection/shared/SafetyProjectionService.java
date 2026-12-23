@@ -128,9 +128,10 @@ public class SafetyProjectionService {
             return fallbackDeviceHealth();
         }
         try {
-            long camTotal = countDevice("SELECT count(*) FROM safety.device_camera WHERE is_deleted = false");
+            String cameraTable = com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("device_camera");
+            long camTotal = countDevice("SELECT count(*) FROM " + cameraTable + " WHERE is_deleted = false");
             long camOnline = countDevice(
-                    "SELECT count(*) FROM safety.device_camera WHERE is_deleted = false AND health_code = 'NORMAL'");
+                    "SELECT count(*) FROM " + cameraTable + " WHERE is_deleted = false AND health_code = 'NORMAL'");
             long colTotal = collisionRepository.findAll().stream()
                     .filter(d -> !d.isDeleted).count();
             long colOnline = collisionRepository.findAll().stream()

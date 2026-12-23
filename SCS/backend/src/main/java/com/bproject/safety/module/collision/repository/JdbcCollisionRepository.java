@@ -117,7 +117,8 @@ public class JdbcCollisionRepository implements CollisionRepository {
                 "regionId", scope.regionId(),
                 "subsystemCode", scope.subsystemCode());
         try {
-            DemoCollisionDevice device = rawJdbcTemplate.queryForObject(sql, params, rowMapper);
+            DemoCollisionDevice device = rawJdbcTemplate.queryForObject(
+                    com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(sql), params, rowMapper);
             return Optional.ofNullable(device).map(DemoCollisionDevice::copy);
         } catch (EmptyResultDataAccessException ex) {
             return Optional.empty();
