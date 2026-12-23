@@ -7,19 +7,28 @@ import SiloBoard from './SiloBoard.vue'
 import SpanBoard from './SpanBoard.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import TrialDrawer from './TrialDrawer.vue'
+import DeviceLab from './DeviceLab.vue'
 import './panels.scss'
 
 const route=useRoute(), auth=useAuthStore()
 const silo=computed(()=>route.path==='/silos')
 const board=ref<Board>(), stamp=ref(''), error=ref(''), busy=ref(false)
 const selected=ref(''), keyword=ref(''), history=ref(false)
+const devices=ref(false)
+const localDevices=computed(()=>import.meta.env.VITE_PANEL_LAB==='1' && import.meta.env.VITE_WMS_JOINT!=='1'
+  && ['localhost','127.0.0.1'].includes(location.hostname) && auth.user?.companyCode==='LAB'
+  && auth.user.tenant.currentWarehouse.code==='LAB-01' && auth.user.tenant.currentOwner.code==='LAB-A')
+function locateDevice(code:string,label:string){
+  const p=board.value?.places.find(x=>x.code===code)
+  if(p){devices.value=false;show(p,label)}
+}
 const trial=ref<{mode:Mode;label?:string|undefined}>()
 const place=computed(()=>board.value?.places.find(p=>p.code===selected.value))
 const modes=computed<Mode[]>(()=>silo.value?['IN','OUT']:['STEEL','MOVE'])
 const writable=computed(()=>auth.canWrite('inventory:write'))
 function show(p:Place, match=''){ selected.value=p.code;keyword.value=match }
 function openTrial(mode:Mode,label?:string){ selected.value='';trial.value={mode,label} }
-watch(silo,()=>{selected.value='';trial.value=undefined;history.value=false})
+watch([silo,localDevices],()=>{selected.value='';trial.value=undefined;history.value=false;devices.value=false})
 async function refresh(){
   busy.value=true
   try { board.value=await loadBoard(); stamp.value=time(Date.now()); error.value='' }
@@ -46,6 +55,7 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
         <div class="lab-sub">WMS 库存余额 · {{ silo?'模拟测点':'单捆标签与示例布局' }}<span v-if="stamp">　更新于 {{ stamp }}</span></div>
       </div>
       <div class="lab-actions">
+        <el-button v-if="localDevices && board?.revision" @click="devices=true">设备模拟</el-button>
         <el-button :loading="busy" @click="refresh">刷新</el-button>
         <el-button :disabled="!board?.revision" @click="history=true">试算记录</el-button>
         <template v-if="writable && board?.revision">
@@ -57,6 +67,7 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
     <el-skeleton v-else-if="!board" :rows="10" animated />
     <el-empty v-else-if="!board.revision" description="当前仓库与货主下没有演示数据，请切换至 LAB-01 和 LAB-A" />
     <template v-else>
+      <DeviceLab v-if="devices && localDevices" :board="board" :writable="writable" :silo="silo" @close="devices=false" @locate="locateDevice" />
       <SiloBoard v-if="silo" :board="board" @show="show" />
       <SpanBoard v-else :board="board" @show="show" />
       <DetailDrawer v-if="place" :key="place.code" :board="board" :p="place" :keyword="keyword" @close="selected=''" @refresh="refresh" @move="openTrial('MOVE',$event)" />

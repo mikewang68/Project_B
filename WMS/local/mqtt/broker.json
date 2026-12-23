@@ -1,0 +1,14 @@
+{
+  "Name": "WMS-Local",
+  "Port": 1883,
+  "TlsPort": 8883,
+  "WebsocketPort": 5000,
+  "WebsocketPortTls": 443,
+  "BindIPForMQTT": "0.0.0.0",
+  "BindIPForMQTTwithTls": "0.0.0.0",
+  "BindIpForWebSockets": "0.0.0.0",
+  "BindIpForWebSocketsTls": "0.0.0.0",
+  "AnonymousLogin": false,
+  "FullDebugLog": false,
+  "ResendRetainTopics": false
+}

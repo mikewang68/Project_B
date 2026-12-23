@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import InventoryCounts from '@/components/InventoryCounts.vue'
 import SteelLocator from '@/components/SteelLocator.vue'
 import { useRoute } from 'vue-router'
+const showPanels = import.meta.env.VITE_WMS_SHARED !== '1'
 const auth = useAuthStore()
 import { listMasterData, type MasterItem } from '@/api/masterData'
 import {
@@ -66,7 +67,7 @@ onMounted(load)
 
 <template>
   <div class="page-stack">
-    <header class="page-heading"><div><p class="eyebrow">INVENTORY LEDGER</p><h1>库存中心</h1><p>库存余额与业务流水同步入账，所有操作按当前公司、仓库和货主隔离。</p></div><div class="heading-actions"><RouterLink to="/silos" class="el-button">筒仓管理</RouterLink><RouterLink to="/spans" class="el-button">钢材跨位</RouterLink><el-button @click="load">刷新</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" v-if="active==='replenishment'" @click="openRule()">新建补货规则</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" v-if="active==='replenishment'" type="success" :loading="saving" @click="runReplenishment">生成补货移库</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" type="primary" @click="openAdjust">库存调整</el-button></div></header>
+    <header class="page-heading"><div><p class="eyebrow">INVENTORY LEDGER</p><h1>库存中心</h1><p>库存余额与业务流水同步入账，所有操作按当前公司、仓库和货主隔离。</p></div><div class="heading-actions"><RouterLink v-if="showPanels" to="/silos" class="el-button">筒仓管理</RouterLink><RouterLink v-if="showPanels" to="/spans" class="el-button">钢材跨位</RouterLink><el-button @click="load">刷新</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" v-if="active==='replenishment'" @click="openRule()">新建补货规则</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" v-if="active==='replenishment'" type="success" :loading="saving" @click="runReplenishment">生成补货移库</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" type="primary" @click="openAdjust">库存调整</el-button></div></header>
     <section class="inventory-stats">
       <div><span>库存记录</span><strong>{{ balances.length }}</strong></div><div><span>库存总量</span><strong>{{ qty(balances.reduce((sum,x)=>sum+Number(x.totalQty),0)) }}</strong></div><div><span>冻结数量</span><strong>{{ qty(balances.reduce((sum,x)=>sum+Number(x.frozenQty),0)) }}</strong></div><div :class="{danger:warnings.length}"><span>库存预警</span><strong>{{ warnings.length }}</strong></div>
     </section>

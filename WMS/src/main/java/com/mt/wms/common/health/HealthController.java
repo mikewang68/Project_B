@@ -2,6 +2,7 @@ package com.mt.wms.common.health;
 
 import com.mt.wms.common.api.ApiResponse;
 import com.mt.wms.common.web.RequestIdFilter;
+import com.mt.wms.deviceinbox.DeviceInboxConsumer;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.info.BuildProperties;
@@ -23,9 +24,13 @@ public class HealthController {
     private final ObjectProvider<DataSource> dataSource;
     private final ObjectProvider<BuildProperties> buildProperties;
 
-    public HealthController(ObjectProvider<DataSource> dataSource, ObjectProvider<BuildProperties> buildProperties) {
+    private final ObjectProvider<DeviceInboxConsumer> mqtt;
+
+    public HealthController(ObjectProvider<DataSource> dataSource, ObjectProvider<BuildProperties> buildProperties,
+                            ObjectProvider<DeviceInboxConsumer> mqtt) {
         this.dataSource = dataSource;
         this.buildProperties = buildProperties;
+        this.mqtt = mqtt;
     }
 
     @GetMapping("/live")
@@ -42,6 +47,14 @@ public class HealthController {
         data.put("checkedAt", Instant.now());
         return ResponseEntity.status(databaseReady ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ApiResponse.ok(data, requestId(request)));
+    }
+
+    @GetMapping("/mqtt")
+    ResponseEntity<ApiResponse<Map<String, String>>> mqtt(HttpServletRequest request) {
+        DeviceInboxConsumer consumer = mqtt.getIfAvailable();
+        String status = consumer == null ? "DISABLED" : consumer.ready() ? "UP" : "DOWN";
+        return ResponseEntity.status("DOWN".equals(status) ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.OK)
+                .body(ApiResponse.ok(Map.of("status", status), requestId(request)));
     }
 
     @GetMapping("/version")

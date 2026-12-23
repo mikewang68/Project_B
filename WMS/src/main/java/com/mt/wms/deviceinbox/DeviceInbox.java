@@ -38,9 +38,19 @@ public class DeviceInbox {
         jdbc.sql("SELECT event_id FROM public.wms_device_inbox_conflict LIMIT 1").query(String.class).optional();
     }
 
-    // A separate transaction commits the receive box before the MQ listener returns success.
+    // MQTT carries the id in the envelope and the nested device event, not a separate key.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void storeMqtt(byte[] body) throws IOException {
+        persist(null, body);
+    }
+
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void store(String key, byte[] body) throws IOException {
+        if (key == null) throw invalid();
+        persist(key, body);
+    }
+
+    private void persist(String key, byte[] body) throws IOException {
         if (body.length == 0 || body.length > MAX_BODY) throw invalid();
         var envelope = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readTree(body);
@@ -52,7 +62,7 @@ public class DeviceInbox {
         if (!"b.device-committed.v1".equals(envelope.path("schema_version").asText())
                 || !"b.device-event.v1".equals(event.path("schema_version").asText())
                 || !isTrue(envelope.path("simulated")) || !isTrue(event.path("simulated"))
-                || !id.equals(key) || !id.equals(event.path("event_id").asText())
+                || (key != null && !id.equals(key)) || !id.equals(event.path("event_id").asText())
                 || !id.matches("[A-Za-z0-9_.-]{1,63}:[A-Za-z0-9_.-]{1,63}:SIM-[A-Za-z0-9_.-]{1,59}:[1-9][0-9]{0,18}")
                 || !device.equals(id.split(":")[2]) || !wire.matches("[a-f0-9]{64}")
                 || !event.path("replayed").isBoolean()) throw invalid();
@@ -60,7 +70,7 @@ public class DeviceInbox {
         timestamp(envelope.path("committed_ms"));
         var source = event.path("source_ts_ms");
         Long sourceMs = source.isNull() ? null : timestamp(source);
-        var scan = scan(event);
+        var scan = classify(event, id, device, observed);
         String digest = hash(body);
         String raw = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
         try {
@@ -119,8 +129,15 @@ public class DeviceInbox {
             JsonNode event = json.readTree(payload).path("event");
             if (event.path("replayed").asBoolean() || conflicted(id))
                 throw new IllegalArgumentException("称重事件存在重放或内容冲突");
-            JsonNode points = event.path("payload").path("points");
-            if (!weightPoint(points,"S2-PT-IMG-05-005").path("value").asBoolean())
+            return parseScale(id, event.path("payload").path("points"), observed);
+        } catch (IOException error) {
+            throw new IllegalArgumentException("模拟地磅数据格式无效",error);
+        }
+    }
+
+    public static ScaleReading parseScale(String id, JsonNode points, long observed) {
+        try {
+            if (!isTrue(weightPoint(points,"S2-PT-IMG-05-005").path("value")))
                 throw new IllegalArgumentException("地磅读数未稳定，请重新采样");
             int gross = kilograms(weightPoint(points,"S2-PT-IMG-05-008"));
             int tare = kilograms(weightPoint(points,"S2-PT-IMG-05-009"));
@@ -128,7 +145,7 @@ public class DeviceInbox {
             if (tare <= 0 || gross <= tare || gross - tare != net)
                 throw new IllegalArgumentException("地磅毛重、皮重和净重不一致");
             return new ScaleReading(id,gross,tare,BigDecimal.valueOf(net,3),observed);
-        } catch (IOException | ArithmeticException error) {
+        } catch (ArithmeticException error) {
             throw new IllegalArgumentException("模拟地磅数据格式无效",error);
         }
     }
@@ -159,9 +176,37 @@ public class DeviceInbox {
 
     public record ScaleReading(String eventId, int grossKg, int tareKg, BigDecimal netTonnes, long observedMs) {}
 
-    private static Scan scan(JsonNode event) {
+    public static final String LAB_LEVEL = "LAB-SILO-LEVEL-M";
+
+    public static BigDecimal parseLabLevel(JsonNode points) {
+        var pt = points.path(0);
+        var value = pt.path("value");
+        if (!points.isArray() || points.size()!=1 || !LAB_LEVEL.equals(pt.path("point_code").asText())
+                || !good(pt) || !"m".equals(pt.path("unit").asText()) || !value.isNumber()
+                || value.asDouble()<0 || value.asDouble()>30 || !Double.isFinite(value.asDouble())
+                || value.decimalValue().scale()>2)
+            throw new IllegalArgumentException("料位质量异常或超出量程");
+        return value.decimalValue();
+    }
+
+    // A non-scanner can be a valid observation without being a receivable barcode.
+    private static Scan classify(JsonNode event, String id, String device, long observed) {
         if (event.path("replayed").booleanValue()) return new Scan(null, "主动重放事件仅供核对");
         JsonNode points = event.path("payload").path("points");
+        if (id.startsWith("LAB3:")) {
+            try {
+                if ("SIM-LAB-SCALE".equals(device)) {
+                    parseScale(id,points,observed);
+                    return new Scan(null,null);
+                }
+                if ("SIM-LAB-SILO".equals(device)) {
+                    parseLabLevel(points);
+                    return new Scan(null,null);
+                }
+            } catch (IllegalArgumentException invalidReading) {
+                return new Scan(null,invalidReading.getMessage());
+            }
+        }
         if (!points.isArray()) return new Scan(null, "消息没有扫码测点");
         JsonNode scan = null, tag = null;
         for (JsonNode point : points) {
