@@ -5,11 +5,13 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { useSafetyStore } from '@/stores/safety'
 import { useAuthStore } from '@/stores/auth'
+import { usePlatformConfigStore } from '@/stores/platformConfig'
 import { sharedLiveSocket } from '@/api/live'
 import { useLiveStore } from '@/stores/live'
 import { dtsAlertQuery, rememberDtsAlertReturn } from '@/router/dtsAlertReturn'
 
 const auth=useAuthStore()
+const platformConfig = usePlatformConfigStore()
 const route = useRoute()
 const store = useSafetyStore()
 const liveStore = useLiveStore()
@@ -29,20 +31,33 @@ function rememberAlertForLogin() {
 onMounted(async () => {
   // 全局只维护一条 /ws/live（管理端 / 大屏 / 移动端共享）
   if(!await auth.ensureLoaded())return
+  void platformConfig.ensureLoaded()
   authorizationTimer=window.setInterval(()=>{void auth.refresh()},15_000)
   if(auth.user?.menuOperations==null||auth.user.scopedRealtime===true)liveStore.start()
   if(auth.user?.menuOperations!=null)return
   void store.initialize()
 })
 
+watch(
+  [() => platformConfig.siteTitle, () => auth.activeProjectId, pageTitle],
+  ([siteTitle, projectId, currentPage]) => {
+    const prefix = siteTitle || (projectId ? `${projectId} 安全联锁` : '安全联锁监控')
+    document.title = `${currentPage} - ${prefix}`
+  },
+)
+
 watch(()=>auth.user?.authorizationVersion,(next,previous)=>{
   if(previous&&next&&next!==previous){
     store.dispose()
+    platformConfig.reset()
     if(auth.user?.menuOperations!=null)window.location.reload()
-    else void store.initialize()
+    else {
+      void platformConfig.ensureLoaded(true)
+      void store.initialize()
+    }
   }
 })
-function clearAuthentication(){auth.clear();sharedLiveSocket.stop();store.dispose()}
+function clearAuthentication(){auth.clear();platformConfig.reset();sharedLiveSocket.stop();store.dispose()}
 onMounted(()=>window.addEventListener('scs:unauthenticated',clearAuthentication))
 onBeforeUnmount(() => {
   window.removeEventListener('scs:unauthenticated',clearAuthentication)

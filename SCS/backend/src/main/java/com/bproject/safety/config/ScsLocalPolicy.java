@@ -101,6 +101,8 @@ public class ScsLocalPolicy {
     boolean export=path.matches(".*/(export|download)(/.*)?");
     if(actor.readOnly()&&!safe)return false;
     if(safe&&path.equals("/api/v1/auth/me"))return true;
+    if(safe&&(path.equals("/api/v1/meta/effective-config")||path.matches("/api/v1/meta/projects(?:/[^/]+/regions)?")))
+      return actor.admin()||actor.permissions().stream().anyMatch(p->p.endsWith(":view")||p.endsWith(":read"));
     if(safe&&path.equals("/ws/live"))return actor.context()!=null?com.bproject.safety.common.realtime.ScopedLiveEventPolicy.mayConnect(actor):actor.admin() || actor.permissions().stream().anyMatch(p->p.endsWith(":view") || p.endsWith(":read"));
     if(actor.admin())return true;
     String required=ScsRoutePermissions.required(method,path);

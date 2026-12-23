@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getDictionaries } from './meta'
+import { getDictionaries, getEffectiveConfig, getProjectDirectory, getProjectRegions } from './meta'
 
 function mockFetchOnce(payload: unknown): void {
   const response = {
@@ -34,5 +34,35 @@ describe('meta api client', () => {
 
     const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]!
     expect(String(call[0])).toBe('/api/v1/meta/dictionaries?keys=teams%2Cassignees')
+  })
+
+  it('fetches effective SYS config with optional project and region params', async () => {
+    mockFetchOnce({
+      projectId: 'PROJECT_C',
+      regionId: 'SITE_C1',
+      subsystemCode: 'SCS',
+      source: 'SYS',
+      values: { 'site.title': 'C项目安全联锁' },
+      refreshedAt: '2026-12-23T06:00:00Z',
+    })
+    const res = await getEffectiveConfig({ projectId: 'PROJECT_C', regionId: 'SITE_C1' })
+    const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]!
+    expect(String(call[0])).toBe('/api/v1/meta/effective-config?projectId=PROJECT_C&regionId=SITE_C1')
+    expect(res.values['site.title']).toBe('C项目安全联锁')
+  })
+
+  it('fetches dynamic project directory and project regions', async () => {
+    mockFetchOnce({
+      source: 'IAM',
+      activeProjectId: 'PROJECT_C',
+      activeRegionId: 'SITE_C1',
+      projects: [{ projectId: 'PROJECT_C', projectName: 'C项目', companyName: '', status: 'ACTIVE', regions: [] }],
+    })
+    await getProjectDirectory()
+    expect(String((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0])).toBe('/api/v1/meta/projects')
+
+    mockFetchOnce([{ projectId: 'PROJECT_C', regionId: 'SITE_C1', regionName: 'C站场一区', regionType: 'YARD', status: 'ACTIVE' }])
+    await getProjectRegions('PROJECT_C')
+    expect(String((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0])).toBe('/api/v1/meta/projects/PROJECT_C/regions')
   })
 })

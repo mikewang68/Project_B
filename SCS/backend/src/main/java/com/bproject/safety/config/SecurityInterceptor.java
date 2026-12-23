@@ -358,7 +358,7 @@ public class SecurityInterceptor implements HandlerInterceptor {
     }
 
     private boolean isScopeMatched(String targetScope) {
-        if ("*".equals(targetScope) || "all".equals(targetScope) || "project_b".equals(targetScope)) {
+        if ("*".equals(targetScope) || "all".equals(targetScope)) {
             return true;
         }
         return targetScope.contains("safety") || targetScope.contains("scs");
