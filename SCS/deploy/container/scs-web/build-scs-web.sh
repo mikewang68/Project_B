@@ -68,10 +68,31 @@ done
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+extract_tar() {
+  local archive="$1"
+  local dest="$2"
+  mkdir -p "$dest"
+  if command -v tar >/dev/null 2>&1; then
+    tar -xf "$archive" -C "$dest"
+  else
+    python3 - "$archive" "$dest" <<'PYTAR'
+import os, sys, tarfile
+archive, dest = sys.argv[1], sys.argv[2]
+dest_abs = os.path.abspath(dest)
+with tarfile.open(archive, "r:*") as tf:
+    for member in tf.getmembers():
+        target = os.path.abspath(os.path.join(dest_abs, member.name))
+        if target != dest_abs and not target.startswith(dest_abs + os.sep):
+            raise RuntimeError(f"Unsafe tar entry path: {member.name}")
+    tf.extractall(dest_abs)
+PYTAR
+  fi
+}
+
 [[ -n "$BASE_IMAGE" && -n "$RUNTIME_LAYER" ]] && die "Specify only ONE of --base-image or --runtime-layer"
 [[ -z "$BASE_IMAGE" && -z "$RUNTIME_LAYER" ]] && die "Must specify either --runtime-layer <tarball> or --base-image <local-image>"
 
-for bin in podman python3 sha256sum tar curl; do
+for bin in podman python3 sha256sum curl; do
   command -v "$bin" >/dev/null 2>&1 || die "Required command not found: $bin"
 done
 
@@ -101,7 +122,7 @@ if [[ -n "$PREBUILT_DIST_TAR" ]]; then
   [[ -f "$PREBUILT_DIST_TAR" ]] || die "Prebuilt dist archive not found: $PREBUILT_DIST_TAR"
   echo "== [1/5] Extracting prebuilt dist archive: $PREBUILT_DIST_TAR"
   mkdir -p "${WORK_ROOT}/prebuilt-dist"
-  tar -xzf "$PREBUILT_DIST_TAR" -C "${WORK_ROOT}/prebuilt-dist"
+  extract_tar "$PREBUILT_DIST_TAR" "${WORK_ROOT}/prebuilt-dist"
   DIST_SOURCE="${WORK_ROOT}/prebuilt-dist"
 else
   for bin in node pnpm; do
@@ -111,7 +132,7 @@ else
 
   if [[ -n "$SOURCE_TAR" ]]; then
     [[ -f "$SOURCE_TAR" ]] || die "Source archive not found: $SOURCE_TAR"
-    tar -xzf "$SOURCE_TAR" -C "${WORK_ROOT}/src"
+    extract_tar "$SOURCE_TAR" "${WORK_ROOT}/src"
     if [[ -f "${WORK_ROOT}/src/SCS/package.json" ]]; then
       SOURCE_DIR="${WORK_ROOT}/src/SCS"
     elif [[ -f "${WORK_ROOT}/src/package.json" ]]; then
@@ -124,7 +145,7 @@ else
 
   if [[ -n "$STORE_TAR" ]]; then
     [[ -f "$STORE_TAR" ]] || die "pnpm store archive not found: $STORE_TAR"
-    tar -xzf "$STORE_TAR" -C "${WORK_ROOT}/store"
+    extract_tar "$STORE_TAR" "${WORK_ROOT}/store"
     # pnpm 10 appends /v10 automatically to --store-dir; point to the parent containing v10/
     if [[ -d "${WORK_ROOT}/store/v10" ]]; then
       STORE_DIR="${WORK_ROOT}/store"
@@ -139,6 +160,11 @@ else
     STORE_DIR="$(dirname "$STORE_DIR")"
   fi
   [[ -n "$STORE_DIR" && -d "$STORE_DIR" ]] || die "Provide --store-tar or valid --store-dir"
+
+  # Bundles packed on Windows NTFS lose Unix +x bits on pnpm v10 *-exec store entries; restore before linking
+  if [[ -d "${STORE_DIR}/v10/files" && -w "${STORE_DIR}/v10/files" ]]; then
+    find "${STORE_DIR}/v10/files" -type f -name '*-exec' -exec chmod 0755 {} +
+  fi
 
   echo "== [1/5] Running offline pnpm install + verify + build"
   pushd "$SOURCE_DIR" >/dev/null
@@ -175,6 +201,8 @@ echo "   Staged dist files: $DIST_FILE_COUNT (source maps: 0)"
 cp "${SCRIPT_DIR}/nginx.conf" "${CONTEXT}/nginx.conf"
 cp "${SCRIPT_DIR}/site.conf" "${CONTEXT}/site.conf"
 cp "${SCRIPT_DIR}/.dockerignore" "${CONTEXT}/.dockerignore"
+chmod -R a+rX "${CONTEXT}/dist"
+chmod 0644 "${CONTEXT}/nginx.conf" "${CONTEXT}/site.conf"
 
 CONTAINERFILE=""
 BUILD_ARGS=(
@@ -195,15 +223,18 @@ if [[ -n "$RUNTIME_LAYER" ]]; then
   echo "   Verified runtime layer SHA-256: $ACTUAL_LAYER_SHA"
 
   mkdir -p "${CONTEXT}/rootfs"
-  tar -xf "$RUNTIME_LAYER" -C "${CONTEXT}/rootfs"
-  # Remove any pre-existing app static assets from borrowed runtime layer
+  extract_tar "$RUNTIME_LAYER" "${CONTEXT}/rootfs"
+  # Remove any pre-existing app static assets and site.conf from borrowed runtime layer
   rm -rf "${CONTEXT}/rootfs/usr/share/nginx/html" \
          "${CONTEXT}/rootfs/var/www" \
+         "${CONTEXT}/rootfs/www" \
          "${CONTEXT}/rootfs/srv" \
+         "${CONTEXT}/rootfs/etc/nginx/site.conf" \
          "${CONTEXT}/rootfs/etc/nginx/conf.d"
   mkdir -p "${CONTEXT}/rootfs/etc/nginx/conf.d" \
            "${CONTEXT}/rootfs/srv/scs-web" \
            "${CONTEXT}/rootfs/tmp"
+  chmod 0755 "${CONTEXT}/rootfs/etc/nginx" "${CONTEXT}/rootfs/etc/nginx/conf.d" "${CONTEXT}/rootfs/srv" "${CONTEXT}/rootfs/srv/scs-web"
   chmod 1777 "${CONTEXT}/rootfs/tmp"
 
   NGINX_BIN=""
@@ -251,6 +282,7 @@ FREE_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0
 TEST_CONTAINER="scs-web-selftest-$$"
 echo "== [4/5] Starting loopback self-test container on 127.0.0.1:${FREE_PORT} -> 8080"
 podman run -d --name "$TEST_CONTAINER" \
+  --user 65534:65534 \
   --read-only \
   --tmpfs /tmp:rw,noexec,nosuid,size=16m \
   -p "127.0.0.1:${FREE_PORT}:8080" \
