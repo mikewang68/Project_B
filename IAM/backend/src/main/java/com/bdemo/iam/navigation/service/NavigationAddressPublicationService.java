@@ -32,7 +32,7 @@ public class NavigationAddressPublicationService {
       catch(IllegalArgumentException invalid){throw new BizException(400,40001,"访问地址配置无效");}
     }
   }
-  private static final Set<String> APPS=Set.of("IAM","SYS","WMS","PSMS","SCS","EHMS","EMCS","TRUST");
+  private static final Set<String> APPS=Set.of("IAM","SYS","WMS","PSMS","SCS","EHMS","EMCS","TRUST","DTS");
   @org.springframework.beans.factory.annotation.Autowired(required=false)
   private com.bdemo.iam.scope.ApplicationRegistry registry;
   private final JdbcTemplate db;private final ObjectMapper json;private final SsoServiceIdentity services;
@@ -118,7 +118,7 @@ public class NavigationAddressPublicationService {
       if(page.statusCode()!=200||!page.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT).contains("text/html"))
         throw new IllegalArgumentException();
     }catch(Exception failure){if(failure instanceof InterruptedException)Thread.currentThread().interrupt();
-      throw new BizException(502,50201,"地址校验失败：请检查DNS、TLS、Cloudflare回源、目标系统就绪接口及模块页面路径");}
+      throw new BizException(502,50201,"地址校验失败：请检查DNS、TLS、反向代理回源、目标系统就绪接口及模块页面路径");}
   }
   @Transactional
   public Map<String,Object> validate(String id){administrator();lockRevision(id);var row=revision(id);

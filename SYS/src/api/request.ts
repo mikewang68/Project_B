@@ -77,6 +77,7 @@ export function createClient(options: ApiClientOptions): ApiClient {
     try {
       resp = await fetch(url, {
         method,
+        credentials: 'same-origin',
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       })

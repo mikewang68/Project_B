@@ -12,9 +12,14 @@ public class HealthController {
     this.db = db;
   }
 
-  @GetMapping("/health")
+  @GetMapping({"/health", "/health/ready"})
   public Map<String, String> health() {
     db.queryForObject("SELECT 1", Integer.class);
+    return Map.of("status", "UP");
+  }
+
+  @GetMapping("/health/live")
+  public Map<String, String> live() {
     return Map.of("status", "UP");
   }
 }

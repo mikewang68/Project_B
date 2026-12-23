@@ -38,7 +38,13 @@ app:
     # 有效期（小时）
     expire-hours: ${JWT_EXPIRE_HOURS:12}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5174,http://127.0.0.1:5174,http://localhost:4174,http://127.0.0.1:4174,http://localhost:5175,http://127.0.0.1:5175}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://portal.bpoc.internal,https://iam.bpoc.internal,https://sys.bpoc.internal,https://wms.bpoc.internal,https://psms.bpoc.internal,https://dts.bpoc.internal,https://ehms.bpoc.internal,https://scs.bpoc.internal,https://emcs.bpoc.internal,http://localhost:5174,http://127.0.0.1:5174,http://localhost:4174,http://127.0.0.1:4174,http://localhost:5175,http://127.0.0.1:5175}
+  sso:
+    ticket-secret: ${SSO_TICKET_SECRET:}
+    issuer: ${SSO_ISSUER:project-b-iam}
+    ticket-ttl-seconds: ${SSO_TICKET_TTL_SECONDS:45}
+    service-tokens: ${SSO_SERVICE_TOKENS:}
+    logout-endpoints: ${SSO_LOGOUT_ENDPOINTS:}
   ai:
     enabled: ${AI_ENABLED:false}
     provider: ${AI_PROVIDER:disabled}
@@ -52,6 +58,11 @@ iam:
   instance: ${IAM_INSTANCE:}
   instance-allowlist: ${IAM_INSTANCE_ALLOWLIST:}
   isolation-enabled: ${IAM_ISOLATION_ENABLED:true}
+  navigation:
+    data-source: ${IAM_NAV_DATA_SOURCE:database}
+    external-addresses-enabled: ${IAM_NAV_EXTERNAL_ADDRESSES_ENABLED:false}
+    address:
+      allowed-host-suffixes: ${IAM_NAV_ALLOWED_HOST_SUFFIXES:bpoc.internal}
   identity:
     config: ${IAM_IDENTITY_CONFIG:}
     idempotency-secret: ${IAM_IDEMPOTENCY_SECRET:}

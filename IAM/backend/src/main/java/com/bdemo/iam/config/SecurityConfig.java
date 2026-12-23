@@ -59,7 +59,7 @@ public class SecurityConfig implements WebMvcConfigurer {
             auth ->
                 auth.requestMatchers(HttpMethod.OPTIONS, "/**")
                     .permitAll()
-                    .requestMatchers("/auth/login", "/auth/mobile/login", "/auth/mobile/refresh", "/health", "/error", "/actuator/health")
+                    .requestMatchers("/auth/login", "/auth/mobile/login", "/auth/mobile/refresh", "/health", "/health/ready", "/health/live", "/error", "/actuator/health")
                     .permitAll()
                     // 目录只读接口与 SSO 校验端点：支持登录会话或服务令牌，鉴权在控制器内强校验
                     .requestMatchers("/directory/**")

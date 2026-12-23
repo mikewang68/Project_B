@@ -21,7 +21,7 @@ const rules: FormRules = {
 
 function goPortal() {
   const configured = import.meta.env.VITE_PORTAL_URL as string | undefined
-  const url = configured || 'https://bproject.de5.net/portal/'
+  const url = configured || 'https://portal.bpoc.internal/'
   window.location.href = url
 }
 
