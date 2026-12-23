@@ -30,8 +30,8 @@ for (const f of readFileSync(join(here, 'inputs.txt'), 'utf8').trim().split(/\r?
 }
 for (const f of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml']) put('PSMS/' + f, join(here,'offline',f));
 for (const f of ['Containerfile','build.sh','smoke.mjs','verify-oci.mjs','README.md']) put(f, join(here,f), true);
-const guide = 'docs/工艺系统-公共服务器部署说明-20261222.md';
-put(guide, join(project, '..', guide));
+const guide = 'docs/s1-runtime.md';
+put('PSMS/' + guide, join(project, guide));
 for (const f of files) {
   const body = readFileSync(join(root, f), 'utf8');
   if (/BEGIN [A-Z ]*PRIVATE KEY|sk-[a-zA-Z0-9]{28,}/.test(body) || (f.startsWith('PSMS/') && /rocketmq/i.test(body))) throw Error(f);
@@ -42,7 +42,7 @@ const sums = () => [...files].sort().map(f => digest(readFileSync(join(root, f))
 const git = (...args) => execFileSync('git', args, {cwd: project, encoding: 'utf8'}).trim();
 const meta = {
   baseCommit: git('rev-parse', 'HEAD'),
-  worktreeChanges: Boolean(git('status','--porcelain','--','.', '../' + guide)),
+  worktreeChanges: Boolean(git('status','--porcelain','--','.')),
   inputManifestSha256: digest(sums()),
   purpose: 'offline-build-rehearsal-only',
   createdAt: new Date().toISOString(),

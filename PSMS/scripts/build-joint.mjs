@@ -33,7 +33,7 @@ try {
 for (const [from, to] of [
   ['wms-node6.example.json', 'wms-node6.example.json'],
   ['scs.example.json', 'scs.example.json'],
-  ['../../docs/工艺系统-公共服务器部署说明-20261222.md', 'README.md'],
+  ['../docs/s1-runtime.md', 'README.md'],
 ]) {
   await copyFile(join(here, from), join(directory, to));
 }
