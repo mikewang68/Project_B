@@ -12,7 +12,7 @@ import org.springframework.web.socket.WebSocketSession;
 /**
  * WebSocket 在线会话注册表（单实例 Demo）。
  *
- * <p>多实例下的跨节点广播后续通过 RocketMQ 解决，本阶段只做单实例。
+ * <p>多实例下的跨节点广播后续通过 Coreflux (MQTT) 解决，本阶段只做单实例。
  * 所有发送均为 best-effort：发送失败只记录日志，不影响业务写操作。</p>
  */
 @Component

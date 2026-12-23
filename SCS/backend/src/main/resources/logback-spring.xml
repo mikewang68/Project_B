@@ -21,8 +21,7 @@
         <appender-ref ref="CONSOLE"/>
     </logger>
 
-    <!-- RocketMQ/Netty 客户端自身日志降噪 -->
-    <logger name="org.apache.rocketmq" level="WARN"/>
+    <!-- Netty 客户端自身日志降噪 -->
     <logger name="io.netty" level="WARN"/>
 
     <root level="INFO">

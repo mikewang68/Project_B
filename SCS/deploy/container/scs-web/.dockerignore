@@ -1,0 +1,9 @@
+*.map
+**/*.map
+node_modules/
+.git/
+.env
+.env.*
+*.log
+*.tar
+*.tar.gz

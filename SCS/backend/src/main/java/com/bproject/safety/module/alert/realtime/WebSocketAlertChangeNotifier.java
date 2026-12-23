@@ -19,7 +19,7 @@ import org.springframework.web.socket.TextMessage;
 
 /**
  * 告警变更 → LiveEvent 广播：AlertService → 本发布器 → WebSocketSessionRegistry。
- * 广播代码不散落在 Controller；未来替换为 RocketMQ 时只需更换本实现。
+ * 广播代码不散落在 Controller；未来接入 Coreflux (MQTT) 跨实例广播时只需更换本实现。
  */
 @Component
 public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {

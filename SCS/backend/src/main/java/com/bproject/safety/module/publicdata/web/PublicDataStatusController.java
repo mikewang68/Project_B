@@ -52,9 +52,7 @@ public class PublicDataStatusController {
     public Map<String, Object> status(@RequestParam(required = false) String action) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", properties.enabled());
-        out.put("nameserver", properties.nameserver());
-        out.put("group", properties.group());
-        out.put("topic", properties.topic());
+        out.put("transport", "http-backfill-only");
         out.put("backfillEnabled", properties.backfillEnabled());
         out.put("cursor", inbox.backfillCursor());
         out.put("received", inbox.countByStatus("RECEIVED"));

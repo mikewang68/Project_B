@@ -1,0 +1,9 @@
+target/
+src/
+.git/
+.env
+.env.*
+*.log
+*.tar
+*.tar.gz
+*.original

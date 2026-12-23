@@ -109,7 +109,7 @@ class OpsEdgeAutonomyIntegrationTest {
     }
 
     @Test
-    @DisplayName("运维总览：4 节点实时聚合 + DEV 环境 + 6 项基础设施健康 + SIMULATED 标记")
+    @DisplayName("运维总览：4 节点实时聚合 + DEV 环境 + 5 项基础设施健康 + SIMULATED 标记")
     void overviewAggregatedFromRepositories() throws Exception {
         mvc.perform(get("/api/v1/ops/overview"))
                 .andExpect(status().isOk())
@@ -120,7 +120,8 @@ class OpsEdgeAutonomyIntegrationTest {
                 .andExpect(jsonPath("$.edgeNodesOffline", is(0)))
                 .andExpect(jsonPath("$.pendingSyncEvents", is(0)))
                 .andExpect(jsonPath("$.ruleMismatchNodes", is(0)))
-                .andExpect(jsonPath("$.components", hasSize(6)))
+                .andExpect(jsonPath("$.components", hasSize(5)))
+                .andExpect(jsonPath("$.components[?(@.key=='MQ')]", hasSize(0)))
                 .andExpect(jsonPath("$.alertPipelineStatus", notNullValue()))
                 .andExpect(jsonPath("$.lastUpdated", notNullValue()));
     }

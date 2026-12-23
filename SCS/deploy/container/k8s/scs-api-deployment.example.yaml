@@ -1,0 +1,120 @@
+# Reference Kubernetes Deployment + Service template for SCS Backend (bpoc-cloud).
+# Aligns with 服务器详细技术信息.md (§4.1, §4.4, §5) and 开发标准流程.md (§3):
+# - Image MUST be pinned by full Harbor manifest digest (never mutable tags).
+# - All secrets (DB/Kvrocks/IAM/JWT/API keys) come from external K8s Secret, never Git.
+# - No RocketMQ env vars or sidecars; messaging migrates to Coreflux (MQTT) once cross-host ACL is confirmed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scs
+  namespace: bpoc-cloud
+  labels:
+    app: scs
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: scs
+  template:
+    metadata:
+      labels:
+        app: scs
+    spec:
+      # Match bpoc-cloud control-plane/worker scheduling rules before applying
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: api
+          image: harbor.bpoc.internal/bpoc/scs-api@sha256:__FULL_MANIFEST_SHA256__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 18082
+              protocol: TCP
+          env:
+            - name: SERVER_ADDRESS
+              value: "0.0.0.0"
+            - name: SERVER_PORT
+              value: "18082"
+            - name: SPRING_PROFILES_ACTIVE
+              value: "server"
+            - name: APP_DEMO_SEED_ENABLED
+              value: "false"
+            - name: APP_DEMO_SIMULATOR_ENABLED
+              value: "false"
+            - name: OPENGEMINI_ENABLED
+              value: "false"
+            - name: PUBLIC_DATA_ENABLED
+              value: "false"
+            - name: PUBLIC_DATA_BACKFILL_ENABLED
+              value: "false"
+          envFrom:
+            - configMapRef:
+                name: scs-api-config
+                optional: false
+            - secretRef:
+                name: scs-api-secret
+                optional: false
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "384Mi"
+            limits:
+              cpu: "1"
+              memory: "768Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: scs
+  namespace: bpoc-cloud
+  labels:
+    app: scs
+spec:
+  selector:
+    app: scs
+  ports:
+    - name: http
+      port: 18082
+      targetPort: http
+      protocol: TCP

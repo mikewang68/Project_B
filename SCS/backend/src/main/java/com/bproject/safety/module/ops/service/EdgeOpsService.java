@@ -712,7 +712,7 @@ public class EdgeOpsService {
 
     /**
      * 复用 ReadinessAggregator / InfrastructureProbe，不重写第二套探针。
-     * 本地 openGauss / Kvrocks DOWN、RocketMQ / openGemini DISABLED 都是合法状态，
+     * 本地 openGauss / Kvrocks DOWN、openGemini DISABLED 都是合法状态，
      * capabilityState 区分 UP / DEGRADED / UNAVAILABLE / DISABLED，页面不白屏、不全标红。
      */
     public List<Map<String, Object>> healthComponents() {
@@ -730,8 +730,6 @@ public class EdgeOpsService {
                 detail(probed.get("database"), "本地未连接 openGauss（Demo 合法状态）")));
         list.add(component("Cache", "Kvrocks 缓存", mapProbe(probed.get("cache")), null,
                 detail(probed.get("cache"), "本地未连接 Kvrocks（Demo 合法状态）")));
-        list.add(component("MQ", "RocketMQ 消息队列", mapProbe(probed.get("rocketmq")), null,
-                detail(probed.get("rocketmq"), "本地未启用 RocketMQ，离线队列使用进程内缓存")));
         list.add(component("Timeseries", "openGemini 时序库", mapProbe(probed.get("openGemini")), null,
                 detail(probed.get("openGemini"), "本地未启用 openGemini，趋势使用内存样本")));
         list.add(component("Realtime", "WebSocket 实时通道", "UP", "normal", "/ws/live 正常"));

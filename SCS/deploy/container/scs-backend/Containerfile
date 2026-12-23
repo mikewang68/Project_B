@@ -1,0 +1,31 @@
+# Offline base-image build for scs backend (safety-gate-service, linux/amd64, port 18082).
+# Build on bn2 with:
+#   podman build --network=none --pull=never --platform=linux/amd64 \
+#     --build-arg BASE_IMAGE=<verified-local-java17-image> \
+#     -f Containerfile -t <image> <context>
+ARG BASE_IMAGE=harbor.bpoc.internal/bpoc/scs-java17-jre:base
+FROM ${BASE_IMAGE}
+
+ARG GIT_COMMIT=unknown
+ARG BUILD_DATE=unknown
+ARG JAR_SHA256=unknown
+
+LABEL org.opencontainers.image.title="scs-api" \
+      org.opencontainers.image.source="Project_B/SCS/backend" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      bpoc.scs.jar.sha256="${JAR_SHA256}" \
+      bpoc.scs.rocketmq.removed="true"
+
+WORKDIR /app
+COPY safety-gate-service.jar /app/safety-gate-service.jar
+
+ENV SERVER_ADDRESS=0.0.0.0 \
+    SERVER_PORT=18082 \
+    SPRING_PROFILES_ACTIVE=server \
+    TZ=Asia/Shanghai \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai -Djava.io.tmpdir=/tmp"
+
+EXPOSE 18082
+USER 10001:10001
+ENTRYPOINT ["java", "-jar", "/app/safety-gate-service.jar"]

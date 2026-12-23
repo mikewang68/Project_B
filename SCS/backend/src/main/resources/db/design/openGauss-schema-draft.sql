@@ -747,7 +747,7 @@ CREATE TABLE safety.outbox_event (
     CONSTRAINT pk_outbox_event PRIMARY KEY (id)
 );
 CREATE INDEX idx_outbox_status_created ON safety.outbox_event (status_code, created_at);
-COMMENT ON TABLE safety.outbox_event IS '生产：业务事务内写业务表+outbox，提交后由投递器转 RocketMQ/WS，杜绝“先广播后回滚”';
+COMMENT ON TABLE safety.outbox_event IS '生产：业务事务内写业务表+outbox，提交后由投递器转 Coreflux(MQTT)/WS，杜绝“先广播后回滚”';
 
 -- 8.2 附件引用 safety_attachment [P1]（照片/截图/视频只存引用，绝不存 BLOB）
 CREATE TABLE safety.safety_attachment (

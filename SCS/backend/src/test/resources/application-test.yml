@@ -23,7 +23,5 @@ app:
   demo:
     seed-enabled: true
     simulator-enabled: true
-  rocketmq:
-    enabled: false
   opengemini:
     enabled: false

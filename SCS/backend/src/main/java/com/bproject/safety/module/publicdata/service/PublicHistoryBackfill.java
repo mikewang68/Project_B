@@ -19,8 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * HTTP 历史补读：底座较早历史不走 MQ 分发，按 (committed_ms,event_id) 游标分页补入同一收件箱
- * （event_id 幂等，与 MQ 消费互不冲突）。每轮最多一页，has_more=false 停止；网络不可达优雅跳过。
+ * HTTP 历史补读：按 (committed_ms,event_id) 游标分页补入收件箱（event_id 幂等）。
+ * 每轮最多一页，has_more=false 停止；网络不可达优雅跳过。
  */
 @Component
 @ConditionalOnProperty(prefix = "app.public-data", name = "backfill-enabled", havingValue = "true")

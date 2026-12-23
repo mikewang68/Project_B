@@ -18,7 +18,6 @@
     <maven.version>3.9.0</maven.version>
     <!-- 与服务器现有基础设施版本对齐 -->
     <opengauss-jdbc.version>6.0.0</opengauss-jdbc.version>
-    <rocketmq.version>5.5.0</rocketmq.version>
     <springdoc.version>2.7.0</springdoc.version>
     <maven-compiler-plugin.version>3.10.1</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.1.2</maven-surefire-plugin.version>
@@ -63,18 +62,6 @@
       <groupId>org.opengauss</groupId>
       <artifactId>opengauss-jdbc</artifactId>
       <version>${opengauss-jdbc.version}</version>
-    </dependency>
-
-    <!-- RocketMQ 5.5.0：不使用第三方 starter（避免 Jakarta 兼容问题），用官方 remoting SDK 独立 Adapter -->
-    <dependency>
-      <groupId>org.apache.rocketmq</groupId>
-      <artifactId>rocketmq-client</artifactId>
-      <version>${rocketmq.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.rocketmq</groupId>
-      <artifactId>rocketmq-tools</artifactId>
-      <version>${rocketmq.version}</version>
     </dependency>
 
     <!-- OpenAPI / Swagger UI -->

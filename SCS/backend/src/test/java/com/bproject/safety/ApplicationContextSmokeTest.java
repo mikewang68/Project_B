@@ -1,12 +1,13 @@
 package com.bproject.safety;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.bproject.safety.infrastructure.mq.RocketMqAdapter;
 import com.bproject.safety.infrastructure.timeseries.OpenGeminiClient;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -16,7 +17,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * 全上下文冒烟测试：在没有真实 openGauss/Kvrocks/RocketMQ/openGemini 的 CI 环境中
+ * 全上下文冒烟测试：在没有真实 openGauss/Kvrocks/openGemini 的 CI 环境中
  * 应用必须能正常启动（探针报 DOWN/DISABLED，而不是启动失败）。
  */
 @SpringBootTest
@@ -29,9 +30,14 @@ class ApplicationContextSmokeTest {
     @Test
     void contextLoadsWithoutRealInfrastructure() {
         assertThat(context.getBean(SafetyApplication.class)).isNotNull();
-        // test profile 下 RocketMQ/openGemini 未启用，Adapter 不应被创建
-        assertThat(context.getBeanProvider(RocketMqAdapter.class).getIfAvailable()).isNull();
+        // test profile 下 openGemini 未启用
         assertThat(context.getBean(OpenGeminiClient.class).isEnabled()).isFalse();
+        // 确保旧消息中间件客户端依赖与 Bean 均已彻底移除
+        assertThat(Arrays.stream(context.getBeanDefinitionNames())
+                .filter(name -> name.toLowerCase().contains("rocket")))
+                .isEmpty();
+        assertThatThrownBy(() -> Class.forName("org.apache.rocketmq.client.producer.DefaultMQProducer"))
+                .isInstanceOf(ClassNotFoundException.class);
     }
 
     @Test
@@ -53,7 +59,7 @@ class ApplicationContextSmokeTest {
                 .andExpect(jsonPath("$.status").value("DOWN"))
                 .andExpect(jsonPath("$.components.database").value("DOWN"))
                 .andExpect(jsonPath("$.components.cache").value("DOWN"))
-                .andExpect(jsonPath("$.components.rocketmq").value("DISABLED"))
+                .andExpect(jsonPath("$.components.rocketmq").doesNotExist())
                 .andExpect(jsonPath("$.components.openGemini").value("DISABLED"));
     }
 

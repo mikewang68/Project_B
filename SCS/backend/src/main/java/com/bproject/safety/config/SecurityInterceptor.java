@@ -64,6 +64,8 @@ public class SecurityInterceptor implements HandlerInterceptor {
     private final boolean jwtSecretConfigured;
     private final String jwtIssuerConfigured;
     @Value("${app.security.browser-sso-only:${app.security.enabled:true}}") private boolean browserSsoOnly;
+    @Value("${app.psms-integration.enabled:false}") private boolean psmsIntegrationEnabled;
+    @Value("${app.psms-integration.inbound-service-token:}") private String psmsInboundServiceToken;
     public boolean isUnifiedSessionRequired(){return browserSsoOnly;}
     @org.springframework.beans.factory.annotation.Autowired private ScsLocalPolicy localPolicy;
     @org.springframework.beans.factory.annotation.Autowired private ScsMachineRegistry machineRegistry;
@@ -240,6 +242,26 @@ public class SecurityInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        // 3b. S1（工艺管理系统）独立服务间凭据通道（仅当 app.psms-integration.enabled=true 且命中 S1 对接路由时生效）
+        if (psmsIntegrationEnabled && isPsmsServiceRoute(request.getMethod(), path)) {
+            String psmsAuth = request.getHeader("Authorization");
+            String expectedPsms = psmsInboundServiceToken == null ? "" : psmsInboundServiceToken.trim();
+            if (!expectedPsms.isBlank() && psmsAuth != null && psmsAuth.startsWith("Bearer ")) {
+                String supplied = psmsAuth.substring(7).trim();
+                if (!supplied.isBlank() && MessageDigest.isEqual(
+                        supplied.getBytes(StandardCharsets.UTF_8),
+                        expectedPsms.getBytes(StandardCharsets.UTF_8))) {
+                    request.setAttribute(ATTR_USER_SUB, "svc-psms");
+                    request.setAttribute(ATTR_USER_ROLES, Set.of("ROLE_PSMS_SERVICE"));
+                    ScsRequestActor.set("svc-psms", "svc-psms");
+                    return true;
+                }
+            }
+            sendForbidden(request, response, ErrorCodes.FORBIDDEN,
+                    "工艺服务身份凭据缺失或身份不符", Map.of("path", path));
+            return false;
+        }
+
         if(browserSsoOnly){sendUnauthorized(request,response,"请通过统一入口建立业务会话");return false;}
         // 5. 用户 / 网关 Bearer Token 凭证检查
         String authHeader = request.getHeader("Authorization");
@@ -413,6 +435,24 @@ public class SecurityInterceptor implements HandlerInterceptor {
                 }
             }
         }
+    }
+
+    private boolean isPsmsServiceRoute(String method, String path) {
+        if (path == null || !path.startsWith("/api/v1/psms/")) {
+            return false;
+        }
+        String p = path.substring("/api/v1/psms/".length());
+        if ("POST".equals(method)) {
+            return p.equals("permits/requests")
+                    || p.equals("permits/late-status-check")
+                    || p.equals("zone-signals")
+                    || p.matches("permits/[^/]+/reviews");
+        }
+        if ("GET".equals(method)) {
+            return p.matches("permits/[^/]+(?:/reviews)?")
+                    || p.matches("inspections(?:/[^/]+)?");
+        }
+        return false;
     }
 
     private boolean isWhitelisted(String path) {

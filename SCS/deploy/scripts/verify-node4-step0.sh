@@ -291,7 +291,7 @@ MAVEN_LOG="${RUNTIME_DIR}/maven-verify.log"
 
 cd "${BACKEND_DIR}"
 if ! env -u SPRING_PROFILES_ACTIVE -u APP_DEMO_SEED_ENABLED -u APP_DEMO_SIMULATOR_ENABLED \
-         -u ROCKETMQ_ENABLED -u OPENGEMINI_ENABLED \
+         -u OPENGEMINI_ENABLED \
          mvn clean verify > "${MAVEN_LOG}" 2>&1; then
     tail -n 40 "${MAVEN_LOG}" >&2 || true
     fail_exit "MAVEN_VERIFY: FAIL (see log at ${MAVEN_LOG})"
@@ -308,7 +308,7 @@ echo ">>> Running openGauss Compatibility Spike tests..."
 SPIKE_LOG="${RUNTIME_DIR}/opengauss-spike.log"
 
 if ! env -u SPRING_PROFILES_ACTIVE -u APP_DEMO_SEED_ENABLED -u APP_DEMO_SIMULATOR_ENABLED \
-         -u ROCKETMQ_ENABLED -u OPENGEMINI_ENABLED \
+         -u OPENGEMINI_ENABLED \
          RUN_OPENGAUSS_SPIKE=true \
          mvn test -Dtest='OpenGauss*Test' > "${SPIKE_LOG}" 2>&1; then
     tail -n 40 "${SPIKE_LOG}" >&2 || true

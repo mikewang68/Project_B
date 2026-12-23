@@ -19,8 +19,6 @@ app:
   demo:
     seed-enabled: false
     simulator-enabled: false
-  rocketmq:
-    enabled: false
   public-data:
     enabled: false
     backfill-enabled: false

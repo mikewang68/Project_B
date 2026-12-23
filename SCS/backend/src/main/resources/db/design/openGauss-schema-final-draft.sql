@@ -826,7 +826,7 @@ CREATE UNIQUE INDEX uq_safety_rule_code_active ON safety.safety_rule (rule_code)
 
 -- 12.4 事务发布发件箱 outbox_event [P1 / DEFERRED UNTIL MQ]
 -- 延期理由：单实例 JDBC 演进阶段，直接由 Spring TransactionSynchronization.afterCommit 钩子
--- 直发 WebSocket 即可达成事务后发布的一致性；仅在引入 RocketMQ 跨实例广播时才需要本表。
+-- 直发 WebSocket 即可达成事务后发布的一致性；仅在引入 Coreflux (MQTT) 跨实例广播时才需要本表。
 
 -- 12.5 高频时序数据表 safety_personnel_track / collision_measurement / edge_node_metric [PROHIBITED IN OPENGAUSS]
 -- 架构边界红线：人员高频连续轨迹（每秒数点）、防碰撞毫米波高频测距（10-50Hz）、边缘 CPU/内存每秒监控点，
