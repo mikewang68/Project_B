@@ -119,9 +119,9 @@ public class ProjectOnboardingService {
             + " VALUES(?,?,?,'active',1,?)",
         projectId, projectName, companyName.isBlank() ? null : companyName, actor.userId());
 
-    // 2. 写入区域 iam_region_preset
+    // 2. 写入区域 iam_region_preset；同时生成供 DBA 在整合库执行的 common.project/site/region 三级幂等同步脚本
     List<String> regionIds = new ArrayList<>();
-    StringBuilder commonRegionSql = new StringBuilder();
+    List<RegionSpec> validRegions = new ArrayList<>();
     for (RegionSpec r : regions) {
       String rid = validateCode(r.regionId(), 64, "区域编码");
       String rname = validateName(r.regionName(), "区域名称");
@@ -129,16 +129,13 @@ public class ProjectOnboardingService {
       if (rtype.length() > 32) throw BizException.badRequest("区域类型不能超过32字");
       if (regionIds.contains(rid)) throw BizException.badRequest("重复的区域编码：" + rid);
       regionIds.add(rid);
+      validRegions.add(new RegionSpec(rid, rname, rtype));
       db.update(
           "INSERT INTO iam.iam_region_preset(project_id, region_id, region_name, region_type, status, created_by)"
               + " VALUES(?,?,?,?,'active',?)",
           projectId, rid, rname, rtype, actor.userId());
-      commonRegionSql.append(String.format(
-          "INSERT INTO common.region(project_id, region_id, region_name, region_type, status)"
-              + " SELECT '%s','%s','%s','%s','active'"
-              + " WHERE NOT EXISTS (SELECT 1 FROM common.region WHERE project_id='%s' AND region_id='%s');\n",
-          projectId, rid, rname.replace("'", "''"), rtype.replace("'", "''"), projectId, rid));
     }
+    String commonRegionSql = buildCommonMasterDataSyncSql(projectId, projectName, validRegions);
 
     // 3. 批量写入系统授权 iam_project_system_grant 与菜单动作授权 iam_project_menu_grant
     int systemGrants = 0;
@@ -278,8 +275,61 @@ public class ProjectOnboardingService {
     out.put("l2AdminUserId", l2AdminId);
     out.put("clonedFromTemplate", templateProject);
     out.put("businessDataCopied", 0);
-    out.put("commonRegionSyncSql", commonRegionSql.toString().trim());
+    out.put("commonRegionSyncSql", commonRegionSql);
     return out;
+  }
+
+  /**
+   * 生成供 DBA 在整合库（如 bpoc_integrated_v10，PG 兼容模式）执行的 common.project / common.site / common.region
+   * 三级幂等同步 SQL。
+   *
+   * <p>以 2026-12-23 实盘核实的整合库 DDL 为准：
+   * <ul>
+   *   <li>{@code common.project(project_id PK, project_name NOT NULL, enabled BOOLEAN NOT NULL)}
+   *   <li>{@code common.site(site_id PK, project_id NOT NULL FK->common.project, site_code, site_name, enabled)}
+   *   <li>{@code common.region(project_id, region_id, site_id NOT NULL FK->common.site(project_id,site_id), region_name, enabled)}，
+   *       PK 为 {@code (project_id, region_id)}，业务表外键 {@code FOREIGN KEY (project_id, region_id) REFERENCES common.region}
+   *       均使用 {@code MATCH FULL}。
+   * <ul>
+   * 早期版本拼出的 {@code (project_id, region_id, region_name, region_type, status)} 与实际列不符且缺少 {@code site_id}，
+   * 在此修正。本方法只生成字符串交回 DBA 审核执行，IAM 自身不跨库连接写主数据。
+   */
+  static String buildCommonMasterDataSyncSql(String projectId, String projectName, List<RegionSpec> regions) {
+    String safePid = projectId.replace("'", "''");
+    String safePname = projectName.replace("'", "''");
+    StringBuilder sb = new StringBuilder();
+    sb.append("-- 供 DBA 在整合库执行的 common 三级主数据同步（由 IAM 生成，需人工核对归属后执行）\n");
+    sb.append("INSERT INTO common.project(project_id, project_name, enabled)\n")
+        .append("SELECT '").append(safePid).append("', '").append(safePname).append("', TRUE\n")
+        .append("WHERE NOT EXISTS (SELECT 1 FROM common.project WHERE project_id = '").append(safePid).append("');\n");
+    for (RegionSpec r : regions) {
+      String rid = r.regionId();
+      String siteId = defaultSiteId(rid);
+      String safeRid = rid.replace("'", "''");
+      String safeSite = siteId.replace("'", "''");
+      String safeRname = r.regionName().replace("'", "''");
+      sb.append("INSERT INTO common.site(site_id, project_id, site_code, site_name, enabled)\n")
+          .append("SELECT '").append(safeSite).append("', '").append(safePid).append("', '").append(safeRid)
+          .append("', '").append(safeRname).append("站场', TRUE\n")
+          .append("WHERE NOT EXISTS (SELECT 1 FROM common.site WHERE site_id = '").append(safeSite)
+          .append("') AND NOT EXISTS (SELECT 1 FROM common.site WHERE project_id = '").append(safePid)
+          .append("' AND site_code = '").append(safeRid).append("');\n");
+      sb.append("INSERT INTO common.region(project_id, region_id, site_id, region_name, enabled)\n")
+          .append("SELECT s.project_id, '").append(safeRid).append("', s.site_id, '").append(safeRname).append("', TRUE\n")
+          .append("FROM common.site s WHERE s.project_id = '").append(safePid)
+          .append("' AND (s.site_id = '").append(safeSite).append("' OR s.site_code = '").append(safeRid).append("')\n")
+          .append("  AND NOT EXISTS (SELECT 1 FROM common.region r WHERE r.project_id = s.project_id AND r.region_id = '")
+          .append(safeRid).append("');\n");
+    }
+    return sb.toString().trim();
+  }
+
+  static String defaultSiteId(String regionId) {
+    String base = "SITE_" + regionId;
+    if (base.length() <= 64) return base;
+    String digest = UUID.nameUUIDFromBytes(base.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        .toString().replace("-", "").substring(0, 12);
+    return base.substring(0, 64 - 13) + "_" + digest;
   }
 
   /** 新项目跨系统接入就绪度自检报告。 */
