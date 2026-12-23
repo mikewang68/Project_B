@@ -1,5 +1,5 @@
 /**
- * 中铁二院《给大连大.dwg》施工图与第 20 次组会“一图一文档”工程事实真值清单（V4）
+ * B项目《场站平面图.dwg》施工图与“一图一文档”工程事实真值清单（V6.2）
  */
 export type SiteFactStatus = 'confirmed' | 'position-review' | 'inferred' | 'inferred-proportional'
 
@@ -25,7 +25,7 @@ export const SITE_FACTS: SiteFact[] = [
     id: 'FACT-REBAR-WAREHOUSE',
     category: 'storage',
     name: '钢筋仓库（23,882 m² · 13跨桥吊）',
-    statement: '按给大连大.dwg 实测 13 跨布局，轨顶标高 13.0m：含 9 台 20t 磁吸桥吊（编号 15）与 4 台 32t C 型吊具桥吊（编号 16），与门吊联合吊装。',
+    statement: '按 B项目场站平面图.dwg 实测 13 跨布局，轨顶标高 13.0m：含 9 台 20t 磁吸桥吊（编号 15）与 4 台 32t C 型吊具桥吊（编号 16），与门吊联合吊装。',
     status: 'confirmed',
     source: 'cad-dxf-geometry',
   },

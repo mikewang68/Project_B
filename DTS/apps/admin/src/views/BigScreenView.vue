@@ -16,9 +16,12 @@ import {
   REQUIREMENT_FUNCTION_MATRIX,
   VENDOR_CONTROL_SYSTEMS,
   buildEhmsAssetUrl,
+  buildPsmsAlertUrl,
   buildPsmsTaskUrl,
   buildScsAlertUrl,
+  buildScsEventDeepLink,
   buildWmsLocationUrl,
+  formatEhmsScoreText,
   getCrossSystemLinks,
   getPortalUrl,
   getStorageSummaryForTarget,
@@ -77,9 +80,9 @@ interface ThemeMeta {
 }
 
 const THEMES: ThemeMeta[] = [
-  { id: 'overview', label: '全站总览', title: '中沙坝转运站数字孪生综合指挥大屏', note: '冻结版给大连大.dwg 局部米制平面基准 · 40座现建筒仓 + 13跨钢筋库（68座二期仓已预留空点位）', camera: 'overview', chartTitle: '全站装卸吞吐小时趋势（吨/小时）' },
-  { id: 'bulk', label: '散料入仓与定量装车', title: '水泥/粉煤灰翻箱入仓与库底定量装车态势', note: '货1/货2 → 集装箱门吊 → 平行东西轨移动翻箱机(示意) → 40m提升机 → 40座现建筒仓', camera: 'tipper', chartTitle: '散料入仓与定量装车小时流量（t/h）' },
-  { id: 'steel', label: '钢材联合吊装', title: '钢材 40t 门吊 + 13 跨室内桥吊联合吊装态势', note: '货3/货4 → CR-01~03 40t门吊 → 转接区B → 9×20t磁吸 + 4×32t C型桥吊(03/06/09/13跨)', camera: 'gantry', chartTitle: '钢材入库与货车装车作业效率（%）' },
+  { id: 'overview', label: '全站总览', title: 'B项目智慧货运示范场站数字孪生综合指挥大屏', note: 'B项目场站平面图.dwg 局部米制平面基准 · 40座四色分组筒仓 + 13跨钢筋库 + 黄蓝单向货车流线', camera: 'overview', chartTitle: '全站装卸吞吐小时趋势（吨/小时）' },
+  { id: 'bulk', label: '散料入仓与定量装车', title: '粉煤灰/水泥 75°顺轨前倾入仓与库底定量装车态势', note: '货1/货2(8车16箱) → 门吊 → 75°前倾入地下42m³锥斗 → 地下通廊 → 40m提升机 → 7°斜槽入40仓', camera: 'tipper', chartTitle: '散料入仓与定量装车小时流量（t/h）' },
+  { id: 'steel', label: '钢材联合吊装', title: '钢材 40t 门吊 + 13 跨室内桥吊联合吊装态势', note: '货3/货4(7车连挂) → CR-01~03 40t门吊 → 转接区B → 9×20t磁吸 + 4×32t C型桥吊(03/06/09/13跨)', camera: 'gantry', chartTitle: '钢材入库与货车装车作业效率（%）' },
   { id: 'safety', label: '安全防撞 (SCS)', title: '安全防碰撞监测与四步联锁监控态势（S4）', note: '门吊/翻箱机动态测距预警(15m)/停机(6m) + 库底电子围栏 + 静电接地联锁', camera: 'loader', chartTitle: '防碰撞预警与联锁处置响应分布' },
   { id: 'ehms', label: '设备健康 (EHMS)', title: '核心装卸装备 EHMS 健康评分与 BOM 风险（S3）', note: 'CR-01~03 / TIPPER-01~08 / BC-01~13 / ELV-01~04 机构级健康态势环同步上屏', camera: 'steel', chartTitle: '核心装卸装备群组健康指数（EHMS 分值）' },
   { id: 'weigh', label: '地磅计量与车流', title: '100t 汽车衡/轨道衡计量与场内车流态势', note: 'WB-TRUCK-01/02 空车初检与满车复磅 · 轨道衡自动采集', camera: 'weighbridge', chartTitle: '公路/铁路计量过磅车次统计' },
@@ -139,7 +142,7 @@ const deviceStore = useDeviceStore()
 const alertStore = useAlertStore()
 const crossLinks = getCrossSystemLinks()
 const portalUrl = getPortalUrl()
-const s1DispatchUrl = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bpoc.internal/production-dispatch/'
+const s1DispatchUrl = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bpoc.internal/'
 
 const activeTheme = ref<ThemeId>('overview')
 const activeProcess = ref<ProcessKind>('bulk')
@@ -156,7 +159,7 @@ const dataMode = ref<DataSourceMode>(DEFAULT_DATA_MODE)
 const feedStatus = reactive<DtsFeedStatus>({
   mode: DEFAULT_DATA_MODE,
   quality: DEFAULT_DATA_MODE === 'offline_sim' ? 'SIM' : 'GOOD',
-  sourceLabel: DEFAULT_DATA_MODE === 'offline_sim' ? '本地工艺仿真推演（给大连大.dwg）' : '正在连接只读底座 (/api/v1/dts)',
+  sourceLabel: DEFAULT_DATA_MODE === 'offline_sim' ? '本地工艺仿真推演（B项目场站平面图.dwg）' : '正在连接只读底座 (/api/v1/dts)',
   lastSyncAt: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
   errorNote: '',
   liveTasks: structuredClone(DEFAULT_LIVE_TASKS),
@@ -164,6 +167,11 @@ const feedStatus = reactive<DtsFeedStatus>({
 })
 
 const carouselPaused = ref(false)
+const routeGuidesVisible = ref(false)
+function toggleRouteGuides() {
+  routeGuidesVisible.value = !routeGuidesVisible.value
+  twin3d?.setRouteGuidesVisible(routeGuidesVisible.value)
+}
 const sceneStatus = ref<'loading' | 'ready' | 'error'>('loading')
 const sceneError = ref('')
 const selectedInfo = ref<SelectedInfo | null>(null)
@@ -179,7 +187,7 @@ const demoState = reactive<ProcessDemoState>({
   phaseIndex: 0,
   stepCount: 5,
   title: '就绪：一键启动散料翻箱或钢材联合吊装全流程演示',
-  narration: '基于 2026.11.14 两份工艺细化图与给大连大.dwg 施工图驱动',
+  narration: '基于 B项目场站平面图.dwg 施工图与双线工艺细化方案驱动',
   progress: 0,
   payloadTons: 0,
   safetyDistanceM: 28.5,
@@ -206,6 +214,7 @@ let lastFocusTag = ''
 let userCameraHold = false
 let smoothedTrackState: (Required<Pick<CameraTrackTarget, 'cadX' | 'cadY' | 'cadZ' | 'headingDeg' | 'pitchDeg' | 'range'>> & {
   tag: string
+  lastAtMs: number
 }) | null = null
 let removeCanvasInteractionListeners: (() => void) | null = null
 
@@ -229,9 +238,6 @@ const selectedStorageSummary = computed(() =>
 const selectedPsmsUrl = computed(() =>
   buildPsmsTaskUrl(s1DispatchUrl, {
     taskId: activeLiveTask.value?.taskId,
-    planNo: activeLiveTask.value?.planNo,
-    deviceId: selectedInfo.value?.id || undefined,
-    step: demoState.stepIndex + 1,
   }),
 )
 const selectedWmsUrl = computed(() => {
@@ -240,16 +246,31 @@ const selectedWmsUrl = computed(() => {
 })
 const ehmsUrlForSelected = computed(() => {
   const base = crossLinks.find((c) => c.key === 'S3')?.url ?? 'https://ehms.bpoc.internal/ehm/'
-  return buildEhmsAssetUrl(base, selectedInfo.value?.id || undefined)
+  return buildEhmsAssetUrl(base, selectedInfo.value?.id || undefined, {
+    detailUrl: selectedDeviceState.value?.ehms?.detailUrl,
+    ehmsDeviceId: selectedDeviceState.value?.ehms?.ehmsDeviceId,
+  })
 })
-const selectedScsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bpoc.internal/'
-  return buildScsAlertUrl(base, { deviceId: selectedInfo.value?.id || undefined })
-})
+const s4SafetyUrl = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bpoc.internal/'
+const selectedScsUrl = computed(() =>
+  buildScsAlertUrl(s4SafetyUrl, {
+    deviceId: selectedInfo.value?.id || undefined,
+    taskId: activeLiveTask.value?.taskId,
+  }),
+)
 
 const unreadAlerts = computed(() => alertStore.unhandledCount)
 const criticalAlert = computed(
   () => activeModalAlert.value ?? alertStore.alerts.find((a) => !a.handled && (a.level === 'critical' || a.level === 'warning')) ?? null,
+)
+const criticalAlertPsmsUrl = computed(() =>
+  buildPsmsAlertUrl(s1DispatchUrl, criticalAlert.value, activeLiveTask.value?.taskId),
+)
+const criticalAlertScsUrl = computed(() =>
+  buildScsEventDeepLink(s4SafetyUrl, criticalAlert.value, {
+    deviceId: selectedInfo.value?.id || undefined,
+    taskId: activeLiveTask.value?.taskId,
+  }),
 )
 const activeVideoControlSystem = computed(() =>
   activeVideoChannel.value
@@ -259,9 +280,11 @@ const activeVideoControlSystem = computed(() =>
 const deviceSummary = computed(() => deviceStore.getSummary())
 const ehmsTopRisks = computed(() => deviceStore.ehmsTopRisks)
 const ehmsAvgScore = computed(() => {
-  const list = Object.values(deviceStore.devices).filter((d) => d.ehms)
-  if (!list.length) return 93.4
-  return Number((list.reduce((s, d) => s + (d.ehms?.healthScore ?? 92), 0) / list.length).toFixed(1))
+  const list = Object.values(deviceStore.devices).filter(
+    (d) => d.ehms && d.ehms.healthScore != null && Number.isFinite(d.ehms.healthScore),
+  )
+  if (!list.length) return '--'
+  return Number((list.reduce((s, d) => s + (d.ehms!.healthScore as number), 0) / list.length).toFixed(1))
 })
 
 const bulkTotalTons = computed(() => {
@@ -276,8 +299,8 @@ const activeTask = computed(() =>
 
 const materialFlowNodes = computed(() =>
   activeProcess.value === 'bulk'
-    ? ['货1/货2 列车', '40t集装箱门吊', '东西轨翻箱机(90°)', '顶部抽灰→工作室', '工作室内皮带输送', '40m斗式提升机', '40×3000T筒仓', '库底散装→100t磅']
-    : ['货3/货4 露天板车', 'CR-01~03 门吊(40t)', '库外交接转接区 B', '20t磁吸 / 32t C型桥吊', '07跨专用空位对齐', 'CAD东斜道直入东门', '库内桥吊装车', '西出绕圈→100t复磅'],
+    ? ['东风4D+8车16箱', '40t集装箱门吊', '75°顺轨前倾卸料', '地下42m³锥斗+除尘', '地下封闭输送通廊', '40m斗式提升机', '7°空气斜槽入40仓', '横向倒车接灰→复磅']
+    : ['东风4D+7车钢材', 'CR-01~03 门吊(40t)', '库外交接转接区 B', '20t抱爪 / 32t C型桥吊', '07/03跨专用空位', '西北角掉头西门入库', '库内桥吊抱爪装车', '东门出库→南绕复磅'],
 )
 
 const kpis = computed(() => [
@@ -290,7 +313,7 @@ const kpis = computed(() => [
   {
     label: '钢筋仓库 13跨 (协作 X08)',
     value: `${rebarStockTons.value.toLocaleString()} t`,
-    delta: '13跨 · 9磁吸 + 4 C型吊具',
+    delta: '13跨 · 9液压抱爪 + 4 C型吊具',
     tone: 'blue',
   },
   {
@@ -366,9 +389,14 @@ function createRuntime(): UnifiedProcessRuntime {
           pitchDeg: target.pitchDeg,
           range: target.range,
           tag: nextTag,
+          lastAtMs: performance.now(),
         }
       } else {
-        const alpha = target.smoothing ?? 0.24
+        const nowMs = performance.now()
+        const dtScale = Math.max(0.25, Math.min(3.5, (nowMs - smoothedTrackState.lastAtMs) / 16.667))
+        smoothedTrackState.lastAtMs = nowMs
+        const baseAlpha = Math.min(0.85, (target.smoothing ?? 0.24) * 1.35)
+        const alpha = 1 - Math.pow(1 - baseAlpha, dtScale)
         smoothedTrackState.cadX += (target.cadX - smoothedTrackState.cadX) * alpha
         smoothedTrackState.cadY += (target.cadY - smoothedTrackState.cadY) * alpha
         smoothedTrackState.cadZ += ((target.cadZ ?? 2.2) - smoothedTrackState.cadZ) * alpha
@@ -385,19 +413,33 @@ function createRuntime(): UnifiedProcessRuntime {
       smoothedTrackState = null
       if (viewer) releaseCameraTrack(viewer)
     },
-    setDeviceStatus: (id, status) => deviceStore.updateDevice(id, status),
+    setDeviceStatus: (id, status) => {
+      if (deviceStore.devices[id]?.status !== status) {
+        deviceStore.updateDevice(id, status)
+      }
+    },
     setEquipmentLabel: (id, text) => twin3d?.setEquipmentLabel(id, text),
     setStockyardQuantity: (cargoId, quantity) => {
       const cargo = cargoItems.value.find((item) => item.id === cargoId)
-      if (cargo) {
+      if (cargo && cargo.quantity !== quantity) {
         cargo.quantity = quantity
         cargo.warning = quantity / cargo.capacity >= 0.8
         phase6Layers?.syncCargo(cargoItems.value)
       }
     },
+    setSiloInventory: (siloId, tons) => {
+      const list = feedStatus.storageLocations ?? []
+      const hit = list.find((s) => s.locationId === siloId)
+      if (hit && Math.round(hit.availableTon) !== tons) {
+        hit.availableTon = tons
+        hit.fillRatio = Math.max(0, Math.min(1, tons / (hit.capacityTon || 3000)))
+        hit.highLevelWarning = hit.fillRatio >= 0.85
+        twin3d?.syncStorageOverlay(list)
+      }
+    },
     setOperationState: (taskId, progress, status) => {
       const task = operationTasks.value.find((item) => item.id === taskId)
-      if (task) {
+      if (task && (task.progress !== progress || task.status !== status)) {
         task.progress = progress
         task.status = status
       }
@@ -621,10 +663,18 @@ function onRegionChange(nextRegion: RegionCode) {
 function syncDeviceHealthOverlay() {
   if (!twin3d) return
   const items: DeviceHealthOverlayItemV6[] = Object.values(deviceStore.devices).map((d) => {
-    const score = d.ehms?.healthScore ?? 92
-    const level =
+    const score = d.ehms?.healthScore ?? null
+    const level: DeviceHealthOverlayItemV6['healthLevel'] =
       d.ehms?.healthLevel ??
-      (d.status === 'fault' || score < 65 ? 'critical' : score < 76 ? 'risk' : score < 86 ? 'attention' : 'healthy')
+      (score == null
+        ? 'unknown'
+        : d.status === 'fault' || score < 65
+          ? 'critical'
+          : score < 76
+            ? 'risk'
+            : score < 86
+              ? 'attention'
+              : 'healthy')
     const provenance: DataProvenance =
       (d.ehms?.dataSource as DataProvenance | undefined) ??
       (activeRegion.value !== 'SHEN_TIE'
@@ -638,6 +688,7 @@ function syncDeviceHealthOverlay() {
       status: d.status,
       healthScore: score,
       healthLevel: level,
+      summaryStatus: d.ehms?.summaryStatus,
       activeAlarmCount: d.ehms?.activeAlarmCount ?? (d.status === 'fault' ? 1 : 0),
       dataSource: provenance,
     }
@@ -806,12 +857,12 @@ function acknowledgeCritical() {
 
 function updateChart() {
   if (!chart) return
-  const chartSeries: Record<ThemeId, number[]> = {
+  const chartSeries: Record<ThemeId, Array<number | null>> = {
     overview: [320, 380, 410, 460, 490, 510, 480, 540, 560, 520, 580, 615],
     bulk: [180, 210, 240, 265, 290, 275, 310, 340, 355, 330, 368, 390],
     steel: [72, 76, 80, 82, 85, 84, 88, 91, 90, 93, 94, 96],
     safety: [1, 0, 2, 1, 0, 0, 1, 2, 0, 1, 0, 0],
-    ehms: [96, 95, 95, 94, 94, 93, 95, 94, 93, 92, 93, ehmsAvgScore.value],
+    ehms: [96, 95, 95, 94, 94, 93, 95, 94, 93, 92, 93, typeof ehmsAvgScore.value === 'number' ? ehmsAvgScore.value : null],
     weigh: [14, 18, 22, 26, 24, 29, 31, 35, 33, 38, 40, 42],
   }
   const safety = activeTheme.value === 'safety'
@@ -1027,7 +1078,7 @@ void SITE_LAYOUT_V4.version
   <main class="bigscreen" @pointerenter="pauseOnPointerEnter" @pointerleave="resumeAfterPointerLeave">
     <header class="screen-header">
       <div>
-        <p class="eyebrow">ZHONGSHABA RAIL TRANSFER HUB · S5 DIGITAL TWIN · R-D01~R-D05 · F-D01~F-D09 · 只监不控安全边界</p>
+        <p class="eyebrow">PROJECT B SMART RAIL FREIGHT HUB · S5 DIGITAL TWIN · R-D01~R-D05 · F-D01~F-D09 · 只监不控安全边界</p>
         <h1>{{ activeThemeInfo.title }}</h1>
       </div>
       <div class="header-meta">
@@ -1076,7 +1127,7 @@ void SITE_LAYOUT_V4.version
         <button :class="{ active: activeProcess === 'bulk' }" @click="switchProcess('bulk')">散料链</button>
         <button :class="{ active: activeProcess === 'steel' }" @click="switchProcess('steel')">钢材链</button>
         <template v-if="activeProcess === 'steel'">
-          <button :class="{ active: steelSubMode === 'rebar_magnet' }" @click="switchSteelSubMode('rebar_magnet')">20t磁吸(07跨)</button>
+          <button :class="{ active: steelSubMode === 'rebar_magnet' }" @click="switchSteelSubMode('rebar_magnet')">20t抱爪(07跨)</button>
           <button :class="{ active: steelSubMode === 'coil_chook' }" @click="switchSteelSubMode('coil_chook')">32t C型(03跨)</button>
         </template>
       </div>
@@ -1161,7 +1212,7 @@ void SITE_LAYOUT_V4.version
 
       <section class="scene-panel">
         <CesiumViewer @viewer-ready="onViewerReady" @lighting-change="onLightingChange" />
-        <div v-if="sceneStatus === 'loading'" class="scene-overlay loading">正在加载《给大连大.dwg》V4 实测三维场站与 GLB 装备…</div>
+        <div v-if="sceneStatus === 'loading'" class="scene-overlay loading">正在加载《B项目场站平面图.dwg》V6.2 实测三维场站与 GLB 装备…</div>
         <div v-else-if="sceneStatus === 'error'" class="scene-overlay warning">CAD 底图未完整加载：{{ sceneError }}</div>
 
         <div class="scene-caption">
@@ -1189,7 +1240,7 @@ void SITE_LAYOUT_V4.version
             <div><span>维保提示</span><b>{{ selectedDeviceState.telemetry.maintenanceDue }}</b></div>
           </div>
           <div v-if="selectedDeviceState?.ehms" class="hud-ehms">
-            <span>[F-D03·X03] EHMS 健康 <b>{{ selectedDeviceState.ehms.healthScore }}</b> · {{ selectedDeviceState.ehms.riskSubsystem }}</span>
+            <span>[F-D03·X03] EHMS 健康 <b>{{ formatEhmsScoreText(selectedDeviceState.ehms) }}</b> · {{ selectedDeviceState.ehms.riskSubsystem }}</span>
             <a :href="ehmsUrlForSelected" target="_blank" rel="noopener noreferrer">S3 BOM →</a>
           </div>
           <!-- F-D09 (协作 X08/X09): S2 WMS 账面库存与物理料位来源严格分拆 -->
@@ -1270,8 +1321,8 @@ void SITE_LAYOUT_V4.version
           :camera="activeCamera"
           :cameras="feedStatus.safetySnapshot?.cameras ?? []"
           :control-system="activeVideoControlSystem"
-          :scs-url="selectedScsUrl"
-          :psms-url="selectedPsmsUrl"
+          :scs-url="criticalAlertScsUrl"
+          :psms-url="criticalAlertPsmsUrl"
           :safety-distance-m="demoState.safetyDistanceM"
           @close="activeCamera = null; activeVideoChannel = null"
           @select-camera="(cam) => { activeCamera = cam; focusSurveillanceCamera(cam) }"
@@ -1366,9 +1417,11 @@ void SITE_LAYOUT_V4.version
               <span class="status-led" :class="dev.status"></span>
               <b>{{ dev.id }}</b>
               <em>{{ dev.name.replace('（40t）', '') }}</em>
-              <strong :class="dev.ehms?.healthLevel">{{ dev.ehms?.healthScore }}分</strong>
+              <strong :class="dev.ehms?.healthLevel">{{ formatEhmsScoreText(dev.ehms) }}</strong>
             </div>
-            <div class="ehms-sub">{{ dev.ehms?.riskSubsystem }} · RUL {{ dev.ehms?.predictedRulDays }}d</div>
+            <div class="ehms-sub">
+              {{ dev.ehms?.riskSubsystem }} · {{ dev.ehms?.predictedRulDays != null ? `RUL ${dev.ehms.predictedRulDays}d` : 'RUL 未标定' }}
+            </div>
           </div>
         </section>
       </aside>
@@ -1380,8 +1433,9 @@ void SITE_LAYOUT_V4.version
       <nav class="theme-tabs" aria-label="大屏主题">
         <button v-for="theme in THEMES" :key="theme.id" :class="{ active: activeTheme === theme.id }" @click="applyTheme(theme.id)">{{ theme.label }}</button>
       </nav>
+      <button class="carousel-control" @click="toggleRouteGuides">{{ routeGuidesVisible ? '流线光标: 显' : '流线光标: 隐' }}</button>
       <button class="carousel-control" @click="toggleCarousel">{{ carouselPaused ? '▶ 恢复自动轮播' : 'Ⅱ 暂停自动轮播' }}</button>
-      <span>S5 只监不控 · 严禁对厂内起重机/翻箱机下发控制指令 · 给大连大.dwg V4</span>
+      <span>S5 只监不控 · 严禁对厂内起重机/翻箱机下发控制指令 · B项目场站平面图.dwg V6.2</span>
     </footer>
 
     <div v-if="alertOverlay && criticalAlert" class="alert-modal" role="alertdialog">
@@ -1394,7 +1448,20 @@ void SITE_LAYOUT_V4.version
       <div class="alert-modal-actions">
         <button @click="focusCriticalAlert(criticalAlert)">1. 定位三维工位</button>
         <button @click="inspectAlertWorkstation(criticalAlert)">2. 核查厂家状态及关联视频</button>
-        <a :href="selectedPsmsUrl" target="_blank" rel="noopener noreferrer" class="modal-link-btn">3. 进入 S1 工艺管理处置 →</a>
+        <a
+          v-if="criticalAlert.interlockReceipt?.sourceSystem === 'S4-SCS'"
+          :href="criticalAlertScsUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="modal-link-btn"
+        >3. 进入 S4 安全告警详情处置 →</a>
+        <a
+          v-else
+          :href="criticalAlertPsmsUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="modal-link-btn"
+        >3. 进入 S1 工艺管理处置 →</a>
         <button class="primary" @click="acknowledgeCritical">已核实确认</button>
       </div>
     </div>

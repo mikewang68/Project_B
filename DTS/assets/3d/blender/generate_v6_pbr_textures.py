@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-OUT_DIR = Path(r"D:\智慧仓储项目\dt-system\assets\3d\blender\textures_v6")
+OUT_DIR = (Path(__file__).resolve().parent / "textures_v6")
 FONT_BOLD = r"C:\Windows\Fonts\msyhbd.ttc"
 FONT_REG = r"C:\Windows\Fonts\msyh.ttc"
 
@@ -158,15 +158,15 @@ def make_hazard_stripe() -> None:
 
 def make_industrial_signs() -> None:
     """Generate crisp Chinese industrial signage decals using Microsoft YaHei Bold."""
-    # 1. East Main Gate Canopy Fascia Sign
+    # 1. East Main Gate Canopy Fascia Sign (De-identified as "B项目")
     img = Image.new("RGB", (1024, 192), (10, 38, 76))
     d = ImageDraw.Draw(img)
     d.rectangle([8, 8, 1015, 183], outline=(56, 206, 255), width=5)
     d.rectangle([18, 18, 1005, 173], outline=(245, 184, 52), width=2)
     f_main = load_font(62, bold=True)
     f_sub = load_font(26, bold=True)
-    d.text((512, 72), "川藏铁路智慧货运示范场站", fill=(244, 250, 255), font=f_main, anchor="mm")
-    d.text((512, 138), "SMART RAIL FREIGHT TERMINAL  ·  S5 DIGITAL TWIN", fill=(118, 224, 255), font=f_sub, anchor="mm")
+    d.text((512, 72), "B项目智慧货运示范场站", fill=(244, 250, 255), font=f_main, anchor="mm")
+    d.text((512, 138), "PROJECT B SMART RAIL FREIGHT HUB  ·  S5 DIGITAL TWIN", fill=(118, 224, 255), font=f_sub, anchor="mm")
     img.save(OUT_DIR / "sign_east_gate.png", optimize=True)
 
     # 2. 40t Gantry Crane Main Girder Banner
@@ -177,10 +177,10 @@ def make_industrial_signs() -> None:
     d.text((512, 80), "40t / 30m 门式起重机 · 严禁超载", fill=(255, 252, 240), font=f_g, anchor="mm")
     img.save(OUT_DIR / "sign_gantry_40t.png", optimize=True)
 
-    # 3. Rebar Warehouse 1..13 Bay Facade Signs
+    # 3. Rebar Warehouse 1..13 Bay Facade Signs (aligned to CAD callouts 16 -> 03/06/09/13)
     f_bay = load_font(54, bold=True)
     f_bay_sub = load_font(26, bold=True)
-    chook_bays = {3, 4, 9, 12}
+    chook_bays = {3, 6, 9, 13}
     for i in range(1, 14):
         is_c = i in chook_bays
         bg = (14, 54, 92) if not is_c else (68, 42, 14)
@@ -193,17 +193,33 @@ def make_industrial_signs() -> None:
         dr.text((144, 108), sub_txt, fill=border, font=f_bay_sub, anchor="mm")
         im.save(OUT_DIR / f"sign_bay_{i:02d}.png", optimize=True)
 
-    # 4. Silo Zone Fascia Boards (Cement & Fly Ash)
+    # 4. Silo Zone Fascia Boards (4 CAD Group Boxes: Red Cement 8 + Blue FlyAsh 12 + Green FlyAsh 10 + Yellow FlyAsh 10)
     for fname, title, sub, bg, border in (
-        ("sign_silo_cement.png", "3000T 散装水泥筒仓区", "CEMENT SILOS  ·  A区 01-08 (8×3000T)", (10, 62, 58), (52, 211, 153)),
-        ("sign_silo_flyash.png", "3000T 粉煤灰筒仓群", "FLY-ASH SILOS  ·  B-E区 09-40 (32×3000T)", (16, 46, 86), (56, 189, 248)),
+        ("sign_silo_cement.png", "水泥筒仓区（红框 8仓）", "CEMENT SILOS  ·  01-08# (2+2对称 7°斜槽)", (68, 16, 22), (248, 113, 113)),
+        ("sign_silo_flyash.png", "粉煤灰一区（蓝框 12仓）", "FLY-ASH I  ·  09-20# (3+3对称 +40.5m斜槽)", (14, 42, 92), (96, 165, 250)),
+        ("sign_silo_flyash_2.png", "粉煤灰二区（绿框 10仓）", "FLY-ASH II  ·  21-30# (3+2非对称 7°斜槽)", (12, 58, 36), (74, 222, 128)),
+        ("sign_silo_flyash_3.png", "粉煤灰三区（黄框 10仓）", "FLY-ASH III  ·  31-40# (3+2非对称 7°斜槽)", (68, 52, 10), (250, 204, 21)),
     ):
         im = Image.new("RGB", (640, 192), bg)
         dr = ImageDraw.Draw(im)
         dr.rectangle([8, 8, 631, 183], outline=border, width=6)
-        dr.text((320, 72), title, fill=(245, 252, 255), font=load_font(52, bold=True), anchor="mm")
-        dr.text((320, 140), sub, fill=border, font=load_font(24, bold=True), anchor="mm")
+        dr.text((320, 72), title, fill=(245, 252, 255), font=load_font(46, bold=True), anchor="mm")
+        dr.text((320, 140), sub, fill=border, font=load_font(23, bold=True), anchor="mm")
         im.save(OUT_DIR / fname, optimize=True)
+
+    # 5. Underground 42m3 Hopper & S-Duct Downward Exhaust Decals (matching A-A Section)
+    im_h = Image.new("RGB", (512, 144), (36, 24, 14))
+    dh = ImageDraw.Draw(im_h)
+    dh.rectangle([6, 6, 505, 137], outline=(245, 168, 44), width=5)
+    dh.text((256, 52), "42m³ 地下受料斗", fill=(255, 248, 230), font=load_font(44, bold=True), anchor="mm")
+    dh.text((256, 106), "75°顺轨前倾向下卸料 · 经底阀向提升机输料", fill=(245, 184, 52), font=load_font(21, bold=True), anchor="mm")
+    im_h.save(OUT_DIR / "sign_hopper_42m3.png", optimize=True)
+
+    im_ar = Image.new("RGB", (192, 320), (218, 228, 238))
+    da = ImageDraw.Draw(im_ar)
+    da.rectangle([6, 6, 185, 313], outline=(220, 48, 48), width=5)
+    da.polygon([(96, 268), (38, 176), (72, 176), (72, 48), (120, 48), (120, 176), (154, 176)], fill=(220, 38, 38))
+    im_ar.save(OUT_DIR / "sign_exhaust_down.png", optimize=True)
 
 
 def main() -> None:

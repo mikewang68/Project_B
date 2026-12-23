@@ -41,7 +41,7 @@ let cadDataSource: Cesium.GeoJsonDataSource | null = null
 let calibrationSource: Cesium.CustomDataSource | null = null
 let twin3d: Twin3dController | null = null
 
-const status = ref('正在加载冻结版《给大连大.dwg》局部米制平面基准与 80 项三维对象落位校核台账…')
+const status = ref('正在加载《B项目场站平面图.dwg》局部米制平面基准与 80 项三维对象落位校核台账…')
 const selectedCategory = ref<'all' | CalibrationAuditRow['category']>('all')
 const onlyPendingDecision = ref(false)
 const searchKeyword = ref('')
@@ -83,7 +83,7 @@ function buildAuditRows(): CalibrationAuditRow[] {
       ...m,
       spec: `${g.capacityT}t / 跨度${g.spanM}m`,
       basisType: 'cad_surveyed',
-      basisLabel: '给大连大.dwg 局部平面坐标',
+      basisLabel: 'B项目场站平面图.dwg 局部平面坐标',
       crossRef: 'F-D02 / F-D03 · X03(EHMS) / X10(门吊控制)',
     })
   }
@@ -99,7 +99,7 @@ function buildAuditRows(): CalibrationAuditRow[] {
       ...m,
       spec: `${g.capacityT}t / 跨度${g.spanM}m`,
       basisType: 'cad_surveyed',
-      basisLabel: '给大连大.dwg 局部平面坐标',
+      basisLabel: 'B项目场站平面图.dwg 局部平面坐标',
       crossRef: 'F-D02 / F-D03 · X03(EHMS) / X10(门吊控制)',
     })
   }
@@ -117,7 +117,7 @@ function buildAuditRows(): CalibrationAuditRow[] {
       ...m,
       spec: isChook ? '32t C型卷材钩（03/06/09/13跨）/ S=28.5m' : '20t 电磁吸盘 / S=28.5m',
       basisType: 'cad_surveyed',
-      basisLabel: '给大连大.dwg 13跨平面 + .eddx吊具细化',
+      basisLabel: 'B项目场站平面图.dwg 13跨平面 + .eddx吊具细化',
       crossRef: 'F-D02 / F-D09 · X08(WMS REBAR-BAY) / X10',
     })
   }
@@ -158,7 +158,7 @@ function buildAuditRows(): CalibrationAuditRow[] {
       ...mSouth,
       spec: '倾翻角待定型(70°/90°研发中，90°示意) + 42m³料斗',
       basisType: 'process_eddx',
-      basisLabel: '给大连大.dwg卸料室 + 11.14散料.eddx',
+      basisLabel: 'B项目场站平面图.dwg卸料室 + 11.14散料.eddx',
       crossRef: 'F-D02 / F-D06 · X09(翻箱机PLC)',
     })
     const northId = `TIPPER-0${idx + 5}`
@@ -176,7 +176,7 @@ function buildAuditRows(): CalibrationAuditRow[] {
       basisType: 'planned_schematic',
       basisLabel: '图纸8台 vs 旧表4台（待裁决）',
       pendingDecision: true,
-      decisionNote: '《给大连大.dwg》及 11-19 纪要为 8 台，旧台账为 4 台，待甲方书面确认一期纳管台数',
+      decisionNote: '《B项目场站平面图.dwg》及 11-19 纪要为 8 台，旧台账为 4 台，待甲方书面确认一期纳管台数',
       crossRef: 'F-D02 / F-D03 · 待甲方确认台账',
     })
     const mElv = measurePlacement(u.elevatorId, u.elevatorCadX, u.elevatorCadY)
@@ -190,11 +190,11 @@ function buildAuditRows(): CalibrationAuditRow[] {
       ...mElv,
       spec: 'H=40m 斗提机 + 仓顶空气斜槽',
       basisType: 'cad_surveyed',
-      basisLabel: '给大连大.dwg 局部平面坐标',
+      basisLabel: 'B项目场站平面图.dwg 局部平面坐标',
       crossRef: 'F-D02 / F-D03 · X03(EHMS) / X09(智能入库)',
     })
   })
-  const loaderSiloIndices = [0, 8, 16, 24]
+  const loaderSiloIndices = [0, 8, 20, 30]
   loaderSiloIndices.forEach((siloIdx, i) => {
     const targetSilo = SITE_LAYOUT_V4.ash.silos[siloIdx] ?? SITE_LAYOUT_V4.ash.silos[0]
     const loaderId = `LOADER-0${i + 1}`
@@ -225,7 +225,7 @@ function buildAuditRows(): CalibrationAuditRow[] {
       ...mWb,
       spec: `${wb.capacityT}t (${wb.kind === 'rail_scale' ? '静态轨道衡' : '进出厂汽车衡'})`,
       basisType: 'cad_surveyed',
-      basisLabel: '给大连大.dwg 局部平面坐标',
+      basisLabel: 'B项目场站平面图.dwg 局部平面坐标',
       crossRef: 'F-D02 / F-D09 · X08(WMS计量复核)',
     })
   }
@@ -241,7 +241,7 @@ function buildAuditRows(): CalibrationAuditRow[] {
       ...mSilo,
       spec: `Φ${s.diameterM}m × H${s.totalHeightM}m (${s.capacityT}t)`,
       basisType: 'cad_surveyed',
-      basisLabel: '给大连大.dwg 40座现建筒仓圆心',
+      basisLabel: 'B项目场站平面图.dwg 40座现建筒仓圆心',
       crossRef: 'F-D02 / F-D09 · X08(S2账面)/X09(物理料位)',
     })
   }
@@ -527,7 +527,7 @@ function onViewerReady(nextViewer: Cesium.Viewer) {
       addCalibrationOverlay()
       focusCalibrationView('all')
       status.value =
-        `【R-D01 / F-D02 实算完成】基于冻结版《给大连大.dwg》纯二维局部米制平面坐标（无国家大地投影与 DEM 高程）：实算 ${allAuditRows.length} 项对象（40 台设备含 ${pendingDecisionCount.value} 项待甲方裁决差异 + 40 座现建筒仓；另预留 68 座二期空点位），平均平面残差 ${avgResidualM.value.toFixed(2)} m、最大残差 ${maxResidualM.value.toFixed(2)} m。`
+        `【R-D01 / F-D02 实算完成】基于冻结版《B项目场站平面图.dwg》纯二维局部米制平面坐标（无国家大地投影与 DEM 高程）：实算 ${allAuditRows.length} 项对象（40 台设备含 ${pendingDecisionCount.value} 项待甲方裁决差异 + 40 座现建筒仓；另预留 68 座二期空点位），平均平面残差 ${avgResidualM.value.toFixed(2)} m、最大残差 ${maxResidualM.value.toFixed(2)} m。`
       nextViewer.scene.requestRender()
     })
     .catch((error: unknown) => {
@@ -550,7 +550,7 @@ onBeforeUnmount(() => {
   <main class="calibration-page">
     <header>
       <div>
-        <p>R-D01 / F-D02 · LOCAL METRIC CAD V6.1 · 冻结版《给大连大.dwg》局部米制平面自洽校核工作台（非大地绝对测绘）</p>
+        <p>R-D01 / F-D02 · LOCAL METRIC CAD V6.1 · 冻结版《B项目场站平面图.dwg》局部米制平面自洽校核工作台（非大地绝对测绘）</p>
         <h1>CAD 与设备模型落位校核（{{ allAuditRows.length }} 项实算台账 · 含 {{ pendingDecisionCount }} 项待裁决）</h1>
       </div>
       <div class="header-links">
@@ -576,7 +576,7 @@ onBeforeUnmount(() => {
 
     <nav class="view-controls" aria-label="校核镜头与图层叠合">
       <div class="btn-group">
-        <button type="button" @click="focusCalibrationView('all')">完整中沙坝转运站</button>
+        <button type="button" @click="focusCalibrationView('all')">完整B项目示范场站</button>
         <button type="button" @click="focusCalibrationView('steel')">钢材双轨 + 钢筋库13跨（俯视）</button>
         <button type="button" @click="focusCalibrationView('ash')">散料双轨 + 40筒仓/卸料室（俯视）</button>
       </div>

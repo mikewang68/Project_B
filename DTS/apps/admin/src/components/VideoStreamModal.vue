@@ -110,7 +110,7 @@ onBeforeUnmount(() => {
               class="vsm-media"
             />
             <iframe
-              v-else-if="camera.streamUrl && camera.streamProtocol === 'IFRAME'"
+              v-else-if="camera.streamUrl && (camera.streamProtocol === 'IFRAME' || camera.streamProtocol === 'WEBRTC')"
               :src="camera.streamUrl"
               class="vsm-media"
               title="S4 实时监控视频流"
@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
             />
             <div v-else class="vsm-unbound">
               <div class="vsm-unbound-badge">UNBOUND · 未绑定现场流媒体地址</div>
-              <div class="vsm-unbound-title">已预留 S4-SCS 浏览器可播流直连契约（HLS / MP4 / MJPEG / IFRAME）</div>
+              <div class="vsm-unbound-title">已预留 S4-SCS 浏览器可播流直连契约（HLS / WebRTC / MJPEG / MP4）</div>
               <div class="vsm-unbound-meta">
                 <span>CAD 机位：({{ camera.cadX.toFixed(1) }}, {{ camera.cadY.toFixed(1) }}, H={{ camera.cadZ }}m)</span>
                 <span>视场角：{{ camera.fovDeg }}° · 俯仰：{{ camera.pitchDeg }}° · 覆盖半径：{{ camera.rangeM }}m</span>

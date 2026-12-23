@@ -29,27 +29,27 @@ export interface BridgeCranePose {
   bridgeY: number
   /** 小车沿主梁 CAD X 横移偏移 */
   trolleyOffsetX: number
-  /** 磁吸/C型吊具离地高度 */
+  /** 抱爪夹具/C型吊具离地高度 */
   hoistHeight: number
+  /** 液压抱爪张开比例（0 = 抱紧抓取，1 = 张开对位/释放） */
+  grabOpen?: number
   payloadTons?: number
 }
 
-/** 移动式翻箱机多部件铰接姿态（X轨行 + 压门拔销 + 0°->3°->90°垂直翻转 + 顶部双扇端门掀开 + 波纹溜管下降对接 + 高频震动清仓） */
+/** 移动式翻箱机多部件铰接姿态（CAD A-A剖面：东西轨行 + 西下前铰轴 Z=1.76m + 顺轨向西前倾 75°正常/90°最大 + 西端双扇门开启 + 重力倾倒入地下42m³料斗） */
 export interface TipperPose {
   cadX: number
   cadY: number
-  /** 绕后上铰接轴(Z=3.2m)翻转角度（0° = 水平悬空1.8m，3° = 液压建压抬头，90° = 完全垂直竖立） */
+  /** 绕西下前铰轴(cadX - 3.029, cadY, Z=1.76m)顺轨向西前倾角度（0° = 水平，75° = 正常倾倒工况，90° = 最大极限角度） */
   tiltDeg: number
-  /** 顶部工程蓝液压压门爪压紧状态（0°->90°翻转全程必须为 true 防止散料受重力冲开） */
+  /** 端门液压锁爪压紧状态 */
   clampLocked?: boolean
   /** 竖向门锁插销拔出状态 */
   pinExtracted?: boolean
-  /** 左扇窄端门绕左侧铰链开启角度（0° -> 92°） */
+  /** 西端左扇门绕铰链开启角度（0° -> 105°） */
   leftDoorDeg?: number
-  /** 右扇窄端门绕右侧铰链开启角度（阶段1预开 6° 微缝，90°竖立锁定后掀开至 92°） */
+  /** 西端右扇门绕铰链开启角度（0° -> 105°） */
   rightDoorDeg?: number
-  /** 顶部灰白色波纹伸缩溜管沿 -Z 垂直下降行程（0m -> 1.2m 插入顶部敞口） */
-  bellowsDropM?: number
   vibrating?: boolean
   payloadTons?: number
   stageLabel?: string

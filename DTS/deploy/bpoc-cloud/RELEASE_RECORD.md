@@ -16,6 +16,8 @@
 > - `Deployment/dts-web` **2/2 Ready**（`bpoc-node4` / `bpoc-node5`，0 重启），实测集群 Service 与外网入口 `https://dts.bpoc.internal/dts/` 均返回 `200`，`/`→`302 /dts/`、`/dts/bigscreen`=`200`、`/dts/calibration`=`200`、GLB 模型=`200`，线上 JS 产物 `bproject.de5.net = 0` 且已全部指向 `*.bpoc.internal`；
 > - `StatefulSet/dts-api`（`2/2`）保持存量未改动。
 
+> **源码合流说明（2026-12-23 晚，仅源码合入 Git，非线上发版）**：本提交已将独立目录 `dt-system` 中 11-25 三维评审修正（顺轨前倾 75°/90° 入地下 42m³ 料斗、桥吊液压抱爪、东风 4D 双司机室机车与一车双箱平车、车辆道路动线、全场标识脱敏为“B项目”）、12-01/12-02 SCS `SYS-I-13/14` 与 EHMS `health-summary` 对接增强、12-22 PSMS 标准只读适配器与作业进度面板、12-23 `CAD-ZSB-V1.1` 默认坐标版本，与 `efe36fcf` 的 `*.bpoc.internal` 路由及 CORS 迁移精准合流。本侧验证：后端单测 10/10、前端单测 7/7、`vue-tsc` 0 错误、`verify_dts_v4.py` 19/19（30 个 Draco GLB）、无头 Edge E2E 5/5（`s1Writes=0`、`tokenLeaks=0`）。**线上 `Deployment/dts-web` 仍为 `release-9012ceab1696d5e5`（尚未包含本次 PSMS 面板），`StatefulSet/dts-api` 仍保持存量未动**；后续重出镜像与滚动上线须先确认 DTS API 入云部署归属、HAProxy API 转发及 `DTS_PSMS_ENABLED` 授权（默认仍为 `0`）。
+
 ## 2. 上线与回退指令（仅操作 `bpoc-cloud` 下 `Deployment/dts-web`）
 
 ```bash

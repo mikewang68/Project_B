@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as Cesium from 'cesium'
 import CesiumViewer from '@/components/cesium/CesiumViewer.vue'
+import PsmsProcessProgressPanel from '@/components/PsmsProcessProgressPanel.vue'
 import VideoStreamModal from '@/components/VideoStreamModal.vue'
 import type { LightingPreset } from '@/components/cesium/cesiumInit'
 import { setupCameraInteraction } from '@/components/cesium/cameraControl'
 import { filterByCategory } from '@/components/cesium/layerManager'
-import { CAD_GEOJSON_URL } from '@/config/runtime'
+import { API_BASE_URL, CAD_GEOJSON_URL } from '@/config/runtime'
+import {
+  PsmsProcessPoller,
+  createInitialPsmsProgressState,
+  type PsmsMergedTaskItem,
+  type PsmsProgressState,
+} from '@/services/psmsProcessClient'
 import {
   buildDefaultSafetySnapshotV6,
   buildDefaultStorageSnapshotV6,
@@ -24,9 +31,12 @@ import {
   REQUIREMENT_FUNCTION_MATRIX,
   VENDOR_CONTROL_SYSTEMS,
   buildEhmsAssetUrl,
+  buildPsmsAlertUrl,
   buildPsmsTaskUrl,
   buildScsAlertUrl,
+  buildScsEventDeepLink,
   buildWmsLocationUrl,
+  formatEhmsScoreText,
   getCrossSystemLinks,
   getStorageSummaryForTarget,
   probeReadonly405Guard,
@@ -86,10 +96,11 @@ let lastFocusTag = ''
 let userCameraHold = false
 let smoothedTrackState: (Required<Pick<CameraTrackTarget, 'cadX' | 'cadY' | 'cadZ' | 'headingDeg' | 'pitchDeg' | 'range'>> & {
   tag: string
+  lastAtMs: number
 }) | null = null
 let removeCanvasInteractionListeners: (() => void) | null = null
 
-const layers = ref({ track: true, area: true, cargo: false, health: true, personnel: false, planned: true, reservedSilos: false })
+const layers = ref({ track: true, area: true, cargo: false, health: true, personnel: false, planned: true, reservedSilos: false, routeGuides: false })
 const detailVisible = ref(false)
 const vendorDrawerOpen = ref(false)
 const reqMatrixOpen = ref(false)
@@ -124,11 +135,11 @@ const cinemaTourRunning = ref(false)
 let cinemaTourTimer: ReturnType<typeof setInterval> | null = null
 let cinemaTourIdx = 0
 const CINEMA_TOUR_STOPS: Array<{ title: string; target: CameraFocusTarget }> = [
-  { title: '① 全站 1.27km 鸟瞰全景（给大连大.dwg V6）', target: { cadX: 3920, cadY: 1625, cadZ: 12, headingDeg: 18, pitchDeg: -30, range: 640, durationSec: 2.2 } },
+  { title: '① 全站 1.27km 鸟瞰全景（B项目场站平面图.dwg V6.2）', target: { cadX: 3920, cadY: 1625, cadZ: 12, headingDeg: 18, pitchDeg: -30, range: 640, durationSec: 2.2 } },
   { title: '② 东大门 40m 雨棚、货运综合楼与光伏停车场', target: { cadX: 4465, cadY: 1645, cadZ: 8, headingDeg: -34, pitchDeg: -22, range: 230, durationSec: 2.0 } },
-  { title: '③ 散料区 40 座 3000T 筒仓群与 4 组 8 台移动翻箱机', target: { cadX: 3860, cadY: 1555, cadZ: 18, headingDeg: -22, pitchDeg: -24, range: 240, durationSec: 2.0 } },
+  { title: '③ 散料区 40 座四色分组筒仓、7°空气斜槽与 75°前倾翻箱卸料棚', target: { cadX: 3853, cadY: 1545, cadZ: 14, headingDeg: 16, pitchDeg: -22, range: 185, durationSec: 2.0 } },
   { title: '④ 23,882㎡ 钢筋库 01~13 跨、外伸月台轨道梁与 40t 门吊', target: { cadX: 3745, cadY: 1672, cadZ: 12, headingDeg: -18, pitchDeg: -22, range: 215, durationSec: 2.0 } },
-  { title: '⑤ DF7G 内燃调车机车牵引专列与 100t 轨道衡', target: { cadX: 3630, cadY: 1590, cadZ: 6, headingDeg: 28, pitchDeg: -20, range: 170, durationSec: 2.0 } },
+  { title: '⑤ 东风4D双司机室机车牵引 8车16箱专列与 100t 轨道衡', target: { cadX: 3860, cadY: 1518, cadZ: 6, headingDeg: -28, pitchDeg: -20, range: 135, durationSec: 2.0 } },
 ]
 const cinemaTourLabel = ref('')
 const activeRegion = ref<RegionCode>('SHEN_TIE')
@@ -161,7 +172,66 @@ function toggleAllPanels() {
   panelOpen.device = next
   panelOpen.stock = next
 }
-const dataMode = ref<DataSourceMode>(DEFAULT_DATA_MODE)
+const dataMode = ref<DataSourceMode>(
+  new URL(window.location.href).searchParams.get('mode') === 'realtime_readonly'
+    ? 'realtime_readonly'
+    : new URL(window.location.href).searchParams.get('mode') === 'offline_sim'
+      ? 'offline_sim'
+      : DEFAULT_DATA_MODE,
+)
+const envPsmsRefreshMs = Number(import.meta.env.VITE_PSMS_REFRESH_MS)
+const pinnedPsmsRefreshMs =
+  Number.isFinite(envPsmsRefreshMs) && envPsmsRefreshMs >= 1000 ? envPsmsRefreshMs : undefined
+const s1DispatchUrl = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bpoc.internal/'
+const s2WmsUrl = crossLinks.find((c) => c.key === 'S2')?.url ?? 'https://wms.bpoc.internal/'
+const psmsProgressState = reactive<PsmsProgressState>(
+  createInitialPsmsProgressState(activeRegion.value, pinnedPsmsRefreshMs ?? 3000, s1DispatchUrl),
+)
+const activePsmsTaskId = ref<string | null>(null)
+let psmsPoller: PsmsProcessPoller | null = null
+
+function ensurePsmsPollerStarted() {
+  if (!psmsPoller) {
+    psmsPoller = new PsmsProcessPoller({
+      apiBaseUrl: API_BASE_URL,
+      regionId: activeRegion.value,
+      psmsPageBaseUrl: s1DispatchUrl,
+      refreshIntervalMs: pinnedPsmsRefreshMs,
+      onChange: (nextState) => {
+        Object.assign(psmsProgressState, nextState)
+        if (
+          activePsmsTaskId.value &&
+          !nextState.items.some((item) => item.taskId === activePsmsTaskId.value)
+        ) {
+          activePsmsTaskId.value = nextState.activeItems[0]?.taskId ?? nextState.items[0]?.taskId ?? null
+        } else if (!activePsmsTaskId.value && nextState.activeItems.length > 0) {
+          activePsmsTaskId.value = nextState.activeItems[0].taskId
+        }
+      },
+    })
+  }
+  psmsPoller.setRegionId(activeRegion.value)
+  psmsPoller.start()
+}
+
+function stopPsmsPoller() {
+  psmsPoller?.stop()
+  psmsPoller = null
+}
+
+function selectPsmsMergedTask(task: PsmsMergedTaskItem) {
+  processTrackMode.value = 'f_d07_live'
+  activePsmsTaskId.value = task.taskId
+  // 严禁自行推断设备位置：仅当接口真实返回已知 device/storage 编码时才聚焦三维场景
+  const candidateDev = task.device ? resolveDeviceIdFromAssetCode(task.device) : ''
+  if (candidateDev && deviceStore.devices[candidateDev]) {
+    selectDeviceFromList(candidateDev)
+    return
+  }
+  if (task.storage && (task.storage.startsWith('SILO-') || task.storage.startsWith('REBAR-BAY-'))) {
+    selectDeviceFromList(task.storage)
+  }
+}
 const feedStatus = reactive<DtsFeedStatus>({
   mode: DEFAULT_DATA_MODE,
   quality: DEFAULT_DATA_MODE === 'offline_sim' ? 'SIM' : 'GOOD',
@@ -194,7 +264,7 @@ const demoState = reactive<ProcessDemoState>({
   phaseIndex: 0,
   stepCount: 5,
   title: '就绪：一键启动散料或钢材全流程演示',
-  narration: '基于 给大连大.dwg 与 2026.11.14 工艺细化图',
+  narration: '基于 B项目场站平面图.dwg 与工艺细化方案驱动',
   progress: 0,
   payloadTons: 0,
   safetyDistanceM: 28.5,
@@ -220,27 +290,71 @@ const selectedStorageSummary = computed(() =>
   getStorageSummaryForTarget(selectedInfo.id, feedStatus.storageLocations),
 )
 
-const selectedPsmsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bpoc.internal/production-dispatch/'
-  return buildPsmsTaskUrl(base, {
-    taskId: activeLiveTask.value?.taskId,
-    planNo: activeLiveTask.value?.planNo,
-    deviceId: selectedInfo.id || undefined,
-    step: demoState.stepIndex + 1,
-  })
+const resolvedPsmsPageBaseUrl = computed(() => psmsProgressState.psmsPageBaseUrl || s1DispatchUrl)
+const selectedPsmsUrl = computed(() =>
+  buildPsmsTaskUrl(resolvedPsmsPageBaseUrl.value, {
+    taskId:
+      activePsmsTaskId.value ??
+      (dataMode.value === 'realtime_readonly' ? psmsProgressState.activeItems[0]?.taskId : undefined) ??
+      activeLiveTask.value?.taskId,
+  }),
+)
+const selectedPsmsAlertUrl = computed(() => {
+  const matched =
+    alertStore.alerts.find(
+      (a) =>
+        !a.handled &&
+        (a.targetId === selectedInfo.id || a.interlockReceipt?.sourceSystem === 'S1-PSMS' || Boolean(a.exceptionId)),
+    ) ?? null
+  return buildPsmsAlertUrl(
+    resolvedPsmsPageBaseUrl.value,
+    matched,
+    activePsmsTaskId.value ?? activeLiveTask.value?.taskId,
+  )
 })
+function getAlertPsmsUrl(alert: (typeof alertStore.alerts)[number]): string {
+  return buildPsmsAlertUrl(
+    resolvedPsmsPageBaseUrl.value,
+    alert,
+    activePsmsTaskId.value ?? activeLiveTask.value?.taskId,
+  )
+}
 const selectedWmsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S2')?.url ?? 'https://wms.bpoc.internal/'
-  return buildWmsLocationUrl(base, selectedInfo.id || undefined, selectedStorageSummary.value?.batchNo ?? undefined)
+  return buildWmsLocationUrl(s2WmsUrl, selectedInfo.id || undefined, selectedStorageSummary.value?.batchNo ?? undefined)
 })
 const selectedEhmsUrl = computed(() => {
   const base = crossLinks.find((c) => c.key === 'S3')?.url ?? 'https://ehms.bpoc.internal/ehm/'
-  return buildEhmsAssetUrl(base, selectedInfo.id || undefined)
+  return buildEhmsAssetUrl(base, selectedInfo.id || undefined, {
+    detailUrl: selectedDeviceState.value?.ehms?.detailUrl,
+    ehmsDeviceId: selectedDeviceState.value?.ehms?.ehmsDeviceId,
+  })
 })
+const s4SafetyUrl = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bpoc.internal/'
 const selectedScsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bpoc.internal/'
-  return buildScsAlertUrl(base, { deviceId: selectedInfo.id || undefined })
+  const matched =
+    alertStore.alerts.find(
+      (a) =>
+        !a.handled &&
+        a.interlockReceipt?.sourceSystem === 'S4-SCS' &&
+        (a.targetId === selectedInfo.id || Boolean(a.eventId) || Boolean(a.detailDeepLink)),
+    ) ?? null
+  if (matched) {
+    return buildScsEventDeepLink(s4SafetyUrl, matched, {
+      deviceId: selectedInfo.id || undefined,
+      taskId: activeLiveTask.value?.taskId,
+    })
+  }
+  return buildScsAlertUrl(s4SafetyUrl, {
+    deviceId: selectedInfo.id || undefined,
+    taskId: activeLiveTask.value?.taskId,
+  })
 })
+function getAlertScsUrl(alert: (typeof alertStore.alerts)[number]): string {
+  return buildScsEventDeepLink(s4SafetyUrl, alert, {
+    deviceId: alert.targetId || undefined,
+    taskId: activeLiveTask.value?.taskId,
+  })
+}
 
 const showDiagnostics = ref(new URL(window.location.href).searchParams.has('diag'))
 const diag = reactive({
@@ -256,10 +370,18 @@ const diag = reactive({
 function syncDeviceHealthOverlay() {
   if (!twin3d) return
   const items: DeviceHealthOverlayItemV6[] = Object.values(deviceStore.devices).map((d) => {
-    const score = d.ehms?.healthScore ?? 92
+    const score = d.ehms?.healthScore ?? null
     const level: DeviceHealthOverlayItemV6['healthLevel'] =
       d.ehms?.healthLevel ??
-      (d.status === 'fault' || score < 65 ? 'critical' : score < 76 ? 'risk' : score < 86 ? 'attention' : 'healthy')
+      (score == null
+        ? 'unknown'
+        : d.status === 'fault' || score < 65
+          ? 'critical'
+          : score < 76
+            ? 'risk'
+            : score < 86
+              ? 'attention'
+              : 'healthy')
     const provenance: DataProvenance =
       (d.ehms?.dataSource as DataProvenance | undefined) ??
       (activeRegion.value !== 'SHEN_TIE'
@@ -273,6 +395,7 @@ function syncDeviceHealthOverlay() {
       status: d.status,
       healthScore: score,
       healthLevel: level,
+      summaryStatus: d.ehms?.summaryStatus,
       activeAlarmCount: d.ehms?.activeAlarmCount ?? alertStore.alerts.filter((a) => !a.handled && a.targetId === d.id).length,
       dataSource: provenance,
     }
@@ -354,6 +477,10 @@ function applyUrlDeepLinkParams() {
     jumpToProcessStep(idx)
   }
   if (taskParam) {
+    processTrackMode.value = 'f_d07_live'
+    activePsmsTaskId.value = taskParam
+    panelOpen.stock = true
+    ensurePsmsPollerStarted()
     const matched = liveTaskList.value.find((t) => t.taskId === taskParam || t.planNo === taskParam)
     if (matched) selectLiveTaskNode(matched)
   }
@@ -551,9 +678,14 @@ function createRuntime(): UnifiedProcessRuntime {
           pitchDeg: target.pitchDeg,
           range: target.range,
           tag: nextTag,
+          lastAtMs: performance.now(),
         }
       } else {
-        const alpha = target.smoothing ?? 0.24
+        const nowMs = performance.now()
+        const dtScale = Math.max(0.25, Math.min(3.5, (nowMs - smoothedTrackState.lastAtMs) / 16.667))
+        smoothedTrackState.lastAtMs = nowMs
+        const baseAlpha = Math.min(0.85, (target.smoothing ?? 0.28) * 1.35)
+        const alpha = 1 - Math.pow(1 - baseAlpha, dtScale)
         smoothedTrackState.cadX += (target.cadX - smoothedTrackState.cadX) * alpha
         smoothedTrackState.cadY += (target.cadY - smoothedTrackState.cadY) * alpha
         smoothedTrackState.cadZ += ((target.cadZ ?? 2.2) - smoothedTrackState.cadZ) * alpha
@@ -570,19 +702,39 @@ function createRuntime(): UnifiedProcessRuntime {
       smoothedTrackState = null
       if (viewer) releaseCameraTrack(viewer)
     },
-    setDeviceStatus: (id, status) => deviceStore.updateDevice(id, status),
+    setDeviceStatus: (id, status) => {
+      if (deviceStore.devices[id]?.status !== status) {
+        deviceStore.updateDevice(id, status)
+      }
+    },
     setEquipmentLabel: (id, text) => twin3d?.setEquipmentLabel(id, text),
     setStockyardQuantity: (cargoId, quantity) => {
       const cargo = cargoItems.value.find((item) => item.id === cargoId)
-      if (cargo) {
+      if (cargo && cargo.quantity !== quantity) {
         cargo.quantity = quantity
         cargo.warning = quantity / cargo.capacity >= 0.8
         phase6Layers?.syncCargo(cargoItems.value)
       }
     },
+    setSiloInventory: (siloId, tons) => {
+      const list = feedStatus.storageLocations ?? []
+      const hit = list.find((s) => s.locationId === siloId)
+      if (hit) {
+        const prev = Math.round(hit.availableTon)
+        if (prev !== tons) {
+          hit.availableTon = tons
+          hit.fillRatio = Math.max(0, Math.min(1, tons / (hit.capacityTon || 3000)))
+          hit.highLevelWarning = hit.fillRatio >= 0.85
+          twin3d?.syncStorageOverlay(list)
+          if (selectedInfo.id === siloId && selectedInfo.params) {
+            selectedInfo.params['S2账面库存(X08)'] = `${tons.toLocaleString()} t（账面满仓比 ${Math.round(hit.fillRatio * 100)}%）`
+          }
+        }
+      }
+    },
     setOperationState: (taskId, progress, status) => {
       const task = operationTasks.value.find((item) => item.id === taskId)
-      if (task) {
+      if (task && (task.progress !== progress || task.status !== status)) {
         task.progress = progress
         task.status = status
       }
@@ -618,9 +770,7 @@ function switchProcessTrackMode(nextMode: ProcessTrackMode) {
   processTrackMode.value = nextMode
   if (nextMode === 'f_d07_live') {
     demoController?.pause()
-    if (activeLiveTask.value) {
-      selectLiveTaskNode(activeLiveTask.value)
-    }
+    ensurePsmsPollerStarted()
   }
 }
 
@@ -666,8 +816,12 @@ function triggerRequirementFunction(item: RequirementFunctionItem) {
     singleStepMode.value = true
     jumpToProcessStep(1)
   } else if (item.fnId === 'F-D07') {
-    const waitTask = liveTaskList.value.find((t) => t.stepStatus === 'HANDOVER_WAIT') ?? liveTaskList.value[0]
-    if (waitTask) selectLiveTaskNode(waitTask)
+    processTrackMode.value = 'f_d07_live'
+    panelOpen.left = true
+    panelOpen.stock = true
+    ensurePsmsPollerStarted()
+    const firstActive = psmsProgressState.activeItems[0]
+    if (firstActive) selectPsmsMergedTask(firstActive)
   } else if (item.fnId === 'F-D08') {
     vendorDrawerOpen.value = true
     void runReadonly405Probe()
@@ -732,6 +886,7 @@ function switchSteelSubMode(mode: SteelSubMode) {
 function onRegionChange(nextRegion: RegionCode) {
   activeRegion.value = nextRegion
   dataService?.setRegionId(nextRegion)
+  psmsPoller?.setRegionId(nextRegion)
 }
 
 function selectDeviceFromList(id: string) {
@@ -753,9 +908,14 @@ function toggleDataMode() {
   const next: DataSourceMode = dataMode.value === 'offline_sim' ? 'realtime_readonly' : 'offline_sim'
   dataMode.value = next
   dataService?.setMode(next)
-  if (!simRunning.value && next === 'realtime_readonly') {
-    simRunning.value = true
-    dataService?.start('realtime_readonly', 5000)
+  if (next === 'realtime_readonly') {
+    ensurePsmsPollerStarted()
+    if (!simRunning.value) {
+      simRunning.value = true
+      dataService?.start('realtime_readonly', 5000)
+    }
+  } else if (processTrackMode.value !== 'f_d07_live') {
+    stopPsmsPoller()
   }
 }
 
@@ -824,13 +984,14 @@ function startPhase6Simulation() {
   }, 4500)
 }
 
-function toggleLayer(category: 'track' | 'area' | 'cargo' | 'health' | 'personnel' | 'planned' | 'reservedSilos') {
+function toggleLayer(category: 'track' | 'area' | 'cargo' | 'health' | 'personnel' | 'planned' | 'reservedSilos' | 'routeGuides') {
   layers.value[category] = !layers.value[category]
   if (category === 'cargo') twin3d?.setStorageOverlayVisible(layers.value.cargo)
   else if (category === 'health') twin3d?.setHealthOverlayVisible(layers.value.health)
   else if (category === 'personnel') twin3d?.setSafetyOverlayVisible(layers.value.personnel)
   else if (category === 'planned') twin3d?.setPlannedZonesVisible(layers.value.planned)
   else if (category === 'reservedSilos') setCategoryVisible('silo_reserved', layers.value.reservedSilos)
+  else if (category === 'routeGuides') twin3d?.setRouteGuidesVisible(layers.value.routeGuides)
   else setCategoryVisible(category, layers.value[category])
 }
 
@@ -912,8 +1073,24 @@ function closeDetail() {
   detailVisible.value = false
 }
 
+onMounted(() => {
+  const sp = new URL(window.location.href).searchParams
+  if (sp.get('panel') === 'stock') {
+    panelOpen.stock = true
+  } else if (sp.get('panel') === 'left') {
+    panelOpen.left = true
+  }
+  if (dataMode.value === 'realtime_readonly' || sp.get('taskId') || sp.get('fn')?.toUpperCase() === 'F-D07') {
+    if (sp.get('taskId') || sp.get('fn')?.toUpperCase() === 'F-D07') {
+      processTrackMode.value = 'f_d07_live'
+    }
+    ensurePsmsPollerStarted()
+  }
+})
+
 onBeforeUnmount(() => {
   stopCinemaTour()
+  stopPsmsPoller()
   if (diagTimer) clearInterval(diagTimer)
   removeCanvasInteractionListeners?.()
   removeCanvasInteractionListeners = null
@@ -933,7 +1110,7 @@ onBeforeUnmount(() => {
     <header class="home-header">
       <div class="title-group">
         <span class="home-title">数字孪生可视化系统（S5）</span>
-        <span class="cad-badge">中沙坝转运站 · 给大连大.dwg V6 Draco/PBR 实测基准</span>
+        <span class="cad-badge">B项目示范场站 · 场站平面图.dwg V6.2 Draco/PBR 实测基准</span>
       </div>
       <div class="home-actions">
         <select class="region-select" :value="activeRegion" @change="onRegionChange(($event.target as HTMLSelectElement).value as RegionCode)">
@@ -1034,7 +1211,7 @@ onBeforeUnmount(() => {
             type="button"
             class="proc-badge-btn"
             :class="{ active: activeProcess === 'steel' }"
-            title="切换至钢材工艺链（40t门吊+20t磁吸/32t C型钩室内桥吊）"
+            title="切换至钢材工艺链（40t门吊+20t液压抱爪/32t C型钩室内桥吊）"
             @click="switchProcess('steel')"
           >
             钢材链
@@ -1044,10 +1221,10 @@ onBeforeUnmount(() => {
               type="button"
               class="proc-sub-btn"
               :class="{ active: steelSubMode === 'rebar_magnet' }"
-              title="螺纹钢 20t 电磁吸盘桥吊 (07跨)"
+              title="螺纹钢 20t 液压同步抱爪桥吊 (07跨)"
               @click="switchSteelSubMode('rebar_magnet')"
             >
-              20t磁吸
+              20t抱爪
             </button>
             <button
               type="button"
@@ -1159,6 +1336,10 @@ onBeforeUnmount(() => {
           <input type="checkbox" :checked="layers.reservedSilos" @change="toggleLayer('reservedSilos')" />
           <span class="dot" style="background: #f59e0b"></span> 二期68座筒仓规划线 (默认留白)
         </label>
+        <label class="layer-item">
+          <input type="checkbox" :checked="layers.routeGuides" @change="toggleLayer('routeGuides')" />
+          <span class="dot" style="background: linear-gradient(90deg, #facc15, #38bdf8)"></span> 货车黄/蓝流线与跟拍光标
+        </label>
         <div class="v6-dock-summary" title="S2/S3/S4 真实数据直连接口契约已就绪，上游接入后自动切换 LIVE 实测态">
           <span>接口直连:</span>
           <b :class="{ live: liveStorageCount > 0 }">S2 {{ liveStorageCount > 0 ? `LIVE(${liveStorageCount})` : '预留就绪' }}</b>
@@ -1207,7 +1388,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="activeProcess === 'steel'" class="submode-tabs">
               <button :class="{ active: steelSubMode === 'rebar_magnet' }" @click="switchSteelSubMode('rebar_magnet')">
-                20t磁吸·螺纹钢(07跨)
+                20t抱爪·螺纹钢(07跨)
               </button>
               <button :class="{ active: steelSubMode === 'coil_chook' }" @click="switchSteelSubMode('coil_chook')">
                 32t C型·卷材(03跨)
@@ -1237,33 +1418,13 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
-            <div class="live-task-list" aria-label="F-D07 S1真实任务节点列表">
-              <button
-                v-for="t in liveTaskList"
-                :key="t.taskId"
-                type="button"
-                class="live-task-item"
-                :class="{ active: activeLiveTask?.taskId === t.taskId, wait: t.stepStatus === 'HANDOVER_WAIT' }"
-                @click="selectLiveTaskNode(t)"
-              >
-                <div class="lt-top">
-                  <b>{{ t.planNo }}</b>
-                  <em :class="t.stepStatus.toLowerCase()">
-                    {{ t.stepStatus === 'HANDOVER_WAIT' ? '交接等待' : t.stepStatus === 'COMPLETED' ? '已完成' : `工序${t.currentStepIndex}/${t.totalSteps ?? 5}` }}
-                  </em>
-                </div>
-                <div class="lt-sub">{{ t.cargoName }} ({{ t.tonnage }}t)</div>
-              </button>
-            </div>
-            <div v-if="activeLiveTask" class="live-task-detail">
-              <div class="demo-step">[{{ activeLiveTask.qualityCode }}] {{ activeLiveTask.contractNote }}</div>
-              <div v-if="activeLiveTask.handoverWaitReason" class="demo-note warn-note">
-                {{ activeLiveTask.handoverWaitReason }}
-              </div>
-              <a :href="selectedPsmsUrl" target="_blank" rel="noopener noreferrer" class="s1-task-jump">
-                进入 S1 工艺管理系统处置该工单 (X04) →
-              </a>
-            </div>
+            <PsmsProcessProgressPanel
+              :state="psmsProgressState"
+              :active-task-id="activePsmsTaskId"
+              :psms-page-base-url="resolvedPsmsPageBaseUrl"
+              :wms-base-url="s2WmsUrl"
+              @select-task="selectPsmsMergedTask"
+            />
           </template>
         </div>
 
@@ -1300,7 +1461,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="selectedDeviceState?.ehms" class="ehms-box">
             <div class="ehms-head">
-              <span>[F-D03·X03] S3 EHMS 健康: <b>{{ selectedDeviceState.ehms.healthScore }} 分</b></span>
+              <span>[F-D03·X03] S3 EHMS 健康: <b>{{ formatEhmsScoreText(selectedDeviceState.ehms) }}</b></span>
               <a :href="selectedEhmsUrl" target="_blank" rel="noopener noreferrer">BOM详情 →</a>
             </div>
             <small>{{ selectedDeviceState.ehms.riskReason }}</small>
@@ -1486,7 +1647,7 @@ onBeforeUnmount(() => {
           >
             <span class="device-dot" :style="{ background: d.status === 'ok' ? '#34D399' : d.status === 'standby' ? '#F5B84C' : d.status === 'fault' ? '#EF4444' : '#2B6FE0' }"></span>
             <span class="device-name">{{ d.id }} · {{ d.name.slice(0, 10) }}</span>
-            <span class="device-score">{{ d.ehms?.healthScore ?? 92 }}分</span>
+            <span class="device-score">{{ formatEhmsScoreText(d.ehms) }}</span>
             <span class="device-status">{{ deviceStore.getStatusName(String(id)) }}</span>
           </div>
         </div>
@@ -1500,6 +1661,24 @@ onBeforeUnmount(() => {
           >
             <span class="alert-level" :class="a.level">{{ a.level === 'critical' ? '紧急' : a.level === 'warning' ? '预警' : '提示' }}</span>
             <span class="alert-text">{{ a.targetName }} {{ a.message }}</span>
+            <a
+              v-if="a.exceptionId || a.interlockReceipt?.sourceSystem === 'S1-PSMS'"
+              :href="getAlertPsmsUrl(a)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="alert-psms-jump"
+              title="EXT_BIZ_LNK -> PSMS GYE073 按异常联查"
+              @click.stop
+            >处置→</a>
+            <a
+              v-else-if="a.eventId || a.detailDeepLink || a.interlockReceipt?.sourceSystem === 'S4-SCS'"
+              :href="getAlertScsUrl(a)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="alert-psms-jump"
+              title="EXT_SCS_LNK -> SCS API_SCS_EX_EVENT_LNK 安全事件详情"
+              @click.stop
+            >S4复核→</a>
           </div>
           <div v-if="alertStore.alerts.length === 0" class="alert-empty">SCS 联锁正常 · 间距 {{ demoState.safetyDistanceM.toFixed(1) }}m</div>
         </div>
@@ -1516,7 +1695,13 @@ onBeforeUnmount(() => {
       >
         <span class="dock-arrow">◂</span>
         <span>仓容与进度</span>
-        <span class="dock-pct">{{ demoState.progress }}%</span>
+        <span class="dock-pct">
+          {{
+            dataMode === 'realtime_readonly' || processTrackMode === 'f_d07_live'
+              ? `${psmsProgressState.counts.active}单`
+              : `${demoState.progress}%`
+          }}
+        </span>
       </button>
 
       <transition name="slide-right">
@@ -1537,10 +1722,21 @@ onBeforeUnmount(() => {
         </div>
         <div class="phase6-section">
           <div class="data-title">F-D06/F-D07 作业进度与联锁校验</div>
-          <div v-for="task in operationTasks.slice(0, 2)" :key="task.id" class="operation-row">
-            <div class="operation-meta"><span>{{ task.name }}</span><span>{{ task.progress }}%</span></div>
-            <div class="progress-track"><span :class="task.status" :style="{ width: `${task.progress}%` }"></span></div>
-          </div>
+          <PsmsProcessProgressPanel
+            v-if="dataMode === 'realtime_readonly' || processTrackMode === 'f_d07_live'"
+            compact
+            :state="psmsProgressState"
+            :active-task-id="activePsmsTaskId"
+            :psms-page-base-url="resolvedPsmsPageBaseUrl"
+            :wms-base-url="s2WmsUrl"
+            @select-task="selectPsmsMergedTask"
+          />
+          <template v-else>
+            <div v-for="task in operationTasks.slice(0, 2)" :key="task.id" class="operation-row">
+              <div class="operation-meta"><span>{{ task.name }}</span><span>{{ task.progress }}%</span></div>
+              <div class="progress-track"><span :class="task.status" :style="{ width: `${task.progress}%` }"></span></div>
+            </div>
+          </template>
           <div class="interlock-mini">
             <span v-for="chk in demoState.interlockChecks.slice(0, 2)" :key="chk.label">✔ {{ chk.label }}</span>
           </div>
@@ -1553,7 +1749,7 @@ onBeforeUnmount(() => {
         :camera="activeCamera"
         :cameras="allSurveillanceCameras"
         :scs-url="selectedScsUrl"
-        :psms-url="selectedPsmsUrl"
+        :psms-url="selectedPsmsAlertUrl"
         :safety-distance-m="demoState.safetyDistanceM"
         @close="activeCamera = null"
         @select-camera="openCameraModal"
@@ -1930,11 +2126,13 @@ onBeforeUnmount(() => {
       }
       .alert-list { padding: 4px 10px 8px; border-top: 1px solid var(--border-color); }
       .alert-item {
-        display: flex; gap: 6px; padding: 2px 0; font-size: 11px;
+        display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 11px;
         .alert-level {
           padding: 0 4px; border-radius: 3px; background: var(--status-warn); color: #0b1b30; font-size: 10px; flex: none;
           &.critical { background: var(--status-error); color: #ffffff; }
         }
+        .alert-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .alert-psms-jump { flex: none; color: #38bdf8; text-decoration: none; font-size: 10px; font-weight: 600; &:hover { text-decoration: underline; } }
       }
       .alert-empty { color: var(--text-secondary); font-size: 11px; }
     }

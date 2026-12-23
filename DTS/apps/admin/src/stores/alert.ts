@@ -19,6 +19,13 @@ export interface InterlockReceipt {
   >
 }
 
+export interface AlertPoseLocalM {
+  xM: number
+  yM: number
+  zM: number
+  accuracyM?: number
+}
+
 export interface AlertItem {
   id: string
   level: 'info' | 'warning' | 'critical'
@@ -27,6 +34,12 @@ export interface AlertItem {
   message: string
   time: string
   handled: boolean
+  exceptionId?: string
+  taskId?: string
+  eventId?: string
+  detailDeepLink?: string
+  coordinateVersion?: string
+  pose?: AlertPoseLocalM
   interlockReceipt?: InterlockReceipt
 }
 
@@ -45,6 +58,12 @@ export const useAlertStore = defineStore('alert', () => {
       existing.targetId = alert.targetId
       existing.targetName = alert.targetName
       existing.message = alert.message
+      existing.exceptionId = alert.exceptionId ?? existing.exceptionId
+      existing.taskId = alert.taskId ?? existing.taskId
+      existing.eventId = alert.eventId ?? existing.eventId
+      existing.detailDeepLink = alert.detailDeepLink ?? existing.detailDeepLink
+      existing.coordinateVersion = alert.coordinateVersion ?? existing.coordinateVersion
+      existing.pose = alert.pose ?? existing.pose
       existing.interlockReceipt = receipt
       existing.time = new Date().toISOString()
     } else {

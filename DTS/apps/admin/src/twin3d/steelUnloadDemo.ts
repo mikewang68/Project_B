@@ -123,9 +123,12 @@ const WB_OUT = SITE_LAYOUT_V4.weighbridges[0]
 // Dedicated Empty Demo Drop Slot inside Bay 07 / Bay 03 matching exact warehouse stack grid (2-col sx=±6.5, 4-row Y=1682.5..1709.5)
 const STACK_OFFSET_X = 6.5
 const BC_STACK_Y = 1709.5
-const CARGO_ON_WAGON_Z = 2.02 // flush on open rail flatcar timber bolsters (1.64 + 0.38)
+const RAIL_TOP_Z = 0.39
+const WAGON_PITCH = 16.36
+const LOCO_COUPLE_GAP = 18.73
+const CARGO_ON_WAGON_Z = 2.16 // flush on open rail flatcar timber bolsters at RAIL_TOP_Z = 0.39m
 const CARGO_ON_APRON_Z = 0.50 // flush on handover pad (+0.09 + 0.38)
-const CARGO_ON_SLOT_Z = 0.62 // flush on warehouse dunnage sleepers (+0.24 + 0.38), identical to all other warehouse stacks!
+const CARGO_ON_SLOT_Z = 0.62 // flush on warehouse dunnage sleepers (+0.24 + 0.38)
 
 const WB_IN_HEADING = 180 - (WB_IN.angleDeg ?? 10.95)
 const WB_OUT_HEADING = -(WB_OUT.angleDeg ?? 59.0)
@@ -169,17 +172,17 @@ const BC03_HOME: BridgeCranePose = {
 }
 
 const BC_APRON_Y = APRON_TARGET_Y
-const WAGON_START_OFFSET_X = -92
-const TRUCK_STANDBY_STAGING: VehiclePose = { cadX: 4032.0, cadY: 1704.0, headingDeg: 148 }
-const TANKER_STANDBY_STAGING: VehiclePose = { cadX: 4095.0, cadY: 1588.0, headingDeg: 180 }
+const WAGON_START_OFFSET_X = -76
+const TRUCK_STANDBY_STAGING: VehiclePose = { cadX: 4608.0, cadY: 1631.6, headingDeg: 180 }
+const TANKER_STANDBY_STAGING: VehiclePose = { cadX: SITE_LAYOUT_V4.ash.silos[8].cadX, cadY: SITE_LAYOUT_V4.ash.silos[8].cadY + 1.65, headingDeg: -90 }
 
 export const STEEL_UNLOAD_STEPS: SteelStep[] = [
   {
     id: 'steel-arrival',
     phaseIndex: 0,
-    title: '1. 露天板车钢材专列平稳进场（零穿模）· 40t 门吊电磁吊具直抓对位',
+    title: '1. 东风4D双司机室机车牵引 7节露天钢材专列进站 · 40t门吊直抓对位',
     narration:
-      '取消集装箱中转，3 节联挂露天铁路平车直接满载 9.2m 捆扎钢材沿货4股道整体缓速进站停稳（股道完全净空、零静态滞留车穿模），完成 RFID 车号核验；CR-02 40t 门吊直接纯垂向下放磁吸吊具对准中间露天板车钢材准备起吊。',
+      '东风4D双司机室内燃机车牵引 7 节标准连挂（16.36m 车距，Z=0.39m 轨面零悬空）露天铁路平车满载捆扎钢材沿货4股道缓速进站停稳，完成车号核验；CR-02 40t 门吊纯垂向下放吊具对准第 4 节主作业平车准备起吊。',
     durationMs: 20000,
     camera: 'steel',
     craneStatus: 'ok',
@@ -189,8 +192,8 @@ export const STEEL_UNLOAD_STEPS: SteelStep[] = [
     bayTons: [14200, 14200],
     safetyDistanceM: [36.0, 29.4],
     interlocks: [
-      { label: '3 节联挂露天铁路板车同步进站停稳（货4股道净空零穿模）', passed: true },
-      { label: '取消集装箱中转：钢材直置露天平车枕木上，CR-02 磁吸直抓', passed: true },
+      { label: '东风4D双司机室机车 + 7节露天平车标准连挂进站停稳（零脱钩零悬空）', passed: true },
+      { label: '钢材直置露天平车枕木上，CR-02 专用吊具纯垂向对位', passed: true },
       { label: '跨间激光防碰撞测距系统在线联锁就绪', passed: true },
     ],
   },
@@ -199,7 +202,7 @@ export const STEEL_UNLOAD_STEPS: SteelStep[] = [
     phaseIndex: 1,
     title: '2. 40t 门吊高位起升越梁 · 缓缓垂直下放月台卸货区 · 空钩升顶退回',
     narration:
-      '严格遵循 CAD《钢筋钢材仓库与门式起重机联合吊装位置关系示意图》：CR-02 先纯+Z 将钢材垂直吊至最高安全净空（19.4m，高出 13.0m 仓库外伸桥吊横梁与端柱近 5m）→ 高位纯+Y 水平越梁至月台正上方（Y=1668.25m）→ 纯-Z 缓缓垂直下放落稳月台（±0.000）→ 脱磁后空钩先纯+Z 升回 19.4m 最高位再纯-Y 退回铁路安全域，全程零撞梁、零穿模；室内桥吊 BC-07 保持在库内安全位待命！',
+      '严格遵循 CAD《钢筋钢材仓库与门式起重机联合吊装位置关系示意图》：CR-02 先纯+Z 将钢材垂直吊至最高安全净空（19.4m，高出 13.0m 仓库外伸桥吊横梁与端柱近 5m）→ 高位纯+Y 水平越梁至月台正上方（Y=1668.25m）→ 纯-Z 缓缓垂直下放落稳月台（±0.000）→ 解锁后空钩先纯+Z 升回 19.4m 最高位再纯-Y 退回铁路安全域，全程零撞梁、零穿模；室内桥吊 BC-07 保持在库内安全位待命！',
     durationMs: 26000,
     camera: 'gantry',
     craneStatus: 'ok',
@@ -217,9 +220,9 @@ export const STEEL_UNLOAD_STEPS: SteelStep[] = [
   {
     id: 'steel-bridge-inbound',
     phaseIndex: 2,
-    title: '3. 联锁解除 · 20t 磁吸桥吊沿月台外伸轨道梁接驳 · 精准落入 07 跨空位',
+    title: '3. 联锁解除 · 20t 液压抱爪桥吊沿外伸梁张爪接驳 · 抱紧抓取入 07 跨空位',
     narration:
-      '门吊升顶退回释放联锁后，BC-07 沿 CAD 实测月台外伸桥吊轨道梁（Y: 1694→1668.25m）平稳驶出仓库南门至月台正上方 → 纯-Z 下放电磁吸盘激磁锁定 → 纯+Z 起升至 6.4m 越垛安全高度 → 纯+Y 沿轨道平稳入库至第 4 排 → 小车纯+X 横移对准 07 跨专用演示空位 → 纯-Z 精准落位枕木，摆放方向与标高和全库钢材 100% 一致！',
+      '门吊升顶退回释放联锁后，BC-07 沿月台外伸桥吊轨道梁（Y: 1694→1668.25m）张开六组液压抱爪平稳驶出仓库南门 → 纯-Z 下放抱爪包络钢材捆 → 液压油缸驱动前后六爪同步合拢抱紧抓取 → 纯+Z 起升至 6.4m 越垛安全高度 → 纯+Y 平稳入库至第 4 排 → 小车纯+X 横移对准 07 跨专用演示空位 → 纯-Z 落稳枕木并张爪释放！',
     durationMs: 26000,
     camera: 'rebar',
     craneStatus: 'standby',
@@ -229,18 +232,18 @@ export const STEEL_UNLOAD_STEPS: SteelStep[] = [
     bayTons: [14200, 14950],
     safetyDistanceM: [24.0, 28.5],
     interlocks: [
-      { label: 'BC-07 沿新建月台外伸轨道梁顺畅驶出月台接货（零脱轨、零撞梁）', passed: true },
-      { label: '高位越垛（6.4m）一维入库 → 精准落入 07 跨专用演示空位同向对齐', passed: true },
+      { label: 'BC-07 张开液压抱爪沿月台外伸轨道梁驶出对位（零脱轨、零撞梁）', passed: true },
+      { label: '前后六爪液压同步合拢抱紧抓取 → 6.4m 高位越垛入 07 跨空位松爪释放', passed: true },
       { label: 'RFID 自动绑定 07 跨专用库位并实时同步 S2-WMS 库存台账', passed: true },
     ],
   },
   {
     id: 'steel-truck-enter-wide',
     phaseIndex: 3,
-    title: '4. 大广角锁定跟拍平板车进站 · 过初磅 · 沿东斜道直入 07 跨（自动推进特写）',
+    title: '4. 黄色钢材单向流线跟拍：靠右入站过初磅 → 库北外道西行 → 西北角掉头西门入库',
     narration:
-      '高空大广角镜头始终居中锁定六轴重型平板车（藏A·63052），完整展现全站交通走向：穿过 40m 东大门雨棚 → 慢速驶上 +10.95° 斜交入口地磅 WB-TRUCK-02 停稳完成 16.4t 初磅 → 沿主干道（Y=1616.5）西行经东斜道直穿钢筋库东门驶向 07 跨，入位停稳后镜头平滑放大切换装货特写！',
-    durationMs: 30000,
+      '大广角镜头锁定六轴重型平板车（B项·63052）执行黄色标准流线：东大门北侧靠右车道进站 → WB-TRUCK-02 停稳初磅 16.4t → 主干道北幅西行经东北斜坡转入钢筋库北侧外环道路（Y=1747.0）西行 → 在钢筋库西北角掉头由西门驶入库内通道（Y=1725.0）向东行驶停靠装车位！',
+    durationMs: 32000,
     camera: 'weighbridge',
     craneStatus: 'standby',
     bridgeStatus: 'standby',
@@ -249,18 +252,18 @@ export const STEEL_UNLOAD_STEPS: SteelStep[] = [
     bayTons: [14950, 14950],
     safetyDistanceM: [26.0, 24.5],
     interlocks: [
-      { label: '高空大广角锁定货车 藏A·63052：全站建筑与进站路线一目了然', passed: true },
-      { label: 'WB-TRUCK-02 慢速停稳初磅 16.4t → 沿CAD东斜道直入钢筋库东门', passed: true },
-      { label: '07 跨装车位停稳 + 电子围栏闭锁 → 镜头平滑放大准备装货特写', passed: true },
+      { label: '东大门靠右进站 → WB-TRUCK-02 初磅 16.4t → 库北外道单向西行', passed: true },
+      { label: '西北角掉头由钢筋库西门入库 → 向东穿行对位装车位（零逆行冲突）', passed: true },
+      { label: '装车位停稳 + 电子围栏闭锁 → 平滑推近装货特写', passed: true },
     ],
   },
   {
     id: 'steel-load-and-exit-wide',
     phaseIndex: 4,
-    title: '5. 装货高清特写（BC-07 落位车厢）· 平滑拉远大广角锁定西出绕圈复磅离场',
+    title: '5. 桥吊液压抱爪抓取装车特写 · 东门驶出 → 南绕机电仓库 → 过出口磅离场',
     narration:
-      '前半段高清特写聚焦 07 跨装车位：BC-07 从专用空位吸起 22.0t 钢材纯+Y 平移精准落位平板车鞍座并抬盘退让；装车完毕后镜头平滑拉远切回大广角居中锁定满载平板车，俯瞰货车直出西门、沿 CAD 西外环弯道绕行一圈汇入主干道东行、南绕停车场经 +59° 出口地磅 WB-TRUCK-01 完成 38.4t 复磅出厂！',
-    durationMs: 44000,
+      '特写聚焦室内桥吊张爪下放包络钢材捆、六爪合拢抱紧抓起后平移对准东向平板车鞍座，缓降落稳并张开抱爪释放退让；装车完毕后镜头平滑拉远，平板车顺向直出钢筋库东门，经东南斜坡汇入主干道南幅东行，在停车场西侧南折绕行机电仓库南侧道路，经 +59° 出口地磅 WB-TRUCK-01 完成 38.4t 复磅后沿东门南侧车道靠右出厂！',
+    durationMs: 42000,
     camera: 'rebar',
     craneStatus: 'standby',
     bridgeStatus: 'ok',
@@ -269,9 +272,9 @@ export const STEEL_UNLOAD_STEPS: SteelStep[] = [
     bayTons: [14950, 16500],
     safetyDistanceM: [12.8, 11.4],
     interlocks: [
-      { label: '装货阶段镜头放大高清特写：BC-07 精准装车落稳鞍座零穿模', passed: true },
-      { label: '出站平滑拉远大广角锁定：直出西门 → 西外环绕一圈 → 主干道东行', passed: true },
-      { label: 'WB-TRUCK-01 慢速停稳复磅 38.4 t（净重 22.0 t）→ 穿东大门离场', passed: true },
+      { label: '室内桥吊液压抱爪合拢抓取 → 精准落位东向平板车鞍座张爪释放', passed: true },
+      { label: '直出钢筋库东门 → 主干道南幅东行 → 南绕机电仓库标准出站流线', passed: true },
+      { label: 'WB-TRUCK-01 停稳复磅 38.4 t（净重 22.0 t）→ 东大门靠右离场', passed: true },
     ],
     alert: {
       id: 'DEMO-REBAR-BAY-07',
@@ -293,10 +296,11 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
   readonly kind = 'steel' as const
   private readonly runtime: UnifiedProcessRuntime
   private readonly onChange: (state: ProcessDemoState) => void
-  private timer: ReturnType<typeof setInterval> | null = null
+  private rafId: number | null = null
   private stepIndex = 0
   private elapsedMs = 0
   private lastTick = 0
+  private lastEmitAt = 0
   private running = false
   private completed = false
   private subMode: SteelSubMode = 'rebar_magnet'
@@ -326,6 +330,18 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     return this.subMode
   }
 
+  private scheduleNextFrame() {
+    if (!this.running) return
+    this.rafId = requestAnimationFrame(() => this.tick())
+  }
+
+  private cancelScheduledFrame() {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId)
+      this.rafId = null
+    }
+  }
+
   start() {
     if (this.completed) this.reset()
     if (this.running) return
@@ -341,6 +357,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     const resuming = this.elapsedMs > 0
     this.running = true
     this.lastTick = performance.now()
+    this.lastEmitAt = 0
     const step = STEEL_UNLOAD_STEPS[this.stepIndex]
     this.runtime.resetUserCameraHold?.()
     if (!resuming) {
@@ -350,23 +367,30 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       this.apply(step, Math.min(1, this.elapsedMs / step.durationMs))
     }
     this.emitState(Math.min(1, this.elapsedMs / step.durationMs))
-    this.timer = setInterval(() => this.tick(), 50)
+    this.scheduleNextFrame()
   }
 
   pause() {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
+    this.cancelScheduledFrame()
     this.running = false
     const step = STEEL_UNLOAD_STEPS[this.stepIndex]
     this.emitState(step ? Math.min(1, this.elapsedMs / step.durationMs) : 0)
   }
 
   private syncThreeCarSteelTrain(centerX: number) {
-    // Move ALL 3 coupled open flatcars + front DF7G shunting locomotive together on 货4 -> ZERO clipping!
-    this.runtime.setVehiclePose('WAGON-FLAT-01', { cadX: centerX - 15.5, cadY: TRACK_H4_Y, headingDeg: 0 })
-    this.runtime.setVehiclePose('WAGON-FLAT-02', { cadX: centerX, cadY: TRACK_H4_Y, headingDeg: 0 })
-    this.runtime.setVehiclePose('WAGON-FLAT-03', { cadX: centerX + 15.5, cadY: TRACK_H4_Y, headingDeg: 0 })
-    this.runtime.setVehiclePose('LOCO-STEEL-01', { cadX: centerX + 31.6, cadY: TRACK_H4_Y, headingDeg: 0 }, 0.25)
+    // Move ALL 7 tightly coupled open flatcars + front DF4D double-cab locomotive together on 货4 (Z=0.39m) -> ZERO clipping!
+    for (let i = 0; i < 7; i++) {
+      this.runtime.setVehiclePose(
+        `WAGON-FLAT-0${i + 1}`,
+        { cadX: centerX + (i - 3) * WAGON_PITCH, cadY: TRACK_H4_Y, headingDeg: 0 },
+        RAIL_TOP_Z,
+      )
+    }
+    this.runtime.setVehiclePose(
+      'LOCO-STEEL-01',
+      { cadX: centerX + 3 * WAGON_PITCH + LOCO_COUPLE_GAP, cadY: TRACK_H4_Y, headingDeg: 0 },
+      RAIL_TOP_Z,
+    )
   }
 
   private syncActiveSteelCargo(pose: VehiclePose, heightZ: number) {
@@ -389,7 +413,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     const bayX = this.subMode === 'coil_chook' ? BAY03.cadX : BAY07.cadX
     this.syncThreeCarSteelTrain(bayX + WAGON_START_OFFSET_X)
     this.runtime.setVehiclePose('TRUCK-FLAT-01', TRUCK_STANDBY_STAGING, -0.14)
-    this.runtime.setVehiclePose('TRUCK-TANK-01', TANKER_STANDBY_STAGING, -0.015)
+    this.runtime.setVehiclePose('TRUCK-TANK-01', TANKER_STANDBY_STAGING, 0.0)
     this.syncActiveSteelCargo({ cadX: bayX + WAGON_START_OFFSET_X, cadY: TRACK_H4_Y, headingDeg: 0 }, CARGO_ON_WAGON_Z)
     this.runtime.setCranePose('CR-02', { ...CR_HOME, gantryX: bayX })
     this.runtime.setBridgeCranePose('BC-03', BC03_HOME)
@@ -424,8 +448,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
   }
 
   jumpToStep(stepIndex: number, autoPlay = true) {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
+    this.cancelScheduledFrame()
     this.running = false
     this.runtime.resetUserCameraHold?.()
     const target = Math.max(0, Math.min(STEEL_UNLOAD_STEPS.length - 1, Math.floor(stepIndex)))
@@ -438,8 +461,9 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       this.apply(step, 0)
       this.running = true
       this.lastTick = performance.now()
+      this.lastEmitAt = 0
       this.emitState(0)
-      this.timer = setInterval(() => this.tick(), 50)
+      this.scheduleNextFrame()
     } else {
       const previewT =
         step.id === 'steel-bridge-inbound'
@@ -468,8 +492,9 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
   }
 
   private tick() {
+    if (!this.running) return
     const now = performance.now()
-    this.elapsedMs += Math.min(now - this.lastTick, 240)
+    this.elapsedMs += Math.min(now - this.lastTick, 350)
     this.lastTick = now
     const step = STEEL_UNLOAD_STEPS[this.stepIndex]
     const t = Math.min(this.elapsedMs / step.durationMs, 1)
@@ -480,15 +505,22 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       if (this.stepIndex === STEEL_UNLOAD_STEPS.length - 1) {
         this.pause()
         this.completed = true
+        return
       } else if (this.singleStep) {
         this.pause()
+        return
       } else {
         this.stepIndex += 1
         this.elapsedMs = 0
+        this.lastEmitAt = 0
         this.runtime.resetUserCameraHold?.()
+        this.emitState(0)
       }
+    } else if (now - this.lastEmitAt >= 90) {
+      this.lastEmitAt = now
+      this.emitState(t)
     }
-    this.emitState(t)
+    this.scheduleNextFrame()
   }
 
   private apply(step: SteelStep, t: number) {
@@ -497,12 +529,16 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     const inactiveBcId = this.subMode === 'coil_chook' ? 'BC-07' : 'BC-03'
     const activePayload = this.subMode === 'coil_chook' ? 31.2 : 22.0
     const inboundPayload = this.subMode === 'coil_chook' ? 29.6 : 19.2
+    const grabOffsetZ = this.subMode === 'coil_chook' ? 1.0 : 0.68
+    const grabApronHoistZ = CARGO_ON_APRON_Z + grabOffsetZ
+    const grabSlotHoistZ = CARGO_ON_SLOT_Z + grabOffsetZ
+    const grabTruckHoistZ = 2.08 + grabOffsetZ
 
-    // Dedicated Bay 07 / Bay 03 empty slot coordinates & aligned westbound truck park X
+    // Dedicated Bay 07 / Bay 03 empty slot coordinates & aligned EASTBOUND truck park X (West portal entry -> East portal exit!)
     const stackCadX = activeBay.cadX + STACK_OFFSET_X
-    // Truck faces WEST (headingDeg = 180°), flatbed center is at truckX + 1.9 => truckParkX = stackCadX - 1.9!
-    const truckParkX = stackCadX - 1.9
-    const truckDockedPose: VehiclePose = { cadX: truckParkX, cadY: TRUCK_LOAD_Y, headingDeg: 180 }
+    // Truck faces EAST (headingDeg = 0°), rear flatbed center is at truckX - 1.9 => truckParkX = stackCadX + 1.9!
+    const truckParkX = stackCadX + 1.9
+    const truckDockedPose: VehiclePose = { cadX: truckParkX, cadY: TRUCK_LOAD_Y, headingDeg: 0 }
 
     this.runtime.setDeviceStatus('CR-02', step.craneStatus)
     this.runtime.setDeviceStatus(activeBcId, step.bridgeStatus)
@@ -753,6 +789,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
           bridgeY: lerp(1694.0, BC_APRON_Y, p),
           trolleyOffsetX: 0,
           hoistHeight: 9.5,
+          grabOpen: 1,
           payloadTons: 0,
         }
         cargoPose = { cadX: activeBay.cadX, cadY: APRON_TARGET_Y, headingDeg: 0 }
@@ -763,18 +800,21 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
           cadX: activeBay.cadX,
           bridgeY: BC_APRON_Y,
           trolleyOffsetX: 0,
-          hoistHeight: lerp(9.5, 1.5, p),
+          hoistHeight: lerp(9.5, grabApronHoistZ, p),
+          grabOpen: 1,
           payloadTons: 0,
         }
         cargoPose = { cadX: activeBay.cadX, cadY: APRON_TARGET_Y, headingDeg: 0 }
         cargoZ = CARGO_ON_APRON_Z
       } else if (t < 0.36) {
+        const clampP = easeInOut((t - 0.30) / 0.06)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: BC_APRON_Y,
           trolleyOffsetX: 0,
-          hoistHeight: 1.5,
-          payloadTons: inboundPayload,
+          hoistHeight: grabApronHoistZ,
+          grabOpen: lerp(1, 0, clampP),
+          payloadTons: clampP >= 0.6 ? inboundPayload : 0,
         }
         cargoPose = { cadX: activeBay.cadX, cadY: APRON_TARGET_Y, headingDeg: 0 }
         cargoZ = CARGO_ON_APRON_Z
@@ -784,22 +824,24 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
           cadX: activeBay.cadX,
           bridgeY: BC_APRON_Y,
           trolleyOffsetX: 0,
-          hoistHeight: lerp(1.5, 6.4, p),
+          hoistHeight: lerp(grabApronHoistZ, 6.08, p),
+          grabOpen: 0,
           payloadTons: inboundPayload,
         }
         cargoPose = { cadX: activeBay.cadX, cadY: BC_APRON_Y, headingDeg: 0 }
-        cargoZ = Math.max(CARGO_ON_APRON_Z, bcPose.hoistHeight - 1.0)
+        cargoZ = Math.max(CARGO_ON_APRON_Z, bcPose.hoistHeight - grabOffsetZ)
       } else if (t < 0.70) {
         const p = easeInOut((t - 0.48) / 0.22)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: lerp(BC_APRON_Y, BC_STACK_Y, p),
           trolleyOffsetX: 0,
-          hoistHeight: 6.4,
+          hoistHeight: 6.08,
+          grabOpen: 0,
           payloadTons: inboundPayload,
         }
         cargoPose = { cadX: activeBay.cadX, cadY: bcPose.bridgeY, headingDeg: 0 }
-        cargoZ = 5.4
+        cargoZ = 6.08 - grabOffsetZ
       } else if (t < 0.82) {
         const p = easeInOut((t - 0.70) / 0.12)
         const offX = lerp(0, STACK_OFFSET_X, p)
@@ -807,29 +849,44 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
           cadX: activeBay.cadX,
           bridgeY: BC_STACK_Y,
           trolleyOffsetX: offX,
-          hoistHeight: 6.4,
+          hoistHeight: 6.08,
+          grabOpen: 0,
           payloadTons: inboundPayload,
         }
         cargoPose = { cadX: activeBay.cadX + offX, cadY: BC_STACK_Y, headingDeg: 0 }
-        cargoZ = 5.4
-      } else if (t < 0.93) {
-        const p = easeInOut((t - 0.82) / 0.11)
+        cargoZ = 6.08 - grabOffsetZ
+      } else if (t < 0.91) {
+        const p = easeInOut((t - 0.82) / 0.09)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: BC_STACK_Y,
           trolleyOffsetX: STACK_OFFSET_X,
-          hoistHeight: lerp(6.4, 1.62, p),
+          hoistHeight: lerp(6.08, grabSlotHoistZ, p),
+          grabOpen: 0,
           payloadTons: inboundPayload,
         }
         cargoPose = { cadX: stackCadX, cadY: BC_STACK_Y, headingDeg: 0 }
-        cargoZ = Math.max(CARGO_ON_SLOT_Z, bcPose.hoistHeight - 1.0)
-      } else {
-        const p = easeInOut((t - 0.93) / 0.07)
+        cargoZ = Math.max(CARGO_ON_SLOT_Z, bcPose.hoistHeight - grabOffsetZ)
+      } else if (t < 0.95) {
+        const openP = easeInOut((t - 0.91) / 0.04)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: BC_STACK_Y,
           trolleyOffsetX: STACK_OFFSET_X,
-          hoistHeight: lerp(1.62, 7.2, p),
+          hoistHeight: grabSlotHoistZ,
+          grabOpen: lerp(0, 1, openP),
+          payloadTons: 0,
+        }
+        cargoPose = { cadX: stackCadX, cadY: BC_STACK_Y, headingDeg: 0 }
+        cargoZ = CARGO_ON_SLOT_Z
+      } else {
+        const p = easeInOut((t - 0.95) / 0.05)
+        bcPose = {
+          cadX: activeBay.cadX,
+          bridgeY: BC_STACK_Y,
+          trolleyOffsetX: STACK_OFFSET_X,
+          hoistHeight: lerp(grabSlotHoistZ, 7.2, p),
+          grabOpen: 1,
           payloadTons: 0,
         }
         cargoPose = { cadX: stackCadX, cadY: BC_STACK_Y, headingDeg: 0 }
@@ -842,10 +899,10 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         tag: 'steel-3-bridge-closeup',
         cadX: activeBay.cadX + bcPose.trolleyOffsetX,
         cadY: bcPose.bridgeY,
-        cadZ: inBayCam ? Math.max(2.6, bcPose.hoistHeight * 0.65) : 7.5,
+        cadZ: inBayCam ? Math.max(2.6, bcPose.hoistHeight * 0.65) : 5.5,
         headingDeg: inBayCam ? -26 : -44,
         pitchDeg: inBayCam ? -28 : -22,
-        range: inBayCam ? 38 : 66,
+        range: inBayCam ? 34 : 52,
         smoothing: 0.18,
       })
 
@@ -862,14 +919,14 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         fencePos: { cadX: activeBay.cadX + bcPose.trolleyOffsetX, cadY: bcPose.bridgeY },
         fenceLabel:
           t < 0.18
-            ? `${activeBcId} 沿月台外伸轨道梁平稳驶出至交接区…`
+            ? `${activeBcId} 张开液压抱爪沿月台外伸梁平稳驶出…`
             : t < 0.30
-              ? `${activeBcId} 纯-Z 下放电磁吸盘对准月台钢材…`
+              ? `${activeBcId} 纯-Z 下放液压抱爪包络月台钢材捆…`
               : t < 0.36
-                ? `${activeBcId} 电磁吸盘激磁锁定 (${inboundPayload}t) ✓`
+                ? `${activeBcId} 前后六组液压抱爪同步合拢抱紧 (${inboundPayload}t) ✓`
                 : t < 0.82
-                  ? `${activeBcId} 升至 6.4m 高位越垛入库 → 对准 07 跨空位`
-                  : `${activeBcId} 精准落入专用空位 · 与全库钢材同向对齐 ✓`,
+                  ? `${activeBcId} 抱爪锁紧起升越垛入库 → 对准 07 跨空位`
+                  : `${activeBcId} 精准落稳枕木 · 液压抱爪张开释放 ✓`,
         underSiloFenceActive: false,
         wbInText: '',
         wbOutText: '',
@@ -878,101 +935,100 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         activeVehicleBadge: null,
       })
     } else if (step.id === 'steel-truck-enter-wide') {
-      // REAL CAD ENTRY ORDER: East Gate -> WB-TRUCK-02 (full stop) -> Main Trunk Y=1616.5 -> CAD East Diagonal -> DIRECTLY INTO REBAR EAST PORTAL (Y=1725.0) -> Park at Bay 07 facing West!
-      // 0.00..0.14: Slow ramp climb from East Gate along +10.95° CAD road onto WB-TRUCK-02
-      // 0.14..0.30: COMPLETE STOP on WB-TRUCK-02 (16.4t empty tare weight)
-      // 0.30..0.54: Cruise West along CAD Main Trunk Y=1616.5 (4558 -> 4119.8)
-      // 0.54..0.74: Follow REAL CAD East Diagonal (4119.8, 1616.5 -> 4088.8, 1666.6 -> 4075.9, 1676.8 -> 3998.5, 1725.04)
-      // 0.74..0.95: Drive STRAIGHT WEST into Rebar Warehouse East Portal (3947.6, 1725.04) -> Bay 07 loading spot (truckParkX, 1725.0)
-      // 0.95..1.00: Docked stop + electronic fence lock
+      // YELLOW STEEL ONE-WAY LOOP ENTRY:
+      // East Gate North lane (keep-right!) -> WB-TRUCK-02 -> Main Trunk North lane (Y=1619.5) West -> NE ramp
+      // -> Rebar North Outer Road (Y=1747.0) West -> NW U-turn (X≈3498) -> Rebar West Portal driving EAST (Y=1725.0) -> Bay 07/03!
       crPose = { ...CR_HOME, gantryX: activeBay.cadX }
       bcPose = {
         cadX: activeBay.cadX,
         bridgeY: BC_STACK_Y,
         trolleyOffsetX: STACK_OFFSET_X,
         hoistHeight: 6.8,
+        grabOpen: 1,
         payloadTons: 0,
       }
       cargoPose = { cadX: stackCadX, cadY: BC_STACK_Y, headingDeg: 0 }
       cargoZ = CARGO_ON_SLOT_Z
 
-      if (t < 0.14) {
+      if (t < 0.12) {
         truckPose = followPolyline(
           [
-            [4610.0, 1630.4],
-            [4587.6, 1629.6],
+            [4612.0, 1631.8],
+            [4588.0, 1630.5],
             WB_IN_EAST_PT,
             [WB_IN.cadX, WB_IN.cadY],
           ],
-          easeInOut(t / 0.14),
+          easeInOut(t / 0.12),
           WB_IN_HEADING,
         )
-      } else if (t < 0.30) {
+      } else if (t < 0.24) {
         truckPose = { cadX: WB_IN.cadX, cadY: WB_IN.cadY, headingDeg: WB_IN_HEADING }
-      } else if (t < 0.54) {
+      } else if (t < 0.46) {
         truckPose = followPolyline(
           [
             [WB_IN.cadX, WB_IN.cadY],
             WB_IN_WEST_PT,
-            [4521.8, 1616.86],
-            [4518.37, 1616.54],
-            [4119.8, 1616.54],
+            [4520.0, 1619.5],
+            [4120.0, 1619.5],
+            [4088.8, 1668.5],
+            [3998.5, 1732.0],
+            [3966.0, 1747.0],
           ],
-          easeInOut((t - 0.30) / 0.24),
+          easeInOut((t - 0.24) / 0.22),
           180,
         )
-      } else if (t < 0.74) {
+      } else if (t < 0.72) {
         truckPose = followPolyline(
           [
-            [4119.8, 1616.54],
-            [4088.81, 1666.62],
-            [4087.63, 1668.31],
-            [4086.25, 1669.86],
-            [4084.71, 1671.24],
-            [4083.02, 1672.43],
-            [4075.92, 1676.85],
-            [3998.51, 1725.04],
+            [3966.0, 1747.0],
+            [3519.8, 1747.05],
           ],
-          easeInOut((t - 0.54) / 0.20),
-          148,
+          easeInOut((t - 0.46) / 0.26),
+          180,
         )
-      } else if (t < 0.95) {
+      } else if (t < 0.84) {
+        // Exact CAD NW Diagonal Road (CL[12] -> CL[05]) into Rebar Warehouse West Portal!
         truckPose = followPolyline(
           [
-            [3998.51, 1725.04],
-            [3947.61, 1725.04],
+            [3519.8, 1747.05],
+            [3481.5, 1726.8],
+            [3479.8, 1725.04],
+            [3555.0, 1725.04],
+          ],
+          easeInOut((t - 0.72) / 0.12),
+          0,
+        )
+      } else if (t < 0.96) {
+        truckPose = followPolyline(
+          [
+            [3555.0, 1725.04],
             [truckParkX, TRUCK_LOAD_Y],
           ],
-          easeInOut((t - 0.74) / 0.21),
-          180,
+          easeInOut((t - 0.84) / 0.12),
+          0,
         )
       } else {
         truckPose = truckDockedPose
       }
 
       const truckElev = computeFlatbedElevation(truckPose.cadX, truckPose.cadY)
-      // Cinematic Macro Wide-Angle Locked Follow (240~255m, pitch -44°) -> Smooth Zoom-In Ready for Bay 07 Loading Close-Up (28m)!
-      // Shares continuous tag 'steel-truck-cinematic-follow' with Step 5 so wide entry -> zoom-in loading -> wide exit is 100% seamless!
       let followHeading = -22
       let followPitch = -44
-      let followRange = 245
-      if (t < 0.74) {
-        // Panoramic macro wide-angle locked on truck: shows East Gate canopy, WB-TRUCK-02 stop, Office/Dorm, Parking, 40 Silos, Main Trunk & East Diagonal!
+      let followRange = 250
+      if (t < 0.84) {
         followHeading = -22
-        followPitch = -44
-        followRange = t < 0.30 ? 235 : 255
-      } else if (t < 0.91) {
-        // High wide overhead follow watching truck enter East Portal & drive straight along indoor road Y=1725 through cutaway roof
-        const p = easeInOut((t - 0.74) / 0.17)
+        followPitch = -45
+        followRange = t < 0.24 ? 235 : 260
+      } else if (t < 0.92) {
+        const p = easeInOut((t - 0.84) / 0.08)
         followHeading = lerp(-22, -16, p)
-        followPitch = lerp(-44, -48, p)
-        followRange = lerp(255, 185, p)
+        followPitch = lerp(-45, -48, p)
+        followRange = lerp(260, 175, p)
       } else {
-        // Truck parks at Bay 07 -> smoothly zoom IN to crisp loading close-up!
-        const p = easeInOut((t - 0.91) / 0.09)
+        const p = easeInOut((t - 0.92) / 0.08)
         followHeading = lerp(-16, 22, p)
         followPitch = lerp(-48, -22, p)
-        followRange = lerp(185, 32, p)
+        followRange = lerp(175, 32, p)
       }
 
       this.runtime.trackPoint?.({
@@ -987,17 +1043,19 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       })
 
       const enterBadge =
-        t < 0.14
-          ? '重型平板车 藏A·63052 · 慢速驶上入口初磅'
-          : t < 0.30
-            ? '重型平板车 藏A·63052 · WB-TRUCK-02 初磅停稳 (16.4t)'
-            : t < 0.54
-              ? '重型平板车 藏A·63052 · 沿CAD主干道西行'
-              : t < 0.74
-                ? '重型平板车 藏A·63052 · 沿CAD东斜道直趋东门'
-                : t < 0.95
-                  ? '重型平板车 藏A·63052 · 穿入钢材库东门驶向07跨'
-                  : '重型平板车 藏A·63052 · 07跨装车位停稳 ✓'
+        t < 0.12
+          ? '重型平板车 B项·63052 · 靠右驶上入口初磅'
+          : t < 0.24
+            ? '重型平板车 B项·63052 · WB-TRUCK-02 初磅停稳 (16.4t)'
+            : t < 0.46
+              ? '重型平板车 B项·63052 · 黄色流线：主干道北幅→东北斜道'
+              : t < 0.72
+                ? '重型平板车 B项·63052 · 沿钢筋库北侧外环路西行'
+                : t < 0.84
+                  ? '重型平板车 B项·63052 · 西北角掉头由西门驶入钢筋库'
+                  : t < 0.96
+                    ? '重型平板车 B项·63052 · 库内向东穿行对位装车位'
+                    : '重型平板车 B项·63052 · 装车位停稳 ✓'
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: false,
@@ -1008,15 +1066,15 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         antiCollisionActive: false,
         laserFromPos: null,
         laserTargetPos: null,
-        fenceActive: t >= 0.88,
+        fenceActive: t >= 0.90,
         fencePos: { cadX: stackCadX, cadY: TRUCK_LOAD_Y },
-        fenceLabel: t >= 0.95 ? '装车电子围栏闭锁 · 司机离车确认 · 准备桥吊装车 ✓' : '平板车沿CAD道路直入东门对位07跨…',
+        fenceLabel: t >= 0.96 ? '装车电子围栏闭锁 · 司机离车确认 · 准备桥吊装车 ✓' : '平板车由西门入库向东对位装车位…',
         underSiloFenceActive: false,
         wbInText:
-          t <= 0.34
-            ? t < 0.14
-              ? 'WB-TRUCK-02 货车缓速上磅中…'
-              : t < 0.26
+          t <= 0.28
+            ? t < 0.12
+              ? 'WB-TRUCK-02 货车靠右缓速上磅中…'
+              : t < 0.21
                 ? 'WB-TRUCK-02 停稳初磅计量中（皮重采集）…'
                 : 'WB-TRUCK-02 初磅完成 · 空车皮重 16.4 t ✓'
             : '',
@@ -1026,71 +1084,97 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         activeVehicleBadge: { cadX: truckPose.cadX, cadY: truckPose.cadY, cadZ: truckElev, text: enterBadge },
       })
     } else {
-      // STEP 5 ('steel-load-and-exit-wide', 42s):
-      // PART A (0.00..0.40): Close-up precision BC-07 loading from Bay 07 dedicated slot (stackCadX, 1709.5) onto westbound flatbed truck (center at stackCadX, 1725.0)
-      //   0.00..0.08: Pure -Z lower magnet onto stack (6.8 -> 1.62m) & energize magnet
-      //   0.08..0.15: Pure +Z lift 22.0t steel bundle (1.62 -> 4.8m)
-      //   0.15..0.26: Pure +Y glide North over truck flatbed (BC_STACK_Y 1709.5 -> TRUCK_LOAD_Y 1725.0)
-      //   0.26..0.34: Pure -Z slow precision drop onto flatbed bolsters (cargoZ = 2.08m, hoistHeight = 3.08m)
-      //   0.34..0.40: Demagnetize & Pure +Z hoist retracts clear (3.08 -> 8.8m)
-      // PART B (0.40..1.00): Loaded truck drives STRAIGHT WEST out Rebar West Portal -> REAL CAD West Perimeter Loop -> Main Trunk EAST -> South -> East -> WB-TRUCK-01 (+59°) full stop -> East Gate!
+      // STEP 5 ('steel-load-and-exit-wide'):
+      // PART A (0.00..0.40): Precision BC-07/BC-03 loading onto EASTBOUND flatbed truck (center at stackCadX, 1725.0)
+      // PART B (0.40..1.00): Exit Rebar EAST Portal -> SE diagonal ramp -> Main Trunk South lane East -> South of Mech Warehouse -> WB-TRUCK-01 (+59°) -> East Gate South lane!
       crPose = { ...CR_HOME, gantryX: activeBay.cadX }
 
-      if (t < 0.08) {
-        const p = easeInOut(t / 0.08)
+      if (t < 0.06) {
+        const p = easeInOut(t / 0.06)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: BC_STACK_Y,
           trolleyOffsetX: STACK_OFFSET_X,
-          hoistHeight: lerp(6.8, 1.62, p),
+          hoistHeight: lerp(6.8, grabSlotHoistZ, p),
+          grabOpen: 1,
           payloadTons: 0,
         }
         truckPose = truckDockedPose
         cargoPose = { cadX: stackCadX, cadY: BC_STACK_Y, headingDeg: 0 }
         cargoZ = CARGO_ON_SLOT_Z
-      } else if (t < 0.15) {
-        const p = easeInOut((t - 0.08) / 0.07)
+      } else if (t < 0.10) {
+        const clampP = easeInOut((t - 0.06) / 0.04)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: BC_STACK_Y,
           trolleyOffsetX: STACK_OFFSET_X,
-          hoistHeight: lerp(1.62, 4.8, p),
+          hoistHeight: grabSlotHoistZ,
+          grabOpen: lerp(1, 0, clampP),
+          payloadTons: clampP >= 0.5 ? activePayload : 0,
+        }
+        truckPose = truckDockedPose
+        cargoPose = { cadX: stackCadX, cadY: BC_STACK_Y, headingDeg: 0 }
+        cargoZ = CARGO_ON_SLOT_Z
+      } else if (t < 0.16) {
+        const p = easeInOut((t - 0.10) / 0.06)
+        bcPose = {
+          cadX: activeBay.cadX,
+          bridgeY: BC_STACK_Y,
+          trolleyOffsetX: STACK_OFFSET_X,
+          hoistHeight: lerp(grabSlotHoistZ, 4.48, p),
+          grabOpen: 0,
           payloadTons: activePayload,
         }
         truckPose = truckDockedPose
         cargoPose = { cadX: stackCadX, cadY: BC_STACK_Y, headingDeg: 0 }
-        cargoZ = Math.max(CARGO_ON_SLOT_Z, bcPose.hoistHeight - 1.0)
+        cargoZ = Math.max(CARGO_ON_SLOT_Z, bcPose.hoistHeight - grabOffsetZ)
       } else if (t < 0.26) {
-        const p = easeInOut((t - 0.15) / 0.11)
+        const p = easeInOut((t - 0.16) / 0.10)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: lerp(BC_STACK_Y, TRUCK_LOAD_Y, p),
           trolleyOffsetX: STACK_OFFSET_X,
-          hoistHeight: 4.8,
+          hoistHeight: 4.48,
+          grabOpen: 0,
           payloadTons: activePayload,
         }
         truckPose = truckDockedPose
         cargoPose = { cadX: stackCadX, cadY: bcPose.bridgeY, headingDeg: 0 }
-        cargoZ = 3.8
-      } else if (t < 0.34) {
-        const p = easeInOut((t - 0.26) / 0.08)
+        cargoZ = 4.48 - grabOffsetZ
+      } else if (t < 0.33) {
+        const p = easeInOut((t - 0.26) / 0.07)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: TRUCK_LOAD_Y,
           trolleyOffsetX: STACK_OFFSET_X,
-          hoistHeight: lerp(4.8, 3.08, p),
+          hoistHeight: lerp(4.48, grabTruckHoistZ, p),
+          grabOpen: 0,
           payloadTons: activePayload,
         }
         truckPose = truckDockedPose
         cargoPose = { cadX: stackCadX, cadY: TRUCK_LOAD_Y, headingDeg: 0 }
-        cargoZ = Math.max(2.08, bcPose.hoistHeight - 1.0)
-      } else if (t < 0.40) {
-        const p = easeInOut((t - 0.34) / 0.06)
+        cargoZ = Math.max(2.08, bcPose.hoistHeight - grabOffsetZ)
+      } else if (t < 0.36) {
+        const openP = easeInOut((t - 0.33) / 0.03)
         bcPose = {
           cadX: activeBay.cadX,
           bridgeY: TRUCK_LOAD_Y,
           trolleyOffsetX: STACK_OFFSET_X,
-          hoistHeight: lerp(3.08, 8.8, p),
+          hoistHeight: grabTruckHoistZ,
+          grabOpen: lerp(0, 1, openP),
+          payloadTons: 0,
+        }
+        truckPose = truckDockedPose
+        cargoPose = { cadX: stackCadX, cadY: TRUCK_LOAD_Y, headingDeg: 0 }
+        cargoZ = 2.08
+      } else if (t < 0.40) {
+        const p = easeInOut((t - 0.36) / 0.04)
+        bcPose = {
+          cadX: activeBay.cadX,
+          bridgeY: TRUCK_LOAD_Y,
+          trolleyOffsetX: STACK_OFFSET_X,
+          hoistHeight: lerp(grabTruckHoistZ, 8.8, p),
+          grabOpen: 1,
           payloadTons: 0,
         }
         truckPose = truckDockedPose
@@ -1103,73 +1187,59 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
           bridgeY: lerp(TRUCK_LOAD_Y, activeBay.bridgeParkY, retP),
           trolleyOffsetX: lerp(STACK_OFFSET_X, 0, retP),
           hoistHeight: lerp(8.8, 9.5, retP),
+          grabOpen: lerp(1, 0, retP),
           payloadTons: 0,
         }
-        if (t < 0.51) {
-          // Straight WEST out Rebar Warehouse West Portal (Y=1725.04)
+        if (t < 0.54) {
+          // Straight EAST out Rebar Warehouse East Portal -> down SE diagonal ramp onto Main Trunk South lane (Y=1613.5)!
           truckPose = followPolyline(
             [
               [truckParkX, TRUCK_LOAD_Y],
-              [3555.01, 1725.04],
-              [3477.74, 1725.05],
+              [3947.61, 1725.04],
+              [3998.51, 1725.04],
+              [4075.92, 1676.85],
+              [4088.81, 1666.62],
+              [4120.0, 1613.5],
             ],
-            easeInOut((t - 0.40) / 0.11),
-            180,
-          )
-        } else if (t < 0.65) {
-          // Exact REAL CAD West Perimeter Loop Curve (#32 -> #11 -> #27 -> #26 -> Main Trunk Y=1616.55)
-          truckPose = followPolyline(
-            [
-              [3477.74, 1725.05],
-              [3468.95, 1720.37],
-              [3329.24, 1646.1],
-              [3326.89, 1644.61],
-              [3324.8, 1642.77],
-              [3323.02, 1640.64],
-              [3321.59, 1638.26],
-              [3320.54, 1635.68],
-              [3319.9, 1632.98],
-              [3319.68, 1630.2],
-              [3319.68, 1616.55],
-            ],
-            easeInOut((t - 0.51) / 0.14),
-            152,
-          )
-        } else if (t < 0.80) {
-          // Drive EAST along Main Central Trunk (Y=1616.54) to X=4324.11
-          truckPose = followPolyline(
-            [
-              [3319.68, 1616.55],
-              [4324.11, 1616.54],
-            ],
-            easeInOut((t - 0.65) / 0.15),
+            easeInOut((t - 0.40) / 0.14),
             0,
           )
-        } else if (t < 0.88) {
-          // Turn SOUTH to Y=1560.79 -> EAST to 4524.24 -> climb +59° CAD exit diagonal onto WB-TRUCK-01
+        } else if (t < 0.68) {
+          // Main Trunk South outbound lane East to Parking West road (X=4324.11)
           truckPose = followPolyline(
             [
-              [4324.11, 1616.54],
-              [4324.11, 1560.79],
-              [4524.24, 1560.79],
+              [4120.0, 1613.5],
+              [4324.11, 1613.5],
+            ],
+            easeInOut((t - 0.54) / 0.14),
+            0,
+          )
+        } else if (t < 0.86) {
+          // Shared Exit Detour South of Electromechanical Warehouse (Y=1496.8) -> SE diagonal onto WB-TRUCK-01!
+          truckPose = followPolyline(
+            [
+              [4324.11, 1613.5],
+              [4324.11, 1496.8],
+              [4496.0, 1496.8],
+              [4524.24, 1551.8],
               WB_OUT_SW_PT,
               [WB_OUT.cadX, WB_OUT.cadY],
             ],
-            easeInOut((t - 0.80) / 0.08),
+            easeInOut((t - 0.68) / 0.18),
             WB_OUT_HEADING,
           )
-        } else if (t < 0.95) {
+        } else if (t < 0.94) {
           truckPose = { cadX: WB_OUT.cadX, cadY: WB_OUT.cadY, headingDeg: WB_OUT_HEADING }
         } else {
           truckPose = followPolyline(
             [
               [WB_OUT.cadX, WB_OUT.cadY],
               WB_OUT_NE_PT,
-              [4562.46, 1624.73],
-              [4587.56, 1629.58],
-              [4612.0, 1630.4],
+              [4566.0, 1623.5],
+              [4588.0, 1626.8],
+              [4614.0, 1627.4],
             ],
-            easeInOut((t - 0.95) / 0.05),
+            easeInOut((t - 0.94) / 0.06),
             0,
           )
         }
@@ -1184,7 +1254,6 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
 
       const truckElev = computeFlatbedElevation(truckPose.cadX, truckPose.cadY)
       if (t < 0.40) {
-        // Loading Close-Up (shares tag 'steel-truck-cinematic-follow' for seamless zoom-in from Step 4 -> zoom-out to Step 5 Part B!)
         this.runtime.trackPoint?.({
           tag: 'steel-truck-cinematic-follow',
           cadX: stackCadX - 1.2,
@@ -1196,26 +1265,22 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
           smoothing: 0.2,
         })
       } else {
-        // Loading finished -> smooth zoom-OUT to panoramic Macro Wide-Angle Locked Follow (240~260m) watching truck exit West Portal -> West Loop -> Main Trunk -> WB-TRUCK-01 -> East Gate!
-        let exitHeading = -20
-        let exitPitch = -46
-        let exitRange = 255
-        if (t < 0.47) {
-          // Smooth cinematic pull-back from 28m loading close-up to 245m high panoramic wide-angle above roof trusses & cranes!
-          const p = easeInOut((t - 0.40) / 0.07)
-          exitHeading = lerp(22, -20, p)
-          exitPitch = lerp(-22, -48, p)
-          exitRange = lerp(28, 245, p)
-        } else if (t < 0.80) {
-          // Panoramic macro wide-angle over West Portal, CAD West Perimeter Loop (past Water Station / Open Storage / 35kV Sub) & Main Trunk East (Z≈180m, 100% unobstructed!)
-          exitHeading = -20
+        let exitHeading = -132
+        let exitPitch = -44
+        let exitRange = 245
+        if (t < 0.48) {
+          const p = easeInOut((t - 0.40) / 0.08)
+          exitHeading = lerp(22, -24, p)
+          exitPitch = lerp(-22, -46, p)
+          exitRange = lerp(28, 250, p)
+        } else if (t < 0.68) {
+          exitHeading = -24
           exitPitch = -45
-          exitRange = 260
+          exitRange = 250
         } else {
-          // Macro wide-angle locked on East exit loop (Parking south bypass, Mech Warehouse, Sewage Plant, +59° WB-TRUCK-01 re-weighing stop & 40m East Gate canopy exit!)
           exitHeading = -132
           exitPitch = -43
-          exitRange = 235
+          exitRange = 238
         }
         this.runtime.trackPoint?.({
           tag: 'steel-truck-cinematic-follow',
@@ -1237,15 +1302,15 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
               cadY: truckPose.cadY,
               cadZ: truckElev,
               text:
-                t < 0.51
-                  ? '重型平板车 藏A·63052 · 满载 22t 直出钢材库西门'
-                  : t < 0.65
-                    ? '重型平板车 藏A·63052 · 沿CAD西外环道路绕行一圈'
-                    : t < 0.80
-                      ? '重型平板车 藏A·63052 · 沿CAD主干道东行前往出口磅'
-                      : t < 0.95
-                        ? '重型平板车 藏A·63052 · WB-TRUCK-01 复磅停稳 (38.4t)'
-                        : '重型平板车 藏A·63052 · 复磅放行离场 ✓',
+                t < 0.54
+                  ? '重型平板车 B项·63052 · 满载直出钢筋库东门'
+                  : t < 0.68
+                    ? '重型平板车 B项·63052 · 主干道南幅靠右东行'
+                    : t < 0.86
+                      ? '重型平板车 B项·63052 · 南绕机电仓库前往出口复磅'
+                      : t < 0.94
+                        ? '重型平板车 B项·63052 · WB-TRUCK-01 复磅停稳 (38.4t)'
+                        : '重型平板车 B项·63052 · 东大门南幅靠右离场 ✓',
             }
 
       this.runtime.setProcessHighlight({
@@ -1262,20 +1327,20 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         fenceActive: t < 0.40,
         fencePos: { cadX: stackCadX, cadY: TRUCK_LOAD_Y },
         fenceLabel:
-          t < 0.15
-            ? `${activeBcId} 磁吸抓起 07 跨专用空位钢材 (${activePayload}t)…`
+          t < 0.10
+            ? `${activeBcId} 张开液压抱爪下放 → 六爪合拢抱紧 (${activePayload}t)…`
             : t < 0.26
-              ? `${activeBcId} 纯+Y 平移对准平板车中心`
-              : t < 0.34
-                ? `${activeBcId} 慢速精准落位汽车鞍座…`
-                : '装车落稳 · 释磁抬盘 · 准备直出西门绕圈离场 ✓',
+              ? `${activeBcId} 液压抱爪锁紧平移对准东向平板车鞍座`
+              : t < 0.36
+                ? `${activeBcId} 慢速落位汽车鞍座 · 液压抱爪张开释放…`
+                : '抱爪升离退让 · 平板车顺向直出东门离场 ✓',
         underSiloFenceActive: false,
         wbInText: '',
         wbOutText:
           t >= 0.82
-            ? t < 0.88
+            ? t < 0.86
               ? 'WB-TRUCK-01 满载货车缓速上磅中…'
-              : t < 0.93
+              : t < 0.92
                 ? 'WB-TRUCK-01 停稳复磅计量中（毛重核验）…'
                 : 'WB-TRUCK-01 复磅完成 · 38.4 t（净重 22.0 t ✓）'
             : '',
@@ -1289,7 +1354,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     this.runtime.setBridgeCranePose(activeBcId, bcPose)
     this.syncThreeCarSteelTrain(trainCenterX)
     this.runtime.setVehiclePose('TRUCK-FLAT-01', truckPose, computeFlatbedElevation(truckPose.cadX, truckPose.cadY))
-    this.runtime.setVehiclePose('TRUCK-TANK-01', TANKER_STANDBY_STAGING, -0.015)
+    this.runtime.setVehiclePose('TRUCK-TANK-01', TANKER_STANDBY_STAGING, 0.0)
     this.syncActiveSteelCargo(cargoPose, cargoZ)
 
     this.runtime.requestRender()

@@ -1,5 +1,5 @@
 /**
- * 坐标转换：中沙坝转运站（给大连大.dwg CGCS2000 统一偏移映射）→ 经纬度 / Cesium Cartesian3
+ * 坐标转换：B项目示范场站（场站平面图.dwg CGCS2000 统一偏移映射）→ 经纬度 / Cesium Cartesian3
  * 局部 CAD 坐标 = CGCS2000 坐标 - PIVOT_OFFSET_CGCS2000，兼顾施工图真实尺度与零 WebGL 浮点抖动
  */
 import * as Cesium from 'cesium'
@@ -10,7 +10,7 @@ const M_PER_DEG_LON = (latDeg: number) => 111320 * Math.cos((latDeg * Math.PI) /
 
 export const PIVOT_OFFSET_CGCS2000: readonly [number, number] = SITE_LAYOUT_V4.pivotOffset
 
-/** 场站地理基准原点（西藏林芝米林中沙坝转运站参考坐标） */
+/** 场站地理基准原点（B项目示范场站参考坐标） */
 export const ORIGIN_LONLAT: [number, number] = [
   SITE_LAYOUT_V4.geoOrigin[0],
   SITE_LAYOUT_V4.geoOrigin[1],
@@ -26,7 +26,7 @@ export function cgcs2000ToLocal(cgcsX: number, cgcsY: number): [number, number] 
   return [cgcsX - PIVOT_OFFSET_CGCS2000[0], cgcsY - PIVOT_OFFSET_CGCS2000[1]]
 }
 
-/** 获取中沙坝转运站场站几何中心经纬度 */
+/** 获取B项目示范场站几何中心经纬度 */
 export function getYardCenterLonLat(): [number, number] {
   return cadToLonLat(SITE_LAYOUT_V4.siteShellCenter.cadX, SITE_LAYOUT_V4.siteShellCenter.cadY)
 }

@@ -3,11 +3,11 @@
 S5 装卸区数字孪生可视化系统 (DTS V6) 自动化回归验证脚本（18 项全量校验）
 验证范围：
 1. 只读网关健康检查与只监不控红线 (POST/PUT/DELETE -> 405 READONLY_SYSTEM)
-2. 沈铁 (SHEN_TIE) 全量 36 台《给大连大.dwg》设备台账、S3 扩展健康字段与动态告警
-3. 西藏 (XIZANG_TIE) / 武汉 (WUHAN_TIE) 严格区域隔离（devices / alerts / storage / safety 零跨区泄漏）
+2. B项目一区 (SHEN_TIE) 全量 40 台《B项目场站平面图.dwg》设备台账、S3 扩展健康字段与动态告警
+3. B项目二区 (XIZANG_TIE) / 三区 (WUHAN_TIE) 严格区域隔离（devices / alerts / storage / safety 零跨区泄漏）
 4. V6 新增校验：全量 53 库位 (/api/v1/dts/storage)、安防围栏/监控/防撞 (/api/v1/dts/safety)
 5. 本地模式下自动注入模拟真实 S2/S3/S4 上游服务，实测零改代码即切换 LIVE_S2_WMS / LIVE_S3_EHMS / LIVE_S4_SCS
-6. 前端生产构建产物 (dist/index.html, 27 个 100% Draco 压缩 GLB, 405 条 yards.geojson) 完整性核验
+6. 前端生产构建产物 (dist/index.html, 28 个 100% Draco 压缩 GLB, 405 条 yards.geojson) 完整性核验
 """
 from __future__ import annotations
 
@@ -264,6 +264,26 @@ def verify_live_s2_s3_s4_docking(server_script: Path, test_port: int) -> dict:
                         ]
                     }
                 }
+            elif p == "/api/ehm/v1/devices/EQ-BRIDGE-07/health-summary":
+                payload = {
+                    "deviceId": "EQ-BRIDGE-07",
+                    "status": "AVAILABLE",
+                    "score": 78,
+                    "grade": "ATTENTION",
+                    "generatedAt": "2026-12-02T12:30:00+08:00",
+                    "validUntil": "2026-12-02T18:30:00+08:00",
+                    "detailUrl": "/ehm/?page=asset-detail&asset=EQ-BRIDGE-07",
+                }
+            elif p == "/api/ehm/v1/devices/EQ-CRANE-01/health-summary":
+                payload = {
+                    "deviceId": "EQ-CRANE-01",
+                    "status": "STALE",
+                    "score": None,
+                    "grade": None,
+                    "generatedAt": "2026-12-01T08:00:00+08:00",
+                    "validUntil": "2026-12-01T14:00:00+08:00",
+                    "detailUrl": "/ehm/?page=asset-detail&asset=EQ-CRANE-01",
+                }
             elif p == "/api/ehm/v1/devices":
                 # Test Spring PageResult {data: {content: [...]}} compatibility
                 payload = {
@@ -284,12 +304,88 @@ def verify_live_s2_s3_s4_docking(server_script: Path, test_port: int) -> dict:
                 }
             elif p == "/api/ehm/v1/alarms":
                 payload = [{"alarmNo": "ALM-LIVE-01", "deviceId": "CR-02", "deviceName": "2# 钢材门吊", "summary": "起升电流偏高", "status": "待处置"}]
+            elif p == "/api/v1/safety/dts/alerts":
+                payload = {
+                    "data": {
+                        "items": [
+                            {
+                                "message_id": "dts-msg-20261201-0451",
+                                "event_id": "ALT-20261201-000192",
+                                "event_type": "ALERT_RAISED",
+                                "category": "ANTI_COLLISION",
+                                "severity": "HIGH",
+                                "status": "OPEN",
+                                "site_id": "SITE-01",
+                                "zone_id": "REBAR_HANDOVER",
+                                "work_position_id": "STEEL-TRANSFER-01",
+                                "task_id": "WO-STEEL-20261201-001",
+                                "asset_ids": ["CR-02", "BC-07"],
+                                "summary": "门吊与桥吊相对净距低于 6m 阻断阈值",
+                                "coordinate_version": "CAD-ZSB-V1.1",
+                                "pose": {"x_m": 3737.06, "y_m": 1648.045, "z_m": 13.0, "accuracy_m": 0.25},
+                                "detail_deep_link": "/safety/alerts?eventId=ALT-20261201-000192&source=dts",
+                            }
+                        ]
+                    }
+                }
+            elif p == "/api/v1/safety/dts/overlay":
+                payload = {
+                    "data": {
+                        "coordinate_version": "CAD-ZSB-V1.1",
+                        "fences": [
+                            {
+                                "fence_id": "FENCE-REBAR-HANDOVER",
+                                "name": "钢筋库 07 跨交接区防撞电子围栏",
+                                "status_code": "BREACHED",
+                                "buffer_distance_m": 15.0,
+                                "breach_target": "门吊桥吊防撞预警",
+                            }
+                        ],
+                        "cameras": [
+                            {
+                                "camera_id": "CAM-04",
+                                "status": "ONLINE",
+                                "stream_protocol": "HLS",
+                                "stream_url": "https://example.invalid/live/cam04.m3u8",
+                            },
+                            {
+                                "camera_id": "CAM-05",
+                                "status": "ONLINE",
+                                "stream_protocol": "WEBRTC",
+                                "stream_url": None,
+                            },
+                        ],
+                        "collision_pairs": [
+                            {"pair_id": "ILK-CR02-BC07", "device_a": "CR-02", "device_b": "BC-07", "distance_m": 5.4, "state": "STOP"}
+                        ],
+                    }
+                }
             elif p == "/api/v1/fences":
                 payload = {"list": [{"fenceId": "FENCE-REBAR-HANDOVER", "name": "07跨实测围栏", "statusCode": "BREACHED", "bufferDistance": 12.5, "breachTarget": "实测入侵测试"}]}
             elif p == "/api/v1/cameras":
                 payload = {"list": [{"cameraId": "CAM-04", "status": "ONLINE", "streamProtocol": "HLS", "streamUrl": "https://example.invalid/live/cam04.m3u8"}]}
             elif p == "/api/v1/interlocks":
                 payload = {"list": [{"pairId": "ILK-CR02-BC07", "distanceM": 11.2, "state": "WARN"}]}
+            elif p == "/api/exceptions":
+                payload = {
+                    "ok": True,
+                    "data": {
+                        "items": [
+                            {
+                                "id": "EX-001",
+                                "exceptionId": "EX-001",
+                                "title": "翻箱机交接等待超时",
+                                "description": "散料区 1# 翻箱工位待确认",
+                                "severity": "MAJOR",
+                                "status": "OPEN",
+                                "equipmentId": "TIPPER-01",
+                                "workArea": "散料区",
+                                "sourceType": "task",
+                                "sourceId": "TASK-001",
+                            }
+                        ]
+                    },
+                }
             elif p == "/api/v1/ai-events":
                 payload = {"list": [{"id": "AI-LIVE-1", "cameraId": "CAM-04", "type": "未佩戴安全帽", "confidence": 96.4, "riskCode": "HIGH"}]}
             else:
@@ -324,14 +420,20 @@ def verify_live_s2_s3_s4_docking(server_script: Path, test_port: int) -> dict:
         _, st = http_req(f"{base}/api/v1/dts/storage?regionId=SHEN_TIE")
         _, dv = http_req(f"{base}/api/v1/dts/devices?regionId=SHEN_TIE")
         _, sf = http_req(f"{base}/api/v1/dts/safety?regionId=SHEN_TIE")
+        _, al = http_req(f"{base}/api/v1/dts/alerts?regionId=SHEN_TIE")
 
         silo01 = next((x for x in st.get("items", []) if x.get("locationId") == "SILO-01"), {})
         silo04 = next((x for x in st.get("items", []) if x.get("locationId") == "SILO-04"), {})
         bay07 = next((x for x in st.get("items", []) if x.get("locationId") == "REBAR-BAY-07"), {})
+        cr01 = next((x for x in dv.get("items", []) if x.get("device_id") == "CR-01"), {})
         cr02 = next((x for x in dv.get("items", []) if x.get("device_id") == "CR-02"), {})
+        bc07 = next((x for x in dv.get("items", []) if x.get("device_id") == "BC-07"), {})
         fence07 = next((x for x in sf.get("fences", []) if x.get("fenceId") == "FENCE-REBAR-HANDOVER"), {})
         cam04 = next((x for x in sf.get("cameras", []) if x.get("cameraId") == "CAM-04"), {})
+        cam05 = next((x for x in sf.get("cameras", []) if x.get("cameraId") == "CAM-05"), {})
         ilk07 = next((x for x in sf.get("interlocks", []) if x.get("pairId") == "ILK-CR02-BC07"), {})
+        psms_ex01 = next((x for x in al.get("items", []) if x.get("source_system") == "S1-PSMS" and x.get("exception_id") == "EX-001"), {})
+        scs_alt01 = next((x for x in al.get("items", []) if x.get("source_system") == "S4-SCS" and x.get("event_id") == "ALT-20261201-000192"), {})
 
         passed = (
             silo01.get("dataSource") == "LIVE_S2_WMS"
@@ -348,22 +450,44 @@ def verify_live_s2_s3_s4_docking(server_script: Path, test_port: int) -> dict:
             and cr02.get("health_level") == "critical"
             and cr02.get("predicted_rul_days") == 14
             and cr02.get("active_alarm_count") == 1
+            and bc07.get("data_source") == "LIVE_S3_EHMS"
+            and bc07.get("ehms_summary_status") == "AVAILABLE"
+            and bc07.get("health_score") == 78
+            and bc07.get("health_level") == "attention"
+            and bc07.get("predicted_rul_days") is None
+            and bc07.get("ehms_detail_url") == "/ehm/?page=asset-detail&asset=EQ-BRIDGE-07"
+            and cr01.get("ehms_summary_status") == "STALE"
+            and cr01.get("health_score") is None
+            and cr01.get("health_level") == "stale"
+            and cr01.get("predicted_rul_days") is None
+            and sf.get("coordinateVersion") == "CAD-ZSB-V1.1"
             and fence07.get("dataSource") == "LIVE_S4_SCS"
             and fence07.get("status") == "BREACHED"
             and cam04.get("dataSource") == "LIVE_S4_SCS"
             and cam04.get("streamUrl") == "https://example.invalid/live/cam04.m3u8"
+            and cam05.get("streamProtocol") == "WEBRTC"
+            and cam05.get("streamUrl") is None
             and ilk07.get("dataSource") == "LIVE_S4_SCS"
-            and ilk07.get("distanceM") == 11.2
+            and ilk07.get("distanceM") == 5.4
+            and ilk07.get("state") == "STOP"
+            and psms_ex01.get("exception_id") == "EX-001"
+            and psms_ex01.get("task_id") == "TASK-001"
+            and psms_ex01.get("target_id") == "TIPPER-01"
+            and scs_alt01.get("event_id") == "ALT-20261201-000192"
+            and scs_alt01.get("detail_deep_link") == "/safety/alerts?eventId=ALT-20261201-000192&source=dts"
+            and scs_alt01.get("coordinate_version") == "CAD-ZSB-V1.1"
+            and scs_alt01.get("target_id") == "CR-02"
         )
         detail = (
+            f"S1(EX-001={psms_ex01.get('exception_id')}/task={psms_ex01.get('task_id')}/target={psms_ex01.get('target_id')}), "
             f"S2(C01->SILO-01={silo01.get('availableTon')}t/phys={silo01.get('physicalLevelM')}, "
             f"B02->SILO-04=phys:{silo04.get('physicalLevelM')}m/{silo04.get('physicalLevelSource')}, BAY07={bay07.get('dataSource')}), "
             f"S3(PageResult CR-02={cr02.get('data_source')}/score={cr02.get('health_score')}/lvl={cr02.get('health_level')}), "
-            f"S4(fence={fence07.get('status')}, cam04={cam04.get('streamProtocol')}, ilk={ilk07.get('distanceM')}m)"
+            f"S4(coord={sf.get('coordinateVersion')}, alt={scs_alt01.get('event_id')}, fence={fence07.get('status')}, cam04={cam04.get('streamProtocol')}, cam05={cam05.get('streamProtocol')}/None, ilk={ilk07.get('distanceM')}m/{ilk07.get('state')})"
         )
         if not passed:
-            raise AssertionError(f"[FAIL] V6 Mock S2/S3/S4 Live Docking Test: {detail}")
-        return {"name": "V6 Live S2/S3/S4 Upstream Docking Test (zero-code switch to LIVE)", "passed": True, "detail": detail}
+            raise AssertionError(f"[FAIL] V6 Mock S1/S2/S3/S4 Live Docking Test: {detail}")
+        return {"name": "V6 Live S1/S2/S3/S4 Upstream Docking Test (zero-code switch to LIVE)", "passed": True, "detail": detail}
     finally:
         proc.terminate()
         try:
@@ -399,8 +523,8 @@ def verify_static_bundle(root_dir: Path) -> list[dict]:
             if "KHR_draco_mesh_compression" in j.get("extensionsUsed", []):
                 draco_cnt += 1
     checks.append({
-        "name": "dist/models contains 27 100%-Draco V6 GLB assets (<=5.5MB total)",
-        "passed": len(glb_files) == 27 and draco_cnt == 27 and total_mb <= 5.5,
+        "name": "dist/models contains 30 100%-Draco V6.2 GLB assets (<=6.5MB total)",
+        "passed": len(glb_files) == 30 and draco_cnt == 30 and total_mb <= 6.5,
         "detail": f"glb_count={len(glb_files)}, draco={draco_cnt}/{len(glb_files)}, total_mb={total_mb:.2f}",
     })
 

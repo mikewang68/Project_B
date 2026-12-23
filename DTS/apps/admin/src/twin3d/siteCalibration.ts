@@ -1,7 +1,7 @@
 import { SITE_LAYOUT_V4 } from './siteLayoutV4'
 
 /**
- * Calibration & overlay geometry directly sourced from 给大连大.dwg (siteLayoutV4).
+ * Calibration & overlay geometry directly sourced from B项目场站平面图.dwg (siteLayoutV4).
  */
 export interface CadPoint {
   cadX: number

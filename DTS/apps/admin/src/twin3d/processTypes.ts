@@ -14,9 +14,11 @@ export interface InterlockChecklistItem {
 
 export interface ProcessHighlightState {
   suctionPipeActive: boolean
+  dustReturnActive?: boolean
   beltConveyorActive: boolean
   elevatorActive: boolean
   airSlideActive: boolean
+  activeSiloId?: string | null
   spoutActive: boolean
   spoutX: number
   spoutY: number
@@ -65,6 +67,7 @@ export interface UnifiedProcessRuntime {
   setDeviceStatus: (id: string, status: EquipmentDef['status']) => void
   setEquipmentLabel: (id: string, text: string) => void
   setStockyardQuantity: (cargoId: string, quantity: number) => void
+  setSiloInventory?: (siloId: string, tons: number) => void
   setOperationState: (taskId: string, progress: number, status: OperationStatus) => void
   setVehiclePose: (id: string, pose: VehiclePose, height?: number, pitchDeg?: number, rollDeg?: number) => void
   setActorVisible: (id: string, visible: boolean) => void
@@ -107,20 +110,20 @@ export function lerpVehicle(from: VehiclePose, to: VehiclePose, t: number): Vehi
 }
 
 export const STEEL_FIVE_PHASES = [
-  '1. 露天板车专列进线/门吊直抓对位',
-  '2. 门吊一维低空横移/交接区落位停顿',
-  '3. 20t磁吸桥吊接驳/精准落入专用空位',
-  '4. 聚焦跟拍过初磅/沿CAD道路直入东门',
-  '5. 桥吊精细装车/西出绕一圈复磅离场',
+  '1. 东风4D+7车专列进线/门吊对位',
+  '2. 门吊高位越梁/月台卸货区落稳',
+  '3. 室内桥吊外伸接驳/落入专用空位',
+  '4. 黄色流线靠右过磅/西门入库对位',
+  '5. 桥吊装车/东门出库南绕机电库复磅',
 ] as const
 
 export const BULK_FIVE_PHASES = [
-  '1. 列车进线/落箱至平行东西轨翻箱机',
-  '2. 翻箱机沿东西轨西行入工位/顶门拔销',
-  '3. 90°翻转顶部抽灰→工作室→皮带入仓',
-  '4. 关门翻回0°/沿东西轨东退/吊回平车',
-  '5. 聚焦广角跟拍罐车过初磅/驶入筒仓底',
-  '6. 仓底定量接灰(32t)/聚焦跟拍复磅出厂',
+  '1. 东风4D+8车16箱进线/门吊落箱',
+  '2. 重载翻箱机入棚/拔销自动开箱门',
+  '3. 75°顺轨前倾卸料→通廊→7°斜槽入仓',
+  '4. 回落0°关门/东退露天位/吊回平车',
+  '5. 蓝色流线西外环绕行/横向倒车入仓',
+  '6. 仓底接灰(32t)/北出南绕机电库复磅',
 ] as const
 
 export const BULK_SIX_PHASES = BULK_FIVE_PHASES

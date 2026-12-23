@@ -8,6 +8,7 @@ Project B 数字孪生系统 (S5 / DTS V4) 只读数据服务。
    （PSMS / WMS / EHMS / SCS），不在孪生层重算业务结论，保留 simulated / quality / event_id / wire_sha256。
 3. 所有认证凭据仅从受限 env 文件注入进程环境，不硬编码、不向浏览器暴露。
 """
+import concurrent.futures
 import datetime
 import http.server
 import json
@@ -15,11 +16,18 @@ import os
 import signal
 import socketserver
 import sqlite3
+import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_DEPLOY_DIR = os.path.dirname(os.path.abspath(__file__))
+if _DEPLOY_DIR not in sys.path:
+    sys.path.insert(0, _DEPLOY_DIR)
+
+from psms_readonly_adapter import PsmsReadonlyAdapter
 
 
 def _env(name: str, default: str = "") -> str:
@@ -45,6 +53,16 @@ WMS_BALANCES_API_PATH = _env("WMS_BALANCES_API_PATH", "/api/v1/inventory/balance
 WMS_SILO_API_PATH = _env("WMS_SILO_API_PATH", "/api/v1/silos/levels")
 SCS_CAMERAS_API_PATH = _env("SCS_CAMERAS_API_PATH", "/api/v1/cameras")
 SCS_INTERLOCKS_API_PATH = _env("SCS_INTERLOCKS_API_PATH", "/api/v1/interlocks")
+SCS_DTS_ALERTS_API_PATH = _env("SCS_DTS_ALERTS_API_PATH", "/api/v1/safety/dts/alerts")
+SCS_DTS_OVERLAY_API_PATH = _env("SCS_DTS_OVERLAY_API_PATH", "/api/v1/safety/dts/overlay")
+EHMS_HEALTH_SUMMARY_PATH_TMPL = _env("EHMS_HEALTH_SUMMARY_PATH_TMPL", "/api/ehm/v1/devices/{code}/health-summary")
+DTS_EHMS_PILOT_DEVICES = _env("DTS_EHMS_PILOT_DEVICES", "BC-07,CR-01")
+CAD_COORDINATE_VERSION = _env("DTS_COORDINATE_VERSION", "CAD-ZSB-V1.1")
+REGION_TO_SITE_ID = {
+    "SHEN_TIE": "SITE-01",
+    "XIZANG_TIE": "SITE-02",
+    "WUHAN_TIE": "SITE-03",
+}
 
 START_TS = time.time()
 
@@ -78,6 +96,8 @@ def http_call(url: str, method: str = "GET", body=None, headers=None, timeout: f
             err.headers.get("Location", ""),
             err.read().decode("utf-8", "replace"),
         )
+    except Exception as err:
+        return (0, [], "", f"{type(err).__name__}: {err}")
 
 
 def merge_cookies(jar: dict, set_cookies: list):
@@ -96,7 +116,7 @@ def cookie_header(jar: dict) -> str:
 
 
 # 40 台 V6.1 数字孪生装备与公共模拟设备/EHMS 编码的基准映射
-# 注：32t C型卷材钩桥吊对齐《给大连大.dwg》实测跨位 03/06/09/13；
+# 注：32t C型卷材钩桥吊对齐《B项目场站平面图.dwg》实测跨位 03/06/09/13；
 # TIPPER-05..08 为图纸及3D北轨4台翻箱机（一期纳管8 vs 4待甲方书面确认）；
 # BC-MECH-01/02 归属机电仓库（待裁决是否移出装卸区台账）。
 CHOOK_32T_BAYS = (3, 6, 9, 13)
@@ -118,10 +138,10 @@ SIM_TO_V4_DEVICES = {
     "TIPPER-06": ("2# 组北轨移动式翻箱机", "SIM-c124fb966c404618a7c8e2eb", "MQ-SIM-C124FB966C404618A7C8E2EB", "standby"),
     "TIPPER-07": ("3# 组北轨移动式翻箱机", "SIM-471ece2b2ec742939729173d", "MQ-SIM-471ECE2B2EC742939729173D", "standby"),
     "TIPPER-08": ("4# 组北轨移动式翻箱机", "SIM-c124fb966c404618a7c8e2eb", "MQ-SIM-C124FB966C404618A7C8E2EB", "standby"),
-    "ELV-01": ("1# 高原斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "ok"),
-    "ELV-02": ("2# 高原斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "standby"),
-    "ELV-03": ("3# 高原斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "standby"),
-    "ELV-04": ("4# 高原斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "standby"),
+    "ELV-01": ("1# 斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "ok"),
+    "ELV-02": ("2# 斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "standby"),
+    "ELV-03": ("3# 斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "standby"),
+    "ELV-04": ("4# 斗式提升机", "SIM-3360ddd3ba1440718843f7cd", "MQ-SIM-3360DDD3BA1440718843F7CD", "standby"),
     "BC-01": ("1# 跨室内桥吊（20t）", "SIM-950e9353d3d54529b1ea8dd4", "MQ-SIM-950E9353D3D54529B1EA8DD4", "ok"),
     "BC-02": ("2# 跨室内桥吊（20t）", "SIM-950e9353d3d54529b1ea8dd4", "MQ-SIM-950E9353D3D54529B1EA8DD4", "standby"),
     "BC-03": ("3# 跨室内桥吊（32t C型）", "SIM-496f687299664319b4c79a82", "MQ-SIM-496F687299664319B4C79A82", "ok"),
@@ -158,7 +178,7 @@ V4_TO_EHMS_ASSET_CODE = {
     "WB-TRUCK-01": "EQ-SCALE-01", "WB-TRUCK-02": "EQ-SCALE-02", "WB-RAIL-01": "EQ-SCALE-RAIL-01",
 }
 
-# V6 Surveyed CAD Default Electronic Fences (from 给大连大.dwg) — automatically overridden when S4-SCS publishes live polygon/status
+# V6.2 Surveyed CAD Default Electronic Fences (from B项目场站平面图.dwg) — automatically overridden when S4-SCS publishes live polygon/status
 DEFAULT_CAD_FENCES = [
     {
         "fenceId": "FENCE-REBAR-HANDOVER",
@@ -328,6 +348,59 @@ class ReadonlyAggregator:
         self._portal_jar = {}
         self._service_cookies = {}
         self._cached_by_region = {}
+        self._ehms_summary_cache = {}
+        self._ehms_bg_started = False
+
+    def _parse_ehms_pilot_pairs(self):
+        pairs = []
+        if not DTS_EHMS_PILOT_DEVICES.strip():
+            return pairs
+        for token in DTS_EHMS_PILOT_DEVICES.split(","):
+            tok = token.strip()
+            if not tok:
+                continue
+            if "=" in tok:
+                v4_k, target_code = [x.strip() for x in tok.split("=", 1)]
+            else:
+                v4_k = tok
+                target_code = V4_TO_EHMS_ASSET_CODE.get(v4_k, v4_k)
+            if v4_k and target_code:
+                pairs.append((v4_k.upper(), target_code))
+        return pairs
+
+    def _refresh_ehms_summaries_once(self, pairs):
+        if not pairs:
+            return
+        if not (ALLOW_DIRECT_UPSTREAM and not READER_USERNAME):
+            self._get_service_cookie("ehms")
+        def _fetch_one(pair):
+            v4_u, target_code = pair
+            q_code = urllib.parse.quote(target_code, safe="")
+            sum_path = EHMS_HEALTH_SUMMARY_PATH_TMPL.format(code=q_code)
+            return v4_u, self._get_json("ehms", f"{EHMS_BASE_URL}{sum_path}", timeout=20.0)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pairs))) as pool:
+            for v4_u, (sum_payload, sum_st) in pool.map(_fetch_one, pairs):
+                if isinstance(sum_payload, dict) and sum_st == "OK":
+                    body = sum_payload.get("data") if isinstance(sum_payload.get("data"), dict) else sum_payload
+                    if isinstance(body, dict) and str(body.get("status") or "").upper() in ("AVAILABLE", "STALE", "UNKNOWN"):
+                        self._ehms_summary_cache[v4_u] = {"ts": time.time(), "body": body}
+
+    def start_background_refresher(self):
+        if self._ehms_bg_started or (ALLOW_DIRECT_UPSTREAM and not READER_USERNAME):
+            return
+        pairs = self._parse_ehms_pilot_pairs()
+        if not pairs:
+            return
+        self._ehms_bg_started = True
+        def _loop():
+            while True:
+                try:
+                    self._refresh_ehms_summaries_once(pairs)
+                except Exception:
+                    pass
+                time.sleep(30.0)
+        t = threading.Thread(target=_loop, name="dts-ehms-summary-bg", daemon=True)
+        t.start()
 
     def read_public_inbox(self) -> dict:
         if not os.path.exists(INBOX_DB_PATH):
@@ -470,10 +543,10 @@ class ReadonlyAggregator:
                     self._portal_jar.clear()
         return {}
 
-    def _get_json(self, aud: str, url: str):
+    def _get_json(self, aud: str, url: str, timeout: float = 6.0):
         if ALLOW_DIRECT_UPSTREAM and not READER_USERNAME:
             try:
-                st, _, _, raw = http_call(url, timeout=3.5)
+                st, _, _, raw = http_call(url, timeout=min(timeout, 6.0))
                 if st == 200:
                     return json.loads(raw), "OK"
                 return None, f"HTTP_{st}"
@@ -482,12 +555,14 @@ class ReadonlyAggregator:
         jar = self._get_service_cookie(aud)
         if not jar:
             return None, "auth_unavailable"
-        st, _, _, raw = http_call(url, headers={"Cookie": cookie_header(jar)})
+        st, _, _, raw = http_call(url, headers={"Cookie": cookie_header(jar)}, timeout=timeout)
         if st == 401:
             self._reset_auth(aud)
             jar = self._get_service_cookie(aud)
             if jar:
-                st, _, _, raw = http_call(url, headers={"Cookie": cookie_header(jar)})
+                st, _, _, raw = http_call(url, headers={"Cookie": cookie_header(jar)}, timeout=timeout)
+        if st == 0:
+            return None, f"UNREACHABLE ({raw[:60]})"
         if st != 200:
             return None, f"HTTP_{st}"
         try:
@@ -507,11 +582,21 @@ class ReadonlyAggregator:
 
             inbox = self.read_public_inbox()
             psms_plans, psms_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/plans")
+            psms_excs, psms_ex_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/exceptions")
             wms_sum, wms_st = self._get_json("wms", f"{WMS_BASE_URL}/api/v1/dashboard/summary")
             wms_bal, wms_b_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_BALANCES_API_PATH}")
             wms_silos_ext, wms_silo_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_SILO_API_PATH}")
             ehms_devs, ehms_d_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/devices?projectId=PROJECT_B")
             ehms_alms, ehms_a_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/alarms?projectId=PROJECT_B")
+            scs_site_id = REGION_TO_SITE_ID.get(norm_region, "SITE-01")
+            scs_dts_alerts, scs_da_st = self._get_json(
+                "scs",
+                f"{SCS_BASE_URL}{SCS_DTS_ALERTS_API_PATH}?project_id=PROJECT_B&region_id={norm_region}&site_id={scs_site_id}",
+            )
+            scs_dts_overlay, scs_ov_st = self._get_json(
+                "scs",
+                f"{SCS_BASE_URL}{SCS_DTS_OVERLAY_API_PATH}?project_id=PROJECT_B&region_id={norm_region}&site_id={scs_site_id}&coordinate_version={CAD_COORDINATE_VERSION}",
+            )
             scs_fences, scs_f_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/fences")
             scs_ai, scs_a_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/ai-events")
             scs_cams, scs_c_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_CAMERAS_API_PATH}")
@@ -541,6 +626,7 @@ class ReadonlyAggregator:
                         ehms_alarms_by_dev.setdefault(str(val).strip().upper(), []).append(al)
 
             plans_items = _extract_list(psms_plans)
+            psms_exc_items = _extract_list(psms_excs)
             wms_data = (wms_sum or {}).get("data") or {}
             wms_bal_items = _extract_list(wms_bal)
             wms_silo_list = _extract_list(wms_silos_ext)
@@ -567,6 +653,19 @@ class ReadonlyAggregator:
                 else f"{norm_region} 区域严格隔离视图（未混入沈铁联调数据）"
             )
 
+            # EHMS 一期单设备只读健康摘要（生产模式由后台线程异步刷新缓存，保证 API 毫秒响应永不因上游 11s 慢查询阻塞）
+            ehms_summaries_by_v4 = {}
+            if norm_region == "SHEN_TIE" and DTS_EHMS_PILOT_DEVICES.strip():
+                pilot_pairs = self._parse_ehms_pilot_pairs()
+                if ALLOW_DIRECT_UPSTREAM and not READER_USERNAME:
+                    self._refresh_ehms_summaries_once(pilot_pairs)
+                else:
+                    self.start_background_refresher()
+                for v4_u, _ in pilot_pairs:
+                    cached_s = self._ehms_summary_cache.get(v4_u)
+                    if cached_s and (now - cached_s["ts"]) < 300.0:
+                        ehms_summaries_by_v4[v4_u] = cached_s["body"]
+
             device_items = []
             for idx, (v4_id, (v4_name, sim_id, ehms_code, default_status)) in enumerate(SIM_TO_V4_DEVICES.items()):
                 ehms_asset_code = V4_TO_EHMS_ASSET_CODE.get(v4_id, v4_id)
@@ -575,14 +674,19 @@ class ReadonlyAggregator:
                         "device_id": v4_id,
                         "device_name": v4_name,
                         "ehms_asset_code": ehms_asset_code,
+                        "ehms_device_id": ehms_asset_code,
+                        "ehms_summary_status": "UNKNOWN",
+                        "ehms_generated_at": None,
+                        "ehms_valid_until": None,
+                        "ehms_detail_url": None,
                         "status": "standby",
-                        "health_score": 95,
-                        "health_level": "healthy",
+                        "health_score": None,
+                        "health_level": "unknown",
                         "active_alarm_count": 0,
                         "latest_alarm_no": None,
                         "latest_alarm_summary": None,
                         "risk_subsystem": f"{norm_region} 区域待接入实测数据",
-                        "predicted_rul_days": 180,
+                        "predicted_rul_days": None,
                         "risk_reason": f"[{norm_region} 区域隔离] 严禁混用沈铁(SHEN_TIE)联调测点",
                         "source_system": f"REGION_ISOLATED_{norm_region}",
                         "data_source": "REGION_ISOLATED",
@@ -618,16 +722,61 @@ class ReadonlyAggregator:
                 )
                 dev_alarms = ehms_alarms_by_dev.get(v4_id.upper()) or ehms_alarms_by_dev.get(ehms_asset_code.upper()) or []
 
+                eh_sum = ehms_summaries_by_v4.get(v4_id.upper())
                 status = default_status
                 instance_offset = (idx % 5) - 2
                 health_score = (94 if default_status == "ok" else 90) + instance_offset
+                health_level = None
+                ehms_summary_status = None
+                ehms_generated_at = None
+                ehms_valid_until = None
+                ehms_detail_url = None
+                ehms_device_id = ehms_asset_code
                 risk_reason = f"公共接收箱 {actual_sim_id[:14]}… 质量 {pub['quality_summary']}" if pub else "待补充公共接收事件"
                 risk_sub = "运行平稳 · 机构BOM状态良好"
-                rul_days = 140 + idx * 3
+                rul_days = None
                 sensor_metrics = {}
                 dev_data_source = "PUBLIC_INBOX_SIM" if pub else "FALLBACK_SIM"
-                if eh:
+                if eh_sum:
+                    # 优先采信 EHMS 一期标准单设备只读摘要（AVAILABLE / STALE / UNKNOWN，不以 0 分或绿灯兜底）
                     dev_data_source = "LIVE_S3_EHMS"
+                    ehms_summary_status = str(eh_sum.get("status") or "UNKNOWN").upper()
+                    ehms_device_id = str(eh_sum.get("deviceId") or ehms_asset_code)
+                    ehms_generated_at = eh_sum.get("generatedAt")
+                    ehms_valid_until = eh_sum.get("validUntil")
+                    ehms_detail_url = str(eh_sum.get("detailUrl") or "").strip() or None
+                    if ehms_summary_status == "AVAILABLE":
+                        raw_sc = eh_sum.get("score")
+                        health_score = int(round(float(raw_sc))) if isinstance(raw_sc, (int, float)) else None
+                        raw_gr = str(eh_sum.get("grade") or "").upper()
+                        if raw_gr in ("CRITICAL", "SEVERE", "D", "F"):
+                            health_level = "critical"
+                            status = "fault"
+                        elif raw_gr in ("RISK", "WARNING", "WARN", "C"):
+                            health_level = "risk"
+                        elif raw_gr in ("ATTENTION", "B"):
+                            health_level = "attention"
+                        elif raw_gr in ("HEALTHY", "GOOD", "A"):
+                            health_level = "healthy"
+                        elif health_score is not None:
+                            health_level = "critical" if health_score < 65 else ("risk" if health_score < 76 else ("attention" if health_score < 86 else "healthy"))
+                        else:
+                            health_level = "unknown"
+                        risk_reason = f"[S3 EHMS] 已保存评估 ({ehms_generated_at or '实时'})"
+                    elif ehms_summary_status == "STALE":
+                        health_score = None
+                        health_level = "stale"
+                        risk_reason = f"[S3 EHMS] 评估已过期（validUntil={ehms_valid_until or '—'}，不以0分或绿灯兜底）"
+                    else:
+                        health_score = None
+                        health_level = "unknown"
+                        risk_reason = "[S3 EHMS] 暂无已保存评估（不以0分或绿灯兜底）"
+                    # 一期 health-summary 不含已校准 rulDays，严禁捏造天数
+                    rul_days = None
+                elif eh:
+                    dev_data_source = "LIVE_S3_EHMS"
+                    ehms_summary_status = "AVAILABLE"
+                    ehms_device_id = str(eh.get("deviceId") or eh.get("assetCode") or eh.get("code") or ehms_asset_code)
                     rc = str(eh.get("riskClass") or eh.get("healthLevel") or "").lower()
                     raw_hs = eh.get("healthScore") if eh.get("healthScore") is not None else eh.get("health")
                     if isinstance(raw_hs, (int, float)):
@@ -641,24 +790,24 @@ class ReadonlyAggregator:
                     elif rc == "healthy":
                         health_score = min(99, 95 + (idx % 4))
                     else:
-                        health_score = 89 + instance_offset
-                    if rc == "critical" or health_score < 65:
+                        health_score = None
+                        ehms_summary_status = "UNKNOWN"
+                    if rc == "critical" or (health_score is not None and health_score < 65):
                         status = "fault"
                     raw_rul = eh.get("predictedRulDays") if eh.get("predictedRulDays") is not None else eh.get("rulDays")
                     if isinstance(raw_rul, (int, float)):
                         rul_days = int(round(float(raw_rul)))
-                    elif rc == "critical":
-                        rul_days = max(10, 16 + instance_offset)
-                    elif rc == "attention":
-                        rul_days = 45 + idx * 2
-                    elif rc == "healthy":
-                        rul_days = 160 + idx * 3
                     if isinstance(eh.get("sensorMetrics"), dict):
                         sensor_metrics = eh["sensorMetrics"]
                     risk_reason = f"[S3 EHMS] {eh.get('risk') or eh.get('condition') or '实时健康监测'}"
                     risk_sub = str(eh.get("riskSubsystem") or eh.get("condition") or risk_sub)
 
-                health_level = "critical" if health_score < 65 else ("risk" if health_score < 76 else ("attention" if health_score < 86 else "healthy"))
+                if health_level is None:
+                    health_level = (
+                        "unknown"
+                        if health_score is None
+                        else ("critical" if health_score < 65 else ("risk" if health_score < 76 else ("attention" if health_score < 86 else "healthy")))
+                    )
                 latest_al = dev_alarms[0] if dev_alarms else None
 
                 pts = (pub or {}).get("points") or []
@@ -692,6 +841,11 @@ class ReadonlyAggregator:
                     "device_id": v4_id,
                     "device_name": v4_name,
                     "ehms_asset_code": ehms_asset_code,
+                    "ehms_device_id": ehms_device_id,
+                    "ehms_summary_status": ehms_summary_status,
+                    "ehms_generated_at": ehms_generated_at,
+                    "ehms_valid_until": ehms_valid_until,
+                    "ehms_detail_url": ehms_detail_url,
                     "scope_tag": scope_tag,
                     "ledger_note": ledger_note,
                     "status": status,
@@ -703,13 +857,13 @@ class ReadonlyAggregator:
                     "risk_subsystem": risk_sub,
                     "predicted_rul_days": rul_days,
                     "risk_reason": risk_reason,
-                    "source_system": "S3-EHMS" if eh else ("PUBLIC_INBOX+EHMS" if pub else "V4_BASELINE"),
+                    "source_system": "S3-EHMS" if (eh_sum or eh) else ("PUBLIC_INBOX+EHMS" if pub else "V4_BASELINE"),
                     "data_source": dev_data_source,
                     "public_device_id": actual_sim_id,
                     "event_id": pub["event_id"] if pub else None,
                     "wire_sha256": pub["wire_sha256"] if pub else None,
-                    "simulated": not bool(eh),
-                    "quality_code": "GOOD" if eh else (pub["quality_summary"] if pub else "UNCERTAIN"),
+                    "simulated": not bool(eh_sum or eh),
+                    "quality_code": "GOOD" if (eh_sum or eh) else (pub["quality_summary"] if pub else "UNCERTAIN"),
                     "sensor_metrics": sensor_metrics,
                     "telemetry": {
                         "loadTons": load_tons,
@@ -725,6 +879,80 @@ class ReadonlyAggregator:
 
             alert_items = []
             if is_active_region:
+                valid_v4_ids = {d["device_id"] for d in device_items}
+                asset_to_v4 = {v.upper(): k for k, v in V4_TO_EHMS_ASSET_CODE.items()}
+                # 1. SYS-I-13 标准化 S4-SCS 安全告警（含 event_id、detail_deep_link、CAD-ZSB-V1.1 pose）
+                for sa in _extract_list(scs_dts_alerts)[:6]:
+                    if not isinstance(sa, dict):
+                        continue
+                    sa_status = str(sa.get("status") or "OPEN").upper()
+                    if sa_status in ("CLOSED", "CANCELLED", "DISMISSED"):
+                        continue
+                    ev_id = str(sa.get("event_id") or sa.get("eventId") or sa.get("id") or "").strip()
+                    if not ev_id:
+                        continue
+                    sev = str(sa.get("severity") or "HIGH").upper()
+                    raw_assets = sa.get("asset_ids") or sa.get("assetIds") or []
+                    resolved_target = "CR-02"
+                    if isinstance(raw_assets, list):
+                        for aid in raw_assets:
+                            up = str(aid or "").strip().upper()
+                            if up in valid_v4_ids:
+                                resolved_target = up
+                                break
+                            if up in asset_to_v4:
+                                resolved_target = asset_to_v4[up]
+                                break
+                    pose_raw = sa.get("pose") if isinstance(sa.get("pose"), dict) else None
+                    pose_norm = (
+                        {
+                            "x_m": float(pose_raw.get("x_m", 0.0)),
+                            "y_m": float(pose_raw.get("y_m", 0.0)),
+                            "z_m": float(pose_raw.get("z_m", 0.0)),
+                            **({"accuracy_m": float(pose_raw["accuracy_m"])} if pose_raw.get("accuracy_m") is not None else {}),
+                        }
+                        if pose_raw
+                        else None
+                    )
+                    alert_items.append({
+                        "id": ev_id,
+                        "event_id": ev_id,
+                        "detail_deep_link": str(sa.get("detail_deep_link") or sa.get("detailDeepLink") or "").strip() or None,
+                        "task_id": str(sa.get("task_id") or sa.get("taskId") or "").strip() or None,
+                        "coordinate_version": str(sa.get("coordinate_version") or sa.get("coordinateVersion") or CAD_COORDINATE_VERSION),
+                        "pose": pose_norm,
+                        "level": "critical" if sev in ("CRITICAL", "HIGH") else ("warning" if sev == "MEDIUM" else "info"),
+                        "target_id": resolved_target,
+                        "target_name": str(sa.get("work_position_id") or sa.get("zone_id") or resolved_target),
+                        "message": f"[S4 SCS {ev_id}] {sa.get('summary') or sa.get('category') or '安全联锁告警'}",
+                        "safety_distance_m": float(sa.get("safety_distance_m") or (5.5 if sev in ("CRITICAL", "HIGH") else 13.5)),
+                        "source_system": "S4-SCS",
+                    })
+                # 2. S1-PSMS 未关闭工艺异常（用于 GYE073 按异常联查）
+                for ex in psms_exc_items[:4]:
+                    if not isinstance(ex, dict):
+                        continue
+                    ex_status = str(ex.get("status") or "OPEN").upper()
+                    if ex_status in ("CLOSED", "DISMISSED", "RESOLVED"):
+                        continue
+                    exc_code = str(ex.get("exceptionId") or ex.get("exception_id") or ex.get("id") or "").strip()
+                    if not exc_code:
+                        continue
+                    sev = str(ex.get("severity") or "MAJOR").upper()
+                    raw_eq = str(ex.get("equipmentId") or ex.get("equipment_id") or "").strip().upper()
+                    t_id = raw_eq if raw_eq in valid_v4_ids else ("TIPPER-01" if "散" in str(ex.get("workArea") or ex.get("work_area") or "") else "CR-02")
+                    src_type = str(ex.get("sourceType") or ex.get("source_type") or "").lower()
+                    linked_task = str(ex.get("taskId") or ex.get("task_id") or (ex.get("sourceId") or ex.get("source_id") if src_type == "task" else "") or "").strip() or None
+                    alert_items.append({
+                        "id": f"PSMS-{exc_code}",
+                        "exception_id": exc_code,
+                        "task_id": linked_task,
+                        "level": "critical" if sev == "CRITICAL" else ("warning" if sev == "MAJOR" else "info"),
+                        "target_id": t_id,
+                        "target_name": str(ex.get("title") or "S1 工艺异常"),
+                        "message": f"[S1 PSMS {exc_code}] {ex.get('title') or '工艺异常'} · {ex.get('description') or ex_status}",
+                        "source_system": "S1-PSMS",
+                    })
                 fence_targets = ["TIPPER-01", "LOADER-01", "BC-07"]
                 for i, f in enumerate(((scs_fences or {}).get("list") or [])[:2]):
                     if isinstance(f, dict) and f.get("id"):
@@ -1019,10 +1247,15 @@ class ReadonlyAggregator:
             reserved_phase2_silos = _build_phase2_reserved_silos(norm_region, sync_time)
 
             # V6 S4-SCS Standardized Safety Snapshot (`GET /api/v1/dts/safety` + `overview.safety`)
-            live_scs_fences = ((scs_fences or {}).get("list") or (scs_fences or {}).get("items") or ((scs_fences or {}).get("data") or {}).get("items") or []) if isinstance(scs_fences, dict) else (scs_fences if isinstance(scs_fences, list) else [])
+            ov_payload = (scs_dts_overlay.get("data") if isinstance(scs_dts_overlay, dict) and isinstance(scs_dts_overlay.get("data"), dict) else scs_dts_overlay) if isinstance(scs_dts_overlay, dict) else {}
+            ov_fences = ov_payload.get("fences") if isinstance(ov_payload.get("fences"), list) else []
+            ov_cams = ov_payload.get("cameras") if isinstance(ov_payload.get("cameras"), list) else []
+            ov_ilks = (ov_payload.get("interlocks") if isinstance(ov_payload.get("interlocks"), list) else None) or (ov_payload.get("collision_pairs") if isinstance(ov_payload.get("collision_pairs"), list) else [])
+
+            live_scs_fences = ov_fences or (((scs_fences or {}).get("list") or (scs_fences or {}).get("items") or ((scs_fences or {}).get("data") or {}).get("items") or []) if isinstance(scs_fences, dict) else (scs_fences if isinstance(scs_fences, list) else []))
             live_scs_ai = ((scs_ai or {}).get("list") or (scs_ai or {}).get("items") or ((scs_ai or {}).get("data") or {}).get("items") or []) if isinstance(scs_ai, dict) else (scs_ai if isinstance(scs_ai, list) else [])
-            live_scs_cams = ((scs_cams or {}).get("list") or (scs_cams or {}).get("items") or ((scs_cams or {}).get("data") or {}).get("items") or []) if isinstance(scs_cams, dict) else (scs_cams if isinstance(scs_cams, list) else [])
-            live_scs_ilks = ((scs_interlocks or {}).get("list") or (scs_interlocks or {}).get("items") or ((scs_interlocks or {}).get("data") or {}).get("items") or []) if isinstance(scs_interlocks, dict) else (scs_interlocks if isinstance(scs_interlocks, list) else [])
+            live_scs_cams = ov_cams or (((scs_cams or {}).get("list") or (scs_cams or {}).get("items") or ((scs_cams or {}).get("data") or {}).get("items") or []) if isinstance(scs_cams, dict) else (scs_cams if isinstance(scs_cams, list) else []))
+            live_scs_ilks = ov_ilks or (((scs_interlocks or {}).get("list") or (scs_interlocks or {}).get("items") or ((scs_interlocks or {}).get("data") or {}).get("items") or []) if isinstance(scs_interlocks, dict) else (scs_interlocks if isinstance(scs_interlocks, list) else []))
 
             safety_fences = []
             for base_f in DEFAULT_CAD_FENCES:
@@ -1031,8 +1264,8 @@ class ReadonlyAggregator:
                     for rf in live_scs_fences:
                         if not isinstance(rf, dict):
                             continue
-                        rf_id = str(rf.get("fenceId") or rf.get("id") or "").upper()
-                        rf_zone = str(rf.get("zoneCode") or "").upper()
+                        rf_id = str(rf.get("fenceId") or rf.get("fence_id") or rf.get("id") or "").upper()
+                        rf_zone = str(rf.get("zoneCode") or rf.get("zone_code") or "").upper()
                         rf_area = str(rf.get("area") or rf.get("name") or "")
                         if rf_id == base_f["fenceId"] or rf_zone == base_f["zoneCode"] or any(kw in rf_area for kw in base_f["areaKeywords"]):
                             matched_f = rf
@@ -1052,21 +1285,28 @@ class ReadonlyAggregator:
                         "updatedAt": sync_time,
                     })
                 elif matched_f:
-                    raw_st = str(matched_f.get("status") or matched_f.get("statusCode") or "ARMED").upper()
+                    raw_st = str(matched_f.get("status") or matched_f.get("statusCode") or matched_f.get("status_code") or "ARMED").upper()
                     norm_st = "BREACHED" if raw_st in ("BREACHED", "ALARM", "INTRUSION", "TRIGGERED") else ("WARN" if raw_st in ("WARN", "WARNING") else ("BYPASSED" if raw_st in ("BYPASSED", "DISABLED") else "ARMED"))
-                    poly = matched_f.get("polygonCad") if isinstance(matched_f.get("polygonCad"), list) and len(matched_f["polygonCad"]) >= 3 else base_f["polygonCad"]
+                    raw_poly = matched_f.get("polygonCad") or matched_f.get("polygon_local_m")
+                    if isinstance(raw_poly, list) and len(raw_poly) >= 3:
+                        if isinstance(raw_poly[0], dict):
+                            poly = [[float(pt.get("x_m", 0.0)), float(pt.get("y_m", 0.0))] for pt in raw_poly]
+                        else:
+                            poly = raw_poly
+                    else:
+                        poly = base_f["polygonCad"]
                     safety_fences.append({
                         "fenceId": base_f["fenceId"],
                         "name": str(matched_f.get("name") or base_f["name"]),
                         "zoneCode": base_f["zoneCode"],
                         "polygonCad": poly,
-                        "heightM": float(matched_f.get("heightM") or base_f["heightM"]),
-                        "bufferDistanceM": float(matched_f.get("bufferDistanceM") or matched_f.get("bufferDistance") or base_f["bufferDistanceM"]),
+                        "heightM": float(matched_f.get("heightM") or matched_f.get("height_m") or base_f["heightM"]),
+                        "bufferDistanceM": float(matched_f.get("bufferDistanceM") or matched_f.get("buffer_distance_m") or matched_f.get("bufferDistance") or base_f["bufferDistanceM"]),
                         "status": norm_st,
-                        "breachTarget": matched_f.get("breachTarget") or matched_f.get("targetName"),
+                        "breachTarget": matched_f.get("breachTarget") or matched_f.get("breach_target") or matched_f.get("targetName"),
                         "dataSource": "LIVE_S4_SCS",
                         "qualityCode": "GOOD",
-                        "updatedAt": str(matched_f.get("updatedAt") or sync_time),
+                        "updatedAt": str(matched_f.get("updatedAt") or matched_f.get("updated_at") or sync_time),
                     })
                 else:
                     safety_fences.append({
@@ -1086,8 +1326,8 @@ class ReadonlyAggregator:
             safety_cameras = []
             cams_by_id = {}
             for rc in live_scs_cams:
-                if isinstance(rc, dict) and (rc.get("cameraId") or rc.get("id")):
-                    cams_by_id[str(rc.get("cameraId") or rc.get("id")).upper()] = rc
+                if isinstance(rc, dict) and (rc.get("cameraId") or rc.get("camera_id") or rc.get("id")):
+                    cams_by_id[str(rc.get("cameraId") or rc.get("camera_id") or rc.get("id")).upper()] = rc
             for c_idx, base_c in enumerate(DEFAULT_CAD_CAMERAS):
                 live_c = cams_by_id.get(base_c["cameraId"]) if is_active_region else None
                 matched_ai = None
@@ -1095,7 +1335,7 @@ class ReadonlyAggregator:
                     for ev in live_scs_ai:
                         if not isinstance(ev, dict):
                             continue
-                        ev_cam = str(ev.get("cameraId") or ev.get("cameraName") or "")
+                        ev_cam = str(ev.get("cameraId") or ev.get("camera_id") or ev.get("cameraName") or "")
                         if base_c["cameraId"] in ev_cam.upper() or (c_idx < len(live_scs_ai) and ev is live_scs_ai[c_idx]):
                             matched_ai = ev
                             break
@@ -1109,28 +1349,41 @@ class ReadonlyAggregator:
                         "dataSource": "REGION_ISOLATED",
                     })
                 else:
-                    s_url = (live_c or {}).get("streamUrl") or (live_c or {}).get("hlsUrl") or None
-                    s_proto = str((live_c or {}).get("streamProtocol") or ("HLS" if (s_url and ".m3u8" in str(s_url)) else ("MP4" if (s_url and ".mp4" in str(s_url)) else ("SNAPSHOT" if s_url else "UNBOUND")))).upper()
+                    s_url = (live_c or {}).get("streamUrl") or (live_c or {}).get("stream_url") or (live_c or {}).get("hlsUrl") or None
+                    raw_proto = (live_c or {}).get("streamProtocol") or (live_c or {}).get("stream_protocol")
+                    if raw_proto:
+                        s_proto = str(raw_proto).upper()
+                    elif s_url and ".m3u8" in str(s_url):
+                        s_proto = "HLS"
+                    elif s_url and ".mp4" in str(s_url):
+                        s_proto = "MP4"
+                    elif s_url:
+                        s_proto = "SNAPSHOT"
+                    else:
+                        s_proto = "UNBOUND"
+                    if s_url is None and s_proto not in ("HLS", "WEBRTC", "MJPEG", "MP4", "SNAPSHOT", "IFRAME", "UNBOUND"):
+                        s_proto = "UNBOUND"
                     ai_payload = None
                     if matched_ai:
                         ai_payload = {
-                            "eventId": str(matched_ai.get("id") or matched_ai.get("eventId") or f"AI-{c_idx+1}"),
+                            "eventId": str(matched_ai.get("id") or matched_ai.get("eventId") or matched_ai.get("event_id") or f"AI-{c_idx+1}"),
                             "type": str(matched_ai.get("type") or "安全行为监测"),
                             "confidence": float(matched_ai.get("confidence") or 92.0),
-                            "riskCode": str(matched_ai.get("riskCode") or "MEDIUM").upper(),
+                            "riskCode": str(matched_ai.get("riskCode") or matched_ai.get("risk_code") or "MEDIUM").upper(),
                             "detectedAt": str(matched_ai.get("detectedAt") or matched_ai.get("createdAt") or sync_time),
                         }
                     c_status = str((live_c or {}).get("status") or ("ALERT" if (ai_payload and ai_payload["riskCode"] == "HIGH") else "ONLINE")).upper()
+                    c_pose = (live_c or {}).get("pose") if isinstance((live_c or {}).get("pose"), dict) else {}
                     safety_cameras.append({
                         "cameraId": base_c["cameraId"],
                         "name": str((live_c or {}).get("name") or base_c["name"]),
-                        "cadX": float((live_c or {}).get("cadX") or base_c["cadX"]),
-                        "cadY": float((live_c or {}).get("cadY") or base_c["cadY"]),
-                        "cadZ": float((live_c or {}).get("cadZ") or base_c["cadZ"]),
-                        "headingDeg": float((live_c or {}).get("headingDeg") or base_c["headingDeg"]),
-                        "pitchDeg": float((live_c or {}).get("pitchDeg") or base_c["pitchDeg"]),
-                        "fovDeg": float((live_c or {}).get("fovDeg") or base_c["fovDeg"]),
-                        "rangeM": float((live_c or {}).get("rangeM") or base_c["rangeM"]),
+                        "cadX": float((live_c or {}).get("cadX") or c_pose.get("x_m") or base_c["cadX"]),
+                        "cadY": float((live_c or {}).get("cadY") or c_pose.get("y_m") or base_c["cadY"]),
+                        "cadZ": float((live_c or {}).get("cadZ") or c_pose.get("z_m") or base_c["cadZ"]),
+                        "headingDeg": float((live_c or {}).get("headingDeg") or (live_c or {}).get("heading_deg") or base_c["headingDeg"]),
+                        "pitchDeg": float((live_c or {}).get("pitchDeg") or (live_c or {}).get("pitch_deg") or base_c["pitchDeg"]),
+                        "fovDeg": float((live_c or {}).get("fovDeg") or (live_c or {}).get("fov_deg") or base_c["fovDeg"]),
+                        "rangeM": float((live_c or {}).get("rangeM") or (live_c or {}).get("range_m") or base_c["rangeM"]),
                         "zoneCode": base_c["zoneCode"],
                         "status": c_status,
                         "streamProtocol": s_proto,
@@ -1142,37 +1395,41 @@ class ReadonlyAggregator:
             safety_interlocks = []
             ilks_by_id = {}
             for ri in live_scs_ilks:
-                if isinstance(ri, dict) and (ri.get("pairId") or ri.get("id")):
-                    ilks_by_id[str(ri.get("pairId") or ri.get("id")).upper()] = ri
+                if isinstance(ri, dict) and (ri.get("pairId") or ri.get("pair_id") or ri.get("id")):
+                    ilks_by_id[str(ri.get("pairId") or ri.get("pair_id") or ri.get("id")).upper()] = ri
             for base_i in DEFAULT_INTERLOCKS:
                 live_i = ilks_by_id.get(base_i["pairId"]) if is_active_region else None
                 if not is_active_region:
                     safety_interlocks.append({**base_i, "state": "SAFE", "dataSource": "REGION_ISOLATED"})
                 else:
-                    dist = float((live_i or {}).get("distanceM") if (live_i or {}).get("distanceM") is not None else base_i["distanceM"])
-                    warn_t = float((live_i or {}).get("warnThresholdM") or base_i["warnThresholdM"])
-                    stop_t = float((live_i or {}).get("stopThresholdM") or base_i["stopThresholdM"])
+                    raw_dist = (live_i or {}).get("distanceM") if (live_i or {}).get("distanceM") is not None else (live_i or {}).get("distance_m")
+                    dist = float(raw_dist if raw_dist is not None else base_i["distanceM"])
+                    warn_t = float((live_i or {}).get("warnThresholdM") or (live_i or {}).get("warn_threshold_m") or base_i["warnThresholdM"])
+                    stop_t = float((live_i or {}).get("stopThresholdM") or (live_i or {}).get("stop_threshold_m") or base_i["stopThresholdM"])
                     st_i = "STOP" if dist <= stop_t else ("WARN" if dist <= warn_t else "SAFE")
                     safety_interlocks.append({
                         "pairId": base_i["pairId"],
-                        "deviceA": str((live_i or {}).get("deviceA") or base_i["deviceA"]),
-                        "deviceB": str((live_i or {}).get("deviceB") or base_i["deviceB"]),
+                        "deviceA": str((live_i or {}).get("deviceA") or (live_i or {}).get("device_a") or base_i["deviceA"]),
+                        "deviceB": str((live_i or {}).get("deviceB") or (live_i or {}).get("device_b") or base_i["deviceB"]),
                         "distanceM": round(dist, 2),
                         "warnThresholdM": warn_t,
                         "stopThresholdM": stop_t,
-                        "state": str((live_i or {}).get("state") or st_i).upper(),
+                        "state": str((live_i or {}).get("state") or (live_i or {}).get("status") or st_i).upper(),
                         "dataSource": "LIVE_S4_SCS" if live_i else "FALLBACK_SIM",
                     })
 
             safety_response = {
                 "regionId": norm_region,
+                "siteId": scs_site_id,
                 "regionIsolated": True,
                 "regionNote": region_note,
-                "requirementCode": "R-D04 & R-S06 / F-D05 (协作 X05)",
+                "coordinateVersion": CAD_COORDINATE_VERSION,
+                "wsEndpoint": "/ws/v1/safety/dts-events",
+                "requirementCode": "R-D04 & R-S06 / F-D05 (协作 X05 · SYS-I-13)",
                 "fences": safety_fences,
                 "cameras": safety_cameras,
                 "interlocks": safety_interlocks,
-                "source": f"S4-SCS ({scs_f_st}/{scs_a_st}/{scs_c_st}/{scs_i_st})" if is_active_region else f"区域隔离({norm_region})",
+                "source": f"S4-SCS ({scs_da_st}/{scs_ov_st}/{scs_f_st}/{scs_a_st}/{scs_c_st}/{scs_i_st})" if is_active_region else f"区域隔离({norm_region})",
                 "updatedAt": sync_time,
             }
 
@@ -1188,7 +1445,7 @@ class ReadonlyAggregator:
                 "publicDeviceCount": len(inbox["devices"]) if is_active_region else 0,
                 "upstreams": {
                     "publicInbox": f"SQLITE_RO ({inbox['eventCount']} events)" if inbox["available"] else "MISSING",
-                    "psms": f"{psms_st} ({len(plans_items)} plans)",
+                    "psms": f"{psms_st}/{psms_ex_st} ({len(plans_items)} plans, {len(psms_exc_items)} exceptions)",
                     "wms": f"{wms_st} (wh={wms_data.get('warehouseCount', '-')}, bal={len(wms_bal_items)}, liveLocs={len(live_wms_by_loc)})",
                     "ehms": f"{ehms_d_st}/{ehms_a_st} (dev={len(ehms_by_code)})",
                     "scs": f"{scs_f_st}/{scs_a_st}/{scs_c_st}/{scs_i_st}",
@@ -1233,7 +1490,7 @@ class ReadonlyAggregator:
                     "regionNote": region_note,
                     "region_note": region_note,
                     "items": alert_items,
-                    "source": "S3-EHMS + S4-SCS 只读联动" if is_active_region else f"区域隔离({norm_region}无跨区告警)",
+                    "source": "S1-PSMS + S3-EHMS + S4-SCS 只读联动" if is_active_region else f"区域隔离({norm_region}无跨区告警)",
                 },
                 "inboxStatusResponse": inbox,
             }
@@ -1242,6 +1499,7 @@ class ReadonlyAggregator:
 
 
 AGGREGATOR = ReadonlyAggregator()
+PSMS_ADAPTER = PsmsReadonlyAdapter()
 
 
 class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
@@ -1263,7 +1521,7 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Trace-Id")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Trace-Id, Authorization, X-DTS-Auth-User")
 
     def _reply_json(self, status: int, payload: dict):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1307,8 +1565,42 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
-        qs = urllib.parse.parse_qs(parsed.query)
+        qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         region_id = (qs.get("regionId") or qs.get("region_id") or ["SHEN_TIE"])[0]
+        project_id = (qs.get("projectId") or qs.get("project_id") or [""])[0]
+
+        if path in ("/api/v1/dts/process/plans", "/api/v1/dts/process/executions", "/api/v1/dts/process/progress"):
+            # 对齐 S1 确认单参数规范：省略 taskId 或传单个非空 taskId；空值或重复 taskId 返回 400
+            raw_task_vals = list(qs.get("taskId") or []) + list(qs.get("task_id") or [])
+            if len(raw_task_vals) > 1 or (len(raw_task_vals) == 1 and not raw_task_vals[0].strip()):
+                self._reply_json(400, {
+                    "ok": False,
+                    "code": "INVALID_TASK_ID_PARAM",
+                    "message": "taskId 参数仅支持省略或传入单个非空工单号",
+                })
+                return
+            task_id = raw_task_vals[0].strip() if raw_task_vals else ""
+
+            req_hdrs = {k: v for k, v in self.headers.items()}
+            allowed, st_code, err_code, err_msg, norm_region = PSMS_ADAPTER.check_scope(
+                region_id=region_id,
+                project_id=project_id,
+                headers=req_hdrs,
+            )
+            if not allowed:
+                self._reply_json(st_code, {"ok": False, "code": err_code, "message": err_msg})
+                return
+            if path == "/api/v1/dts/process/plans":
+                http_st, payload = PSMS_ADAPTER.get_raw_proxy("plans", norm_region, task_id=task_id or None)
+                self._reply_json(http_st, payload)
+                return
+            if path == "/api/v1/dts/process/executions":
+                http_st, payload = PSMS_ADAPTER.get_raw_proxy("executions", norm_region, task_id=task_id or None)
+                self._reply_json(http_st, payload)
+                return
+            payload = PSMS_ADAPTER.get_progress_snapshot(norm_region, task_id=task_id or None)
+            self._reply_json(200, payload)
+            return
 
         if path in ("/health", "/api/v1/dts/health"):
             snap = AGGREGATOR.build_snapshot(region_id)
@@ -1321,6 +1613,7 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
                 "inboxEventCount": snap["inboxEventCount"],
                 "lastCommittedMs": snap["lastCommittedMs"],
                 "upstreams": snap["upstreams"],
+                "psmsAdapter": PSMS_ADAPTER.get_health_summary(),
             })
             return
         if path == "/api/v1/dts/devices":
@@ -1370,6 +1663,7 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
                 "tasks": snap["tasksResponse"]["items"],
                 "storage": snap["storageResponse"]["items"],
                 "safety": snap["safetyResponse"],
+                "psmsAdapter": PSMS_ADAPTER.get_health_summary(),
             })
             return
         if path == "/api/v1/dts/public-inbox/status":
@@ -1385,6 +1679,7 @@ class ThreadingDtsServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def main():
+    AGGREGATOR.start_background_refresher()
     httpd = ThreadingDtsServer((BIND_HOST, BIND_PORT), DtsReadonlyHandler)
     print(f"DTS Readonly Server listening on http://{BIND_HOST}:{BIND_PORT}", flush=True)
 

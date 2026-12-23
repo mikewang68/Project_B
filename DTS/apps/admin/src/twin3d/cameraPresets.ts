@@ -48,7 +48,7 @@ export interface CameraTrackTarget {
 }
 
 const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
-  // Whole-station overview calibrated from 给大连大.dwg (local X:3310..4584, Y:1487..1873)
+  // Whole-station overview calibrated from B项目场站平面图.dwg (local X:3310..4584, Y:1487..1873)
   overview: {
     cadX: SITE_LAYOUT_V4.siteShellCenter.cadX,
     cadY: 1625,
@@ -108,25 +108,25 @@ const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
     pitchDeg: -46,
     range: 420,
   },
-  // Close-up: East-West parallel Mobile Container Tilters (TIPPER-01 & TIPPER-05) + Overhead Suction Duct + West Workroom & Belt Gallery
+  // Close-up: Elevated CAD A-A Section View of Module 2 Fly-Ash Tilter (`75°` forward tilt into 42m³ hopper + baghouse + screw return, looking cleanly over Track H2 train containers)
   tipper: {
-    cadX: 3785.5,
-    cadY: 1526.2,
-    cadZ: 4.8,
+    cadX: 3853.2,
+    cadY: 1526.0,
+    cadZ: 5.2,
     radius: 18,
-    headingDeg: 24,
-    pitchDeg: -22,
-    range: 44,
+    headingDeg: 14,
+    pitchDeg: -31,
+    range: 42,
   },
-  // Close-up: Under-silo quantitative tanker truck loading & telescopic spout (viewed from WNW open apron into Row-A drive-through tunnel)
+  // Close-up: Transverse reverse-in Tanker Truck loading under SILO-09 (Fly-Ash I, 12-column clear base)
   loader: {
-    cadX: SITE_LAYOUT_V4.ash.silos[0].cadX - 1,
-    cadY: SITE_LAYOUT_V4.ash.silos[0].cadY,
-    cadZ: 4.0,
-    radius: 18,
-    headingDeg: 110,
-    pitchDeg: -12,
-    range: 56,
+    cadX: SITE_LAYOUT_V4.ash.silos[8].cadX,
+    cadY: SITE_LAYOUT_V4.ash.silos[8].cadY + 1.0,
+    cadZ: 3.6,
+    radius: 16,
+    headingDeg: 156,
+    pitchDeg: -16,
+    range: 42,
   },
   // East gate: 2 x 100t CAD-angled truck weighbridges, freight office, electromechanical warehouse
   weighbridge: {
@@ -146,17 +146,17 @@ export function releaseCameraTrack(viewer: Cesium.Viewer): void {
   }
 }
 
+const SCRATCH_TRACK_HPR = new Cesium.HeadingPitchRange()
+
 export function trackCadPoint(viewer: Cesium.Viewer, target: CameraTrackTarget): void {
-  viewer.camera.cancelFlight()
+  if ((viewer.camera as unknown as { _currentFlight?: unknown })._currentFlight) {
+    viewer.camera.cancelFlight()
+  }
   const center = cadToCartesian3(target.cadX, target.cadY, target.cadZ ?? 2.2)
-  viewer.camera.lookAt(
-    center,
-    new Cesium.HeadingPitchRange(
-      Cesium.Math.toRadians(target.headingDeg),
-      Cesium.Math.toRadians(target.pitchDeg),
-      target.range,
-    ),
-  )
+  SCRATCH_TRACK_HPR.heading = Cesium.Math.toRadians(target.headingDeg)
+  SCRATCH_TRACK_HPR.pitch = Cesium.Math.toRadians(target.pitchDeg)
+  SCRATCH_TRACK_HPR.range = target.range
+  viewer.camera.lookAt(center, SCRATCH_TRACK_HPR)
   viewer.scene.requestRender()
 }
 

@@ -1,8 +1,7 @@
-"""Run V5 High-Detail Batched GLB Export + 4 × 1080P Industrial Showcase Renders in Blender 5.2."""
+"""Assemble Unified V6.2 Full-Station Showcase Scene (from exported Draco GLBs) + Render 5 x 1080P PNGs in Blender 5.2."""
 import json
 import logging
 import math
-import runpy
 from pathlib import Path
 import bpy
 from mathutils import Euler, Vector
@@ -17,12 +16,6 @@ RENDERS_DIR = PROJECT / "apps/admin/public/renders"
 RENDERS_DIR.mkdir(parents=True, exist_ok=True)
 LAYOUT = json.loads((PROJECT / "apps/admin/src/twin3d/siteLayoutV4.json").read_text(encoding="utf-8"))
 
-# 1. Execute all 3 V5 High-Detail Batched Model Builders
-for script_name in ("build_rebar_line_v4.py", "build_ash_line_v4.py", "build_site_shell_v4.py"):
-    print(f"=== Running {script_name} ===")
-    runpy.run_path(str(BLENDER_DIR / script_name), run_name="__main__")
-
-# 2. Assemble Unified Full-Station Showcase Scene
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete(use_global=False)
 for c in list(bpy.data.collections):
@@ -74,25 +67,30 @@ for g in LAYOUT["ash"]["bulkGantries"]:
     import_glb_at("rebar-gantry-hoist-v4-medium.glb", cad_to_scene(gx, gy - 2.0, 12.0))
     import_glb_at("bulk-container-v4-medium.glb", cad_to_scene(gx, gy - 2.0, 9.2))
 
+# Mobile Tippers across the 4 CAD Unloading Complexes (Module 2 Fly-Ash tilted +75 deg forward into 42m3 hopper!)
 for idx, u in enumerate(LAYOUT["ash"]["unloadingComplexes"]):
     tx = u["tipperUnloadX"]
-    for bay_idx, ty in enumerate((u["tipperRailY"], u.get("tipperNorthRailY", 1529.55))):
-        import_glb_at("mobile-tipper-frame-v4-medium.glb", cad_to_scene(tx, ty, 0.0))
-        if idx == 0 and bay_idx == 0:
-            import_glb_at("mobile-tipper-cradle-v4-medium.glb", cad_to_scene(tx - 0.43, ty, 3.20), rot_deg=(0, -90, 0))
-            import_glb_at("mobile-tipper-claws-v5-medium.glb", cad_to_scene(tx - 0.43, ty, 3.38), rot_deg=(0, -90, 0))
-            import_glb_at("bulk-container-v4-medium.glb", cad_to_scene(tx + 0.97, ty, 3.63), rot_deg=(0, -90, 0))
-            import_glb_at("bulk-container-door-l-v5-medium.glb", cad_to_scene(tx + 0.97, ty - 1.219, 6.659), rot_deg=(-92, -90, 0))
-            import_glb_at("bulk-container-door-r-v5-medium.glb", cad_to_scene(tx + 0.97, ty + 1.219, 6.659), rot_deg=(92, -90, 0))
-            import_glb_at("tipper-bellows-chute-v5-medium.glb", cad_to_scene(tx - 0.33, ty, 6.35))
+    for bay_idx, ty in enumerate((u["tipperSouthY"], u["tipperNorthY"])):
+        px = u["tipperWaitX"] if bay_idx == 1 else tx
+        import_glb_at("mobile-tipper-frame-v4-medium.glb", cad_to_scene(px, ty, 0.0))
+        piv_x = px - 3.029
+        piv_z = 1.76
+        if idx == 1 and bay_idx == 0:
+            tilt_deg = 75.0
+            rad = math.radians(tilt_deg)
+            import_glb_at("mobile-tipper-cradle-v4-medium.glb", cad_to_scene(piv_x, ty, piv_z), rot_deg=(0, -tilt_deg, 0))
+            import_glb_at("mobile-tipper-claws-v5-medium.glb", cad_to_scene(piv_x, ty, piv_z), rot_deg=(0, -tilt_deg, 0))
+            cx_t = piv_x + 3.029 * math.cos(rad)
+            cz_t = piv_z + 3.029 * math.sin(rad)
+            import_glb_at("bulk-container-v4-medium.glb", cad_to_scene(cx_t, ty, cz_t), rot_deg=(0, -tilt_deg, 0))
+            import_glb_at("bulk-container-door-l-v5-medium.glb", cad_to_scene(piv_x, ty - 1.219, piv_z), rot_deg=(0, -tilt_deg, 105))
+            import_glb_at("bulk-container-door-r-v5-medium.glb", cad_to_scene(piv_x, ty + 1.219, piv_z), rot_deg=(0, -tilt_deg, -105))
         else:
-            px = u["tipperParkX"] if bay_idx == 1 and idx > 0 else tx
-            import_glb_at("mobile-tipper-cradle-v4-medium.glb", cad_to_scene(px - 0.43, ty, 3.20), rot_deg=(0, 0, 0))
-            import_glb_at("mobile-tipper-claws-v5-medium.glb", cad_to_scene(px - 0.43, ty, 3.20), rot_deg=(0, 0, 0))
-            import_glb_at("bulk-container-v4-medium.glb", cad_to_scene(px, ty, 1.80), rot_deg=(0, 0, 0))
-            import_glb_at("bulk-container-door-l-v5-medium.glb", cad_to_scene(px + 3.029, ty - 1.219, 1.80), rot_deg=(0, 0, 0))
-            import_glb_at("bulk-container-door-r-v5-medium.glb", cad_to_scene(px + 3.029, ty + 1.219, 1.80), rot_deg=(0, 0, -6 if idx == 0 else 0))
-            import_glb_at("tipper-bellows-chute-v5-medium.glb", cad_to_scene(tx - 0.33, ty, 7.25))
+            import_glb_at("mobile-tipper-cradle-v4-medium.glb", cad_to_scene(piv_x, ty, piv_z))
+            import_glb_at("mobile-tipper-claws-v5-medium.glb", cad_to_scene(piv_x, ty, piv_z))
+            import_glb_at("bulk-container-v4-medium.glb", cad_to_scene(px, ty, 1.80))
+            import_glb_at("bulk-container-door-l-v5-medium.glb", cad_to_scene(piv_x, ty - 1.219, 1.80))
+            import_glb_at("bulk-container-door-r-v5-medium.glb", cad_to_scene(piv_x, ty + 1.219, 1.80))
 
 for b in LAYOUT["rebar"]["bays"][::2]:
     bx, by = b["cadX"], b["bridgeParkY"]
@@ -103,31 +101,42 @@ for b in LAYOUT["rebar"]["bays"][::2]:
     import_glb_at(hoist_glb, cad_to_scene(bx, by, rz - 3.2))
     if b["bridgeType"] == "chook_32t":
         import_glb_at("steel-coil-v6-medium.glb", cad_to_scene(bx, by, rz - 5.5))
+    else:
+        import_glb_at("bridge-crane-jaw-front-v6-medium.glb", cad_to_scene(bx, by - 0.44, rz - 3.42))
+        import_glb_at("bridge-crane-jaw-rear-v6-medium.glb", cad_to_scene(bx, by + 0.44, rz - 3.42))
 
+# V6.2 Tightly Coupled DF4D/8B Double-Cab Locomotives + 8 Dual-Container Bulk Wagons (18.16m pitch, >3.1m gap!) + 7 Steel Wagons at RAIL_TOP_Z = 0.39m!
 h4_y = LAYOUT["rebar"]["tracks"][0]["cadY"]
-h1_y = LAYOUT["ash"]["tracks"][0]["cadY"]
-# V6 Standalone DF7G Shunting Locomotives pulling both bulk & steel trains!
-import_glb_at("df7g-locomotive-v6-medium.glb", cad_to_scene(3504.0, h1_y, 0.25))
-import_glb_at("df7g-locomotive-v6-medium.glb", cad_to_scene(3504.0, h4_y, 0.25))
-for i in range(10):
-    import_glb_at("rebar-wagon-v4-medium.glb", cad_to_scene(3524.0 + i * 15.2, h4_y, 0.25))
-    import_glb_at("rebar-wagon-empty-v5-medium.glb", cad_to_scene(3524.0 + i * 15.2, h1_y, 0.25))
-    import_glb_at("bulk-container-v4-medium.glb", cad_to_scene(3524.0 + i * 15.2, h1_y, 1.65))
+h2_y = LAYOUT["ash"]["tracks"][1]["cadY"]
+RAIL_TOP_Z = 0.39
+BULK_PITCH = 14.36
+BULK_LOCO_GAP = 17.73
+STEEL_PITCH = 16.36
+STEEL_LOCO_GAP = 18.73
 
-for tx_cad in (3764.0, 3820.0, 3890.0, 3960.0):
-    import_glb_at("tank-truck-v4-medium.glb", cad_to_scene(tx_cad, LAYOUT["ash"]["tankerUnderSiloY"], 0.1))
-    import_glb_at("silo-loader-head-v4-medium.glb", cad_to_scene(tx_cad, LAYOUT["ash"]["tankerUnderSiloY"], 4.2))
+import_glb_at("df7g-locomotive-v6-medium.glb", cad_to_scene(3504.0, h2_y, RAIL_TOP_Z))
+import_glb_at("df7g-locomotive-v6-medium.glb", cad_to_scene(3504.0, h4_y, RAIL_TOP_Z))
+for i in range(8):
+    wx = 3504.0 + BULK_LOCO_GAP + i * BULK_PITCH
+    import_glb_at("bulk-wagon-dual20-v6-medium.glb", cad_to_scene(wx, h2_y, RAIL_TOP_Z))
+for i in range(7):
+    wx = 3504.0 + STEEL_LOCO_GAP + i * STEEL_PITCH
+    import_glb_at("rebar-wagon-v4-medium.glb", cad_to_scene(wx, h4_y, RAIL_TOP_Z))
+
+# Transverse North-facing Tank Trucks reversed under Row A Silos (heading +90 deg North!)
+for tx_cad in (3774.04, 3816.04, 3914.04, 3984.04):
+    import_glb_at("tank-truck-v4-medium.glb", cad_to_scene(tx_cad, LAYOUT["ash"]["tankerUnderSiloY"], 0.08), rot_deg=(0, 0, 90))
+    import_glb_at("silo-loader-head-v4-medium.glb", cad_to_scene(tx_cad, LAYOUT["ash"]["tankerUnderSiloY"], 4.25))
 for rx_cad in (3620.0, 3740.0, 3860.0):
-    import_glb_at("road-truck-v4-medium.glb", cad_to_scene(rx_cad, 1725.0, 0.1))
+    import_glb_at("road-truck-v4-medium.glb", cad_to_scene(rx_cad, 1725.0, 0.08))
 
-# 3. Studio 3-Point Sun + Sky Lighting in Blender 5.2 EEVEE
 scene = bpy.context.scene
 scene.render.engine = "BLENDER_EEVEE"
 scene.render.resolution_x = 1920
 scene.render.resolution_y = 1080
 scene.render.resolution_percentage = 100
 
-world = bpy.data.worlds.get("V5World") or bpy.data.worlds.new("V5World")
+world = bpy.data.worlds.get("V62World") or bpy.data.worlds.new("V62World")
 scene.world = world
 world.use_nodes = True
 bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
@@ -148,11 +157,11 @@ add_sun("Sun-Key", 4.5, (1.0, 0.96, 0.88), (48, 12, -38))
 add_sun("Sun-Fill", 2.2, (0.68, 0.84, 1.0), (55, -20, 135))
 add_sun("Sun-Rim", 1.6, (0.95, 0.78, 0.55), (65, 0, 45))
 
-cam_data = bpy.data.cameras.new("V5ShowcaseCam")
+cam_data = bpy.data.cameras.new("V62ShowcaseCam")
 cam_data.lens = 32.0
 cam_data.clip_start = 0.5
 cam_data.clip_end = 5000.0
-cam_obj = bpy.data.objects.new("V5ShowcaseCam", cam_data)
+cam_obj = bpy.data.objects.new("V62ShowcaseCam", cam_data)
 scene.collection.objects.link(cam_obj)
 scene.camera = cam_obj
 
@@ -169,10 +178,10 @@ def aim_camera(eye_cad, target_cad, lens=32.0):
 
 shots = [
     ("render-01-panorama.png", (3450.0, 1360.0, 145.0), (3860.0, 1625.0, 16.0), 28.0),
-    ("render-02-silos-tipper.png", (3715.0, 1455.0, 36.0), (3865.0, 1548.0, 18.0), 35.0),
+    ("render-02-silos-tipper.png", (3765.0, 1465.0, 38.0), (3885.0, 1554.0, 22.0), 34.0),
     ("render-03-rebar-warehouse.png", (3590.0, 1575.0, 34.0), (3755.0, 1682.0, 14.0), 32.0),
-    ("render-04-train-tanker.png", (3465.0, 1485.0, 16.0), (3555.0, 1530.0, 6.0), 36.0),
-    ("render-05-tilter-1to1.png", (3795.8, 1515.6, 3.8), (3785.2, 1524.2, 4.1), 26.0),
+    ("render-04-train-tanker.png", (3478.0, 1492.0, 12.0), (3550.0, 1522.0, 3.8), 36.0),
+    ("render-05-tilter-1to1.png", (3856.0, 1502.0, 6.2), (3850.5, 1525.0, 3.2), 28.0),
 ]
 
 for fname, eye_c, tgt_c, flens in shots:
@@ -182,4 +191,4 @@ for fname, eye_c, tgt_c, flens in shots:
     print("RENDERED_OK:", fname, (RENDERS_DIR / fname).stat().st_size // 1024, "KB")
 
 bpy.ops.wm.save_as_mainfile(filepath=str(BLENDER_DIR / "full_station_v5_showcase.blend"))
-print("V5_EXPORT_AND_4_RENDERS_DONE")
+print("V62_SHOWCASE_5_RENDERS_DONE")

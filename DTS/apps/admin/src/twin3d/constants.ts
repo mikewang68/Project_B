@@ -50,7 +50,7 @@ export interface EquipmentDef {
   params: Record<string, string>
 }
 
-/** 场站地理基准原点（来自 给大连大.dwg CGCS2000 映射） */
+/** 场站地理基准原点（来自 B项目场站平面图.dwg CGCS2000 映射） */
 export const YARD_CENTER: [number, number] = [
   SITE_LAYOUT_V4.geoOrigin[0],
   SITE_LAYOUT_V4.geoOrigin[1],

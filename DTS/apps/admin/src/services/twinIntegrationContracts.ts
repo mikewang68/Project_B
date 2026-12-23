@@ -2,9 +2,9 @@
  * S5 数字孪生可视化系统 (DTS V6) 跨系统标准化只读数据契约（Contract v1.0）
  *
  * 严格遵循“只监不控、零改三维代码直连”设计原则：
- * - S2 (WMS 仓储 · 周绪敬)：40 座筒仓 + 13 跨钢筋库实测料位/库存/垛层契约
- * - S3 (EHMS 健康 · 闫鑫钰)：36 台主动特种设备健康分/RUL/传感器与告警扩展契约
- * - S4 (SCS 安全 · 敬昌隆)：立体电子围栏、6 路安防监控流地址与防碰撞测距契约
+ * - S2 (WMS 仓储)：40 座筒仓 + 13 跨钢筋库实测料位/库存/垛层契约
+ * - S3 (EHMS 健康)：36 台主动特种设备健康分/RUL/传感器与告警扩展契约
+ * - S4 (SCS 安全)：立体电子围栏、6 路安防监控流地址与防碰撞测距契约
  *
  * 当上游子系统交付真实数据时，dts_readonly_server.py 自动将 dataSource 由 FALLBACK_SIM 切换为
  * LIVE_S2_WMS / LIVE_S3_EHMS / LIVE_S4_SCS，前端三维覆盖层零代码修改即可点亮实测数据。
@@ -26,7 +26,7 @@ export type PhysicalLevelSource =
   | 'UNBOUND_PHASE2_RESERVED'
   | 'REGION_ISOLATED'
 
-/** 冻结版《给大连大.dwg》实测 32t C型卷材钩桥吊跨位：03 / 06 / 09 / 13 跨 */
+/** 《B项目场站平面图.dwg》实测 32t C型卷材钩桥吊跨位：03 / 06 / 09 / 13 跨 */
 export const CHOOK_32T_BAY_INDICES = [3, 6, 9, 13] as const
 
 export function is32tChookBay(bayIndex: number): boolean {
@@ -98,7 +98,7 @@ export interface SurveillanceCameraStateV6 {
   rangeM: number
   zoneCode?: string
   status: 'ONLINE' | 'ALERT' | 'OFFLINE'
-  streamProtocol: 'HLS' | 'MP4' | 'MJPEG' | 'SNAPSHOT' | 'IFRAME' | 'UNBOUND'
+  streamProtocol: 'HLS' | 'WEBRTC' | 'MP4' | 'MJPEG' | 'SNAPSHOT' | 'IFRAME' | 'UNBOUND'
   streamUrl: string | null
   latestAiEvent?: CameraAiEventV6 | null
   dataSource: DataProvenance
@@ -118,6 +118,7 @@ export interface AntiCollisionInterlockV6 {
 export interface SafetyTwinSnapshotV6 {
   regionId: string
   regionIsolated: boolean
+  coordinateVersion?: string
   fences: ElectronicFenceStateV6[]
   cameras: SurveillanceCameraStateV6[]
   interlocks: AntiCollisionInterlockV6[]
@@ -129,8 +130,9 @@ export interface DeviceHealthOverlayItemV6 {
   deviceId: string
   deviceName: string
   status: 'ok' | 'standby' | 'fault' | 'offline' | 'maintenance'
-  healthScore: number
-  healthLevel: 'healthy' | 'attention' | 'risk' | 'critical'
+  healthScore: number | null
+  healthLevel: 'healthy' | 'attention' | 'risk' | 'critical' | 'stale' | 'unknown'
+  summaryStatus?: 'AVAILABLE' | 'STALE' | 'UNKNOWN'
   activeAlarmCount: number
   dataSource: DataProvenance
 }
@@ -269,7 +271,7 @@ export function buildDefaultSafetySnapshotV6(regionId = 'SHEN_TIE'): SafetyTwinS
   return {
     regionId,
     regionIsolated: true,
-    source: isolated ? `区域隔离(${regionId})` : 'S4-SCS 预留直连基线 (给大连大.dwg)',
+    source: isolated ? `区域隔离(${regionId})` : 'S4-SCS 预留直连基线 (B项目场站平面图.dwg)',
     updatedAt: now,
     fences: [
       {

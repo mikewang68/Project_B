@@ -18,33 +18,33 @@ const activeRenderIdx = ref(0)
 const SHOWCASE_RENDERS = [
   {
     id: 'tilter-1to1',
-    title: '① 集装箱移动式翻箱机工艺示意特写（90°翻转示意+14道底梁+顶门掀开+波纹管对接）',
-    desc: '对照工艺评审方案示意构建：工业红橙门架、右侧A字斜撑与蓝色液压站、中国铁路20英尺深墨绿散货箱（底面14道横向槽钢加强筋）、顶部黄色拱形护栏、蓝色压门爪、双扇端门向上掀开及上方灰白波纹伸缩溜管对接（每组4轨2台、全场4组8台，倾翻定型角待甲方最终裁决）。',
-    url: withBase('renders/render-05-tilter-1to1.png?v=20261121-v6'),
+    title: '① 集装箱移动式翻箱机 CAD A-A剖面 1:1 特写（75°顺轨前倾+地下42m³锥斗+45°集尘罩+脉冲除尘螺旋返灰）',
+    desc: '严格对照《场站平面图.dwg》A-A剖面图构建：深灰压型板半封闭卸料棚、红白H型钢柱与横梁、剪叉式三轴六轮轨行小车、青色20ft散料箱绕西下铰轴顺轨前倾75°重力卸入地下42m³锥斗，配绿色45°集尘罩、青色脉冲布袋除尘器与13°绿色螺旋返灰机。',
+    url: withBase('renders/render-05-tilter-1to1.png?v=20261125-v62'),
   },
   {
     id: 'panorama',
-    title: '② 1.27km 全站 V6 鸟瞰全景图（给大连大.dwg 全站 23 处建筑 + CAD 连续路网 + Draco PBR）',
-    desc: '完整还原中铁二院《给大连大.dwg》40座3000T散料筒仓、23,882m²钢筋库、全站23处规划建筑与停车场、东大门40m无中柱雨棚、连续沥青路网与柔和过渡地景。',
-    url: withBase('renders/render-01-panorama.png?v=20261121-v6'),
+    title: '② 1.27km 全站 V6.2 鸟瞰全景图（B项目场站平面图.dwg 全站建筑 + 黄蓝单向路网 + Draco PBR）',
+    desc: '完整还原 B项目《场站平面图.dwg》40座3000T四色分组散料筒仓、23,882m²钢筋库、全站规划建筑与停车场、东大门40m无中柱雨棚、靠右双车道与黄蓝单向货车环线。',
+    url: withBase('renders/render-01-panorama.png?v=20261125-v62'),
   },
   {
     id: 'silos-tipper',
-    title: '③ 散料区 40 座 Φ12m×33.38m 筒仓群、屋顶分区标识牌、40m 斗提机与 4 组 8 台移动翻箱机',
-    desc: '钢板环缝 PBR 纹理筒仓、水泥/粉煤灰屋顶分区实体标牌、8根Φ650钢管支柱与抗风撑、40m钢桁架斗提机、40t门吊主梁喷字及90°垂直翻转作业中的移动式翻箱机。',
-    url: withBase('renders/render-02-silos-tipper.png?v=20261121-v6'),
+    title: '③ 散料区 40 座筒仓四色分组、双规则 7° 空气斜槽、12柱双向净空底座与 4 组 8 台翻箱机',
+    desc: '红/蓝/绿/黄四色独立分组（框间10m断开）、水泥(+38.79m 2+2)与粉煤灰(+40.51m 3+3/3+2)南排 7° 空气斜槽及北向梳齿支槽、12柱双向贯通底座与仓顶外侧黄色除尘器。',
+    url: withBase('renders/render-02-silos-tipper.png?v=20261125-v62'),
   },
   {
     id: 'rebar-warehouse',
-    title: '④ 23,882m² 钢筋仓库（01~13跨实体标牌 + 南侧月台外伸桥吊轨道梁 + 32t 热轧钢卷）',
-    desc: '14轴H型钢排架柱、南侧月台外伸桥吊轨道梁、01跨~13跨门头标牌、压型彩钢 PBR 墙面、北侧内部贯通式汽车装车通道（Y=1725.0m）、螺纹钢垛与 03/06/09/13 跨 32t C型钩热轧钢卷。',
-    url: withBase('renders/render-03-rebar-warehouse.png?v=20261121-v6'),
+    title: '④ 23,882m² 钢筋仓库（01~13跨门头标牌 + 南侧月台外伸轨道梁 + 03/06/09/13跨 32t热轧钢卷）',
+    desc: '14轴H型钢排架柱、南侧月台外伸桥吊轨道梁、01跨~13跨门头标牌、压型彩钢墙面、北侧西进东出汽车装车通道（Y=1725.0m）、螺纹钢垛与 03/06/09/13 跨 32t C型钩热轧钢卷。',
+    url: withBase('renders/render-03-rebar-warehouse.png?v=20261125-v62'),
   },
   {
     id: 'train-tanker',
-    title: '⑤ DF7G 调车机车牵引 20 英尺散货集装箱专列进站与库底散装通道特写',
-    desc: '铁路货1/货4装卸线碎石道砟纹理路基与车挡、独立动态 DF7G 内燃调车机车头、NX70平车、中国铁路20英尺深墨绿散货集装箱及预留68座缓建筒仓基础环。',
-    url: withBase('renders/render-04-train-tanker.png?v=20261121-v6'),
+    title: '⑤ 东风4D双司机室内燃机车牵引 8车16箱粉煤灰集装箱专列进站特写',
+    desc: '国产东风4D对称双司机室全宽箱体干线内燃机车、8节一车两箱（共16只青色20ft散料箱，16.36m标准连挂车距，轨面Z=0.39m零悬空）专列及预留68座缓建筒仓基础环。',
+    url: withBase('renders/render-04-train-tanker.png?v=20261125-v62'),
   },
 ]
 
@@ -56,7 +56,7 @@ function switchLighting(preset: LightingPreset) {
   emit('lighting-change', preset)
 }
 
-// 场站设备区域中心（由 给大连大.dwg CGCS2000 基准实时换算）
+// 场站设备区域中心（由 B项目场站平面图.dwg CGCS2000 基准实时换算）
 const YARD_CENTER: [number, number] = getYardCenterLonLat()
 
 interface LayerConfig {
@@ -245,10 +245,10 @@ defineExpose({
         type="button"
         class="v5-light-btn"
         :class="{ active: activeLighting === 'daylight' }"
-        title="高原晴昼明亮工业光（推荐汇报）"
+        title="晴昼明亮工业光（推荐汇报）"
         @click="switchLighting('daylight')"
       >
-        ☀ 高原晴昼
+        ☀ 晴昼明亮
       </button>
       <button
         type="button"
@@ -285,10 +285,10 @@ defineExpose({
         <div class="v5-gallery-header">
           <div>
             <div class="v5-gallery-title">
-              AutoCAD《给大连大.dwg》+ Blender 5.2 LTS 工业级精细化建模与 1080P 渲染图集
+              AutoCAD《B项目场站平面图.dwg》+ Blender 5.2 LTS 工业级精细化建模与 1080P 渲染图集
             </div>
             <div class="v5-gallery-sub">
-              405 项实测 CAD 矢量要素 · 18 组高精平滑 PBR 资产 · 40座3000T筒仓 · 23,882m²钢屋架厂房 · 6台40t门吊 · DF7G调车机车
+              405 项实测 CAD 矢量要素 · 40座四色分组筒仓与7°空气斜槽 · 75°前倾翻箱机与42m³地下料斗 · 东风4D双司机室机车与8车16箱专列
             </div>
           </div>
           <button type="button" class="v5-gallery-close" @click="showRenderGallery = false">✕ 关闭</button>

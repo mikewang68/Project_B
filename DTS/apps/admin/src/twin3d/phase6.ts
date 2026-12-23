@@ -37,25 +37,24 @@ export interface OperationTask {
 }
 
 const BAY07 = SITE_LAYOUT_V4.rebar.bays[6]
-const SILO01 = SITE_LAYOUT_V4.ash.silos[0]
 const SILO09 = SITE_LAYOUT_V4.ash.silos[8]
 
 export const MOCK_CARGO: CargoItem[] = [
   { id: 'CARGO-01', name: '钢筋仓库（1~13跨总库存）', kind: 'steel', cadX: SITE_LAYOUT_V4.rebar.warehouse.minX + 196, cadY: BAY07.cadY, quantity: 14200, capacity: 20000, warning: false },
   { id: 'CARGO-02', name: '水泥筒仓组（8×3000T）', kind: 'cement', cadX: 3781, cadY: 1561, quantity: 15600, capacity: 24000, warning: false },
   { id: 'CARGO-04', name: '粉煤灰筒仓组（32×3000T）', kind: 'fly_ash', cadX: SILO09.cadX + 90, cadY: SILO09.cadY, quantity: 58400, capacity: 96000, warning: false },
-  { id: 'CARGO-03', name: '钢筋 07 跨仓位（20t磁吸）', kind: 'steel', cadX: BAY07.cadX, cadY: BAY07.cadY, quantity: 1180, capacity: 1600, warning: false },
+  { id: 'CARGO-03', name: '钢筋 07 跨仓位（20t抱爪）', kind: 'steel', cadX: BAY07.cadX, cadY: BAY07.cadY, quantity: 1180, capacity: 1600, warning: false },
 ]
 
 export const MOCK_PERSONNEL: PersonnelItem[] = [
   { id: 'SCS-ZONE-01', name: '2#门吊-07跨跨间交接防撞联锁区', role: 'S4 光电测距 (预警15m/停6m)', cadX: SITE_LAYOUT_V4.rebar.gantries[1].cadX, cadY: 1650, status: 'normal', enteredAt: '联锁在线' },
-  { id: 'SCS-ZONE-02', name: '1#卸料室与翻箱机协同电子围栏', role: 'S4 门吊吊具离空闭锁', cadX: SITE_LAYOUT_V4.ash.unloadingComplexes[0].cadX, cadY: 1532, status: 'normal', enteredAt: '联锁在线' },
-  { id: 'SCS-ZONE-03', name: 'SILO-01 库底定量散装电子围栏', role: 'S4 静电接地与红外围栏', cadX: SILO01.cadX, cadY: 1568, status: 'warning', enteredAt: '接地闭锁' },
+  { id: 'SCS-ZONE-02', name: '2#粉煤灰卸料室与翻箱机协同围栏', role: 'S4 门吊吊具离空闭锁', cadX: SITE_LAYOUT_V4.ash.unloadingComplexes[1].cadX, cadY: 1532, status: 'normal', enteredAt: '联锁在线' },
+  { id: 'SCS-ZONE-03', name: 'SILO-09 库底定量散装电子围栏', role: 'S4 静电接地与红外围栏', cadX: SILO09.cadX, cadY: 1568, status: 'warning', enteredAt: '接地闭锁' },
 ]
 
 export const MOCK_OPERATIONS: OperationTask[] = [
   { id: 'OP-240801', name: '钢材联合吊装入库（货4→转接区B→07跨）', equipment: 'CR-02 / BC-07', progress: 0, status: 'queued' },
-  { id: 'OP-240802', name: '水泥散料翻箱入仓与库底定量装车', equipment: 'CR-BULK-01 / TIPPER-01 / LOADER-01', progress: 0, status: 'queued' },
+  { id: 'OP-240802', name: '粉煤灰翻箱→42m³锥斗→地下通廊→斗提机→7°斜槽入SILO-09', equipment: 'CR-BULK-02 / TIPPER-02 / ELV-02 / SILO-09 / LOADER-02', progress: 0, status: 'queued' },
   { id: 'OP-240803', name: '07跨跨间交接等待（防撞驻车 · 待S1调度确认）', equipment: 'CR-02 ↔ BC-07', progress: 65, status: 'warning' },
 ]
 

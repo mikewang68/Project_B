@@ -14,7 +14,7 @@ import {
 } from './models/buildEquipment'
 import { GltfModelProvider, type StaticSiteAsset } from './models/gltfModelProvider'
 import { VehicleRouteAnimator, type VehiclePose } from './vehicleAnimator'
-import { VEHICLE_ROUTES } from './vehicleRoutes'
+import { BLUE_FLYASH_ROUTE_POINTS, VEHICLE_ROUTES, YELLOW_STEEL_ROUTE_POINTS } from './vehicleRoutes'
 import type { ProcessHighlightState } from './processTypes'
 import { DataDrivenOverlayController } from './dataDrivenOverlay'
 import {
@@ -59,10 +59,14 @@ export class Twin3dController {
   // Dynamic process visualizers (overhead suction duct, workroom belt conveyor, elevator, air-slide stream, silo spout stream, laser safety beam, electronic fences, weighbridge, active vehicle beacon & bay alerts)
   private suctionFlowEntity: Cesium.Entity | null = null
   private suctionPulseEntity: Cesium.Entity | null = null
+  private dustReturnFlowEntity: Cesium.Entity | null = null
+  private dustReturnPulseEntity: Cesium.Entity | null = null
   private beltFlowEntity: Cesium.Entity | null = null
   private beltPulseEntity: Cesium.Entity | null = null
   private elevFlowEntity: Cesium.Entity | null = null
+  private elevPulseEntity: Cesium.Entity | null = null
   private slideFlowEntity: Cesium.Entity | null = null
+  private slidePulseEntity: Cesium.Entity | null = null
   private spoutStreamEntity: Cesium.Entity | null = null
   private gapIndicatorEntity: Cesium.Entity | null = null
   private laserBeamEntity: Cesium.Entity | null = null
@@ -73,6 +77,8 @@ export class Twin3dController {
   private bayWarningEntity: Cesium.Entity | null = null
   private activeVehicleBadgeEntity: Cesium.Entity | null = null
   private siloHighlightEntity: Cesium.Entity | null = null
+  private routeGuidesVisible = false
+  private routeGuideEntities: Cesium.Entity[] = []
   private renderPumpRaf: number | null = null
   private renderPumpTimers: Array<ReturnType<typeof setTimeout>> = []
   private startupPumpTimer: ReturnType<typeof setTimeout> | null = null
@@ -87,15 +93,17 @@ export class Twin3dController {
     bayWarn: '',
     vehicleBadge: '',
   }
-  private selectedSiloPos = { cadX: SITE_LAYOUT_V4.ash.silos[0].cadX, cadY: SITE_LAYOUT_V4.ash.silos[0].cadY }
+  private selectedSiloPos = { cadX: SITE_LAYOUT_V4.ash.silos[8].cadX, cadY: SITE_LAYOUT_V4.ash.silos[8].cadY }
   private processHighlight: ProcessHighlightState = {
     suctionPipeActive: false,
+    dustReturnActive: false,
     beltConveyorActive: false,
     elevatorActive: false,
     airSlideActive: false,
+    activeSiloId: null,
     spoutActive: false,
-    spoutX: SITE_LAYOUT_V4.ash.silos[0].cadX,
-    spoutY: SITE_LAYOUT_V4.ash.silos[0].cadY,
+    spoutX: SITE_LAYOUT_V4.ash.silos[8].cadX,
+    spoutY: SITE_LAYOUT_V4.ash.silos[8].cadY,
     antiCollisionActive: false,
     gapLabelPos: { cadX: 3800, cadY: 1525 },
     gapDistanceM: 28.5,
@@ -154,19 +162,18 @@ export class Twin3dController {
   }
 
   private initProcessVisualizers() {
-    const complex1 = SITE_LAYOUT_V4.ash.unloadingComplexes[0]
-    const silo1 = SITE_LAYOUT_V4.ash.silos[0]
-    const unloadX = complex1.tipperUnloadX ?? 3787.89
-    const suctionX = unloadX - 0.33
-    const southY = complex1.tipperSouthY ?? 1523.85
-    const workroomX = complex1.workroomX ?? complex1.elevatorCadX ?? 3781.04
+    // V6.2 Default Active Bulk Demo Module: Module 2 Fly-Ash I (`BULK-UNLOAD-02`, `ELV-02`, `SILO-09` A05)
+    const complex2 = SITE_LAYOUT_V4.ash.unloadingComplexes[1]
+    const silo9 = SITE_LAYOUT_V4.ash.silos[8]
+    const unloadX = complex2.tipperUnloadX ?? 3856.47
+    const southY = complex2.tipperSouthY ?? 1523.85
+    const hopperX = complex2.hopperCenterX ?? complex2.elevatorCadX ?? 3851.04
 
-    // Stage 1: Overhead Negative-Pressure Top Extraction Pipe (Tilter Top Bellows -> Overhead Duct -> West Workroom Cyclone/Hopper)
+    // Stage 1: CAD A-A剖面 75° Forward-Downward Gravity Dump into Open Hollow Underground 42m³ Hopper
     const suctionPoints: Array<[number, number, number]> = [
-      [suctionX, southY, 6.45],
-      [suctionX, southY, 9.05],
-      [workroomX, southY, 8.65],
-      [workroomX, southY, 2.05],
+      [unloadX - 3.05, southY, 2.35],
+      [hopperX + 0.55, southY, 0.40],
+      [hopperX, southY, -2.75],
     ]
 
     this.suctionFlowEntity = this.dataSource.entities.add({
@@ -174,9 +181,9 @@ export class Twin3dController {
       show: false,
       polyline: {
         positions: suctionPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
-        width: 9,
+        width: 11,
         material: new Cesium.PolylineGlowMaterialProperty({
-          glowPower: 0.58,
+          glowPower: 0.62,
           color: Cesium.Color.fromCssColorString('#38BDF8'),
         }),
       },
@@ -186,7 +193,7 @@ export class Twin3dController {
       id: 'BULK-FLOW-SUCTION-PULSE',
       show: false,
       position: new Cesium.CallbackPositionProperty(() => {
-        const phase = ((performance.now() * 0.00072) % 1) * (suctionPoints.length - 1)
+        const phase = ((performance.now() * 0.00085) % 1) * (suctionPoints.length - 1)
         const seg = Math.min(suctionPoints.length - 2, Math.floor(phase))
         const frac = phase - seg
         const a = suctionPoints[seg]
@@ -201,7 +208,7 @@ export class Twin3dController {
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
       label: {
-        text: '顶部负压抽灰 → 送入后方工作室',
+        text: '① 75°顺轨前倾重力卸料 → 中空42m³锥斗',
         font: '700 11px Microsoft YaHei',
         fillColor: Cesium.Color.fromCssColorString('#E0F2FE'),
         outlineColor: Cesium.Color.fromCssColorString('#020A17'),
@@ -215,13 +222,66 @@ export class Twin3dController {
       },
     })
 
-    // Stage 2: Workroom Internal Belt Conveyor -> Under-Rail Culvert -> Enclosed Inclined Gallery -> ELV-01 Boot
+    // Stage 1B: CAD *X71 Upper White Suction Mouth (Z=6.4m) -> Cyan Pulse Baghouse -> 13° Green Screw Return into 42m³ Hopper!
+    const dustLoopPoints: Array<[number, number, number]> = [
+      [hopperX - 0.55, southY, 1.35],
+      [hopperX - 1.35, southY, 6.25],
+      [hopperX - 8.55, southY, 6.65],
+      [hopperX - 10.45, southY, 2.65],
+      [hopperX - 2.15, southY, 1.18],
+    ]
+
+    this.dustReturnFlowEntity = this.dataSource.entities.add({
+      id: 'BULK-FLOW-DUST-RETURN',
+      show: false,
+      polyline: {
+        positions: dustLoopPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
+        width: 7,
+        material: new Cesium.PolylineGlowMaterialProperty({
+          glowPower: 0.50,
+          color: Cesium.Color.fromCssColorString('#4ADE80'),
+        }),
+      },
+    })
+
+    this.dustReturnPulseEntity = this.dataSource.entities.add({
+      id: 'BULK-FLOW-DUST-RETURN-PULSE',
+      show: false,
+      position: new Cesium.CallbackPositionProperty(() => {
+        const phase = ((performance.now() * 0.00052) % 1) * (dustLoopPoints.length - 1)
+        const seg = Math.min(dustLoopPoints.length - 2, Math.floor(phase))
+        const frac = phase - seg
+        const a = dustLoopPoints[seg]
+        const b = dustLoopPoints[seg + 1]
+        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac)
+      }, false) as unknown as Cesium.PositionProperty,
+      point: {
+        pixelSize: 10,
+        color: Cesium.Color.fromCssColorString('#BBF7D0'),
+        outlineColor: Cesium.Color.fromCssColorString('#16A34A'),
+        outlineWidth: 2,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+      label: {
+        text: '负压收尘(白斜口罩) → 布袋除尘 → 13°螺旋返灰入斗',
+        font: '700 11px Microsoft YaHei',
+        fillColor: Cesium.Color.fromCssColorString('#DCFCE7'),
+        outlineColor: Cesium.Color.fromCssColorString('#020A17'),
+        outlineWidth: 2,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        backgroundColor: Cesium.Color.fromCssColorString('#052E16').withAlpha(0.88),
+        showBackground: true,
+        backgroundPadding: new Cesium.Cartesian2(6, 3),
+        pixelOffset: new Cesium.Cartesian2(0, -16),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    })
+
+    // Stage 2: Hopper Bottom Rotary Valve -> 18.4m Open-Grating Underground Conveyor Gallery -> Rear ELV-02 Boot!
     const beltPoints: Array<[number, number, number]> = [
-      [workroomX, southY, 1.85],
-      [workroomX, 1532.4, 1.85],
-      [workroomX, 1536.29, 0.85],
-      [workroomX, 1543.5, 3.85],
-      [workroomX, complex1.elevatorCadY, 4.18],
+      [hopperX, southY, -2.95],
+      [hopperX, 1532.6, 0.18],
+      [complex2.elevatorCadX, complex2.elevatorCadY - 1.5, 0.18],
     ]
 
     this.beltFlowEntity = this.dataSource.entities.add({
@@ -229,25 +289,24 @@ export class Twin3dController {
       show: false,
       polyline: {
         positions: beltPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
-        width: 9,
+        width: 10,
         material: new Cesium.PolylineGlowMaterialProperty({
-          glowPower: 0.55,
+          glowPower: 0.60,
           color: Cesium.Color.fromCssColorString('#F59E0B'),
         }),
       },
     })
 
-    // Animated material packet pulse traveling along the workroom internal belt conveyor
     this.beltPulseEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-BELT-PULSE',
       show: false,
       position: new Cesium.CallbackPositionProperty(() => {
-        const phase = ((performance.now() * 0.00055) % 1) * (beltPoints.length - 1)
+        const phase = ((performance.now() * 0.00068) % 1) * (beltPoints.length - 1)
         const seg = Math.min(beltPoints.length - 2, Math.floor(phase))
         const frac = phase - seg
         const a = beltPoints[seg]
         const b = beltPoints[seg + 1]
-        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac + 0.35)
+        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, Math.max(0.45, a[2] + (b[2] - a[2]) * frac + 0.35))
       }, false) as unknown as Cesium.PositionProperty,
       point: {
         pixelSize: 13,
@@ -257,13 +316,13 @@ export class Twin3dController {
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
       label: {
-        text: '工作室内皮带输送 → 斗式提升机',
+        text: '② 斗底给料阀 → 18.4m地下通廊直连后方 ELV-02 底坑',
         font: '700 11px Microsoft YaHei',
         fillColor: Cesium.Color.fromCssColorString('#FEF08A'),
         outlineColor: Cesium.Color.fromCssColorString('#020A17'),
         outlineWidth: 2,
         style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-        backgroundColor: Cesium.Color.fromCssColorString('#422006').withAlpha(0.88),
+        backgroundColor: Cesium.Color.fromCssColorString('#422006').withAlpha(0.90),
         showBackground: true,
         backgroundPadding: new Cesium.Cartesian2(6, 3),
         pixelOffset: new Cesium.Cartesian2(0, -18),
@@ -271,39 +330,135 @@ export class Twin3dController {
       },
     })
 
-    // 1. Vertical Elevator & Air-Slide Material Flow Pulse
+    // Stage 3: Rear ELV-02 Exterior-Visible Vertical Lift (0.6m -> +40.51m, placed on South exterior face so casing never occludes!)
+    const elevSouthFaceY = complex2.elevatorCadY - 1.78
     this.elevFlowEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-ELEVATOR',
       show: false,
       polyline: {
         positions: [
-          cadToCartesian3(complex1.elevatorCadX, complex1.elevatorCadY, 4.18),
-          cadToCartesian3(complex1.elevatorCadX, complex1.elevatorCadY, 38.5),
+          cadToCartesian3(complex2.elevatorCadX, elevSouthFaceY, 0.55),
+          cadToCartesian3(complex2.elevatorCadX, elevSouthFaceY, 40.55),
         ],
-        width: 8,
+        width: 10,
         material: new Cesium.PolylineGlowMaterialProperty({
-          glowPower: 0.45,
+          glowPower: 0.58,
           color: Cesium.Color.fromCssColorString('#34D399'),
         }),
       },
     })
 
+    this.elevPulseEntity = this.dataSource.entities.add({
+      id: 'BULK-FLOW-ELEVATOR-PULSE',
+      show: false,
+      position: new Cesium.CallbackPositionProperty(() => {
+        const u = (performance.now() * 0.00058) % 1
+        return cadToCartesian3(complex2.elevatorCadX, elevSouthFaceY - 0.15, 0.8 + u * 39.7)
+      }, false) as unknown as Cesium.PositionProperty,
+      point: {
+        pixelSize: 13,
+        color: Cesium.Color.fromCssColorString('#A7F3D0'),
+        outlineColor: Cesium.Color.fromCssColorString('#059669'),
+        outlineWidth: 2,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+      label: {
+        text: '③ ELV-02 斗提机垂直提升中 (180t/h → +40.51m)',
+        font: '700 11px Microsoft YaHei',
+        fillColor: Cesium.Color.fromCssColorString('#D1FAE5'),
+        outlineColor: Cesium.Color.fromCssColorString('#020A17'),
+        outlineWidth: 2,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        backgroundColor: Cesium.Color.fromCssColorString('#064E3B').withAlpha(0.90),
+        showBackground: true,
+        backgroundPadding: new Cesium.Cartesian2(6, 3),
+        pixelOffset: new Cesium.Cartesian2(0, -18),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    })
+
+    // Stage 4: Rooftop Dual-Rule 7.0° Sloped Air Slide (+0.52m above trough cap so 100% unobstructed!) into SILO-09!
+    const airSlidePoints: Array<[number, number, number]> = [
+      [complex2.elevatorCadX, complex2.elevatorCadY, 41.02],
+      [complex2.elevatorCadX, 1554.05, 39.95],
+      [silo9.cadX, 1554.05, 35.65],
+      [silo9.cadX, silo9.cadY, 33.92],
+    ]
+
     this.slideFlowEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-AIRSLIDE',
       show: false,
       polyline: {
-        positions: [
-          cadToCartesian3(complex1.elevatorCadX, complex1.elevatorCadY, 38.2),
-          cadToCartesian3(silo1.cadX, silo1.cadY, 35.6),
-          cadToCartesian3(silo1.cadX, silo1.cadY, 32.0),
-        ],
-        width: 8,
+        positions: airSlidePoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
+        width: 10,
         material: new Cesium.PolylineGlowMaterialProperty({
-          glowPower: 0.45,
+          glowPower: 0.58,
           color: Cesium.Color.fromCssColorString('#00E5FF'),
         }),
       },
     })
+
+    this.slidePulseEntity = this.dataSource.entities.add({
+      id: 'BULK-FLOW-AIRSLIDE-PULSE',
+      show: false,
+      position: new Cesium.CallbackPositionProperty(() => {
+        const phase = ((performance.now() * 0.00062) % 1) * (airSlidePoints.length - 1)
+        const seg = Math.min(airSlidePoints.length - 2, Math.floor(phase))
+        const frac = phase - seg
+        const a = airSlidePoints[seg]
+        const b = airSlidePoints[seg + 1]
+        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac + 0.15)
+      }, false) as unknown as Cesium.PositionProperty,
+      point: {
+        pixelSize: 13,
+        color: Cesium.Color.fromCssColorString('#CFFAFE'),
+        outlineColor: Cesium.Color.fromCssColorString('#0284C7'),
+        outlineWidth: 2,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+      label: {
+        text: '④ 7.0°空气斜槽流化输灰 → SILO-09 涨库 (+35t)',
+        font: '700 11px Microsoft YaHei',
+        fillColor: Cesium.Color.fromCssColorString('#E0F2FE'),
+        outlineColor: Cesium.Color.fromCssColorString('#020A17'),
+        outlineWidth: 2,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        backgroundColor: Cesium.Color.fromCssColorString('#0C4A6E').withAlpha(0.92),
+        showBackground: true,
+        backgroundPadding: new Cesium.Cartesian2(6, 3),
+        pixelOffset: new Cesium.Cartesian2(0, -18),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    })
+
+    // CAD Yellow (Steel) & Blue (Fly-Ash) One-Way Truck Loop Ground Guide Lines — DEFAULT HIDDEN (`show: false`), toggleable via Layer Panel!
+    const yellowGuide = this.dataSource.entities.add({
+      id: 'ROUTE-GUIDE-YELLOW-STEEL',
+      show: this.routeGuidesVisible,
+      polyline: {
+        positions: YELLOW_STEEL_ROUTE_POINTS.map(([x, y]) => cadToCartesian3(x, y, 0.14)),
+        width: 3.6,
+        material: new Cesium.PolylineDashMaterialProperty({
+          color: Cesium.Color.fromCssColorString('#FACC15').withAlpha(0.78),
+          dashLength: 20,
+        }),
+      },
+      properties: { parent: 'ENV-SITE-SHELL-01', type: 'route_guide', name: '黄色钢材联吊汽车单向流线' },
+    })
+    const blueGuide = this.dataSource.entities.add({
+      id: 'ROUTE-GUIDE-BLUE-ASH',
+      show: this.routeGuidesVisible,
+      polyline: {
+        positions: BLUE_FLYASH_ROUTE_POINTS.map(([x, y]) => cadToCartesian3(x, y, 0.11)),
+        width: 3.6,
+        material: new Cesium.PolylineDashMaterialProperty({
+          color: Cesium.Color.fromCssColorString('#38BDF8').withAlpha(0.82),
+          dashLength: 20,
+        }),
+      },
+      properties: { parent: 'ENV-SITE-SHELL-01', type: 'route_guide', name: '蓝色粉煤灰散装罐车单向流线' },
+    })
+    this.routeGuideEntities = [yellowGuide, blueGuide]
 
     // 2. Under-Silo Spout Powder Discharge Stream (aligned with telescoping dust skirt 5.0m -> tank dome 3.65m)
     this.spoutStreamEntity = this.dataSource.entities.add({
@@ -331,9 +486,9 @@ export class Twin3dController {
         position: new Cesium.CallbackPositionProperty(() => {
           const t = ((performance.now() * 0.0012 + idx * 0.25) % 1)
           const isSpout = this.processHighlight.spoutActive
-          const bx = isSpout ? this.processHighlight.spoutX : suctionX
+          const bx = isSpout ? this.processHighlight.spoutX : hopperX + 0.4
           const by = isSpout ? this.processHighlight.spoutY : southY
-          const bz = isSpout ? 4.8 - t * 1.15 : 6.1 + t * 2.1
+          const bz = isSpout ? 4.8 - t * 1.15 : 1.1 + t * 2.2
           const spread = Math.sin(t * Math.PI) * 0.55
           const ang = idx * 1.57 + t * 2.4
           return cadToCartesian3(bx + Math.cos(ang) * spread, by + Math.sin(ang) * spread, bz)
@@ -608,12 +763,13 @@ export class Twin3dController {
     // 3g. Pre-warm Cesium SDF Glyph TextureAtlas at startup so dynamic process labels never drop glyphs on Frame 1 under requestRenderMode
     const prewarmGlyphChars = [
       ...new Set(
-        '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ·./:-%<>Ω✓…()（），,+→①②③# ' +
-          '防碰撞测距安全预警减速联锁停机装车电子围栏闭锁司机离车确认门吊慢速落钩库底静电接地对位检测中' +
+        '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ·./:-%<>Ω✓…()（），,+→①②③④⑤# ' +
+          '防碰撞测距安全预警减速联锁停机装车电子围栏闭锁司机离车确认门吊慢速落钩库底静电接地对位检测中空漏斗直连百叶涨提' +
           '伸缩散装头下落密封定量停料溜管回升复位完成初磅皮重过磅罐车满车复磅计量净重净装高库存余量待机运行吊具下吨' +
           '皮带输送机输灰中斗式提升机并列翻料前轨回轨空箱吊离翻回震动清仓广角跟拍缓速磁吸桥吊精细装车一端直出' +
           '电磁吸盘激合锁定抓钢材垛库位跨汽车鞍座东门缓落释抬退让停稳毛核验防摇稳钩归备准发运载货罐交接区移入自绑定' +
-          '顶部负压抽灰送入后方工作室西出绕圈专用空位露天板车平行东西轨聚焦青藏斜道主干环道离场平板车' +
+          '顶部负压抽灰送入后方工作室西出绕圈专用空位露天板车平行东西轨聚焦斜道主干环道离场平板车' +
+          '顺倾重力地下锥底坑封闭走廊槽螺旋袋脉冲返灰东风双司机室一两箱掉头横向倒逆蓝绿黄红框项粉煤水' +
           '采集除尘收卸阀关趋纯心平穿驶往北服通放行沿向端等待轨位架垂直提横避让建压抬头竖立掀开插销微缝排气' +
           '抱臂蓝爪早严禁波纹旋风料斗接力退回平车单闭完毕复原重型满载前往一外弯' +
           '变电所沉淀池给水场坪堆放维修箱加工司机之家轮胎起重公共卫生间机电停车货运综合楼单身宿舍污水处汽车衡制卫雨棚规划缓建' +
@@ -888,7 +1044,7 @@ export class Twin3dController {
       type: b.category,
       statusName: b.state === 'planned' ? '规划缓建' : '规划建构筑物',
       params: {
-        坐标基准: '给大连大.dwg CGCS2000',
+        坐标基准: 'B项目场站平面图.dwg CGCS2000',
         平面尺寸: `${w} m × ${d} m（建筑高约 ${b.heightM.toFixed(1)} m）`,
         CAD中心: `(${b.cadX.toFixed(1)}, ${b.cadY.toFixed(1)})`,
         功能说明: b.notes,
@@ -1120,6 +1276,18 @@ export class Twin3dController {
     this.viewer.scene.requestRender()
   }
 
+  setRouteGuidesVisible(visible: boolean) {
+    this.routeGuidesVisible = visible
+    for (const ent of this.routeGuideEntities) {
+      ent.show = visible
+    }
+    if (this.activeVehicleBadgeEntity) {
+      const badge = this.processHighlight.activeVehicleBadge
+      this.activeVehicleBadgeEntity.show = visible && Boolean(badge && badge.text)
+    }
+    this.scheduleRenderPump()
+  }
+
   private selectStaticAsset(id: string) {
     const asset = this.staticAssetMap.get(id)
     if (!asset) return
@@ -1131,7 +1299,7 @@ export class Twin3dController {
       type: placement.type,
       statusName: placement.state === 'planned' ? '规划缓建' : '现建实景',
       params: {
-        坐标基准: '给大连大.dwg CGCS2000',
+        坐标基准: 'B项目场站平面图.dwg CGCS2000',
         CAD坐标: `(${placement.cadX.toFixed(1)}, ${placement.cadY.toFixed(1)})`,
         备注: placement.notes,
       },
@@ -1147,13 +1315,17 @@ export class Twin3dController {
 
   setStatus(id: string, status: EquipmentDef['status']) {
     const built = this.equipmentMap.get(id)
-    if (built) {
+    if (built && built.def.status !== status) {
       built.setStatus(status)
       this.viewer.scene.requestRender()
     }
   }
 
+  private lastEquipmentLabels = new Map<string, string>()
+
   setEquipmentLabel(id: string, text: string) {
+    if (this.lastEquipmentLabels.get(id) === text) return
+    this.lastEquipmentLabels.set(id, text)
     this.equipmentMap.get(id)?.setLabelText?.(text)
     this.viewer.scene.requestRender()
   }
@@ -1293,6 +1465,12 @@ export class Twin3dController {
       if (this.suctionPulseEntity.show !== nextSuction) labelUpdated = true
       this.suctionPulseEntity.show = nextSuction
     }
+    const nextDustReturn = Boolean(this.processHighlight.dustReturnActive)
+    if (this.dustReturnFlowEntity) this.dustReturnFlowEntity.show = nextDustReturn
+    if (this.dustReturnPulseEntity) {
+      if (this.dustReturnPulseEntity.show !== nextDustReturn) labelUpdated = true
+      this.dustReturnPulseEntity.show = nextDustReturn
+    }
     if (this.beltFlowEntity) this.beltFlowEntity.show = this.processHighlight.beltConveyorActive
     if (this.beltPulseEntity) {
       const nextBelt = this.processHighlight.beltConveyorActive
@@ -1300,7 +1478,29 @@ export class Twin3dController {
       this.beltPulseEntity.show = nextBelt
     }
     if (this.elevFlowEntity) this.elevFlowEntity.show = this.processHighlight.elevatorActive
+    if (this.elevPulseEntity) {
+      const nextElev = this.processHighlight.elevatorActive
+      if (this.elevPulseEntity.show !== nextElev) labelUpdated = true
+      this.elevPulseEntity.show = nextElev
+    }
     if (this.slideFlowEntity) this.slideFlowEntity.show = this.processHighlight.airSlideActive
+    if (this.slidePulseEntity) {
+      const nextSlide = this.processHighlight.airSlideActive
+      if (this.slidePulseEntity.show !== nextSlide) labelUpdated = true
+      this.slidePulseEntity.show = nextSlide
+    }
+    if ('activeSiloId' in patch && this.siloHighlightEntity) {
+      const sid = this.processHighlight.activeSiloId
+      if (sid) {
+        const sObj = SITE_LAYOUT_V4.ash.silos.find((s) => s.id === sid)
+        if (sObj) {
+          this.selectedSiloPos = { cadX: sObj.cadX, cadY: sObj.cadY }
+          this.siloHighlightEntity.show = true
+        }
+      } else {
+        this.siloHighlightEntity.show = false
+      }
+    }
     if (this.spoutStreamEntity) this.spoutStreamEntity.show = this.processHighlight.spoutActive
     const dustActive = this.processHighlight.suctionPipeActive || this.processHighlight.spoutActive
     for (const puff of this.dustPuffEntities) puff.show = dustActive
@@ -1387,7 +1587,7 @@ export class Twin3dController {
     }
     if (this.activeVehicleBadgeEntity) {
       const badge = this.processHighlight.activeVehicleBadge
-      const nextShow = Boolean(badge && badge.text)
+      const nextShow = this.routeGuidesVisible && Boolean(badge && badge.text)
       if (this.activeVehicleBadgeEntity.show !== nextShow) labelUpdated = true
       this.activeVehicleBadgeEntity.show = nextShow
       const badgeText = badge?.text || ''

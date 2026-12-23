@@ -1,7 +1,7 @@
 import { SITE_LAYOUT_V4 } from './siteLayoutV4'
 
 /**
- * Single authoritative V4 placement manifest backed by 给大连大.dwg (siteLayoutV4).
+ * Single authoritative V6.2 placement manifest backed by B项目场站平面图.dwg (siteLayoutV4).
  * CGCS2000 coordinates are normalized via PIVOT_OFFSET = [512000, 3254935].
  */
 export type PlacementType =
@@ -85,12 +85,12 @@ const ASH_MAX_X = SITE_LAYOUT_V4.ash.trackRangeX[1]
 export const SITE_ZONES: SiteZone[] = [
   {
     id: 'site_boundary',
-    name: '中沙坝转运站红线范围',
+    name: 'B项目示范场站红线范围',
     state: 'existing',
     polygon: { points: SITE_LAYOUT_V4.siteShell.bounds },
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: '给大连大.dwg 实测围墙与站坪范围',
+    notes: 'B项目场站平面图.dwg 实测围墙与站坪范围',
   },
   {
     id: 'rebar_corridor',
@@ -287,7 +287,7 @@ const MOBILE_TIPPERS: AssetPlacement[] = [
     height: 0,
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: `第 ${idx + 1} 组南侧东西向平行轨道（Y=1523.85，平行铁路货1/货2）移动翻箱机，东侧露天位接箱后沿东西向铁轨西行至后方工作室前翻转抽灰`,
+    notes: `第 ${idx + 1} 组南侧东西向平行轨道（Y=1523.85）移动翻箱机，东侧接箱后西行至地下 42m³ 料斗东缘顺轨前倾 75° 重力卸灰`,
   })),
   ...SITE_LAYOUT_V4.ash.unloadingComplexes.map((u, idx): AssetPlacement => ({
     id: `TIPPER-0${idx + 5}`,
@@ -301,7 +301,7 @@ const MOBILE_TIPPERS: AssetPlacement[] = [
     height: 0,
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: `第 ${idx + 1} 组北侧东西向平行轨道（Y=1529.55，与 ${u.tipperId} 构成每组 4 条平行于铁路轨道的东西向翻箱轨，全场 4 组共 8 台）`,
+    notes: `第 ${idx + 1} 组北侧东西向平行轨道（Y=1529.55，全场 4 组共 8 台）移动翻箱机`,
   })),
 ]
 
@@ -344,7 +344,7 @@ const MECH_BRIDGE_CRANES: AssetPlacement[] = [
 
 const BUCKET_ELEVATORS: AssetPlacement[] = SITE_LAYOUT_V4.ash.unloadingComplexes.map((u, idx) => ({
   id: u.elevatorId,
-  name: `${idx + 1}# 高原斗式提升机`,
+  name: `${idx + 1}# 斗式提升机`,
   type: 'elevator',
   zone: 'ash_corridor',
   state: 'existing',
@@ -354,15 +354,15 @@ const BUCKET_ELEVATORS: AssetPlacement[] = SITE_LAYOUT_V4.ash.unloadingComplexes
   height: u.elevatorHeightM,
   source: 'surveyed-cad-dxf',
   confidence: 'confirmed',
-  notes: `40m 垂直斗式提升机（185~264kW），衔接 ${u.id} 料斗与仓顶空气斜槽`,
+  notes: `40m 垂直斗式提升机（185~264kW），衔接 ${u.id} 地下42m³料斗通廊与仓顶7°空气斜槽`,
 }))
 
 // One active animated under-silo quantitative telescopic loader per silo module (represents 40 under-silo chutes)
 const SILO_LOADERS: AssetPlacement[] = [
   { id: 'LOADER-01', siloIdx: 0, name: '水泥仓库底定量散装机 #01', note: '1# 水泥筒仓底部伸缩散装机' },
   { id: 'LOADER-02', siloIdx: 8, name: '粉煤灰一区库底散装机 #09', note: '9# 粉煤灰筒仓底部伸缩散装机' },
-  { id: 'LOADER-03', siloIdx: 16, name: '粉煤灰二区库底散装机 #17', note: '17# 粉煤灰筒仓底部伸缩散装机' },
-  { id: 'LOADER-04', siloIdx: 24, name: '粉煤灰三区库底散装机 #25', note: '25# 粉煤灰筒仓底部伸缩散装机' },
+  { id: 'LOADER-03', siloIdx: 20, name: '粉煤灰二区库底散装机 #21', note: '21# 粉煤灰筒仓底部伸缩散装机' },
+  { id: 'LOADER-04', siloIdx: 30, name: '粉煤灰三区库底散装机 #31', note: '31# 粉煤灰筒仓底部伸缩散装机' },
 ].map((item) => ({
   id: item.id,
   name: item.name,
@@ -378,10 +378,14 @@ const SILO_LOADERS: AssetPlacement[] = [
   notes: `${item.note}（散料智能入库/库底定量装车控制系统）`,
 }))
 
+const BULK_MOD2_WAIT_X = SITE_LAYOUT_V4.ash.unloadingComplexes[1]?.tipperWaitX ?? 3869.2
+const BULK_ACTIVE_WAGON_X = BULK_MOD2_WAIT_X - 3.26 // 3865.94 -> East slot (+3.26) at 3869.20, West slot (-3.26) at 3862.68 (true 1:1 X70 0.462m gap!)
+const BULK_WAGON_XS = Array.from({ length: 8 }, (_, idx) => Number((BULK_ACTIVE_WAGON_X + (idx - 5) * 14.36).toFixed(3)))
+
 export const CORE_PLACEMENTS: AssetPlacement[] = [
   {
     id: 'ENV-SITE-SHELL-01',
-    name: '中沙坝全站场地外壳与配套建筑',
+    name: 'B项目示范场站全站外壳与配套建筑',
     type: 'site_shell',
     zone: 'site_boundary',
     state: 'existing',
@@ -391,7 +395,7 @@ export const CORE_PLACEMENTS: AssetPlacement[] = [
     height: 0.0,
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: '含围墙、冻结版 CAD 局部米制站场道路网、斜向双汽车衡、机电仓库(2×50t配景)、综合楼、宿舍、变电所、2座缓建仓',
+    notes: '含围墙、CAD 实测道路网（黄蓝单向货车环线、靠右双车道、20条仓底横向通道）、斜向双汽车衡、机电仓库、综合楼、宿舍、变电所、2座缓建仓',
   },
   {
     id: 'ENV-REBAR-LINE-01',
@@ -405,11 +409,11 @@ export const CORE_PLACEMENTS: AssetPlacement[] = [
     height: 0.0,
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: '货3/货4 双轨、门吊轨道、钢筋仓库厂房钢架、X向整齐钢垛、07跨专用演示空位及 Y=1725.0 贯通车道',
+    notes: '货3/货4 双轨、门吊轨道、钢筋仓库厂房钢架、X向整齐钢垛、07/03跨专用演示空位及 Y=1725.0 西进东出贯通车道',
   },
   {
     id: 'ENV-ASH-LINE-01',
-    name: '散料双轨·卸料室·提升机·40座3000T筒仓环境',
+    name: '散料双轨·半封闭卸料棚·42m³地下料斗·40座3000T筒仓环境',
     type: 'ash_environment',
     zone: 'ash_corridor',
     state: 'existing',
@@ -419,7 +423,7 @@ export const CORE_PLACEMENTS: AssetPlacement[] = [
     height: 0.0,
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: '货1/货2 双轨、4组东西向平行翻箱轨、顶部负压抽灰管道、后方透明工作室与工作室内皮带输送机、40m提升机及40座3000T筒仓',
+    notes: '货1/货2 双轨、4组东西向翻箱轨、地下42m³锥斗与通廊、绿色45°集尘罩、青色高架脉冲除尘器与螺旋返灰机、40m提升机、双规则7°空气斜槽及40座12柱双向净空筒仓',
   },
   ...REBAR_GANTRIES,
   ...BULK_GANTRIES,
@@ -428,7 +432,7 @@ export const CORE_PLACEMENTS: AssetPlacement[] = [
   ...MOBILE_TIPPERS,
   ...BUCKET_ELEVATORS,
   ...SILO_LOADERS,
-  // Coupled 3-car open steel flatcar train on 货4 (center car uses clean flatbed 'wagon-empty' carrying dynamic CARGO-STEEL-ACTIVE)
+  // Tightly coupled 7-car open steel flatcar train on 货4 (16.36m pitch, Z=0.39m; car #4 at index 3 carries dynamic CARGO-STEEL-ACTIVE)
   ...SITE_LAYOUT_V4.rebar.wagonXs.map((cadX, index): AssetPlacement => ({
     id: `WAGON-FLAT-0${index + 1}`,
     name: `钢材露天铁路平车 ${index + 1}`,
@@ -437,45 +441,61 @@ export const CORE_PLACEMENTS: AssetPlacement[] = [
     state: 'existing',
     cadX,
     cadY: SITE_LAYOUT_V4.rebar.tracks[0].cadY,
+    height: 0.39,
     headingDeg: 0,
-    modelKey: index === 1 ? 'wagon-empty' : 'wagon',
+    modelKey: index === 3 ? 'wagon-empty' : 'wagon',
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: index === 1 ? '停靠货4股道的钢材主卸车露天平车（承载活动演示钢材，无集装箱）' : '停靠货4股道的钢材露天铁路平车编组',
+    notes: index === 3 ? '停靠货4股道的钢材主卸车露天平车（承载活动演示钢材）' : '停靠货4股道的钢材露天铁路平车编组（16.36m标准连挂车距）',
   })),
-  // Coupled 3-car bulk container flatcars on Bulk track 货2 (centered at COMPLEX1.tipperWaitX = 3799.2, clean open flatcars without rebar!)
-  ...[3782.2, 3799.2, 3816.2].map((cadX, index): AssetPlacement => ({
+  // Tightly coupled 8-car dual-container bulk train on 货2 (8 cars × 2 containers = 16 containers; car #6 at index 5 carries CONT-BULK-02 + active CONT-BULK-01!)
+  ...BULK_WAGON_XS.map((cadX, index): AssetPlacement => ({
     id: `WAGON-BULK-0${index + 1}`,
-    name: `散料集装箱平车 ${index + 1}`,
+    name: `散料双箱集装箱平车 ${index + 1}`,
     type: 'wagon',
     zone: 'ash_corridor',
     state: 'existing',
     cadX,
     cadY: SITE_LAYOUT_V4.ash.tracks[1].cadY,
+    height: 0.39,
     headingDeg: 0,
-    modelKey: 'wagon-empty',
+    modelKey: index === 5 ? 'bulk-wagon-empty' : 'bulk-wagon-dual20',
     source: 'surveyed-cad-dxf',
     confidence: 'confirmed',
-    notes: '停靠货2股道的 20 英尺标准散货集装箱平车',
+    notes: index === 5 ? '停靠货2股道的主卸箱集装箱专用平车（一车两箱：西位CONT-BULK-02 + 东位活动箱CONT-BULK-01）' : '停靠货2股道的一车两箱 20 英尺粉煤灰集装箱专用平车',
   })),
   // Active dynamic actors for dual-process simulation
   {
     id: 'CONT-BULK-01',
-    name: '中国铁路20英尺散货集装箱 #01',
+    name: '20英尺粉煤灰散货集装箱 #01（活动作业箱）',
     type: 'bulk_container',
     zone: 'ash_corridor',
     state: 'existing',
-    cadX: 3799.2,
+    cadX: BULK_MOD2_WAIT_X,
     cadY: SITE_LAYOUT_V4.ash.tracks[1].cadY,
     headingDeg: 0,
-    height: 1.56,
+    height: 1.70,
     source: 'simulation-route',
     confidence: 'confirmed',
-    notes: '中国铁路20英尺标准散货箱（底面14道横向槽钢加强筋 + 窄端面双扇对开门），随门吊无转向落箱与移动式翻箱机90°垂直翻转',
+    notes: '20英尺标准粉煤灰散货集装箱（西端双扇卸料门），随门吊落入翻箱机并顺轨向西前倾 75° 重力卸入地下 42m³ 料斗',
+  },
+  {
+    id: 'CONT-BULK-02',
+    name: '20英尺粉煤灰散货集装箱 #02（同车西位伴随箱）',
+    type: 'bulk_container',
+    zone: 'ash_corridor',
+    state: 'existing',
+    cadX: BULK_ACTIVE_WAGON_X - 3.26,
+    cadY: SITE_LAYOUT_V4.ash.tracks[1].cadY,
+    headingDeg: 0,
+    height: 1.70,
+    source: 'simulation-route',
+    confidence: 'confirmed',
+    notes: 'WAGON-BULK-06 西侧锁位伴随 20 英尺粉煤灰集装箱，实现全列 8 车 16 箱完整编组',
   },
   {
     id: 'TRUCK-TANK-01',
-    name: '散装粉料罐车（青B·88219）',
+    name: '散装粉煤灰罐车（B项·88219）',
     type: 'tank_truck',
     zone: 'weighbridge_gate',
     state: 'existing',
@@ -484,20 +504,20 @@ export const CORE_PLACEMENTS: AssetPlacement[] = [
     headingDeg: 180,
     source: 'simulation-route',
     confidence: 'confirmed',
-    notes: '过 100t 地磅后沿 CAD 真实道路进入筒仓库底接受定量散装的公路罐车',
+    notes: '沿蓝色粉煤灰单向环线（西外环绕行→筒仓北道→横向倒车入SILO-09→装灰前进北出→绕机电库南过出口磅）运行的散装罐车',
   },
   {
     id: 'TRUCK-FLAT-01',
-    name: '钢材运输平板挂车（藏A·63052）',
+    name: '钢材运输平板挂车（B项·63052）',
     type: 'road_truck',
     zone: 'rebar_corridor',
     state: 'existing',
     cadX: 3756.3,
     cadY: SITE_LAYOUT_V4.rebar.truckLoadingY,
-    headingDeg: 180,
+    headingDeg: 0,
     source: 'simulation-route',
     confidence: 'confirmed',
-    notes: '沿 CAD 真实道路从东大门直入钢筋库北侧内部车道装货、西出绕行一圈的公路平板挂车',
+    notes: '沿黄色钢材单向环线（钢筋库北侧道路西行→西北角掉头西门入库→向东穿行装车→东门驶出→绕机电库南过出口磅）运行的平板挂车',
   },
 ]
 

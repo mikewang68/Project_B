@@ -1,7 +1,7 @@
-"""Build V5.4 Full-Site Shell with True CAD Road Network (站场道路),
+"""Build V6.2 Full-Site Shell with True CAD Road Network (站场道路),
 CAD-Aligned Angled Weighbridges, AND ALL 23 Planned CAD Buildings, Parking Lots,
 Water/Sewage Utilities, Landscaped Greenbelts & Toggleable Reserved Warehouses
-strictly surveyed from D:\\智慧仓储项目\\给大连大.dwg (dalian.dxf) in Blender 5.2+."""
+strictly surveyed from Project B CAD drawings in Blender 5.2+."""
 import json
 import math
 import shutil
@@ -267,11 +267,44 @@ def add_sedimentation_basin(target, name, bbox, concrete_mat, water_mat, silver_
         cube(target, f"{name}-perim-rail-{dy_p:.1f}", (w, 0.08, 0.08), (cx, dy_p, wall_h + 0.85), yellow_mat)
 
 
+JUNCTION_NODES_CAD = (
+    (3998.5, 1725.0),
+    (3966.0, 1746.0),
+    (4119.8, 1616.5),
+    (4033.0, 1616.5),
+    (4324.1, 1616.5),
+    (4324.1, 1560.8),
+    (4324.1, 1496.8),
+    (4486.0, 1496.8),
+    (4560.0, 1560.8),
+    (4562.5, 1624.7),
+    (4589.0, 1629.8),
+    (3477.7, 1725.0),
+    (3468.9, 1720.4),
+    (3519.8, 1747.4),
+    (3324.0, 1616.5),
+    (3319.7, 1616.5),
+)
+
+
+def _near_junction(cx: float, cy: float, radius: float = 9.2) -> bool:
+    for jx, jy in JUNCTION_NODES_CAD:
+        if math.hypot(cx - jx, cy - jy) < radius:
+            return True
+    return False
+
+
 def add_road_ribbon(target, name_prefix, pts_cad, width, top_z, thickness, road_mat, dash_mat=None, dash_z=None, skip_x_range=None):
-    """Sweep a continuous, gap-free asphalt ribbon + joint discs + dashed centerline strictly along CAD polyline points."""
+    """Sweep a continuous, gap-free asphalt ribbon + joint discs + clean non-colliding arterial centerline dashes."""
     if len(pts_cad) < 2:
         return
     center_z = top_z - thickness / 2.0
+    total_poly_len = sum(
+        math.hypot(pts_cad[k + 1][0] - pts_cad[k][0], pts_cad[k + 1][1] - pts_cad[k][1])
+        for k in range(len(pts_cad) - 1)
+    )
+    # Only paint center dashed lines on genuine two-lane arterial roads (never on short curved corner fillets or narrow service lanes)
+    allow_dashes = dash_mat is not None and dash_z is not None and width >= 10.5 and total_poly_len >= 26.0
     acc_dist = 0.0
     for i in range(len(pts_cad) - 1):
         x1, y1 = pts_cad[i]
@@ -295,8 +328,8 @@ def add_road_ribbon(target, name_prefix, pts_cad, width, top_z, thickness, road_
                             top_z,
                             thickness,
                             road_mat,
-                            dash_mat,
-                            dash_z,
+                            None,
+                            None,
                             skip_x_range=None,
                         )
                 continue
@@ -314,20 +347,21 @@ def add_road_ribbon(target, name_prefix, pts_cad, width, top_z, thickness, road_
             lx2, ly2 = local(x2, y2)
             cyl(target, f"{name_prefix}-jnt-end", width * 0.502, thickness, (lx2, ly2, center_z), road_mat, verts=18, smooth=False)
 
-        if dash_mat is not None and dash_z is not None:
-            dash_len = 5.5
-            dash_gap = 6.5
+        if allow_dashes and seg_len >= 12.0:
+            dash_len = 5.0
+            dash_gap = 7.0
             period = dash_len + dash_gap
-            pos = (period - (acc_dist % period)) % period
-            while pos + 1.2 < seg_len:
-                d_end = min(seg_len, pos + dash_len)
-                d_mid = (pos + d_end) / 2.0
-                d_w = d_end - pos
+            pos = max(3.5, (period - (acc_dist % period)) % period)
+            while pos + dash_len <= seg_len - 3.5:
+                d_mid = pos + dash_len / 2.0
                 u = d_mid / seg_len
-                dm_x, dm_y = local(x1 + dx * u, y1 + dy * u)
-                cube(target, f"{name_prefix}-dash-{i}-{int(pos)}", (d_w, 0.22, 0.03), (dm_x, dm_y, dash_z), dash_mat, rot_z=ang)
+                cx_d = x1 + dx * u
+                cy_d = y1 + dy * u
+                if not _near_junction(cx_d, cy_d, radius=9.5):
+                    dm_x, dm_y = local(cx_d, cy_d)
+                    cube(target, f"{name_prefix}-dash-{i}-{int(pos)}", (dash_len, 0.20, 0.028), (dm_x, dm_y, dash_z), dash_mat, rot_z=ang)
                 pos += period
-            acc_dist += seg_len
+        acc_dist += seg_len
 
 
 def add_curb_ribbon(target, name_prefix, pts_cad, top_z, thickness, curb_width, curb_mat, skip_x_range=None):
@@ -497,12 +531,26 @@ def build_all():
     shell = col("V5-SITE-SHELL")
 
     # =========================================================================
-    # 1. STRICT LAYERED GROUND HIERARCHY + SOFT HORIZON CONTEXT APRON (ZERO Z-FIGHTING!)
+    # 1. STRICT LAYERED GROUND HIERARCHY + UNDERGROUND 42m3 HOPPER PIT CUTOUT!
     # =========================================================================
-    cube(shell, "site-horizon-skirt-outer", (3600.0, 2200.0, 0.30), (18.0, 4.0, -1.24), horizon_outer_mat)
-    cube(shell, "site-horizon-skirt-inner", (2150.0, 1180.0, 0.30), (18.0, 4.0, -0.92), horizon_inner_mat)
-    cube(shell, "site-ground-base", (1420.0, 460.0, 0.40), (18.0, 4.0, -0.56), ground_mat, 0.04)
-    cube(shell, "site-apron-main", (1280.0, 385.0, 0.18), (15.0, 5.0, -0.35), apron_mat, 0.03)
+    def add_slab_with_cutout(prefix, outer_cx, outer_cy, outer_w, outer_d, z_c, thick, m_use, bev=0.0):
+        ox0, ox1 = outer_cx - outer_w / 2.0, outer_cx + outer_w / 2.0
+        oy0, oy1 = outer_cy - outer_d / 2.0, outer_cy + outer_d / 2.0
+        hx0, hy0 = local(3776.5, 1520.6)
+        hx1, hy1 = local(4011.5, 1547.2)
+        # South strip (oy0 .. hy0)
+        cube(shell, f"{prefix}-s", (ox1 - ox0, hy0 - oy0, thick), ((ox0 + ox1) / 2, (oy0 + hy0) / 2, z_c), m_use, bev)
+        # North strip (hy1 .. oy1)
+        cube(shell, f"{prefix}-n", (ox1 - ox0, oy1 - hy1, thick), ((ox0 + ox1) / 2, (hy1 + oy1) / 2, z_c), m_use, bev)
+        # West middle strip (ox0 .. hx0, hy0 .. hy1)
+        cube(shell, f"{prefix}-w", (hx0 - ox0, hy1 - hy0, thick), ((ox0 + hx0) / 2, (hy0 + hy1) / 2, z_c), m_use, bev)
+        # East middle strip (hx1 .. ox1, hy0 .. hy1)
+        cube(shell, f"{prefix}-e", (ox1 - hx1, hy1 - hy0, thick), ((hx1 + ox1) / 2, (hy0 + hy1) / 2, z_c), m_use, bev)
+
+    add_slab_with_cutout("site-horizon-skirt-outer", 18.0, 4.0, 3600.0, 2200.0, -1.24, 0.30, horizon_outer_mat)
+    add_slab_with_cutout("site-horizon-skirt-inner", 18.0, 4.0, 2150.0, 1180.0, -0.92, 0.30, horizon_inner_mat)
+    add_slab_with_cutout("site-ground-base", 18.0, 4.0, 1420.0, 460.0, -0.56, 0.40, ground_mat, 0.02)
+    add_slab_with_cutout("site-apron-main", 15.0, 5.0, 1280.0, 385.0, -0.35, 0.18, apron_mat, 0.02)
     cube(shell, "site-perimeter-n", (1260.0, 0.45, 1.8), (15.0, 198.0, 0.58), bldg_wall)
     cube(shell, "site-perimeter-s", (1260.0, 0.45, 1.8), (15.0, -195.0, 0.58), bldg_wall)
     cube(shell, "site-perimeter-cap-n", (1260.0, 0.55, 0.18), (15.0, 198.0, 1.53), cyan_mat)
@@ -512,21 +560,26 @@ def build_all():
         cube(shell, f"site-fence-post-s-{fx_p}", (0.28, 0.58, 2.25), (15.0 + fx_p, -195.0, 0.80), silver_mat)
 
     # =========================================================================
-    # 2. TRUE CAD ROAD NETWORK (PRESERVED 100% UNCHANGED FROM V5.3!)
+    # 2. TRUE CAD ROAD NETWORK + SILO TRANSVERSE ROADS & DASHED DIVIDERS
     # =========================================================================
     wh_x_skip = (3554.0, 3948.6)
     for idx, road in enumerate(CAD_ROADS.get("centerlines", [])):
+        use_dash = None if road.get("noDash") else line_white
         add_road_ribbon(
             shell, f"cad-road-{idx:02d}", road["points"], float(road["widthM"]),
-            top_z=-0.14, thickness=0.10, road_mat=road_mat, dash_mat=line_white, dash_z=-0.115, skip_x_range=wh_x_skip,
+            top_z=-0.14, thickness=0.10, road_mat=road_mat, dash_mat=use_dash, dash_z=-0.115, skip_x_range=wh_x_skip,
         )
     for idx, road in enumerate(CAD_ROADS.get("siloApronLanes", [])):
         add_road_ribbon(
             shell, f"silo-road-{idx:02d}", road["points"], float(road["widthM"]),
-            top_z=-0.015, thickness=0.09, road_mat=silo_road_mat, dash_mat=yellow_mat, dash_z=0.005,
+            top_z=-0.015, thickness=0.09, road_mat=silo_road_mat, dash_mat=None, dash_z=None,
         )
-    silo_entry_ramp = cube(shell, "silo-access-ramp", (10.2, 6.0, 0.10), (*local(4212.0, 1609.0), -0.12), road_mat)
+    silo_entry_ramp = cube(shell, "silo-access-ramp", (8.8, 6.0, 0.10), (*local(4033.0, 1609.0), -0.09), road_mat)
     silo_entry_ramp.rotation_euler.x = math.radians(-1.2)
+    # East Gate keep-right dashed centerline divider (Action C7: 靠右行驶，不越中间虚线)
+    for dx_gate in range(4564, 4614, 6):
+        gx_l, gy_l = local(float(dx_gate), 1621.8 + (dx_gate - 4564) * 0.10)
+        cube(shell, f"gate-center-dash-{dx_gate}", (3.2, 0.24, 0.03), (gx_l, gy_l, -0.11), yellow_mat, rot_z=math.radians(5.8))
     for idx, curb_pts in enumerate(CAD_ROADS.get("curbs", [])):
         add_curb_ribbon(
             shell, f"cad-curb-{idx:02d}", curb_pts,
@@ -543,7 +596,7 @@ def build_all():
     # 4. EIGHT 25m HIGH-MAST FLOODLIGHT TOWERS (STRICTLY OFF ROADWAYS)
     # =========================================================================
     tower_coords = (
-        (3515.0, 1604.0), (3760.0, 1604.0), (4020.0, 1604.0), (4280.0, 1604.0),
+        (3515.0, 1604.0), (3760.0, 1604.0), (4012.0, 1602.0), (4280.0, 1604.0),
         (3515.0, 1736.0), (3780.0, 1736.0), (3985.0, 1768.0), (4345.0, 1604.0),
     )
     for idx, (tcx, tcy) in enumerate(tower_coords):
@@ -551,7 +604,7 @@ def build_all():
         add_high_mast_light_tower(shell, f"HIGH-MAST-{idx + 1:02d}", tlx, tly, dark_mat, silver_mat, yellow_mat, lamp_mat)
 
     # =========================================================================
-    # 5. ALL 23 PLANNED CAD BUILDINGS, PARKING LOTS & FACILITIES (1:1 FROM 给大连大.dwg!)
+    # 5. ALL 23 PLANNED CAD BUILDINGS, PARKING LOTS & FACILITIES (1:1 FROM PROJECT B CAD!)
     # =========================================================================
     bldg_map = {b["id"]: b for b in CAD_BLDGS["buildings"]}
 
@@ -922,7 +975,7 @@ def build_all():
     # 40m Sweeping East Main Gate Canopy (`A-ROOF`) elevated cleanly at Z=7.25..8.40m (ZERO interference with trucks!)
     extrude_cad_poly(shell, "GATE-CANOPY-roof", gd["canopyPolygon"], 7.25, 8.25, office_wall)
     extrude_cad_poly(shell, "GATE-CANOPY-fascia", gd["canopyPolygon"], 8.25, 8.58, cyan_mat)
-    # Physical Station Nameplate mounted cleanly on the East Gate Canopy fascia (`川藏铁路智慧货运示范场站`)
+    # Physical Station Nameplate mounted cleanly on the East Gate Canopy fascia (`B项目智慧货运示范场站`)
     gate_sign_x, gate_sign_y = local(4579.6, 1628.2)
     add_signboard(
         shell,

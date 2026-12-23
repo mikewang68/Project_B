@@ -22,3 +22,15 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# 敏感原始图纸与本地打包/备份产物（严禁入库）
+assets/cad/*.dxf
+*.dwl
+*.dwl2
+*.tgz
+deploy/*.zip
+*.blend1
+.env
+.env.development
+.env.production
+!.env.example

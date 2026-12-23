@@ -42,6 +42,10 @@ function healthColor(item: DeviceHealthOverlayItemV6): Cesium.Color {
   if (item.status === 'fault' || item.healthLevel === 'critical') return Cesium.Color.fromCssColorString('#EF4444')
   if (item.healthLevel === 'risk') return Cesium.Color.fromCssColorString('#F97316')
   if (item.status === 'maintenance' || item.healthLevel === 'attention') return Cesium.Color.fromCssColorString('#F59E0B')
+  if (item.healthLevel === 'stale' || item.summaryStatus === 'STALE') return Cesium.Color.fromCssColorString('#94A3B8')
+  if (item.healthLevel === 'unknown' || item.summaryStatus === 'UNKNOWN' || item.healthScore == null) {
+    return Cesium.Color.fromCssColorString('#64748B')
+  }
   if (item.status === 'standby') return Cesium.Color.fromCssColorString('#38BDF8')
   if (item.status === 'offline') return Cesium.Color.fromCssColorString('#64748B')
   return Cesium.Color.fromCssColorString('#34D399')

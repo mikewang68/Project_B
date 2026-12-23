@@ -1,4 +1,4 @@
-"""Build V5 High-Detail Steel/Rebar Line assets in Blender 5.2+ from siteLayoutV4.json (给大连大.dwg)."""
+"""Build V6.2 High-Detail Steel/Rebar Line assets in Blender 5.2+ from Project B siteLayoutV4.json."""
 import json
 import math
 import shutil
@@ -116,6 +116,25 @@ def local(cad_x, cad_y):
     return (cad_x - ORIGIN[0], cad_y - ORIGIN[1])
 
 
+def extrude_cad_poly(target, name, pts_cad, z_bot, z_top, material):
+    pts_local = [local(px, py) for px, py in pts_cad]
+    bm = bmesh.new()
+    verts = [bm.verts.new((lx, ly, z_bot)) for lx, ly in pts_local]
+    face = bm.faces.new(verts)
+    res = bmesh.ops.triangulate(bm, faces=[face], quad_method="BEAUTY", ngon_method="EAR_CLIP")
+    ext = bmesh.ops.extrude_face_region(bm, geom=res["faces"])
+    top_verts = [g for g in ext["geom"] if isinstance(g, bmesh.types.BMVert)]
+    bmesh.ops.translate(bm, verts=top_verts, vec=(0.0, 0.0, z_top - z_bot))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(material)
+    o = bpy.data.objects.new(name, me)
+    target.objects.link(o)
+    return o
+
+
 def export_group(objects, filename, anchor=(0.0, 0.0, 0.0)):
     export_merged_draco_glb(
         objects,
@@ -152,42 +171,46 @@ def add_rail_track(target, track_id, cad_y, x_min, x_max, rail_mat, tie_mat, bal
 
 
 def add_shunting_locomotive(target, cad_x, cad_y, body_mat, yellow_mat, dark_mat, glass_mat, silver_mat):
-    """Build a detailed DF7G/HXN5 industrial diesel-electric shunting locomotive at the head of the train."""
+    """Build a classic domestic DF4B/DF4D symmetrical double-cab full-width box-body diesel locomotive (NO American narrow hood/walkway!)."""
     lx, ly = local(cad_x, cad_y)
-    # Main underframe & deck
-    cube(target, "loco-deck", (16.8, 3.25, 0.48), (lx, ly, 1.32), dark_mat, 0.05)
-    cube(target, "loco-stripe-s", (16.85, 0.08, 0.22), (lx, ly - 1.62, 1.34), yellow_mat)
-    cube(target, "loco-stripe-n", (16.85, 0.08, 0.22), (lx, ly + 1.62, 1.34), yellow_mat)
-    # Pilot / cowcatcher & couplers at both ends
-    for ex in (-8.55, 8.55):
-        cube(target, "loco-plow", (0.45, 2.95, 0.65), (lx + ex, ly, 0.78), yellow_mat, 0.04)
-        cube(target, "loco-coupler", (0.75, 0.45, 0.35), (lx + ex * 1.04, ly, 1.05), dark_mat, 0.03)
-    # Twin 3-axle Co-Co bogies + fuel tank in center
-    cube(target, "loco-fuel-tank", (4.8, 2.55, 0.82), (lx + 0.4, ly, 0.78), dark_mat, 0.06)
-    for bx in (-5.0, 5.0):
-        cube(target, "loco-bogie-frame", (4.4, 2.75, 0.52), (lx + bx, ly, 0.78), dark_mat, 0.04)
-        for wx in (-1.55, 0.0, 1.55):
+    z0 = 0.39  # sit wheels cleanly on rail head top Z=0.39m!
+    df4_green = mat("v6_df4_green", (0.09, 0.28, 0.20), metallic=0.34, roughness=0.36)
+    df4_cream = mat("v6_df4_cream", (0.92, 0.90, 0.80), metallic=0.18, roughness=0.38)
+    # Full-width underframe (20.5m x 3.28m)
+    cube(target, "df4-underframe", (20.5, 3.28, 0.42), (lx, ly, z0 + 1.18), dark_mat, 0.04)
+    for ex in (-10.35, 10.35):
+        cube(target, f"df4-plow-{ex}", (0.38, 3.05, 0.62), (lx + ex, ly, z0 + 0.66), yellow_mat, 0.03)
+        cube(target, f"df4-coupler-{ex}", (0.78, 0.44, 0.34), (lx + ex * 1.03, ly, z0 + 1.02), dark_mat, 0.03)
+    # Central fuel tank + Twin 3-axle Co-Co bogies
+    cube(target, "df4-fuel-tank", (5.6, 2.62, 0.78), (lx, ly, z0 + 0.68), dark_mat, 0.05)
+    for bx in (-5.8, 5.8):
+        cube(target, f"df4-bogie-{bx}", (4.5, 2.78, 0.50), (lx + bx, ly, z0 + 0.72), dark_mat, 0.04)
+        for wx in (-1.75, 0.0, 1.75):
             for wy in (-0.82, 0.82):
-                w = cyl(target, "loco-wheel", 0.52, 0.16, (lx + bx + wx, ly + wy, 0.52), silver_mat, 24)
+                w = cyl(target, f"df4-wheel-{bx}-{wx}-{wy}", 0.52, 0.16, (lx + bx + wx, ly + wy, z0 + 0.52), silver_mat, 22)
                 w.rotation_euler.x = math.radians(90)
-    # Long engine hood (front +X) with radiator louvers & exhaust stack
-    cube(target, "loco-long-hood", (9.6, 2.15, 2.25), (lx + 2.4, ly, 2.68), body_mat, 0.08)
-    cube(target, "loco-hood-band", (9.64, 2.20, 0.28), (lx + 2.4, ly, 2.55), yellow_mat)
-    cube(target, "loco-radiator-top", (3.8, 1.65, 0.18), (lx + 4.8, ly, 3.88), dark_mat, 0.03)
-    cyl(target, "loco-exhaust", 0.24, 0.55, (lx + 1.2, ly, 4.02), dark_mat, 18)
-    # Elevated panoramic cab & rear short hood
-    cube(target, "loco-cab", (3.2, 2.95, 2.58), (lx - 3.6, ly, 2.85), body_mat, 0.08)
-    cube(target, "loco-cab-roof", (3.45, 3.08, 0.22), (lx - 3.6, ly, 4.20), silver_mat, 0.04)
-    cube(target, "loco-cab-win-f", (0.12, 2.55, 0.88), (lx - 1.98, ly, 3.45), glass_mat)
-    cube(target, "loco-cab-win-b", (0.12, 2.55, 0.88), (lx - 5.22, ly, 3.45), glass_mat)
-    cube(target, "loco-cab-win-s", (2.1, 0.12, 0.85), (lx - 3.6, ly - 1.48, 3.45), glass_mat)
-    cube(target, "loco-cab-win-n", (2.1, 0.12, 0.85), (lx - 3.6, ly + 1.48, 3.45), glass_mat)
-    cube(target, "loco-short-hood", (2.6, 2.15, 1.85), (lx - 6.5, ly, 2.48), body_mat, 0.08)
-    # Deck safety handrails along walkways
-    for wy in (-1.52, 1.52):
-        cube(target, "loco-handrail-top", (15.8, 0.06, 0.06), (lx, ly + wy, 2.52), yellow_mat)
-        for hx in (-7.6, -5.2, -2.0, 0.5, 3.0, 5.5, 7.6):
-            cube(target, "loco-handrail-post", (0.06, 0.06, 0.96), (lx + hx, ly + wy, 2.04), yellow_mat)
+    # Full-width enclosed box carbody (20.2m x 3.28m, classic DF4B green + cream twin waistbands)
+    cube(target, "df4-body-main", (19.9, 3.26, 2.52), (lx, ly, z0 + 2.64), df4_green, 0.08)
+    cube(target, "df4-roof-arch", (19.6, 2.96, 0.42), (lx, ly, z0 + 4.02), silver_mat, 0.12)
+    # Continuous cream-yellow waistbands along both full-width side walls & cab noses
+    cube(target, "df4-band-low", (20.02, 3.30, 0.28), (lx, ly, z0 + 1.78), df4_cream, 0.02)
+    cube(target, "df4-band-mid", (20.02, 3.30, 0.18), (lx, ly, z0 + 2.22), df4_cream, 0.02)
+    # Symmetrical double cabs at BOTH ends (-X and +X) with dual front windshields & headlights
+    for sx in (-1.0, 1.0):
+        for wy in (-0.72, 0.72):
+            ws = cube(target, f"df4-windshield-{sx}-{wy}", (0.14, 1.12, 0.82), (lx + sx * 9.94, ly + wy, z0 + 3.26), glass_mat)
+            ws.rotation_euler.y = math.radians(-sx * 8)
+        cyl(target, f"df4-headlight-top-{sx}", 0.18, 0.16, (lx + sx * 9.92, ly, z0 + 3.98), yellow_mat, 14).rotation_euler.y = math.radians(90)
+        cyl(target, f"df4-headlight-nose-{sx}", 0.22, 0.14, (lx + sx * 10.02, ly, z0 + 2.02), df4_cream, 16).rotation_euler.y = math.radians(90)
+        for sy in (-1.64, 1.64):
+            cube(target, f"df4-cab-side-win-{sx}-{sy}", (1.55, 0.08, 0.78), (lx + sx * 8.45, ly + sy, z0 + 3.22), glass_mat)
+    # Side engine-room porthole windows & cooling louvers + Twin circular roof cooling fan grilles
+    for wx in (-5.2, -2.6, 0.0, 2.6, 5.2):
+        for sy in (-1.64, 1.64):
+            cube(target, f"df4-side-louver-{wx}-{sy}", (1.45, 0.07, 0.68), (lx + wx, ly + sy, z0 + 3.12), dark_mat)
+    for fx in (-3.6, 3.6):
+        cyl(target, f"df4-roof-fan-{fx}", 0.92, 0.22, (lx + fx, ly, z0 + 4.26), dark_mat, 22)
+    cube(target, "df4-exhaust-stack", (1.1, 0.75, 0.30), (lx, ly, z0 + 4.30), dark_mat, 0.04)
 
 
 def add_warehouse_and_bays(
@@ -215,10 +238,24 @@ def add_warehouse_and_bays(
     eave_z = wh["eaveHeightM"]
     ridge_z = wh["ridgeHeightM"]
 
-    # Strictly Bounded Concrete Yard Slab (Gantry & Rail Corridor ONLY: Y ∈ [1625.0, 1673.84], top = -0.02m — ZERO burial of Main CAD Road Y=1616.5!)
-    ap_x0, ap_y0 = local(3502.0, 1625.0)
-    ap_x1, ap_y1 = local(4076.0, wh["minY"])
-    cube(target, "rebar-rail-apron-slab", (ap_x1 - ap_x0, ap_y1 - ap_y0, 0.24), ((ap_x0 + ap_x1) / 2.0, (ap_y0 + ap_y1) / 2.0, -0.14), apron_mat, 0.03)
+    # Chamfered Concrete Yard Slab strictly inside CAD CURB[38]/CURB[87]/CURB[40] — ZERO overlap onto the East diagonal asphalt road!
+    extrude_cad_poly(
+        target,
+        "rebar-rail-apron-slab",
+        [
+            (3502.0, 1624.4),
+            (4075.5, 1624.4),
+            (4091.5, 1638.0),
+            (4091.5, 1646.5),
+            (4082.5, 1663.5),
+            (4071.8, 1671.5),
+            (4068.0, 1673.84),
+            (3502.0, 1673.84),
+        ],
+        -0.26,
+        -0.02,
+        apron_mat,
+    )
     # Dedicated Indoor Rebar Warehouse Floor Slab (+0.04m top, strictly inside warehouse walls X: 3555.01..3947.61, Y: 1673.84..1734.45)
     cube(target, "rebar-wh-floor-slab", (w + 0.6, d + 0.6, 0.24), (cx, cy, -0.08), apron_mat, 0.02)
     # Transfer Apron B (between gantry north rail and warehouse south facade)
@@ -550,22 +587,25 @@ def build_gantry_40t(gantry_col, crane_orange, crane_yellow, dark_mat, silver_ma
             tw.rotation_euler.y = math.radians(90)
             trolley.append(tw)
 
-    # 5. Hoist Spreader (anchored at (cx, cy, hz=5.0); dynamic multi-strand steel ropes are rendered live in Cesium so high-lift 19.4m NEVER pokes through trolley!)
+    # 5. True Flush Top-Lift ISO 20ft Container Spreader (6.02m outer width -> 100% flush with 6.058m 20ft container & >0.47m clear of neighbor container on 1:1 X70 dual-20ft flatcar!)
     hz = 5.0
     hoist = [
-        cube(gantry_col, "cr-hoist-beam", (7.4, 1.25, 0.58), (cx, cy, hz), crane_yellow, 0.06),
-        cube(gantry_col, "cr-hoist-center-box", (2.2, 1.45, 0.78), (cx, cy, hz + 0.45), crane_orange, 0.05),
-        cube(gantry_col, "cr-hoist-sheave-l", (1.1, 1.05, 0.92), (cx - 2.6, cy, hz + 0.52), dark_mat, 0.04),
-        cube(gantry_col, "cr-hoist-sheave-r", (1.1, 1.05, 0.92), (cx + 2.6, cy, hz + 0.52), dark_mat, 0.04),
-        cube(gantry_col, "cr-hoist-lock-w", (0.85, 1.25, 0.65), (cx - 3.3, cy, hz - 0.48), crane_orange, 0.04),
-        cube(gantry_col, "cr-hoist-lock-e", (0.85, 1.25, 0.65), (cx + 3.3, cy, hz - 0.48), crane_orange, 0.04),
+        cube(gantry_col, "cr-hoist-beam", (5.96, 1.30, 0.52), (cx, cy, hz), crane_yellow, 0.05),
+        cube(gantry_col, "cr-hoist-center-box", (1.92, 1.46, 0.74), (cx, cy, hz + 0.42), crane_orange, 0.05),
+        cube(gantry_col, "cr-hoist-sheave-l", (0.94, 1.02, 0.88), (cx - 2.20, cy, hz + 0.50), dark_mat, 0.04),
+        cube(gantry_col, "cr-hoist-sheave-r", (0.94, 1.02, 0.88), (cx + 2.20, cy, hz + 0.50), dark_mat, 0.04),
+        cube(gantry_col, "cr-hoist-end-w", (0.24, 2.40, 0.42), (cx - 2.89, cy, hz - 0.22), crane_orange, 0.03),
+        cube(gantry_col, "cr-hoist-end-e", (0.24, 2.40, 0.42), (cx + 2.89, cy, hz - 0.22), crane_orange, 0.03),
     ]
+    for lx_tw in (-2.88, 2.88):
+        for ly_tw in (-1.10, 1.10):
+            hoist.append(cube(gantry_col, f"cr-twistlock-{lx_tw:+.2f}-{ly_tw:+.2f}", (0.18, 0.18, 0.34), (cx + lx_tw, cy + ly_tw, hz - 0.46), crane_yellow, 0.02))
 
     return objs, trolley, hoist, (cx, cy, 0.0), (cx, cy, top_h), (cx, cy, hz)
 
 
 def build_bridge_crane(col_bc, crane_yellow, crane_orange, dark_mat, silver_mat, cyan_mat):
-    """Build detailed 28.5m span double-girder indoor overhead bridge crane + magnetic & C-hook hoists."""
+    """Build detailed 28.5m span double-girder indoor overhead bridge crane + Hydraulic Multi-Claw Steel Grab & 32t C-Hook."""
     span = 28.5
     bridge_frame = [
         # Twin box girders with camber & end trucks
@@ -593,16 +633,35 @@ def build_bridge_crane(col_bc, crane_yellow, crane_orange, dark_mat, silver_mat,
     ]
     trolley[1].rotation_euler.y = math.radians(90)
 
-    # 20t Electromagnetic 3-Pad Beam Spreader (dynamic multi-strand ropes rendered live in Cesium — ZERO roof poke!)
+    # 20t Hydraulic Synchronized 3-Station Steel-Bundle Grab Spreader (`20t 钢材液压同步抱爪抓具`)
     hoist_magnet = [
-        cube(col_bc, "bc-mag-beam", (7.2, 0.78, 0.52), (0, 0, 0.0), crane_yellow, 0.05),
-        cube(col_bc, "bc-mag-sheave-w", (0.75, 0.72, 0.65), (-2.1, 0, 0.48), dark_mat, 0.04),
-        cube(col_bc, "bc-mag-sheave-e", (0.75, 0.72, 0.65), (2.1, 0, 0.48), dark_mat, 0.04),
+        cube(col_bc, "bc-grab-beam", (6.85, 0.86, 0.48), (0, 0, 0.02), crane_yellow, 0.05),
+        cube(col_bc, "bc-grab-sheave-w", (0.78, 0.74, 0.66), (-2.1, 0, 0.48), dark_mat, 0.04),
+        cube(col_bc, "bc-grab-sheave-e", (0.78, 0.74, 0.66), (2.1, 0, 0.48), dark_mat, 0.04),
+        cube(col_bc, "bc-grab-hyd-pack", (1.55, 0.96, 0.56), (0.0, 0, 0.46), cyan_mat, 0.04),
     ]
-    for mx in (-2.5, 0.0, 2.5):
-        hoist_magnet.append(cube(col_bc, "bc-mag-chain", (0.22, 0.35, 0.42), (mx, 0, -0.35), silver_mat))
-        hoist_magnet.append(cube(col_bc, "bc-mag-pad", (1.45, 1.05, 0.38), (mx, 0, -0.68), crane_orange, 0.04))
-        hoist_magnet.append(cube(col_bc, "bc-mag-pole", (1.35, 0.95, 0.12), (mx, 0, -0.90), cyan_mat))
+    jaw_front = []
+    jaw_rear = []
+    for mx in (-2.45, 0.0, 2.45):
+        # Upper crosshead yoke with hinge pins at y = +-0.44, z = -0.22
+        hoist_magnet.append(cube(col_bc, f"bc-grab-yoke-{mx:+.1f}", (0.42, 1.12, 0.34), (mx, 0, -0.18), crane_orange, 0.03))
+        pin_f = cyl(col_bc, f"bc-pin-f-{mx:+.1f}", 0.08, 0.52, (mx, -0.44, -0.22), silver_mat, 14)
+        pin_f.rotation_euler.y = math.radians(90)
+        pin_r = cyl(col_bc, f"bc-pin-r-{mx:+.1f}", 0.08, 0.52, (mx, 0.44, -0.22), silver_mat, 14)
+        pin_r.rotation_euler.y = math.radians(90)
+        hoist_magnet.extend([pin_f, pin_r])
+
+        # Articulated Front (-Y) L-curved heavy steel clamping jaw (hinge at (0, -0.44, -0.22))
+        jaw_front.append(beam(col_bc, f"bc-jf-upper-{mx:+.1f}", (mx, -0.44, -0.22), (mx, -0.60, -0.56), 0.22, crane_orange))
+        jaw_front.append(beam(col_bc, f"bc-jf-cyl-{mx:+.1f}", (mx + 0.16, -0.32, -0.12), (mx + 0.16, -0.58, -0.52), 0.10, silver_mat))
+        jaw_front.append(cube(col_bc, f"bc-jf-cheek-{mx:+.1f}", (0.30, 0.16, 0.56), (mx, -0.60, -0.80), dark_mat, 0.02))
+        jaw_front.append(cube(col_bc, f"bc-jf-tooth-{mx:+.1f}", (0.32, 0.48, 0.14), (mx, -0.40, -1.06), crane_orange, 0.02))
+
+        # Articulated Rear (+Y) L-curved heavy steel clamping jaw (hinge at (0, +0.44, -0.22))
+        jaw_rear.append(beam(col_bc, f"bc-jr-upper-{mx:+.1f}", (mx, 0.44, -0.22), (mx, 0.60, -0.56), 0.22, crane_orange))
+        jaw_rear.append(beam(col_bc, f"bc-jr-cyl-{mx:+.1f}", (mx + 0.16, 0.32, -0.12), (mx + 0.16, 0.58, -0.52), 0.10, silver_mat))
+        jaw_rear.append(cube(col_bc, f"bc-jr-cheek-{mx:+.1f}", (0.30, 0.16, 0.56), (mx, 0.60, -0.80), dark_mat, 0.02))
+        jaw_rear.append(cube(col_bc, f"bc-jr-tooth-{mx:+.1f}", (0.32, 0.48, 0.14), (mx, 0.40, -1.06), crane_orange, 0.02))
 
     # 32t Heavy Coil C-Hook Spreader (dynamic multi-strand ropes rendered live in Cesium — ZERO roof poke!)
     hoist_chook = [
@@ -613,43 +672,47 @@ def build_bridge_crane(col_bc, crane_yellow, crane_orange, dark_mat, silver_mat,
         cyl(col_bc, "bc-chook-mandrel", 0.28, 2.35, (0.22, 0, -1.68), crane_orange, 24),
     ]
     hoist_chook[4].rotation_euler.y = math.radians(90)
-    return bridge_frame, trolley, hoist_magnet, hoist_chook
+    return bridge_frame, trolley, hoist_magnet, jaw_front, jaw_rear, hoist_chook
 
 
 def build_rolling_stock_and_cargo(col_rs, steel_mat, dark_mat, amber_mat, cyan_mat, silver_mat, glass_mat, wood_mat, yellow_mat, white_mat, red_glow):
     """Build detailed NX70 open railway flatbed wagons (loaded & empty active variant),
     high-detail 6-axle industrial flatbed semi-truck, and X-aligned lifted steel bundle."""
     def make_wagon_chassis(prefix, include_cargo):
+        # Authentic Chinese NX70 15.40m deck (16.36m coupler-to-coupler pitch -> tight realistic 0.96m deck gap & interlocked couplers!)
         objs = [
-            cube(col_rs, f"{prefix}-deck", (13.6, 3.18, 0.36), (0, 0, 1.28), dark_mat, 0.04),
-            cube(col_rs, f"{prefix}-floor-wood", (13.2, 2.96, 0.08), (0, 0, 1.48), wood_mat),
-            cube(col_rs, f"{prefix}-beam-s", (13.6, 0.18, 0.46), (0, -1.52, 1.25), amber_mat, 0.02),
-            cube(col_rs, f"{prefix}-beam-n", (13.6, 0.18, 0.46), (0, 1.52, 1.25), amber_mat, 0.02),
-            cube(col_rs, f"{prefix}-coupler-w", (0.75, 0.42, 0.32), (-7.05, 0, 1.02), dark_mat, 0.03),
-            cube(col_rs, f"{prefix}-coupler-e", (0.75, 0.42, 0.32), (7.05, 0, 1.02), dark_mat, 0.03),
+            cube(col_rs, f"{prefix}-deck", (15.40, 3.12, 0.36), (0, 0, 1.28), dark_mat, 0.04),
+            cube(col_rs, f"{prefix}-floor-wood", (15.05, 2.94, 0.08), (0, 0, 1.48), wood_mat),
+            cube(col_rs, f"{prefix}-beam-s", (15.40, 0.18, 0.46), (0, -1.49, 1.25), amber_mat, 0.02),
+            cube(col_rs, f"{prefix}-beam-n", (15.40, 0.18, 0.46), (0, 1.49, 1.25), amber_mat, 0.02),
+            # Type-13 knuckle couplers extending to +-8.32m so 16.36m pitch interlocks with ZERO air gap!
+            cube(col_rs, f"{prefix}-coupler-shaft-w", (0.76, 0.30, 0.24), (-7.92, 0, 1.02), dark_mat, 0.02),
+            cube(col_rs, f"{prefix}-coupler-head-w", (0.38, 0.46, 0.34), (-8.18, 0, 1.02), silver_mat, 0.03),
+            cube(col_rs, f"{prefix}-coupler-shaft-e", (0.76, 0.30, 0.24), (7.92, 0, 1.02), dark_mat, 0.02),
+            cube(col_rs, f"{prefix}-coupler-head-e", (0.38, 0.46, 0.34), (8.18, 0, 1.02), silver_mat, 0.03),
         ]
-        for sx in (-5.6, -2.8, 0.0, 2.8, 5.6):
-            for sy in (-1.56, 1.56):
+        for sx in (-6.4, -3.2, 0.0, 3.2, 6.4):
+            for sy in (-1.53, 1.53):
                 objs.append(cube(col_rs, f"{prefix}-stake-{sx}-{sy}", (0.16, 0.14, 1.35), (sx, sy, 1.85), amber_mat, 0.02))
-        for bx in (-4.6, 4.6):
+        for bx in (-5.46, 5.46):
             objs.append(cube(col_rs, f"{prefix}-bogie-{bx}", (2.45, 2.42, 0.44), (bx, 0, 0.72), dark_mat, 0.04))
-            for wx in (-0.85, 0.85):
+            for wx in (-0.88, 0.88):
                 for wy in (-0.82, 0.82):
                     w = cyl(col_rs, f"{prefix}-wheel-{bx}-{wx}-{wy}", 0.46, 0.15, (bx + wx, wy, 0.46), silver_mat, 22)
                     w.rotation_euler.x = math.radians(90)
                     objs.append(w)
-        # 3 transverse timber dunnage sleepers on open flatbed deck (top at Z = 1.64m)
-        for dx in (-3.2, 0.0, 3.2):
+        # 4 transverse timber dunnage sleepers on open flatbed deck (top at Z = 1.64m)
+        for dx in (-3.6, -1.2, 1.2, 3.6):
             objs.append(cube(col_rs, f"{prefix}-dunnage-{dx}", (0.28, 2.35, 0.16), (dx, 0, 1.56), wood_mat))
         if include_cargo:
-            # Open-air X-aligned 9.2m bundled rebar load (exact same style as warehouse stacks — NO container!)
-            for tier_z, by_offs in ((1.84, (-0.55, 0.0, 0.55)), (2.20, (-0.36, 0.36))):
+            # Open-air X-aligned 11.6m bundled rebar load (authentic high-utilization flatcar loading)
+            for tier_z, by_offs in ((1.84, (-0.65, 0.0, 0.65)), (2.20, (-0.42, 0.42))):
                 for by_o in by_offs:
-                    rb = cyl(col_rs, f"{prefix}-rebar-{tier_z}-{by_o}", 0.20, 9.2, (0, by_o, tier_z), steel_mat, 14)
+                    rb = cyl(col_rs, f"{prefix}-rebar-{tier_z}-{by_o}", 0.21, 11.6, (0, by_o, tier_z), steel_mat, 14)
                     rb.rotation_euler.y = math.radians(90)
                     objs.append(rb)
-            for strap_x in (-3.0, 0.0, 3.0):
-                objs.append(cube(col_rs, f"{prefix}-strap-{strap_x}", (0.22, 1.56, 0.80), (strap_x, 0, 2.02), amber_mat))
+            for strap_x in (-4.2, -1.4, 1.4, 4.2):
+                objs.append(cube(col_rs, f"{prefix}-strap-{strap_x}", (0.20, 1.72, 0.80), (strap_x, 0, 2.02), amber_mat))
         return objs
 
     wagon_loaded = make_wagon_chassis("wagon-ld", include_cargo=True)
@@ -791,7 +854,7 @@ def build_all():
     env_col = col("V5-REBAR-ENV")
     for t in REBAR["tracks"]:
         add_rail_track(env_col, t["id"], t["cadY"], REBAR["trackRangeX"][0], REBAR["trackRangeX"][1], rail_mat, tie_mat, ballast_mat, buffer_mat=hazard_mat)
-    # Park static DF7G shunting locomotive on adjacent track 货3 (leaving 货4 100% clear for incoming steel train!)
+    # Park static DF4B/4D double-cab locomotive on adjacent track 货3 (leaving 货4 100% clear for incoming steel train!)
     add_shunting_locomotive(env_col, 3532.0, REBAR["tracks"][1]["cadY"], loco_red, crane_yellow, dark_mat, glass_mat, silver_mat)
     add_warehouse_and_bays(
         env_col,
@@ -816,7 +879,7 @@ def build_all():
     )
 
     bc_col = col("V5-BRIDGE-CRANE")
-    bc_frame, bc_trolley, bc_mag, bc_chook = build_bridge_crane(
+    bc_frame, bc_trolley, bc_mag, bc_jaw_f, bc_jaw_r, bc_chook = build_bridge_crane(
         bc_col, crane_yellow, crane_orange, dark_mat, silver_mat, cyan_mat
     )
 
@@ -833,6 +896,8 @@ def build_all():
         "bridge-crane-frame-v4": (bc_frame, (0.0, 0.0, 0.0)),
         "bridge-crane-trolley-v4": (bc_trolley, (0.0, 0.0, 2.2)),
         "bridge-crane-magnet-hoist-v4": (bc_mag, (0.0, 0.0, 0.0)),
+        "bridge-crane-jaw-front-v6": (bc_jaw_f, (0.0, -0.44, -0.22)),
+        "bridge-crane-jaw-rear-v6": (bc_jaw_r, (0.0, 0.44, -0.22)),
         "bridge-crane-chook-hoist-v4": (bc_chook, (0.0, 0.0, 0.0)),
         "rebar-wagon-v4": (wagon_loaded, (0.0, 0.0, 0.0)),
         "rebar-wagon-empty-v5": (wagon_empty, (0.0, 0.0, 0.0)),

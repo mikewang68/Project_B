@@ -2,7 +2,7 @@
  * S5 双模式数据服务（严格遵守“只监不控”只读边界）：
  * - 模式 1（realtime_readonly）：优先只读轮询 S1~S4 数据库网关 REST API（/api/v1/dts/*）与原生 WS；
  *   若内网/离线不可达则自动降级到本地推演并显式标注数据质量码。
- * - 模式 2（offline_sim）：大连线下离线演示模式，按两份 .eddx 工艺逻辑确定性推演。
+ * - 模式 2（offline_sim）：本地离线演示模式，按 CAD 图纸与两份 .eddx 工艺逻辑确定性推演。
  *
  * 全面对齐组长《系统需求功能工作簿 v3.1》与 2026-11-22 需求规格书（SRS）：
  * - R-D01 ~ R-D05 业务需求 ↔ F-D01/02/03/05/06/07/08/09 系统功能多对多双向挂载（F-D04 已停用留空）
@@ -13,6 +13,7 @@ import type { AlertItem, useAlertStore } from '@/stores/alert'
 import { buildDefaultDeviceSnapshot, type DeviceStatusCode, type DeviceTelemetry, type useDeviceStore } from '@/stores/device'
 import { API_BASE_URL, WS_URL } from '@/config/runtime'
 import { MOCK_EQUIPMENT } from '@/twin3d/mock/mockData'
+import { buildPsmsExceptionJumpUrl, buildPsmsRecordJumpUrl } from './psmsProcessClient'
 import { restClient } from './restClient'
 import { wsClient } from './wsClient'
 import {
@@ -33,9 +34,9 @@ export type DataQualityTag = 'GOOD' | 'SIM' | 'FALLBACK' | 'OFFLINE'
 export type RegionCode = 'SHEN_TIE' | 'XIZANG_TIE' | 'WUHAN_TIE'
 
 export const REGION_OPTIONS: Array<{ id: RegionCode; label: string; station: string }> = [
-  { id: 'SHEN_TIE', label: '沈铁示范库区（联调基线）', station: '中沙坝示范联调场站' },
-  { id: 'XIZANG_TIE', label: '青藏铁路局集团', station: '林芝米林中沙坝转运站' },
-  { id: 'WUHAN_TIE', label: '武汉铁路局集团', station: '华中铁水联运中转站' },
+  { id: 'SHEN_TIE', label: 'B项目一区（联调基线）', station: 'B项目示范联调场站' },
+  { id: 'XIZANG_TIE', label: 'B项目二区（隔离演示）', station: 'B项目二号货运站' },
+  { id: 'WUHAN_TIE', label: 'B项目三区（隔离演示）', station: 'B项目三号中转站' },
 ]
 
 export const DEFAULT_DATA_MODE: DataSourceMode =
@@ -83,10 +84,10 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: '装卸区域场景与图层展示',
     reqIds: 'R-D01',
     collabCode: '本系统核心',
-    partnerSystem: '冻结版《给大连大.dwg》局部米制平面底图',
-    roleInReq: '展示散料区(40座现建筒仓/8台翻箱机/提升/散装)与钢材区(13跨钢筋库/门吊/桥吊)，二期68仓默认留白可开关',
+    partnerSystem: '《B项目场站平面图.dwg》局部米制平面底图',
+    roleInReq: '展示散料区(40座四色分组筒仓/8台75°前倾翻箱机/地下42m³料斗/7°斜槽)与钢材区(13跨钢筋库/门吊/桥吊)，二期68仓默认留白可开关',
     reuseRelation: '支撑 R-D01 装卸工艺区场景可视化',
-    statusLabel: '已上线 (V6.1)',
+    statusLabel: '已上线 (V6.2)',
     actionLabel: '全景复位核验',
   },
   {
@@ -94,8 +95,8 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: 'CAD与设备模型落位校核',
     reqIds: 'R-D01',
     collabCode: '本系统核心',
-    partnerSystem: '《给大连大.dwg》+ 两份 11.14 .eddx',
-    roleInReq: '在局部米制 CAD 平面内实算三维设备与40座筒仓落位残差，并单列待甲方裁决的台账差异项',
+    partnerSystem: '《B项目场站平面图.dwg》+ 两份 11.14 .eddx',
+    roleInReq: '在局部米制 CAD 平面内实算三维设备与40座筒仓落位残差，并单列待确认台账项',
     reuseRelation: '支撑 R-D01 图纸一致性核验（/dts/calibration）',
     statusLabel: '已上线 (实算残差)',
     actionLabel: '打开CAD校核页',
@@ -105,7 +106,7 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: '设备对象映射与状态面板',
     reqIds: 'R-D02 / R-D04 / R-E08',
     collabCode: '协作 X03 / X09 / X10',
-    partnerSystem: 'S3 EHMS(闫鑫钰) + 厂家控制系统(董博涵)',
+    partnerSystem: 'S3 EHMS 子系统 + 厂家控制系统',
     roleInReq: '拾取核心装卸设备展示实时状态、S3 EHMS 健康态势环/风险摘要与厂家 PLC 只读镜像信号',
     reuseRelation: '跨系统共享功能；同时支撑 R-D02、R-D04、R-E08',
     statusLabel: '已上线 (双端健康环)',
@@ -116,7 +117,7 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: '仓储库位账面库存与物理料位来源映射',
     reqIds: 'R-D01 / R-D02 / R-W01/05/06',
     collabCode: '协作 X08 / X09',
-    partnerSystem: 'S2 装卸区仓储 WMS(周绪敬) + 散料控制侧',
+    partnerSystem: 'S2 装卸区仓储 WMS + 散料控制侧',
     roleInReq: '分来源展示53处一期库位(40仓+13跨)的S2账面吨数与X09物理料位(缺失置空不冒充)，预留68座二期空点位',
     reuseRelation: '跨系统共享功能；对齐 11-22 SRS F-D09 正式编号（F-D04已停用留空）',
     statusLabel: '已上线 (53+68预留)',
@@ -127,7 +128,7 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: '异常定位与跨系统信息联查',
     reqIds: 'R-D04 / R-E08 / R-S06',
     collabCode: '协作 X03 / X04 / X05',
-    partnerSystem: 'S1(李润泽) / S3(闫鑫钰) / S4(敬昌隆)',
+    partnerSystem: 'S1 工艺管理 / S3 设备健康 / S4 安全防碰撞',
     roleInReq: '告警三维聚焦、立体电子围栏与6路多协议监控核查（支持HLS/WebRTC/未绑定诚实占位）及带参跳S1~S4',
     reuseRelation: '跨系统共享功能；同时支撑 R-D04、R-E08(EHMS)、R-S06(SCS)',
     statusLabel: '已上线 (真流直连)',
@@ -138,8 +139,8 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: '固定工艺演示播放 (SIM)',
     reqIds: 'R-D03',
     collabCode: '本系统演示',
-    partnerSystem: '两份 2026-11-14 .eddx 工艺细化图',
-    roleInReq: '显式标 SIM，支持散料(移动翻箱示意+入仓/散装)与钢材(20t磁吸/32t C型钩[03/06/09/13跨])自由跳步驻留',
+    partnerSystem: '《B项目场站平面图.dwg》+ 工艺细化图',
+    roleInReq: '显式标 SIM，支持散料(75°顺轨前倾入42m³料斗+7°斜槽+蓝色罐车流线)与钢材(20t磁吸/32t C型钩+黄色货车流线)自由跳步驻留',
     reuseRelation: '支撑 R-D03 模拟演示路径（与 F-D07 真实节点严格区分）',
     statusLabel: '已上线 (自由跳步)',
     actionLabel: '切换F-D06演示轨',
@@ -149,7 +150,7 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: '真实任务节点接入与展示 (LIVE)',
     reqIds: 'R-D03 / R-P05',
     collabCode: '协作 X04',
-    partnerSystem: 'S1 工艺管理系统 PSMS(李润泽)',
+    partnerSystem: 'S1 工艺管理系统 PSMS',
     roleInReq: '只读接入 S1 /api/plans 计划主账，1-based 工序节点与交接等待展示（缺失时显标 FALLBACK），带参跳 S1',
     reuseRelation: '跨系统共享功能；同时支撑 R-D03 与 PSMS R-P05(F-P13)',
     statusLabel: '已上线 (契约透传)',
@@ -160,7 +161,7 @@ export const REQUIREMENT_FUNCTION_MATRIX: RequirementFunctionItem[] = [
     fnName: '门户/总体看板只读接入与多区域隔离',
     reqIds: 'R-D05 / R-PUB01',
     collabCode: '协作 X11 (PPT第39页)',
-    partnerSystem: '上位信息专业总体看板 + 统一门户(雷文)',
+    partnerSystem: 'B项目上位总体看板 + 统一门户',
     roleInReq: '支持新窗口/无框内嵌(?embed=1)及?deviceId/assetCode/alertId/taskId定位，三区域零泄漏与写请求405拦截',
     reuseRelation: '支撑 R-D05 统一入口与全系统只监不控红线',
     statusLabel: '已上线 (405硬拦截)',
@@ -183,11 +184,11 @@ export const DEFAULT_LIVE_TASKS: LiveTaskNodeItem[] = [
     stepSource: 'FALLBACK_SIM',
     stepStatus: 'RUNNING',
     handoverWaitReason: '',
-    assignedDevices: ['CR-BULK-01', 'TIPPER-01', 'ELV-01', 'SILO-09', 'LOADER-02'],
-    focusDeviceId: 'TIPPER-01',
+    assignedDevices: ['CR-BULK-02', 'TIPPER-02', 'ELV-02', 'SILO-09', 'LOADER-02'],
+    focusDeviceId: 'TIPPER-02',
     sourceSystem: 'S1-PSMS 离线兜底演示',
     qualityCode: 'FALLBACK',
-    contractNote: '【兜底演示数据】待接入 S1 真实 /api/plans 与工序回执；翻箱倾角待甲方定型（当前 90° 示意）',
+    contractNote: '【兜底演示数据】待接入 S1 真实 /api/plans 与工序回执；按 CAD A-A剖面执行 75° 顺轨前倾卸入地下 42m³ 锥斗',
     updatedAt: '离线推演',
   },
   {
@@ -325,10 +326,10 @@ export const VENDOR_CONTROL_SYSTEMS: VendorControlSystem[] = [
     category: '合研装备控制系统',
     protocol: 'S7-1500 Profinet 只读数据块',
     boundDevices: ['TIPPER-01~08', 'CONT-BULK-01'],
-    interlockSummary: '门吊吊具离空闭锁 + 四角旋锁锁紧 + 双液压缸同步倾角（70°/90°定型中，当前90°示意）+ 卸料口关闭复核',
+    interlockSummary: '门吊吊具离空闭锁 + 四角旋锁锁紧 + 西下前铰轴顺轨前倾 75° 正常 / 90° 最大极限 + 西端卸料口关闭复核',
     plcSignals: [
-      { tag: 'TIP01.TWIST_LOCK', label: '集装箱四角液压旋锁状态', value: '4/4 锁紧闭锁 (允许翻转)', status: 'ok' },
-      { tag: 'TIP01.TILT_ANGLE', label: '翻转架双缸同步倾角传感器', value: '0.0° ~ 90.0° 示意 (定型角待裁决)', status: 'ok' },
+      { tag: 'TIP02.TWIST_LOCK', label: '集装箱四角液压旋锁状态', value: '4/4 锁紧闭锁 (允许前倾)', status: 'ok' },
+      { tag: 'TIP02.TILT_ANGLE', label: '顺轨前倾双缸同步倾角传感器', value: '0.0° ~ 75.0° 正常工况 (最大90°)', status: 'ok' },
       { tag: 'TIP01.HYD_PRESS', label: '主液压站系统压力 / 油温', value: '16.8 MPa / 41.5 ℃', status: 'ok' },
       { tag: 'TIP01.VIBRATOR', label: '高频附着式振动拍打清箱电机', value: '间歇拍打模式 · 达交箱标准', status: 'ok' },
       { tag: 'TIP01.HATCH_CHECK', label: '集装箱尾门/卸料口关闭光电复核', value: '已关闭确认 · 允许翻转架回0°', status: 'ok' },
@@ -343,12 +344,17 @@ interface RemoteDeviceRow {
   device_name?: string
   name?: string
   ehms_asset_code?: string
+  ehms_device_id?: string
+  ehms_summary_status?: 'AVAILABLE' | 'STALE' | 'UNKNOWN'
+  ehms_generated_at?: string | null
+  ehms_valid_until?: string | null
+  ehms_detail_url?: string | null
   status?: DeviceStatusCode
-  health_score?: number
-  health_level?: 'healthy' | 'attention' | 'risk' | 'critical'
+  health_score?: number | null
+  health_level?: 'healthy' | 'attention' | 'risk' | 'critical' | 'stale' | 'unknown'
   active_alarm_count?: number
   risk_subsystem?: string
-  predicted_rul_days?: number
+  predicted_rul_days?: number | null
   risk_reason?: string
   quality_code?: string
   source_system?: string
@@ -363,6 +369,12 @@ interface RemoteAlertRow {
   target_name?: string
   message?: string
   safety_distance_m?: number
+  exception_id?: string
+  task_id?: string
+  event_id?: string
+  detail_deep_link?: string
+  coordinate_version?: string
+  pose?: { x_m: number; y_m: number; z_m: number; accuracy_m?: number }
   source_system?: 'S4-SCS' | 'S3-EHMS' | 'S1-PSMS' | 'S2-WMS'
 }
 
@@ -471,7 +483,7 @@ export function getCrossSystemLinks(): CrossSystemLink[] {
     {
       key: 'S1',
       name: 'S1 装卸工艺管理系统',
-      url: String(env.VITE_URL_S1 || 'https://psms.bpoc.internal/production-dispatch/'),
+      url: String(env.VITE_URL_S1 || 'https://psms.bpoc.internal/'),
       badge: '工艺调度',
     },
     {
@@ -495,21 +507,60 @@ export function getCrossSystemLinks(): CrossSystemLink[] {
   ]
 }
 
+/**
+ * EXT_PSMS_LNK / EXT_BIZ_LNK -> PSMS GYE073（SYS-I-14，严格对齐 04-DTS-数字孪生.md）
+ * - 按任务联查：{工艺页面基址}/process/records?taskId=TL-GY000101&from=dts
+ * - 按工艺异常联查：{工艺页面基址}/process/exceptions?exceptionId=YC-TEST-01&from=dts
+ * - 绝不携带服务凭据；无有效 ID 时返回基址或禁止错跳
+ */
 export function buildPsmsTaskUrl(
   baseUrl: string,
-  opts?: { taskId?: string; planNo?: string; deviceId?: string; step?: number },
+  opts?: { taskId?: string; exceptionId?: string },
 ): string {
-  try {
-    const u = new URL(baseUrl, window.location.origin)
-    if (opts?.taskId) u.searchParams.set('taskId', opts.taskId)
-    if (opts?.planNo) u.searchParams.set('planNo', opts.planNo)
-    if (opts?.deviceId) u.searchParams.set('deviceId', opts.deviceId)
-    if (opts?.step != null) u.searchParams.set('step', String(opts.step))
-    u.searchParams.set('from', 'dts')
-    return u.href
-  } catch {
+  const exceptionId = opts?.exceptionId?.trim()
+  const taskId = opts?.taskId?.trim()
+  if (exceptionId) {
+    return buildPsmsExceptionJumpUrl(baseUrl, exceptionId, 'PSMS') ?? baseUrl
+  }
+  if (taskId) {
+    return buildPsmsRecordJumpUrl(baseUrl, taskId) ?? baseUrl
+  }
+  return baseUrl
+}
+
+/**
+ * EXT_BIZ_LNK -> PSMS GYE073 按工艺异常联查专用深链
+ * 输出：{工艺页面基址}/process/exceptions?exceptionId=YC-TEST-01&from=dts
+ */
+export function buildPsmsExceptionUrl(baseUrl: string, exceptionId?: string): string {
+  return buildPsmsExceptionJumpUrl(baseUrl, exceptionId, 'PSMS') ?? baseUrl
+}
+
+/**
+ * 按当前告警上下文解析 PSMS GYE073 跳转深链：
+ * 1. 告警携带 exceptionId（且非仓储归属异常）-> 按工艺异常联查 (/process/exceptions?exceptionId=...&from=dts)
+ * 2. 否则携带告警关联 taskId 或当前在途任务 taskId -> 按任务联查 (/process/records?taskId=...&from=dts)
+ */
+export function buildPsmsAlertUrl(
+  baseUrl: string,
+  alert?: Pick<AlertItem, 'id' | 'exceptionId' | 'taskId' | 'interlockReceipt'> | null,
+  fallbackTaskId?: string,
+): string {
+  if (alert?.interlockReceipt?.sourceSystem === 'S2-WMS') {
     return baseUrl
   }
+  const explicitExId = alert?.exceptionId?.trim()
+  if (explicitExId) {
+    return buildPsmsExceptionUrl(baseUrl, explicitExId)
+  }
+  if (alert?.interlockReceipt?.sourceSystem === 'S1-PSMS' && alert.id) {
+    const stripped = alert.id.replace(/^PSMS-/i, '').trim()
+    if (stripped) {
+      return buildPsmsExceptionUrl(baseUrl, stripped)
+    }
+  }
+  const taskId = alert?.taskId?.trim() || fallbackTaskId?.trim()
+  return buildPsmsTaskUrl(baseUrl, { taskId })
 }
 
 export function buildWmsLocationUrl(baseUrl: string, targetId?: string, batchNo?: string): string {
@@ -527,17 +578,49 @@ export function buildWmsLocationUrl(baseUrl: string, targetId?: string, batchNo?
   }
 }
 
-export function buildEhmsAssetUrl(baseUrl: string, deviceId?: string): string {
+const FORBIDDEN_CREDENTIAL_PARAMS = ['token', 'jwt', 'access_token', 'id_token', 'authorization', 'password', 'secret']
+
+/**
+ * EXT_EHMS_LNK / X-E-LNK（SYS-I-14，对齐 2026-12-02 EHMS 一期确认口径）
+ * 优先级：
+ *   1. 若一期 GET /api/ehm/v1/devices/{code}/health-summary 返回 detailUrl，直接同源安全解析复用（不附令牌/账号）
+ *   2. 否则按设备详情跳转（EHMS 当前使用 asset 参数，而非 assetCode），不猜具体故障
+ */
+export function buildEhmsAssetUrl(
+  baseUrl: string,
+  deviceId?: string,
+  opts?: { detailUrl?: string | null; ehmsDeviceId?: string | null },
+): string {
   try {
-    const u = new URL(baseUrl, window.location.origin)
-    if (!u.pathname.includes('/ehm')) {
-      u.pathname = `${u.pathname.replace(/\/+$/, '')}/ehm/`
+    const originFallback =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://ehms.bpoc.internal'
+    const ehmsBase = new URL(baseUrl || 'https://ehms.bpoc.internal/ehm/', originFallback)
+    const rawDetail = opts?.detailUrl?.trim()
+    let u: URL
+
+    if (rawDetail) {
+      const candidate = new URL(rawDetail, ehmsBase.origin)
+      if (candidate.origin === ehmsBase.origin) {
+        u = candidate
+      } else {
+        u = new URL('/ehm/', ehmsBase.origin)
+      }
+      if (!u.searchParams.get('from')) u.searchParams.set('from', 'dts')
+    } else {
+      u = new URL(ehmsBase.href)
+      if (!u.pathname.includes('/ehm')) {
+        u.pathname = `${u.pathname.replace(/\/+$/, '')}/ehm/`
+      }
+      const targetAsset = opts?.ehmsDeviceId?.trim() || (deviceId ? (V4_TO_EHMS_ASSET_CODE[deviceId] ?? deviceId) : '')
+      if (targetAsset) {
+        u.searchParams.set('page', 'asset-detail')
+        u.searchParams.set('asset', targetAsset)
+      }
+      u.searchParams.set('from', 'dts')
     }
-    if (deviceId) {
-      const assetCode = V4_TO_EHMS_ASSET_CODE[deviceId] ?? deviceId
-      u.searchParams.set('page', 'asset-profile')
-      u.searchParams.set('assetCode', assetCode)
-      u.searchParams.set('deviceId', deviceId)
+
+    for (const key of FORBIDDEN_CREDENTIAL_PARAMS) {
+      u.searchParams.delete(key)
     }
     return u.href
   } catch {
@@ -545,20 +628,96 @@ export function buildEhmsAssetUrl(baseUrl: string, deviceId?: string): string {
   }
 }
 
+/**
+ * 格式化 EHMS 健康分显示：严格区分 AVAILABLE / STALE / UNKNOWN，绝不以 0 分或绿灯兜底
+ */
+export function formatEhmsScoreText(
+  ehms?: { healthScore: number | null; healthLevel?: string; summaryStatus?: 'AVAILABLE' | 'STALE' | 'UNKNOWN' } | null,
+): string {
+  if (!ehms) return '--'
+  if (ehms.summaryStatus === 'STALE' || ehms.healthLevel === 'stale') return '评估已过期'
+  if (ehms.summaryStatus === 'UNKNOWN' || ehms.healthLevel === 'unknown') return '暂无评估'
+  if (ehms.healthScore == null || !Number.isFinite(ehms.healthScore)) return '--'
+  return `${ehms.healthScore} 分`
+}
+
+/**
+ * EXT_SCS_LNK <-> API_SCS_EX_EVENT_LNK（SYS-I-14，2026-12-01 冻结契约）
+ * 主域：https://scs.bpoc.internal，路由：/safety/alerts
+ * 优先级：
+ *   1. 若 SYS-I-13 报文已下发 detail_deep_link，直接基于 SCS 主域解析并补齐 source=dts（剔除任何误拼凭据参数）
+ *   2. 否则按标准模板拼接 /safety/alerts?eventId={eventId}&source=dts[&taskId=...][&traceId=...]
+ *   3. 无 eventId 时回退携带 deviceId / zoneId 与 source=dts
+ */
 export function buildScsAlertUrl(
   baseUrl: string,
-  opts?: { alertId?: string; deviceId?: string; zoneId?: string },
+  opts?: {
+    eventId?: string
+    alertId?: string
+    detailDeepLink?: string
+    taskId?: string
+    traceId?: string
+    deviceId?: string
+    zoneId?: string
+  },
 ): string {
   try {
-    const u = new URL(baseUrl, window.location.origin)
-    if (opts?.alertId) u.searchParams.set('alertId', opts.alertId)
-    if (opts?.deviceId) u.searchParams.set('deviceId', opts.deviceId)
-    if (opts?.zoneId) u.searchParams.set('zoneId', opts.zoneId)
-    u.searchParams.set('from', 'dts')
+    const originFallback =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://scs.bpoc.internal'
+    const scsBase = new URL(baseUrl || 'https://scs.bpoc.internal/', originFallback)
+    const rawDeep = opts?.detailDeepLink?.trim()
+    let u: URL
+
+    if (rawDeep) {
+      const candidate = new URL(rawDeep, scsBase.origin)
+      // 安全防线：仅允许相对路径或同源 SCS 域名，严禁开放重定向
+      if (candidate.origin === scsBase.origin) {
+        u = candidate
+      } else {
+        u = new URL('/safety/alerts', scsBase.origin)
+      }
+      if (!u.searchParams.get('source')) u.searchParams.set('source', 'dts')
+      if (opts?.taskId?.trim() && !u.searchParams.get('taskId')) u.searchParams.set('taskId', opts.taskId.trim())
+      if (opts?.traceId?.trim() && !u.searchParams.get('traceId')) u.searchParams.set('traceId', opts.traceId.trim())
+    } else {
+      u = new URL('/safety/alerts', scsBase.origin)
+      const resolvedEventId = opts?.eventId?.trim() || opts?.alertId?.trim()
+      if (resolvedEventId) {
+        u.searchParams.set('eventId', resolvedEventId)
+      }
+      u.searchParams.set('source', 'dts')
+      if (opts?.taskId?.trim()) u.searchParams.set('taskId', opts.taskId.trim())
+      if (opts?.traceId?.trim()) u.searchParams.set('traceId', opts.traceId.trim())
+      if (!resolvedEventId && opts?.deviceId?.trim()) u.searchParams.set('deviceId', opts.deviceId.trim())
+      if (!resolvedEventId && opts?.zoneId?.trim()) u.searchParams.set('zoneId', opts.zoneId.trim())
+    }
+
+    for (const key of FORBIDDEN_CREDENTIAL_PARAMS) {
+      u.searchParams.delete(key)
+    }
     return u.href
   } catch {
     return baseUrl
   }
+}
+
+/**
+ * 按当前告警上下文构造 S4-SCS 深链（优先采用 SYS-I-13 下发的 detail_deep_link 与 eventId）
+ */
+export function buildScsEventDeepLink(
+  baseUrl: string,
+  alert?: Pick<AlertItem, 'id' | 'eventId' | 'detailDeepLink' | 'taskId' | 'targetId' | 'interlockReceipt'> | null,
+  fallback?: { deviceId?: string; taskId?: string; traceId?: string },
+): string {
+  const isScs = alert?.interlockReceipt?.sourceSystem === 'S4-SCS'
+  const explicitEventId = alert?.eventId?.trim() || (isScs && alert?.id ? alert.id.trim() : undefined)
+  return buildScsAlertUrl(baseUrl, {
+    detailDeepLink: alert?.detailDeepLink,
+    eventId: explicitEventId,
+    taskId: alert?.taskId ?? fallback?.taskId,
+    traceId: fallback?.traceId,
+    deviceId: alert?.targetId ?? fallback?.deviceId,
+  })
 }
 
 export function getStorageSummaryForTarget(
@@ -736,7 +895,7 @@ export class DtsDataService {
       return
     }
 
-    this.emitStatus('offline_sim', 'SIM', '离线工艺仿真推演（给大连大.dwg）')
+    this.emitStatus('offline_sim', 'SIM', '离线工艺仿真推演（B项目场站平面图.dwg）')
     this.timer = setInterval(() => this.stepOfflineSimulation(), intervalMs)
   }
 
@@ -788,25 +947,45 @@ export class DtsDataService {
                 ...base,
                 telemetry: r.telemetry ? { ...base.telemetry!, ...r.telemetry } : base.telemetry,
                 ehms:
-                  r.health_score != null
-                    ? {
-                        ...base.ehms!,
-                        healthScore: r.health_score,
-                        healthLevel:
-                          r.health_level ??
-                          (r.health_score < 65
-                            ? 'critical'
-                            : r.health_score < 76
-                              ? 'risk'
-                              : r.health_score < 86
-                                ? 'attention'
-                                : 'healthy'),
-                        activeAlarmCount: r.active_alarm_count ?? base.ehms!.activeAlarmCount ?? 0,
-                        dataSource: r.data_source ?? base.ehms!.dataSource,
-                        riskSubsystem: r.risk_subsystem ?? base.ehms!.riskSubsystem,
-                        predictedRulDays: r.predicted_rul_days ?? base.ehms!.predictedRulDays,
-                        riskReason: r.risk_reason ?? base.ehms!.riskReason,
-                      }
+                  r.ehms_summary_status || r.health_score !== undefined || r.health_level
+                    ? (() => {
+                        const isUnavailable =
+                          r.ehms_summary_status === 'STALE' ||
+                          r.ehms_summary_status === 'UNKNOWN' ||
+                          r.health_level === 'stale' ||
+                          r.health_level === 'unknown' ||
+                          r.health_score === null
+                        const numericScore = !isUnavailable && typeof r.health_score === 'number' ? r.health_score : null
+                        const resolvedLevel =
+                          r.ehms_summary_status === 'STALE' || r.health_level === 'stale'
+                            ? 'stale'
+                            : r.ehms_summary_status === 'UNKNOWN' || r.health_level === 'unknown' || numericScore == null
+                              ? 'unknown'
+                              : (r.health_level ??
+                                (numericScore < 65
+                                  ? 'critical'
+                                  : numericScore < 76
+                                    ? 'risk'
+                                    : numericScore < 86
+                                      ? 'attention'
+                                      : 'healthy'))
+                        return {
+                          ...base.ehms!,
+                          healthScore: numericScore,
+                          healthLevel: resolvedLevel,
+                          summaryStatus: r.ehms_summary_status,
+                          generatedAt: r.ehms_generated_at ?? null,
+                          validUntil: r.ehms_valid_until ?? null,
+                          detailUrl: r.ehms_detail_url ?? null,
+                          ehmsDeviceId: r.ehms_device_id ?? r.ehms_asset_code ?? null,
+                          activeAlarmCount: r.active_alarm_count ?? 0,
+                          dataSource: r.data_source ?? base.ehms!.dataSource,
+                          riskSubsystem: r.risk_subsystem ?? base.ehms!.riskSubsystem,
+                          // 未校准的剩余寿命严禁展示虚假天数
+                          predictedRulDays: r.predicted_rul_days === undefined ? null : r.predicted_rul_days,
+                          riskReason: r.risk_reason ?? base.ehms!.riskReason,
+                        }
+                      })()
                     : base.ehms,
               }
             }),
@@ -823,10 +1002,28 @@ export class DtsDataService {
             targetId: a.target_id ?? 'CR-02',
             targetName: a.target_name ?? '现场设备',
             message: a.message,
+            exceptionId: a.exception_id,
+            taskId: a.task_id,
+            eventId: a.event_id,
+            detailDeepLink: a.detail_deep_link,
+            coordinateVersion: a.coordinate_version,
+            pose: a.pose
+              ? {
+                  xM: a.pose.x_m,
+                  yM: a.pose.y_m,
+                  zM: a.pose.z_m,
+                  accuracyM: a.pose.accuracy_m,
+                }
+              : undefined,
             interlockReceipt: {
               sourceSystem: a.source_system ?? 'S4-SCS',
               safetyDistanceM: a.safety_distance_m,
-              actions: a.level === 'critical' ? ['声光报警', '大屏弹窗', '联锁停机'] : ['声光报警', '大屏弹窗'],
+              actions:
+                a.source_system === 'S1-PSMS'
+                  ? ['大屏弹窗', '转S1装卸工艺管理处置']
+                  : a.level === 'critical'
+                    ? ['声光报警', '大屏弹窗', '联锁停机']
+                    : ['声光报警', '大屏弹窗'],
             },
           })
         }
@@ -875,7 +1072,7 @@ export class DtsDataService {
       })
     }
     if (this.mode === 'offline_sim') {
-      this.emitStatus('offline_sim', 'SIM', '本地工艺仿真推演（给大连大.dwg）')
+      this.emitStatus('offline_sim', 'SIM', '本地工艺仿真推演（B项目场站平面图.dwg）')
     }
   }
 

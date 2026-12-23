@@ -45,6 +45,22 @@ function orientation(
 const DEFAULT_IBL_FACTOR = new Cesium.Cartesian2(1.0, 1.0)
 const DEFAULT_MODEL_LIGHT_COLOR = new Cesium.Color(2.35, 2.40, 2.48, 1.0)
 
+interface CachedEntityPose {
+  x: number
+  y: number
+  z: number
+  h: number
+  p: number
+  r: number
+}
+
+interface CachedDoorPose extends CachedEntityPose {
+  s: number
+}
+
+const ENTITY_POSE_CACHE = new WeakMap<Cesium.Entity, CachedEntityPose>()
+const DOOR_POSE_CACHE = new WeakMap<Cesium.Entity, CachedDoorPose>()
+
 function modelEntity(
   dataSource: Cesium.CustomDataSource,
   id: string,
@@ -55,10 +71,11 @@ function modelEntity(
 ): Cesium.Entity {
   const descriptor = getModel(modelKey)
   const position = cadToCartesian3(placement.cadX, placement.cadY, height)
-  return dataSource.entities.add({
+  const quat = orientation(position, placement.headingDeg)
+  const entity = dataSource.entities.add({
     id,
-    position,
-    orientation: orientation(position, placement.headingDeg),
+    position: new Cesium.ConstantPositionProperty(position),
+    orientation: new Cesium.ConstantProperty(quat),
     model: {
       uri: descriptor.modelUrl,
       scale: placement.scale ?? 1,
@@ -76,6 +93,15 @@ function modelEntity(
       state: placement.state,
     },
   })
+  ENTITY_POSE_CACHE.set(entity, {
+    x: placement.cadX,
+    y: placement.cadY,
+    z: height,
+    h: placement.headingDeg,
+    p: 0,
+    r: 0,
+  })
+  return entity
 }
 
 function updateEntityPosition(
@@ -88,9 +114,41 @@ function updateEntityPosition(
   pitchDeg = 0,
   rollDeg = 0,
 ) {
+  const prev = ENTITY_POSE_CACHE.get(entity)
+  if (
+    prev &&
+    Math.abs(prev.x - cadX) < 1e-4 &&
+    Math.abs(prev.y - cadY) < 1e-4 &&
+    Math.abs(prev.z - height) < 1e-4 &&
+    Math.abs(prev.h - headingDeg) < 1e-3 &&
+    Math.abs(prev.p - pitchDeg) < 1e-3 &&
+    Math.abs(prev.r - rollDeg) < 1e-3
+  ) {
+    return
+  }
+  if (prev) {
+    prev.x = cadX
+    prev.y = cadY
+    prev.z = height
+    prev.h = headingDeg
+    prev.p = pitchDeg
+    prev.r = rollDeg
+  } else {
+    ENTITY_POSE_CACHE.set(entity, { x: cadX, y: cadY, z: height, h: headingDeg, p: pitchDeg, r: rollDeg })
+  }
+
   const position = cadToCartesian3(cadX, cadY, height)
-  entity.position = new Cesium.ConstantPositionProperty(position)
-  entity.orientation = new Cesium.ConstantProperty(orientation(position, headingDeg, pitchDeg, rollDeg))
+  const quat = orientation(position, headingDeg, pitchDeg, rollDeg)
+  if (entity.position instanceof Cesium.ConstantPositionProperty) {
+    entity.position.setValue(position)
+  } else {
+    entity.position = new Cesium.ConstantPositionProperty(position)
+  }
+  if (entity.orientation instanceof Cesium.ConstantProperty) {
+    entity.orientation.setValue(quat)
+  } else {
+    entity.orientation = new Cesium.ConstantProperty(quat)
+  }
 }
 
 export interface StaticSiteAsset {
@@ -108,10 +166,12 @@ const MODEL_KEY_BY_TYPE: Partial<Record<PlacementType, string>> = {
 }
 
 /**
- * V4 GLB 模型供给器（给大连大.dwg + Blender 5.2 MCP 全套轻量化离线资产）：
- * 支持 40t/30m 门吊、室内桥吊（20t磁吸/32t C型[03/06/09/13跨]）、移动翻箱机（90°工艺示意）、库底伸缩散装机、
- * 35t 散料箱体与罐车/货车联动姿态及 Slide 41 三维空间 Billboard 标签。
+ * V6.2 GLB 模型供给器（B项目场站平面图.dwg + Blender 5.2 全套轻量化离线资产）：
+ * 支持 40t/30m 门吊、室内桥吊（20t磁吸/32t C型[03/06/09/13跨]）、移动翻箱机（顺轨前倾75°/90°卸入地下42m³料斗）、
+ * 库底伸缩散装机、东风4D/8B双司机室内燃机车、双箱集装箱专列与黄蓝双线货车联动姿态。
  */
+const RAIL_TOP_Z = 0.39
+
 export class GltfModelProvider {
   private readonly dataSource: Cesium.CustomDataSource
   private readonly staticAssets = new Map<string, StaticSiteAsset>()
@@ -156,7 +216,7 @@ export class GltfModelProvider {
           state: 'existing',
           cadX: SITE_LAYOUT_V4.rebar.bays[6].cadX,
           cadY: SITE_LAYOUT_V4.rebar.tracks[0].cadY,
-          height: 2.02,
+          height: 2.16,
           headingDeg: 0,
           source: 'simulation-route',
           confidence: 'confirmed',
@@ -177,7 +237,7 @@ export class GltfModelProvider {
           state: 'existing',
           cadX: SITE_LAYOUT_V4.rebar.bays[2].cadX,
           cadY: SITE_LAYOUT_V4.rebar.tracks[0].cadY,
-          height: 2.02,
+          height: 2.16,
           headingDeg: 0,
           source: 'simulation-route',
           confidence: 'confirmed',
@@ -188,24 +248,25 @@ export class GltfModelProvider {
     )
     this.setStaticVisible('CARGO-COIL-ACTIVE', false)
 
-    // V6 Dynamic DF7G Diesel-Electric Shunting Locomotives pulling both Steel (货4) and Bulk (货2) trains!
+    // V6.2 Symmetrical Double-Cab DF4D/8B Mainline Diesel Locomotives pulling Steel (货4) and Bulk (货2) trains!
     const steelTrackY = SITE_LAYOUT_V4.rebar.tracks[0].cadY
     const bulkTrackY = SITE_LAYOUT_V4.ash.tracks[1]?.cadY ?? SITE_LAYOUT_V4.ash.tracks[0].cadY
+    const bulkWaitX = SITE_LAYOUT_V4.ash.unloadingComplexes[1]?.tipperWaitX ?? 3869.2
     result.push(
       this.registerStatic(
         {
           id: 'LOCO-STEEL-01',
-          name: 'DF7G 内燃调车机车（钢材专列牵引）',
+          name: '东风4D双司机室内燃机车（钢材专列牵引）',
           type: 'wagon',
           zone: 'rebar_corridor',
           state: 'existing',
-          cadX: SITE_LAYOUT_V4.rebar.bays[6].cadX + 31.6,
+          cadX: SITE_LAYOUT_V4.rebar.bays[6].cadX + 3 * 16.36 + 18.73,
           cadY: steelTrackY,
-          height: 0.25,
+          height: RAIL_TOP_Z,
           headingDeg: 0,
           source: 'simulation-route',
           confidence: 'confirmed',
-          notes: '牵引货4线露天钢材平车编组进站调车机车',
+          notes: '牵引货4线 7 节露天钢材平车编组进站的国产双司机室内燃机车',
         },
         'df7g-locomotive',
       ),
@@ -214,17 +275,17 @@ export class GltfModelProvider {
       this.registerStatic(
         {
           id: 'LOCO-BULK-01',
-          name: 'DF7G 内燃调车机车（散料专列牵引）',
+          name: '东风4D双司机室内燃机车（散料专列牵引）',
           type: 'wagon',
           zone: 'ash_corridor',
           state: 'existing',
-          cadX: (SITE_LAYOUT_V4.ash.unloadingComplexes[0].tipperParkX ?? 3799.2) + 33.2,
+          cadX: bulkWaitX - 3.26 + 2 * 14.36 + 17.73,
           cadY: bulkTrackY,
-          height: 0.25,
+          height: RAIL_TOP_Z,
           headingDeg: 0,
           source: 'simulation-route',
           confidence: 'confirmed',
-          notes: '牵引散料 20 英尺集装箱专列进站调车机车',
+          notes: '牵引货2线 8 节一车双箱（共16箱）粉煤灰集装箱专列的国产双司机室内燃机车',
         },
         'df7g-locomotive',
       ),
@@ -268,7 +329,7 @@ export class GltfModelProvider {
     const asset = this.staticAssets.get(id)
     if (!asset) return
     updateEntityPosition(asset.entities[0], asset.placement, cadX, cadY, height, headingDeg, pitchDeg, rollDeg)
-    if (asset.entities.length >= 3 && (id === 'CONT-BULK-01' || id === 'CONT-STEEL-BUFFER-01')) {
+    if (asset.entities.length >= 3 && (id === 'CONT-BULK-01' || id === 'CONT-BULK-02' || id === 'CONT-STEEL-BUFFER-01')) {
       const isBulkActive = id === 'CONT-BULK-01'
       const leftDeg = isBulkActive ? this.activeContainerDoors.leftDoorDeg : 0
       const rightDeg = isBulkActive ? this.activeContainerDoors.rightDoorDeg : 0
@@ -301,23 +362,56 @@ export class GltfModelProvider {
   ) {
     const rollRad = Cesium.Math.toRadians(rollDeg)
     const headRad = Cesium.Math.toRadians(headingDeg)
-    const dxLocal = 3.029 * Math.cos(rollRad)
-    const dzLocal = 3.029 * Math.sin(rollRad)
+    // West (-X = -3.029m) discharge door hinges aligned with CAD West-lower front pivot!
+    const dxLocal = -3.029 * Math.cos(rollRad)
+    const dzLocal = -3.029 * Math.sin(rollRad)
 
     const placeDoor = (doorEntity: Cesium.Entity, hingeYLocal: number, swingDeg: number) => {
       const hx = cadX + dxLocal * Math.cos(headRad) + hingeYLocal * Math.sin(headRad)
       const hy = cadY - dxLocal * Math.sin(headRad) + hingeYLocal * Math.cos(headRad)
       const hz = height + dzLocal
+      const prev = DOOR_POSE_CACHE.get(doorEntity)
+      if (
+        prev &&
+        Math.abs(prev.x - hx) < 1e-4 &&
+        Math.abs(prev.y - hy) < 1e-4 &&
+        Math.abs(prev.z - hz) < 1e-4 &&
+        Math.abs(prev.h - headingDeg) < 1e-3 &&
+        Math.abs(prev.p - pitchDeg) < 1e-3 &&
+        Math.abs(prev.r - rollDeg) < 1e-3 &&
+        Math.abs(prev.s - swingDeg) < 1e-3
+      ) {
+        return
+      }
+      if (prev) {
+        prev.x = hx
+        prev.y = hy
+        prev.z = hz
+        prev.h = headingDeg
+        prev.p = pitchDeg
+        prev.r = rollDeg
+        prev.s = swingDeg
+      } else {
+        DOOR_POSE_CACHE.set(doorEntity, { x: hx, y: hy, z: hz, h: headingDeg, p: pitchDeg, r: rollDeg, s: swingDeg })
+      }
       const pos = cadToCartesian3(hx, hy, hz)
       const qBase = orientation(pos, headingDeg, pitchDeg, rollDeg)
       const qSwing = Cesium.Quaternion.fromAxisAngle(Cesium.Cartesian3.UNIT_Z, Cesium.Math.toRadians(swingDeg))
       const qFinal = Cesium.Quaternion.multiply(qBase, qSwing, new Cesium.Quaternion())
-      doorEntity.position = new Cesium.ConstantPositionProperty(pos)
-      doorEntity.orientation = new Cesium.ConstantProperty(qFinal)
+      if (doorEntity.position instanceof Cesium.ConstantPositionProperty) {
+        doorEntity.position.setValue(pos)
+      } else {
+        doorEntity.position = new Cesium.ConstantPositionProperty(pos)
+      }
+      if (doorEntity.orientation instanceof Cesium.ConstantProperty) {
+        doorEntity.orientation.setValue(qFinal)
+      } else {
+        doorEntity.orientation = new Cesium.ConstantProperty(qFinal)
+      }
     }
 
-    placeDoor(doorLeft, -1.219, -leftDoorDeg)
-    placeDoor(doorRight, 1.219, rightDoorDeg)
+    placeDoor(doorLeft, -1.219, leftDoorDeg)
+    placeDoor(doorRight, 1.219, -rightDoorDeg)
   }
 
   setStaticVisible(id: string, visible: boolean) {
@@ -369,10 +463,10 @@ export class GltfModelProvider {
     )
 
     const cableOffsets: Array<[number, number]> = [
-      [-2.6, -0.24],
-      [-2.6, 0.24],
-      [2.6, -0.24],
-      [2.6, 0.24],
+      [-2.2, -0.24],
+      [-2.2, 0.24],
+      [2.2, -0.24],
+      [2.2, 0.24],
     ]
     const cables = cableOffsets.map(([dx, dy], idx) =>
       this.dataSource.entities.add({
@@ -417,16 +511,24 @@ export class GltfModelProvider {
 
   private buildBridgeCrane(def: EquipmentDef, placement: AssetPlacement): BuiltEquipment {
     const railZ = placement.height ?? 13.0
-    const hoistKey = placement.modelKey === 'bridge-crane-chook' ? 'bridge-hoist-chook' : 'bridge-hoist-magnet'
+    const isChook = placement.modelKey === 'bridge-crane-chook'
+    const hoistKey = isChook ? 'bridge-hoist-chook' : 'bridge-hoist-magnet'
     const frame = modelEntity(this.dataSource, `${def.id}-frame`, 'bridge-frame', placement, railZ, def.id)
     const trolley = modelEntity(this.dataSource, `${def.id}-trolley`, 'bridge-trolley', placement, railZ + 2.2, def.id)
     const hoist = modelEntity(this.dataSource, `${def.id}-hoist`, hoistKey, placement, 7.5, def.id)
+    const jawFront = !isChook
+      ? modelEntity(this.dataSource, `${def.id}-jaw-front`, 'bridge-jaw-front', { ...placement, cadY: placement.cadY - 0.44 }, 7.28, def.id)
+      : null
+    const jawRear = !isChook
+      ? modelEntity(this.dataSource, `${def.id}-jaw-rear`, 'bridge-jaw-rear', { ...placement, cadY: placement.cadY + 0.44 }, 7.28, def.id)
+      : null
 
     let pose: BridgeCranePose = {
       cadX: placement.cadX,
       bridgeY: placement.cadY,
       trolleyOffsetX: 0,
       hoistHeight: 7.5,
+      grabOpen: 0,
     }
 
     const showTag = def.id === 'BC-01' || def.id === 'BC-03' || def.id === 'BC-07' || def.id === 'BC-13'
@@ -436,14 +538,20 @@ export class GltfModelProvider {
       railZ + 4.8,
       () =>
         `${def.id} · ${STATUS_NAMES[def.status] ?? def.status}\n${
-          pose.payloadTons && pose.payloadTons > 0 ? `吊载 ${pose.payloadTons.toFixed(1)}t` : placement.modelKey === 'bridge-crane-chook' ? '32t C型' : '20t 磁吸'
+          pose.payloadTons && pose.payloadTons > 0
+            ? `抱爪抓取 ${pose.payloadTons.toFixed(1)}t`
+            : isChook
+              ? '32t C型卷材抓具'
+              : (pose.grabOpen ?? 0) > 0.35
+                ? '20t 抱爪张开对位'
+                : '20t 液压抱爪抓具'
         }`,
       () => cadToCartesian3(pose.cadX + pose.trolleyOffsetX, pose.bridgeY, railZ + 4.8),
       showTag ? 420 : 180,
     )
 
     const bcCableOffsets: Array<[number, number]> =
-      placement.modelKey === 'bridge-crane-chook'
+      isChook
         ? [
             [-0.35, -0.22],
             [0.35, 0.22],
@@ -479,14 +587,21 @@ export class GltfModelProvider {
 
     const updateBridgePose = (nextPose: BridgeCranePose) => {
       pose = nextPose
+      const hx = pose.cadX + pose.trolleyOffsetX
+      const openDeg = Math.max(0, Math.min(1, pose.grabOpen ?? 0)) * 32
       updateEntityPosition(frame, placement, pose.cadX, pose.bridgeY, railZ)
-      updateEntityPosition(trolley, placement, pose.cadX + pose.trolleyOffsetX, pose.bridgeY, railZ + 2.2)
-      updateEntityPosition(hoist, placement, pose.cadX + pose.trolleyOffsetX, pose.bridgeY, pose.hoistHeight)
+      updateEntityPosition(trolley, placement, hx, pose.bridgeY, railZ + 2.2)
+      updateEntityPosition(hoist, placement, hx, pose.bridgeY, pose.hoistHeight)
+      if (jawFront && jawRear) {
+        updateEntityPosition(jawFront, placement, hx, pose.bridgeY - 0.44, pose.hoistHeight - 0.22, placement.headingDeg, openDeg, 0)
+        updateEntityPosition(jawRear, placement, hx, pose.bridgeY + 0.44, pose.hoistHeight - 0.22, placement.headingDeg, -openDeg, 0)
+      }
     }
 
+    const extraJawEntities = jawFront && jawRear ? [jawFront, jawRear] : []
     return {
       def,
-      entities: [frame, trolley, hoist, ...cables, billboard.entity],
+      entities: [frame, trolley, hoist, ...extraJawEntities, ...cables, billboard.entity],
       setStatus: (status) => {
         def.status = status
       },
@@ -497,9 +612,9 @@ export class GltfModelProvider {
 
   private buildMobileTipper(def: EquipmentDef, placement: AssetPlacement): BuiltEquipment {
     const frame = modelEntity(this.dataSource, `${def.id}-frame`, 'tipper-frame', placement, 0, def.id)
-    const pivotX = placement.cadX - 0.43
+    const pivotX = placement.cadX - 3.029
     const pivotY = placement.cadY
-    const pivotZ = 3.20
+    const pivotZ = 1.76
     const cradle = this.dataSource.entities.add({
       id: `${def.id}-cradle`,
       position: cadToCartesian3(pivotX, pivotY, pivotZ),
@@ -526,24 +641,7 @@ export class GltfModelProvider {
         imageBasedLightingFactor: DEFAULT_IBL_FACTOR,
         lightColor: DEFAULT_MODEL_LIGHT_COLOR,
       },
-      properties: { parent: def.id, type: def.type, name: `${def.name}·顶门压爪与开门机构` },
-    })
-    const groupIdx = Math.max(0, (Number(def.id.slice(-2)) - 1) % SITE_LAYOUT_V4.ash.unloadingComplexes.length)
-    const complex = SITE_LAYOUT_V4.ash.unloadingComplexes[groupIdx]
-    const unloadStationX = complex?.tipperUnloadX ?? 3787.89
-    const bellows = this.dataSource.entities.add({
-      id: `${def.id}-bellows`,
-      position: cadToCartesian3(unloadStationX - 0.33, placement.cadY, 7.35),
-      orientation: orientation(cadToCartesian3(unloadStationX - 0.33, placement.cadY, 7.35), placement.headingDeg),
-      model: {
-        uri: getModel('tipper-bellows-chute').modelUrl,
-        scale: 1,
-        minimumPixelSize: 12,
-        maximumScale: 1,
-        imageBasedLightingFactor: DEFAULT_IBL_FACTOR,
-        lightColor: DEFAULT_MODEL_LIGHT_COLOR,
-      },
-      properties: { parent: def.id, type: def.type, name: `${def.name}·顶部波纹伸缩吸料管` },
+      properties: { parent: def.id, type: def.type, name: `${def.name}·西端门解锁机构` },
     })
 
     let pose: TipperPose = {
@@ -554,7 +652,6 @@ export class GltfModelProvider {
       pinExtracted: false,
       leftDoorDeg: 0,
       rightDoorDeg: 0,
-      bellowsDropM: 0,
     }
     const isPrimaryTipper = Number(def.id.slice(-2)) <= 4
     const billboard = this.addStatusBillboard(
@@ -565,15 +662,13 @@ export class GltfModelProvider {
         if (pose.stageLabel) return `${def.id} · ${pose.stageLabel}`
         const tiltInfo =
           pose.tiltDeg > 0.5
-            ? `\n翻转 ${Math.round(pose.tiltDeg)}°${
+            ? `\n顺轨前倾 ${Math.round(pose.tiltDeg)}°${
                 (pose.leftDoorDeg ?? 0) > 20
-                  ? ' · 顶门全开'
+                  ? ' · 西端门开启卸入42m³料斗'
                   : pose.clampLocked !== false
-                    ? ' · 蓝爪压门锁死'
+                    ? ' · 液压锁紧'
                     : ''
-              }${
-                (pose.bellowsDropM ?? 0) > 0.2 ? ` · 波纹管下放 ${(pose.bellowsDropM ?? 0).toFixed(1)}m` : ''
-              }${pose.vibrating ? ' · 高频震动清仓' : ''}`
+              }${pose.vibrating ? ' · 助流清仓' : ''}`
             : ''
         return `${def.id} · ${STATUS_NAMES[def.status] ?? def.status}${tiltInfo}`
       },
@@ -583,34 +678,31 @@ export class GltfModelProvider {
 
     const updateTipperPose = (nextPose: TipperPose) => {
       pose = nextPose
-      const vibDeg = pose.vibrating ? Math.sin(performance.now() * 0.06) * 0.75 : 0
+      const vibDeg = pose.vibrating ? Math.sin(performance.now() * 0.06) * 0.65 : 0
       const effTilt = pose.tiltDeg + vibDeg
       const rad = Cesium.Math.toRadians(effTilt)
       updateEntityPosition(frame, placement, pose.cadX, pose.cadY, 0)
-      // Cradle rotates around rear-upper Y-axis shaft at (cadX - 0.43, cadY, 3.20) by +effTilt (0° -> 90° vertical)
-      updateEntityPosition(cradle, placement, pose.cadX - 0.43, pose.cadY, pivotZ, placement.headingDeg, 0, effTilt)
+      // Cradle rotates around West-lower front hinge at (cadX - 3.029, cadY, 1.76) by +effTilt (0° -> 75° normal / 90° max)
+      updateEntityPosition(cradle, placement, pose.cadX - 3.029, pose.cadY, pivotZ, placement.headingDeg, 0, effTilt)
 
-      // Blue hydraulic clamp claws: retract outward along cradle +X when unlocked so crane drops/lifts container with zero clipping
-      const clawReleaseOffset = pose.clampLocked === false ? 0.24 : 0
-      const clawX = pose.cadX - 0.43 + clawReleaseOffset * Math.cos(rad)
+      const clawReleaseOffset = pose.clampLocked === false ? -0.18 : 0
+      const clawX = pose.cadX - 3.029 + clawReleaseOffset * Math.cos(rad)
       const clawZ = pivotZ + clawReleaseOffset * Math.sin(rad)
       updateEntityPosition(claws, placement, clawX, pose.cadY, clawZ, placement.headingDeg, 0, effTilt)
 
-      // Overhead corrugated telescopic suction chute stays anchored over the West Unloading Berth (unloadStationX) while tilter rides East-West rails!
-      const chuteDrop = pose.bellowsDropM ?? 0
-      updateEntityPosition(bellows, placement, unloadStationX - 0.33, placement.cadY, 7.35 - chuteDrop, placement.headingDeg, 0, 0)
-
-      if (def.id === 'TIPPER-01') {
-        this.activeContainerDoors = {
-          leftDoorDeg: pose.leftDoorDeg ?? 0,
-          rightDoorDeg: pose.rightDoorDeg ?? 0,
+      if (def.id === 'TIPPER-02' || def.id === 'TIPPER-01') {
+        if (def.id === 'TIPPER-02' || (pose.leftDoorDeg ?? 0) > 0 || (pose.rightDoorDeg ?? 0) > 0) {
+          this.activeContainerDoors = {
+            leftDoorDeg: pose.leftDoorDeg ?? 0,
+            rightDoorDeg: pose.rightDoorDeg ?? 0,
+          }
         }
       }
     }
 
     return {
       def,
-      entities: [frame, cradle, claws, bellows, billboard.entity],
+      entities: [frame, cradle, claws, billboard.entity],
       setStatus: (status) => {
         def.status = status
       },
@@ -733,14 +825,15 @@ export class GltfModelProvider {
   }
 
   private registerStatic(placement: AssetPlacement, modelKey: string): StaticSiteAsset {
-    const entities = [modelEntity(this.dataSource, placement.id, modelKey, placement)]
+    const defaultH = placement.height ?? (placement.type === 'wagon' ? RAIL_TOP_Z : 0)
+    const entities = [modelEntity(this.dataSource, placement.id, modelKey, placement, defaultH)]
     if (modelKey === 'bulk-container') {
       const doorLeft = modelEntity(
         this.dataSource,
         `${placement.id}-door-l`,
         'bulk-container-door-l',
         placement,
-        placement.height ?? 0,
+        defaultH,
         placement.id,
       )
       const doorRight = modelEntity(
@@ -748,7 +841,7 @@ export class GltfModelProvider {
         `${placement.id}-door-r`,
         'bulk-container-door-r',
         placement,
-        placement.height ?? 0,
+        defaultH,
         placement.id,
       )
       entities.push(doorLeft, doorRight)
@@ -757,7 +850,7 @@ export class GltfModelProvider {
         doorRight,
         placement.cadX,
         placement.cadY,
-        placement.height ?? 0,
+        defaultH,
         placement.headingDeg,
         0,
         0,
@@ -777,7 +870,7 @@ export class GltfModelProvider {
     const accents: Array<{ id: string; cadX: number; cadY: number; height: number; color: Cesium.Color; size?: number; nightSize?: number; pool?: boolean }> = [
       { id: 'NIGHT-MAST-01', cadX: 3515, cadY: 1604, height: 24.4, color: mastLight, size: 0.9, nightSize: 2.8, pool: true },
       { id: 'NIGHT-MAST-02', cadX: 3760, cadY: 1604, height: 24.4, color: mastLight, size: 0.9, nightSize: 2.8, pool: true },
-      { id: 'NIGHT-MAST-03', cadX: 4020, cadY: 1604, height: 24.4, color: mastLight, size: 0.9, nightSize: 2.8, pool: true },
+      { id: 'NIGHT-MAST-03', cadX: 4012, cadY: 1602, height: 24.4, color: mastLight, size: 0.9, nightSize: 2.8, pool: true },
       { id: 'NIGHT-MAST-04', cadX: 4280, cadY: 1604, height: 24.4, color: mastLight, size: 0.9, nightSize: 2.8, pool: true },
       { id: 'NIGHT-MAST-05', cadX: 3515, cadY: 1736, height: 24.4, color: mastLight, size: 0.9, nightSize: 2.8, pool: true },
       { id: 'NIGHT-MAST-06', cadX: 3780, cadY: 1736, height: 24.4, color: mastLight, size: 0.9, nightSize: 2.8, pool: true },

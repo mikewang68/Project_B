@@ -1,12 +1,11 @@
-"""Build V5 High-Detail Bulk Cement & Fly-Ash Line (40 Silos + 4 Elevators + Tippers + Tank Trucks) in Blender 5.2+."""
+"""Build V6.2 High-Detail Bulk Cement & Fly-Ash Line (1:1 CAD A-A Section Tipper + 42m3 Hopper + 4-Color Silos + Dual-Rule 7deg Air Slides + DF4D Loco + Dual-Container Consist) in Blender 5.2+."""
 import json
 import math
-import shutil
 import sys
 from pathlib import Path
 import bpy
 import bmesh
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from v6_blender_utils import add_signboard, attach_pbr_textures, export_merged_draco_glb, make_sign_material
@@ -14,7 +13,6 @@ from v6_blender_utils import add_signboard, attach_pbr_textures, export_merged_d
 PROJECT = Path(r"D:\智慧仓储项目\dt-system")
 LAYOUT = json.loads((PROJECT / "apps/admin/src/twin3d/siteLayoutV4.json").read_text(encoding="utf-8"))
 EXPORT_DIR = PROJECT / "apps/admin/public/models"
-RENDER_DIR = PROJECT / "assets/3d/blender/calibration-renders"
 BLEND_PATH = PROJECT / "assets/3d/blender/ash_line_v4.blend"
 
 BULK = LAYOUT["ash"]
@@ -53,20 +51,6 @@ def mat(name, color, metallic=0.25, roughness=0.42, alpha=1.0, emission=None, st
         except Exception:
             pass
     return m
-
-
-def link(obj, target):
-    for c in list(obj.users_collection):
-        c.objects.unlink(obj)
-    target.objects.link(obj)
-    return obj
-
-
-def shade_lateral_smooth(obj):
-    if not obj or obj.type != "MESH" or not obj.data:
-        return
-    for poly in obj.data.polygons:
-        poly.use_smooth = abs(poly.normal.z) < 0.85
 
 
 def cube(target, name, dims, loc, material, bevel=0.0):
@@ -117,6 +101,66 @@ def cone(target, name, r1, r2, depth, loc, material, verts=48, smooth=True):
     return o
 
 
+def open_rect_pyramid(target, name, w_bot, d_bot, w_top, d_top, z_bot, z_top, wall_t, cx, cy, outer_mat, inner_mat=None):
+    """Build a watertight 4-sided hollow rectangular pyramidal steel hopper (NO top/bottom cap, ZERO corner gaps!)."""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    hbo_x, hbo_y = w_bot / 2.0, d_bot / 2.0
+    hto_x, hto_y = w_top / 2.0, d_top / 2.0
+    hbi_x, hbi_y = max(0.15, hbo_x - wall_t), max(0.15, hbo_y - wall_t)
+    hti_x, hti_y = max(0.20, hto_x - wall_t), max(0.20, hto_y - wall_t)
+
+    corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    bo = [bm.verts.new((sx * hbo_x, sy * hbo_y, z_bot)) for sx, sy in corners]
+    to = [bm.verts.new((sx * hto_x, sy * hto_y, z_top)) for sx, sy in corners]
+    bi = [bm.verts.new((sx * hbi_x, sy * hbi_y, z_bot)) for sx, sy in corners]
+    ti = [bm.verts.new((sx * hti_x, sy * hti_y, z_top)) for sx, sy in corners]
+
+    inner_idx = 1 if inner_mat is not None else 0
+    for i in range(4):
+        j = (i + 1) % 4
+        f_out = bm.faces.new((bo[i], bo[j], to[j], to[i]))
+        f_out.material_index = 0
+        f_in = bm.faces.new((ti[i], ti[j], bi[j], bi[i]))
+        f_in.material_index = inner_idx
+        f_top = bm.faces.new((to[i], to[j], ti[j], ti[i]))
+        f_top.material_index = 0
+        f_bot = bm.faces.new((bi[i], bi[j], bo[j], bo[i]))
+        f_bot.material_index = 0
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(outer_mat)
+    if inner_mat is not None:
+        me.materials.append(inner_mat)
+    o = bpy.data.objects.new(name, me)
+    o.location = (cx, cy, 0.0)
+    target.objects.link(o)
+    return o
+
+
+def flanged_pipe(target, name, start, end, radius, pipe_mat, flange_mat=None, n_flanges=2, verts=20):
+    """Build a continuous 3D cylindrical steel pipe between start & end with bolted circular flange collars."""
+    s, e = Vector(start), Vector(end)
+    v = e - s
+    if v.length < 0.02:
+        return None
+    q = Vector((0, 0, 1)).rotation_difference(v.normalized())
+    pipe = cyl(target, name, radius, v.length, (s + e) / 2.0, pipe_mat, verts=verts)
+    pipe.rotation_mode = "QUATERNION"
+    pipe.rotation_quaternion = q
+    f_mat = flange_mat or pipe_mat
+    if n_flanges >= 2:
+        for f_i in range(n_flanges):
+            u = 0.03 + 0.94 * (f_i / (n_flanges - 1))
+            fp = s + v * u
+            fl = cyl(target, f"{name}-fl-{f_i}", radius + 0.065, 0.055, fp, f_mat, verts=verts)
+            fl.rotation_mode = "QUATERNION"
+            fl.rotation_quaternion = q
+    return pipe
+
+
 def beam(target, name, start, end, thickness, material):
     s, e = Vector(start), Vector(end)
     v = e - s
@@ -128,13 +172,28 @@ def beam(target, name, start, end, thickness, material):
     return o
 
 
+def rect_beam(target, name, start, end, width_y, height_z, material):
+    """Build sloped rectangular box duct/trough along X or Y axis with exact inclination."""
+    s, e = Vector(start), Vector(end)
+    v = e - s
+    if v.length < 0.01:
+        return None
+    dx, dy, dz = v.x, v.y, v.z
+    horiz = math.hypot(dx, dy)
+    o = cube(target, name, (v.length, width_y, height_z), (s + e) / 2, material, 0.015)
+    yaw = math.atan2(dy, dx)
+    pitch = -math.atan2(dz, horiz)
+    o.rotation_euler = (0.0, pitch, yaw)
+    return o
+
+
 def local(cad_x, cad_y):
     return (cad_x - ORIGIN[0], cad_y - ORIGIN[1])
 
 
 def export_group(objects, filename, anchor=(0.0, 0.0, 0.0)):
     export_merged_draco_glb(
-        objects,
+        [o for o in objects if o is not None],
         EXPORT_DIR / filename,
         anchor=anchor,
         large_scene=("ash-core" in filename),
@@ -163,84 +222,175 @@ def add_rail_track(target, track_id, cad_y, x_min, x_max, rail_mat, tie_mat, bal
             beam(target, f"{track_id}-buffer-leg-b-{dy:.2f}", (bx + 1.05, ly + dy, 0.32), (bx, ly + dy, 1.25), 0.16, buffer_mat)
 
 
-def build_df7g_locomotive_actor(target, body_mat, cream_mat, yellow_mat, dark_mat, glass_mat, silver_mat, headlight_mat):
-    """Build standalone dynamic DF7G industrial diesel-electric shunting locomotive centered at local (0,0,0), heading +X."""
+def build_df4d_locomotive_actor(target, body_teal_mat, cream_mat, red_stripe_mat, yellow_mat, dark_mat, glass_mat, silver_mat, headlight_mat):
+    """Build authentic Chinese DF4D/DF8B symmetrical double-cab full-width box-body mainline diesel locomotive.
+    - Wheel bottoms sit at local Z = 0.0 (rides cleanly on RAIL_TOP_Z = 0.39m).
+    - Full-width 3.28m enclosed body, 20.6m body length, couplers centered at X = +-10.55m (21.1m pitch).
+    - Symmetrical slanted windshields, dual nose chevrons, side louver grilles, twin roof radiator fans & Co-Co 3-axle bogies.
+    """
     objs = [
-        # Main heavy steel underframe, side steps & yellow safety stripe
-        cube(target, "df7g-deck", (17.2, 3.28, 0.48), (0.0, 0.0, 1.32), dark_mat, 0.05),
-        cube(target, "df7g-stripe-s", (17.25, 0.09, 0.24), (0.0, -1.64, 1.34), yellow_mat),
-        cube(target, "df7g-stripe-n", (17.25, 0.09, 0.24), (0.0, 1.64, 1.34), yellow_mat),
-        cube(target, "df7g-fuel-tank", (4.9, 2.55, 0.84), (0.35, 0.0, 0.78), dark_mat, 0.06),
-        # Front (+X) long engine hood with cream railway waist band, radiator roof & exhaust stack
-        cube(target, "df7g-long-hood", (9.8, 2.18, 2.28), (2.45, 0.0, 2.68), body_mat, 0.08),
-        cube(target, "df7g-hood-band", (9.84, 2.22, 0.36), (2.45, 0.0, 2.55), cream_mat),
-        cube(target, "df7g-hood-trim", (9.86, 2.24, 0.12), (2.45, 0.0, 2.34), yellow_mat),
-        cube(target, "df7g-rad-top", (4.0, 1.68, 0.20), (4.85, 0.0, 3.90), dark_mat, 0.03),
-        cyl(target, "df7g-exhaust", 0.24, 0.58, (1.25, 0.0, 4.04), dark_mat, 18),
-        # Elevated panoramic cab + cream roof fascia + 4-side glazing + rear short hood
-        cube(target, "df7g-cab", (3.3, 2.98, 2.62), (-3.65, 0.0, 2.88), body_mat, 0.08),
-        cube(target, "df7g-cab-band", (3.34, 3.02, 0.34), (-3.65, 0.0, 2.55), cream_mat),
-        cube(target, "df7g-cab-roof", (3.55, 3.12, 0.24), (-3.65, 0.0, 4.24), silver_mat, 0.04),
-        cube(target, "df7g-cab-win-f", (0.14, 2.58, 0.88), (-1.99, 0.0, 3.48), glass_mat),
-        cube(target, "df7g-cab-win-b", (0.14, 2.58, 0.88), (-5.31, 0.0, 3.48), glass_mat),
-        cube(target, "df7g-cab-win-s", (2.25, 0.14, 0.86), (-3.65, -1.50, 3.48), glass_mat),
-        cube(target, "df7g-cab-win-n", (2.25, 0.14, 0.86), (-3.65, 1.50, 3.48), glass_mat),
-        cube(target, "df7g-short-hood", (2.7, 2.18, 1.90), (-6.65, 0.0, 2.48), body_mat, 0.08),
-        cube(target, "df7g-short-band", (2.74, 2.22, 0.34), (-6.65, 0.0, 2.48), cream_mat),
-        # Twin glowing LED headlights front (+X) & rear (-X) + roof beacon
-        cube(target, "df7g-headlight-f-top", (0.16, 0.52, 0.32), (7.40, 0.0, 3.42), headlight_mat),
-        cube(target, "df7g-headlight-f-l", (0.16, 0.32, 0.24), (8.64, -0.95, 1.56), headlight_mat),
-        cube(target, "df7g-headlight-f-r", (0.16, 0.32, 0.24), (8.64, 0.95, 1.56), headlight_mat),
-        cube(target, "df7g-headlight-b-top", (0.16, 0.48, 0.28), (-8.04, 0.0, 3.12), headlight_mat),
-        cyl(target, "df7g-roof-beacon", 0.18, 0.34, (-3.65, 0.0, 4.52), yellow_mat, 14),
+        # Heavy main underframe & yellow walkway sill stripes
+        cube(target, "df4d-underframe", (20.4, 3.26, 0.44), (0.0, 0.0, 1.26), dark_mat, 0.04),
+        cube(target, "df4d-sill-s", (20.44, 0.08, 0.18), (0.0, -1.63, 1.28), yellow_mat),
+        cube(target, "df4d-sill-n", (20.44, 0.08, 0.18), (0.0, 1.63, 1.28), yellow_mat),
+        # Central 9000L underbelly fuel tank & battery boxes between Co-Co bogies
+        cube(target, "df4d-fuel-tank", (5.6, 2.68, 0.86), (0.0, 0.0, 0.68), dark_mat, 0.06),
+        cyl(target, "df4d-air-res-s", 0.28, 3.8, (0.0, -1.36, 0.88), dark_mat, 18),
+        cyl(target, "df4d-air-res-n", 0.28, 3.8, (0.0, 1.36, 0.88), dark_mat, 18),
+
+        # Full-width enclosed box carbody: lower teal skirt + warm cream waist band + upper teal body + silver arched roof
+        cube(target, "df4d-body-lower", (19.6, 3.22, 1.18), (0.0, 0.0, 2.06), body_teal_mat, 0.05),
+        cube(target, "df4d-body-waist", (19.68, 3.25, 0.66), (0.0, 0.0, 2.94), cream_mat, 0.02),
+        cube(target, "df4d-waist-red-low", (19.72, 3.27, 0.12), (0.0, 0.0, 2.58), red_stripe_mat),
+        cube(target, "df4d-waist-red-up", (19.72, 3.27, 0.10), (0.0, 0.0, 3.30), red_stripe_mat),
+        cube(target, "df4d-body-upper", (18.9, 3.18, 0.94), (0.0, 0.0, 3.72), body_teal_mat, 0.06),
+        cube(target, "df4d-roof-arch", (18.4, 2.96, 0.34), (0.0, 0.0, 4.30), silver_mat, 0.08),
+
+        # Rooftop details: 2 large circular cooling fan grilles + central exhaust stack + horn pods + AC units
+        cyl(target, "df4d-fan-ring-1", 0.82, 0.16, (4.2, 0.0, 4.50), dark_mat, 28),
+        cyl(target, "df4d-fan-hub-1", 0.34, 0.20, (4.2, 0.0, 4.52), silver_mat, 20),
+        cyl(target, "df4d-fan-ring-2", 0.82, 0.16, (-4.2, 0.0, 4.50), dark_mat, 28),
+        cyl(target, "df4d-fan-hub-2", 0.34, 0.20, (-4.2, 0.0, 4.52), silver_mat, 20),
+        cube(target, "df4d-exhaust-stack", (1.15, 0.76, 0.28), (0.2, 0.0, 4.54), dark_mat, 0.03),
+        cube(target, "df4d-cab-ac-1", (1.25, 1.35, 0.22), (7.6, 0.0, 4.52), cream_mat, 0.03),
+        cube(target, "df4d-cab-ac-2", (1.25, 1.35, 0.22), (-7.6, 0.0, 4.52), cream_mat, 0.03),
     ]
-    # Cowcatchers & heavy couplers at both ends
-    for ex in (-8.75, 8.75):
-        objs.append(cube(target, f"df7g-plow-{ex:.0f}", (0.48, 2.98, 0.68), (ex, 0.0, 0.78), yellow_mat, 0.04))
-        objs.append(cube(target, f"df7g-coupler-{ex:.0f}", (0.78, 0.46, 0.36), (ex * 1.045, 0.0, 1.05), dark_mat, 0.03))
-    # Dual 3-axle Co-Co bogies & steel wheels
-    for bx in (-5.1, 5.1):
-        objs.append(cube(target, f"df7g-bogie-{bx:.0f}", (4.5, 2.78, 0.54), (bx, 0.0, 0.78), dark_mat, 0.04))
-        for wx in (-1.58, 0.0, 1.58):
-            for wy in (-0.82, 0.82):
-                w = cyl(target, f"df7g-wheel-{bx:.0f}-{wx:.1f}-{wy:.1f}", 0.52, 0.18, (bx + wx, wy, 0.52), silver_mat, 22)
+    objs[4].rotation_euler.y = math.radians(90)
+    objs[5].rotation_euler.y = math.radians(90)
+
+    # Symmetrical Cab I (+X) & Cab II (-X) slanted nose faces, windshields, chevrons, headlights, plow & couplers
+    for sign_x in (-1.0, 1.0):
+        # Lower vertical nose apron + crimson chevron V-shield
+        objs.append(cube(target, f"df4d-nose-low-{sign_x:+.0f}", (0.52, 3.18, 1.48), (sign_x * 9.85, 0.0, 2.20), cream_mat, 0.05))
+        objs.append(cube(target, f"df4d-nose-red-{sign_x:+.0f}", (0.56, 2.65, 0.56), (sign_x * 9.88, 0.0, 2.08), red_stripe_mat, 0.03))
+        objs.append(cube(target, f"df4d-nose-emblem-{sign_x:+.0f}", (0.60, 0.56, 0.36), (sign_x * 9.90, 0.0, 2.48), yellow_mat, 0.02))
+        # Slanted upper cab front mask & twin panoramic windshields
+        upper_mask = cube(target, f"df4d-nose-up-{sign_x:+.0f}", (0.72, 3.12, 1.36), (sign_x * 9.52, 0.0, 3.56), body_teal_mat, 0.05)
+        upper_mask.rotation_euler.y = math.radians(sign_x * -14.0)
+        objs.append(upper_mask)
+        for wy_win in (-0.78, 0.78):
+            win = cube(target, f"df4d-windshield-{sign_x:+.0f}-{wy_win:+.1f}", (0.14, 1.18, 0.78), (sign_x * 9.84, wy_win, 3.58), glass_mat, 0.01)
+            win.rotation_euler.y = math.radians(sign_x * -14.0)
+            objs.append(win)
+        # Cab side windows & recessed crew entry doors with vertical yellow grab irons
+        for wy_side in (-1.62, 1.62):
+            objs.append(cube(target, f"df4d-cab-sidewin-{sign_x:+.0f}-{wy_side:+.1f}", (1.58, 0.08, 0.74), (sign_x * 8.35, wy_side, 3.56), glass_mat))
+            objs.append(cube(target, f"df4d-cab-door-{sign_x:+.0f}-{wy_side:+.1f}", (0.72, 0.06, 1.72), (sign_x * 7.05, wy_side, 2.56), dark_mat))
+            objs.append(cyl(target, f"df4d-grab-l-{sign_x:+.0f}-{wy_side:+.1f}", 0.025, 1.65, (sign_x * 6.62, wy_side * 1.02, 2.45), yellow_mat, 10))
+            objs.append(cyl(target, f"df4d-grab-r-{sign_x:+.0f}-{wy_side:+.1f}", 0.025, 1.65, (sign_x * 7.48, wy_side * 1.02, 2.45), yellow_mat, 10))
+        # Twin central high-intensity headlights + twin lower marker lamps
+        objs.append(cube(target, f"df4d-hl-main-{sign_x:+.0f}", (0.16, 0.64, 0.30), (sign_x * 10.12, 0.0, 2.86), headlight_mat, 0.02))
+        objs.append(cube(target, f"df4d-hl-top-{sign_x:+.0f}", (0.16, 0.42, 0.24), (sign_x * 9.52, 0.0, 4.22), headlight_mat, 0.02))
+        for wy_mk in (-1.08, 1.08):
+            objs.append(cube(target, f"df4d-marker-{sign_x:+.0f}-{wy_mk:+.1f}", (0.14, 0.28, 0.20), (sign_x * 10.12, wy_mk, 1.72), headlight_mat))
+        # Heavy angled snowplow / pilot & Janney automatic coupler centered at X = +-10.55m, Z = 1.02m
+        objs.append(cube(target, f"df4d-plow-{sign_x:+.0f}", (0.48, 3.04, 0.66), (sign_x * 10.02, 0.0, 0.72), red_stripe_mat, 0.04))
+        objs.append(cube(target, f"df4d-plow-stripe-{sign_x:+.0f}", (0.50, 3.06, 0.14), (sign_x * 10.03, 0.0, 0.94), yellow_mat))
+        objs.append(cube(target, f"df4d-coupler-shank-{sign_x:+.0f}", (0.85, 0.34, 0.28), (sign_x * 10.35, 0.0, 1.02), dark_mat, 0.02))
+        objs.append(cube(target, f"df4d-coupler-knuckle-{sign_x:+.0f}", (0.42, 0.48, 0.36), (sign_x * 10.58, 0.0, 1.02), dark_mat, 0.03))
+
+    # Machine room side ventilation louver grilles & equipment room windows
+    for lx_win in (-4.8, -2.4, 0.0, 2.4, 4.8):
+        for wy_s in (-1.63, 1.63):
+            objs.append(cube(target, f"df4d-side-louver-{lx_win:+.1f}-{wy_s:+.1f}", (1.42, 0.06, 0.68), (lx_win, wy_s, 3.66), silver_mat, 0.01))
+            if abs(lx_win) < 3.0:
+                objs.append(cube(target, f"df4d-mach-win-{lx_win:+.1f}-{wy_s:+.1f}", (0.86, 0.07, 0.46), (lx_win, wy_s * 1.005, 2.94), glass_mat))
+
+    # Dual Co-Co 3-axle heavy cast-steel bogies (wheel bottom at Z = 0.0!)
+    for bx in (-5.75, 5.75):
+        objs.append(cube(target, f"df4d-bogie-frame-{bx:+.1f}", (4.75, 2.82, 0.48), (bx, 0.0, 0.74), dark_mat, 0.04))
+        for sx_sp in (-0.95, 0.95):
+            for wy_sp in (-1.26, 1.26):
+                objs.append(cyl(target, f"df4d-coil-spring-{bx:+.1f}-{sx_sp:+.1f}-{wy_sp:+.1f}", 0.14, 0.36, (bx + sx_sp, wy_sp, 0.98), yellow_mat, 12))
+        for wx in (-1.80, 0.0, 1.80):
+            for wy in (-0.78, 0.78):
+                w = cyl(target, f"df4d-wheel-{bx:+.1f}-{wx:+.1f}-{wy:+.1f}", 0.525, 0.16, (bx + wx, wy, 0.525), silver_mat, 24)
                 w.rotation_euler.x = math.radians(90)
-                objs.append(w)
-    # Full walkway safety handrails
-    for wy in (-1.54, 1.54):
-        objs.append(cube(target, f"df7g-rail-top-{wy:.1f}", (16.2, 0.06, 0.06), (0.0, wy, 2.52), yellow_mat))
-        for hx in (-7.8, -5.2, -2.0, 0.6, 3.2, 5.6, 7.8):
-            objs.append(cube(target, f"df7g-rail-post-{wy:.1f}-{hx:.1f}", (0.06, 0.06, 0.96), (hx, wy, 2.04), yellow_mat))
+                hub = cyl(target, f"df4d-axlebox-{bx:+.1f}-{wx:+.1f}-{wy:+.1f}", 0.20, 0.28, (bx + wx, wy * 1.24, 0.525), dark_mat, 14)
+                hub.rotation_euler.x = math.radians(90)
+                objs.extend([w, hub])
     return objs
 
 
-def add_shunting_locomotive(target, cad_x, cad_y, body_mat, yellow_mat, dark_mat, glass_mat, silver_mat):
-    lx, ly = local(cad_x, cad_y)
-    cube(target, "bulk-loco-deck", (16.8, 3.25, 0.48), (lx, ly, 1.32), dark_mat, 0.05)
-    cube(target, "bulk-loco-stripe-s", (16.85, 0.08, 0.22), (lx, ly - 1.62, 1.34), yellow_mat)
-    cube(target, "bulk-loco-stripe-n", (16.85, 0.08, 0.22), (lx, ly + 1.62, 1.34), yellow_mat)
-    for ex in (-8.55, 8.55):
-        cube(target, "bulk-loco-plow", (0.45, 2.95, 0.65), (lx + ex, ly, 0.78), yellow_mat, 0.04)
-        cube(target, "bulk-loco-coupler", (0.75, 0.45, 0.35), (lx + ex * 1.04, ly, 1.05), dark_mat, 0.03)
-    cube(target, "bulk-loco-fuel", (4.8, 2.55, 0.82), (lx + 0.4, ly, 0.78), dark_mat, 0.06)
-    for bx in (-5.0, 5.0):
-        cube(target, "bulk-loco-bogie", (4.4, 2.75, 0.52), (lx + bx, ly, 0.78), dark_mat, 0.04)
-        for wx in (-1.55, 0.0, 1.55):
-            for wy in (-0.82, 0.82):
-                w = cyl(target, "bulk-loco-wheel", 0.52, 0.16, (lx + bx + wx, ly + wy, 0.52), silver_mat, 24)
+def make_container_flatcar_chassis(target, prefix, deck_mat, bogie_mat, wheel_mat, yellow_mat):
+    """Build Authentic 1:1 Chinese Railway X70 Dual-20ft Container Flatcar Chassis:
+    - True 13.40m deck (-6.70m .. +6.70m) carrying TWO 6.058m ISO 20ft containers at dx = -3.26m and +3.26m (0.462m center twistlock gap — 93.9% deck fill!).
+    - Wheel bottoms sit at Z = 0.0; Type-13 couplers reach +-7.18m for seamless 14.36m car-to-car coupling!
+    """
+    objs = [
+        cube(target, f"{prefix}-deck", (13.40, 2.96, 0.22), (0.0, 0.0, 1.19), deck_mat, 0.03),
+        cube(target, f"{prefix}-sill-s", (13.44, 0.18, 0.38), (0.0, -1.45, 1.12), yellow_mat, 0.02),
+        cube(target, f"{prefix}-sill-n", (13.44, 0.18, 0.38), (0.0, 1.45, 1.12), yellow_mat, 0.02),
+        cube(target, f"{prefix}-fishbelly-spine", (13.56, 0.62, 0.42), (0.0, 0.0, 0.92), bogie_mat, 0.02),
+        # Transverse bolster crossbeams at ends & center twistlock bridge
+        cube(target, f"{prefix}-center-bolster-w", (0.24, 2.92, 0.12), (-0.28, 0.0, 1.29), yellow_mat, 0.01),
+        cube(target, f"{prefix}-center-bolster-e", (0.24, 2.92, 0.12), (0.28, 0.0, 1.29), yellow_mat, 0.01),
+        cube(target, f"{prefix}-bogie-bolster-w", (0.34, 2.92, 0.24), (-4.65, 0.0, 1.06), bogie_mat, 0.01),
+        cube(target, f"{prefix}-bogie-bolster-e", (0.34, 2.92, 0.24), (4.65, 0.0, 1.06), bogie_mat, 0.01),
+        cube(target, f"{prefix}-endbeam-w", (0.26, 2.96, 0.40), (-6.62, 0.0, 1.12), bogie_mat, 0.02),
+        cube(target, f"{prefix}-endbeam-e", (0.26, 2.96, 0.40), (6.62, 0.0, 1.12), bogie_mat, 0.02),
+        # Underframe air brake cylinder, auxiliary air reservoir & side handbrake wheel
+        cyl(target, f"{prefix}-air-tank", 0.22, 1.45, (-1.15, -0.72, 0.84), bogie_mat, 16),
+        cyl(target, f"{prefix}-brake-cyl", 0.16, 0.92, (1.15, 0.72, 0.86), bogie_mat, 14),
+        cyl(target, f"{prefix}-handbrake", 0.24, 0.08, (-5.85, -1.52, 1.06), yellow_mat, 16),
+        # Type-13 knuckle couplers at +-7.18m (14.36m exact pitch!)
+        cube(target, f"{prefix}-coupler-w", (0.86, 0.34, 0.26), (-6.92, 0.0, 1.02), bogie_mat, 0.02),
+        cube(target, f"{prefix}-knuckle-w", (0.40, 0.44, 0.34), (-7.18, 0.0, 1.02), bogie_mat, 0.03),
+        cube(target, f"{prefix}-coupler-e", (0.86, 0.34, 0.26), (6.92, 0.0, 1.02), bogie_mat, 0.02),
+        cube(target, f"{prefix}-knuckle-e", (0.40, 0.44, 0.34), (7.18, 0.0, 1.02), bogie_mat, 0.03),
+    ]
+    objs[10].rotation_euler.y = math.radians(90)
+    objs[11].rotation_euler.y = math.radians(90)
+    objs[12].rotation_euler.x = math.radians(90)
+    # 8 ISO F-TR yellow twistlock pedestals for TWO 20ft bulk containers centered at dx = -3.26m and +3.26m (true 0.462m inter-box gap!)
+    for slot_cx in (-3.26, 3.26):
+        for lx_iso in (-2.94, 2.94):
+            for ly_iso in (-1.14, 1.14):
+                objs.append(cube(target, f"{prefix}-twistlock-{slot_cx:+.2f}-{lx_iso:+.2f}-{ly_iso:+.2f}", (0.24, 0.24, 0.12), (slot_cx + lx_iso, ly_iso, 1.34), yellow_mat, 0.01))
+    # Dual K6 2-axle freight bogies at +-4.65m (9.30m real X70 bogie centers!)
+    for bx in (-4.65, 4.65):
+        objs.append(cube(target, f"{prefix}-bogie-{bx:+.2f}", (2.56, 2.35, 0.36), (bx, 0.0, 0.56), bogie_mat, 0.03))
+        for wx in (-0.86, 0.86):
+            for wy in (-0.75, 0.75):
+                w = cyl(target, f"{prefix}-wheel-{bx:+.2f}-{wx:+.2f}-{wy:+.2f}", 0.43, 0.14, (bx + wx, wy, 0.43), wheel_mat, 22)
                 w.rotation_euler.x = math.radians(90)
-    cube(target, "bulk-loco-hood", (9.6, 2.15, 2.25), (lx + 2.4, ly, 2.68), body_mat, 0.08)
-    cube(target, "bulk-loco-band", (9.64, 2.20, 0.28), (lx + 2.4, ly, 2.55), yellow_mat)
-    cube(target, "bulk-loco-rad", (3.8, 1.65, 0.18), (lx + 4.8, ly, 3.88), dark_mat, 0.03)
-    cyl(target, "bulk-loco-exhaust", 0.24, 0.55, (lx + 1.2, ly, 4.02), dark_mat, 18)
-    cube(target, "bulk-loco-cab", (3.2, 2.95, 2.58), (lx - 3.6, ly, 2.85), body_mat, 0.08)
-    cube(target, "bulk-loco-cab-roof", (3.45, 3.08, 0.22), (lx - 3.6, ly, 4.20), silver_mat, 0.04)
-    cube(target, "bulk-loco-win-f", (0.12, 2.55, 0.88), (lx - 1.98, ly, 3.45), glass_mat)
-    cube(target, "bulk-loco-win-b", (0.12, 2.55, 0.88), (lx - 5.22, ly, 3.45), glass_mat)
-    cube(target, "bulk-loco-short-hood", (2.6, 2.15, 1.85), (lx - 6.5, ly, 2.48), body_mat, 0.08)
+                objs.append(w)
+    return objs
 
 
-def add_40_silos(
+def make_closed_20ft_bulk_container(target, prefix, offset_xyz, cyan_body_mat, white_frame_mat, yellow_mat, dark_mat):
+    """Build closed CAD cyan/white 20ft vertical-corrugated bulk container at offset_xyz (used for dual-container train wagons)."""
+    ox, oy, oz = offset_xyz
+    c_len, c_wid, c_ht = 6.058, 2.438, 2.591
+    hx, hy = c_len / 2.0, c_wid / 2.0
+    objs = [
+        cube(target, f"{prefix}-core", (c_len - 0.14, c_wid - 0.12, c_ht - 0.14), (ox, oy, oz + c_ht / 2.0), cyan_body_mat, 0.01),
+        cube(target, f"{prefix}-top-l", (c_len, 0.14, 0.14), (ox, oy - hy + 0.07, oz + c_ht - 0.07), white_frame_mat),
+        cube(target, f"{prefix}-top-r", (c_len, 0.14, 0.14), (ox, oy + hy - 0.07, oz + c_ht - 0.07), white_frame_mat),
+        cube(target, f"{prefix}-bot-l", (c_len, 0.14, 0.16), (ox, oy - hy + 0.07, oz + 0.08), white_frame_mat),
+        cube(target, f"{prefix}-bot-r", (c_len, 0.14, 0.16), (ox, oy + hy - 0.07, oz + 0.08), white_frame_mat),
+        cube(target, f"{prefix}-logo-s", (1.85, 0.03, 0.26), (ox - 0.35, oy - hy - 0.01, oz + 1.82), white_frame_mat),
+        cube(target, f"{prefix}-logo-n", (1.85, 0.03, 0.26), (ox - 0.35, oy + hy + 0.01, oz + 1.82), white_frame_mat),
+        cube(target, f"{prefix}-warn-s", (0.30, 0.03, 0.30), (ox + 2.05, oy - hy - 0.01, oz + 1.82), yellow_mat),
+        cube(target, f"{prefix}-warn-n", (0.30, 0.03, 0.30), (ox + 2.05, oy + hy + 0.01, oz + 1.82), yellow_mat),
+        # Top loading hatches
+        cyl(target, f"{prefix}-hatch-1", 0.30, 0.10, (ox - 1.6, oy, oz + c_ht + 0.03), white_frame_mat, 16),
+        cyl(target, f"{prefix}-hatch-2", 0.30, 0.10, (ox + 1.6, oy, oz + c_ht + 0.03), white_frame_mat, 16),
+    ]
+    for ex_c in (-hx + 0.07, hx - 0.07):
+        for ey_c in (-hy + 0.07, hy - 0.07):
+            objs.append(cube(target, f"{prefix}-post-{ex_c:+.1f}-{ey_c:+.1f}", (0.15, 0.15, c_ht), (ox + ex_c, oy + ey_c, oz + c_ht / 2.0), white_frame_mat))
+    for corr_i in range(16):
+        cx_corr = ox - 2.55 + corr_i * (5.10 / 15.0)
+        for sy_w in (-hy + 0.02, hy - 0.02):
+            objs.append(cube(target, f"{prefix}-rib-{corr_i}-{sy_w:+.1f}", (0.12, 0.05, c_ht - 0.32), (cx_corr, oy + sy_w, oz + c_ht / 2.0), cyan_body_mat))
+    # End door locking bars on -X end
+    for ly_bar in (-0.82, -0.34, 0.34, 0.82):
+        objs.append(cyl(target, f"{prefix}-lockbar-{ly_bar:+.2f}", 0.022, 2.25, (ox - hx - 0.02, oy + ly_bar, oz + 1.30), dark_mat, 10))
+    return objs
+
+
+def add_40_silos_and_4_boxes(
     target,
     cement_shell_mat,
     flyash_shell_mat,
@@ -250,62 +400,110 @@ def add_40_silos(
     emerald_glow,
     yellow_mat,
     silver_mat,
+    box_mats,
+    sign_mats,
 ):
-    """Build all 40 active 3000T silos (Φ12m × 33.38m) with 64-seg smooth shells, stiffener rings, ladders, 8 columns & baghouses."""
+    """Build all 40 3000T silos with CAD 12-column bidirectional clear grid (Z_cone >= 4.85m),
+    outer roof baghouses, and 4 colored CAD module boundary boxes + signs.
+    """
+    # CAD 12-column cross-shaped grid leaving 5.0m clear lane BOTH North-South and East-West!
+    col_grid_12 = (
+        (-5.25, -2.45), (-5.25, 2.45), (5.25, -2.45), (5.25, 2.45),
+        (-2.45, -5.25), (2.45, -5.25), (-2.45, 5.25), (2.45, 5.25),
+        (-2.45, -2.45), (-2.45, 2.45), (2.45, -2.45), (2.45, 2.45),
+    )
     for s in BULK["silos"]:
         sx, sy = local(s["cadX"], s["cadY"])
         r = s.get("diameterM", 12.0) / 2.0  # 6.0m
         is_cement = s.get("material", s.get("cargo")) == "cement"
         shell_mat = cement_shell_mat if is_cement else flyash_shell_mat
         accent = emerald_glow if is_cement else cyan_glow
+        is_south_row = s.get("row") == "B"
 
-        # Reinforced circular concrete foundation ring with drive-through road pad flush with silo service lane
-        cyl(target, f"{s['id']}-pad-outer", r + 0.85, 0.10, (sx, sy, -0.03), dark_mat, 32)
-        cube(target, f"{s['id']}-drive-lane-w", (r * 2 + 1.4, 0.18, 0.04), (sx, sy - 2.95, 0.01), yellow_mat)
-        cube(target, f"{s['id']}-drive-lane-e", (r * 2 + 1.4, 0.18, 0.04), (sx, sy + 2.95, 0.01), yellow_mat)
+        # Flush circular concrete foundation pad + Transverse North-South yellow wheel-guide lines (横向倒车进仓!)
+        cyl(target, f"{s['id']}-pad-outer", r + 0.65, 0.08, (sx, sy, -0.02), dark_mat, 32)
+        cube(target, f"{s['id']}-ns-guide-w", (0.16, 11.4, 0.03), (sx - 1.95, sy, 0.015), yellow_mat)
+        cube(target, f"{s['id']}-ns-guide-e", (0.16, 11.4, 0.03), (sx + 1.95, sy, 0.015), yellow_mat)
 
-        # 8 Round Tubular Steel Support Columns (Φ650mm) arranged to leave clear 5.8m drive-through truck lane along X
-        col_angles_deg = (26, 62, 118, 154, 206, 242, 298, 334)
-        col_pts = []
-        for deg in col_angles_deg:
-            rad = math.radians(deg)
-            px, py = sx + (r - 0.58) * math.cos(rad), sy + (r - 0.58) * math.sin(rad)
-            col_pts.append((px, py))
-            cyl(target, f"{s['id']}-leg-pedestal-{deg}", 0.48, 0.95, (px, py, 0.475), dark_mat, 14)
-            cyl(target, f"{s['id']}-leg-col-{deg}", 0.34, 6.8, (px, py, 3.6), leg_steel_mat, 16)
-        # Cross wind-bracing on non-drive-through bays (North & South sides)
-        for p_a, p_b in ((col_pts[0], col_pts[1]), (col_pts[1], col_pts[2]), (col_pts[2], col_pts[3]), (col_pts[4], col_pts[5]), (col_pts[5], col_pts[6]), (col_pts[6], col_pts[7])):
-            beam(target, f"{s['id']}-wind-brace-1", (p_a[0], p_a[1], 1.2), (p_b[0], p_b[1], 6.4), 0.16, leg_steel_mat)
-            beam(target, f"{s['id']}-wind-brace-2", (p_b[0], p_b[1], 1.2), (p_a[0], p_a[1], 6.4), 0.16, leg_steel_mat)
+        # 12 Steel Support Columns on Concrete Pedestals (ZERO bracing across N-S or E-W drive lanes!)
+        for c_idx, (cdx, cdy) in enumerate(col_grid_12):
+            px, py = sx + cdx, sy + cdy
+            cube(target, f"{s['id']}-ped-{c_idx}", (0.64, 0.64, 0.92), (px, py, 0.46), dark_mat, 0.02)
+            cyl(target, f"{s['id']}-col-{c_idx}", 0.25, 6.25, (px, py, 4.02), leg_steel_mat, 14)
 
-        # Heavy lower ring girder at Z = 6.9m & Conical Discharge Hopper
-        cyl(target, f"{s['id']}-ring-girder", r + 0.26, 0.68, (sx, sy, 6.95), leg_steel_mat, 40)
-        cone(target, f"{s['id']}-hopper", r - 0.22, 1.35, 3.3, (sx, sy, 5.25), shell_mat, 32)
-        cyl(target, f"{s['id']}-valve-box", 1.15, 0.72, (sx, sy, 3.45), yellow_mat, 18)
+        # Corner-quadrant high tie-beams ONLY outside the +-2.45m cross-shaped truck lanes (Z = 6.5m)
+        for qx in (-1, 1):
+            for qy in (-1, 1):
+                beam(target, f"{s['id']}-quad-tie-x-{qx}-{qy}", (sx + qx * 2.45, sy + qy * 2.45, 6.75), (sx + qx * 5.25, sy + qy * 2.45, 6.75), 0.22, leg_steel_mat)
+                beam(target, f"{s['id']}-quad-tie-y-{qx}-{qy}", (sx + qx * 2.45, sy + qy * 2.45, 6.75), (sx + qx * 2.45, sy + qy * 5.25, 6.75), 0.22, leg_steel_mat)
 
-        # Main 48-segment Smooth Cylindrical Silo Body (Z = 7.2m .. 31.2m)
-        cyl(target, f"{s['id']}-body", r, 24.0, (sx, sy, 19.2), shell_mat, 48)
-        # 5 Structural Stiffener Flange Rings + 2 Color Identification Collars
-        for z_stiff in (10.8, 14.8, 18.8, 22.8, 26.8):
+        # Heavy lower ring girder at Z = 7.15m & High-Clearance Conical Discharge Hopper (cone bottom Z = 4.90m!)
+        cyl(target, f"{s['id']}-ring-girder", r + 0.24, 0.64, (sx, sy, 7.15), leg_steel_mat, 40)
+        cone(target, f"{s['id']}-hopper", r - 0.20, 1.25, 1.95, (sx, sy, 6.08), shell_mat, 32)
+        cyl(target, f"{s['id']}-valve-box", 0.98, 0.42, (sx, sy, 4.98), yellow_mat, 18)
+
+        # Main 48-segment Smooth Cylindrical Silo Body (Z = 7.35m .. 31.35m)
+        cyl(target, f"{s['id']}-body", r, 24.0, (sx, sy, 19.35), shell_mat, 48)
+        for z_stiff in (11.0, 15.0, 19.0, 23.0, 27.0):
             cyl(target, f"{s['id']}-stiffener-{z_stiff}", r + 0.12, 0.18, (sx, sy, z_stiff), silver_mat, 36)
-        for z_band in (12.8, 28.8):
-            cyl(target, f"{s['id']}-id-collar-{z_band}", r + 0.15, 0.42, (sx, sy, z_band), accent, 40)
+        for z_band in (13.0, 29.0):
+            cyl(target, f"{s['id']}-id-collar-{z_band}", r + 0.15, 0.40, (sx, sy, z_band), accent, 40)
 
-        # External Caged Maintenance Ladder on South-East quadrant (45°)
-        lad_ang = math.radians(-45 if s["row"] == "south" else 45)
+        # External Caged Maintenance Ladder on outer quadrant (never blocking N-S lane)
+        lad_ang = math.radians(-45 if is_south_row else 45)
         lx_lad = sx + (r + 0.38) * math.cos(lad_ang)
         ly_lad = sy + (r + 0.38) * math.sin(lad_ang)
-        cube(target, f"{s['id']}-ladder-rail", (0.12, 0.52, 26.5), (lx_lad, ly_lad, 18.2), yellow_mat)
+        cube(target, f"{s['id']}-ladder-rail", (0.12, 0.50, 26.2), (lx_lad, ly_lad, 18.4), yellow_mat)
         for z_cage in range(9, 32, 3):
-            cyl(target, f"{s['id']}-ladder-hoop-{z_cage}", 0.46, 0.10, (lx_lad, ly_lad, float(z_cage)), yellow_mat, 14)
+            cyl(target, f"{s['id']}-ladder-hoop-{z_cage}", 0.44, 0.10, (lx_lad, ly_lad, float(z_cage)), yellow_mat, 14)
 
-        # Conical Silo Roof + 360° Perimeter Safety Handrail Ring + Pulse-Jet Baghouse Dust Collector
-        cone(target, f"{s['id']}-roof", r + 0.24, 1.45, 2.3, (sx, sy, 32.35), leg_steel_mat, 48)
-        cyl(target, f"{s['id']}-roof-rail-top", r + 0.18, 0.08, (sx, sy, 32.25), yellow_mat, 36)
-        cyl(target, f"{s['id']}-baghouse-body", 1.12, 2.65, (sx - 1.35, sy, 34.4), silver_mat, 20)
-        cyl(target, f"{s['id']}-baghouse-cap", 1.24, 0.24, (sx - 1.35, sy, 35.8), accent, 20)
-        cube(target, f"{s['id']}-blower-fan", (1.15, 0.95, 0.95), (sx + 1.25, sy, 33.8), yellow_mat, 0.04)
-        cyl(target, f"{s['id']}-radar-gauge", 0.28, 0.75, (sx, sy + 1.65, 33.6), accent, 12)
+        # Conical Silo Roof + Perimeter Handrail + CAD Outer-Edge Yellow Roof Baghouse Dust Collector
+        cone(target, f"{s['id']}-roof", r + 0.24, 1.35, 2.2, (sx, sy, 32.45), leg_steel_mat, 48)
+        cyl(target, f"{s['id']}-roof-rail-top", r + 0.18, 0.08, (sx, sy, 32.38), yellow_mat, 36)
+        dc_dy = -3.75 if is_south_row else 3.65
+        cube(target, f"{s['id']}-roof-baghouse", (1.85, 1.85, 2.35), (sx, sy + dc_dy, 33.95), yellow_mat, 0.04)
+        cube(target, f"{s['id']}-roof-baghouse-cap", (2.02, 2.02, 0.20), (sx, sy + dc_dy, 35.20), accent, 0.02)
+        cyl(target, f"{s['id']}-radar-gauge", 0.26, 0.72, (sx + 1.85, sy + dc_dy * 0.55, 33.65), accent, 12)
+
+    # 4 Colored CAD Silo Group Boxes (Red 4x2 Cement / Blue 6x2 Fly-Ash I / Green 5x2 Fly-Ash II / Yellow 5x2 Fly-Ash III)
+    sign_x_by_mod = {
+        "SILO-MOD-01": 3795.0,
+        "SILO-MOD-02": 3865.0,
+        "SILO-MOD-03": 3921.0,
+        "SILO-MOD-04": 3991.0,
+    }
+    for mod in BULK.get("siloModules", []):
+        mid = mod["id"]
+        bx0_cad, by0_cad, bx1_cad, by1_cad = mod["bounds"]
+        bx0, by0 = local(bx0_cad, by0_cad)
+        bx1, by1 = local(bx1_cad, by1_cad)
+        b_mat = box_mats.get(mod.get("boxColor", "blue"), cyan_glow)
+        mod_w = bx1 - bx0
+        mod_d = by1 - by0
+        mod_cx = (bx0 + bx1) / 2.0
+        mod_cy = (by0 + by1) / 2.0
+
+        # Ground-level West & East colored boundary curbs + flush painted North/South group stripes (truck-friendly!)
+        cube(target, f"{mid}-curb-west", (0.28, mod_d, 0.14), (bx0, mod_cy, 0.07), b_mat, 0.02)
+        cube(target, f"{mid}-curb-east", (0.28, mod_d, 0.14), (bx1, mod_cy, 0.07), b_mat, 0.02)
+        cube(target, f"{mid}-stripe-south", (mod_w, 0.30, 0.03), (mod_cx, by0, 0.015), b_mat)
+        cube(target, f"{mid}-stripe-north", (mod_w, 0.30, 0.03), (mod_cx, by1, 0.015), b_mat)
+
+        # Rooftop colored group boundary frame ring at Z = 32.65m (makes the 4 CAD color boxes unmistakable from bird's-eye!)
+        cube(target, f"{mid}-roof-frame-s", (mod_w, 0.24, 0.24), (mod_cx, by0 + 0.35, 32.65), b_mat, 0.02)
+        cube(target, f"{mid}-roof-frame-n", (mod_w, 0.24, 0.24), (mod_cx, by1 - 0.35, 32.65), b_mat, 0.02)
+        cube(target, f"{mid}-roof-frame-w", (0.24, mod_d - 0.7, 0.24), (bx0 + 0.2, mod_cy, 32.65), b_mat, 0.02)
+        cube(target, f"{mid}-roof-frame-e", (0.24, mod_d - 0.7, 0.24), (bx1 - 0.2, mod_cy, 32.65), b_mat, 0.02)
+
+        # Centered South-facing rooftop group signboard (clear of elevator towers!)
+        sg_cad_x = sign_x_by_mod.get(mid, (bx0_cad + bx1_cad) / 2.0)
+        sg_x, sg_y = local(sg_cad_x, by0_cad + 1.1)
+        sg_mat = sign_mats.get(mid)
+        if sg_mat is not None:
+            sg_w = 16.5 if mid == "SILO-MOD-01" else 18.5
+            add_signboard(target, f"SIGN-{mid}", width=sg_w, height=4.2, loc=(sg_x, sg_y, 37.2), sign_mat=sg_mat, facing="-Y", thickness=0.24)
+            for pdx in (-sg_w * 0.32, sg_w * 0.32):
+                cube(target, f"SIGN-{mid}-post-{pdx:+.1f}", (0.28, 0.28, 4.8), (sg_x + pdx, sg_y + 0.2, 34.4), leg_steel_mat)
 
 
 def add_reserved_silo_rings(target, ring_mat, amber_mat):
@@ -324,227 +522,490 @@ def add_reserved_silo_rings(target, ring_mat, amber_mat):
         cx_val += 14.0
 
 
+def add_cad_sloped_air_slides(target, steel_mat, airslide_cyan_mat, white_mat, yellow_mat):
+    """Build CAD 1:1 Dual-Rule 7.0-deg Gravity-Sloped Air Slides (28 polylines, 10m physical gaps between 4 boxes):
+    - NO North-row East-West gallery!
+    - Elevator top discharge (+38.79m for Cement Mod 1; +40.51m for Fly-Ash Mod 2/3/4) feeds South Row B (Y=1554.05) at 7.0 deg.
+    - South Row B main trunk slopes 7.0 deg down East & West (2+2 for Mod 1, 3+3 for Mod 2, 3+2 asymmetric for Mod 3 & 4).
+    - 20 Comb-like transverse branches slope 7.0 deg North (1554.05 -> 1568.05) into Row A silos.
+    """
+    tan_7 = math.tan(math.radians(7.0))  # 0.1227846
+    silos_by_mod = {}
+    for s in BULK["silos"]:
+        if s["row"] == "B":
+            mod_key = s.get("moduleId") or f"SILO-MOD-0{s.get('moduleIndex', 1)}"
+            silos_by_mod.setdefault(mod_key, []).append(s["cadX"])
+    for k in silos_by_mod:
+        silos_by_mod[k].sort()
+
+    complex_by_mod = {
+        "SILO-MOD-01": BULK["unloadingComplexes"][0],
+        "SILO-MOD-02": BULK["unloadingComplexes"][1],
+        "SILO-MOD-03": BULK["unloadingComplexes"][2],
+        "SILO-MOD-04": BULK["unloadingComplexes"][3],
+    }
+    south_cad_y, north_cad_y = BULK["siloRowCentersY"][0], BULK["siloRowCentersY"][1]  # 1554.048, 1568.048
+
+    for mod in BULK.get("siloModules", []):
+        mid = mod["id"]
+        cols_cad_x = silos_by_mod.get(mid, [])
+        rm = complex_by_mod.get(mid)
+        if not cols_cad_x or not rm:
+            continue
+        apex_z = mod.get("airSlideApexZ", 38.79 if mod["material"] == "cement" else 40.51)
+        elv_cad_x, elv_cad_y = rm["elevatorCadX"], rm["elevatorCadY"]
+        ex, ey = local(elv_cad_x, elv_cad_y)
+        _, sy_south = local(elv_cad_x, south_cad_y)
+        _, sy_north = local(elv_cad_x, north_cad_y)
+
+        # 1. Elevator head -> South Row B main distributor junction (7.0 deg downward slope!)
+        dy_feed = south_cad_y - elv_cad_y  # ~9.0m
+        z_junc = apex_z - dy_feed * tan_7
+        rect_beam(target, f"{mid}-as-feed-trough", (ex, ey + 1.4, apex_z - 0.17), (ex, sy_south, z_junc), 0.78, 0.56, airslide_cyan_mat)
+        rect_beam(target, f"{mid}-as-feed-plenum", (ex, ey + 1.4, apex_z + 0.16), (ex, sy_south, z_junc + 0.33), 0.84, 0.14, white_mat)
+        cyl(target, f"{mid}-as-distributor", 0.72, 1.15, (ex, sy_south, z_junc), white_mat, 20)
+
+        # 2. South Row B East & West 7.0-deg sloped main wings (ONLY within this module — 10m physical gap to neighbors!)
+        x_west_cad, x_east_cad = cols_cad_x[0], cols_cad_x[-1]
+        xw, _ = local(x_west_cad, south_cad_y)
+        xe, _ = local(x_east_cad, south_cad_y)
+        zw_end = z_junc - abs(elv_cad_x - x_west_cad) * tan_7
+        ze_end = z_junc - abs(x_east_cad - elv_cad_x) * tan_7
+
+        for tag_w, x_end, z_end in (("west", xw, zw_end), ("east", xe, ze_end)):
+            rect_beam(target, f"{mid}-as-main-{tag_w}", (ex, sy_south, z_junc), (x_end, sy_south, z_end), 0.72, 0.52, airslide_cyan_mat)
+            rect_beam(target, f"{mid}-as-cap-{tag_w}", (ex, sy_south, z_junc + 0.30), (x_end, sy_south, z_end + 0.30), 0.78, 0.12, white_mat)
+            rect_beam(target, f"{mid}-as-walk-{tag_w}", (ex, sy_south - 0.75, z_junc - 0.22), (x_end, sy_south - 0.75, z_end - 0.22), 0.62, 0.10, steel_mat)
+            rect_beam(target, f"{mid}-as-rail-{tag_w}", (ex, sy_south - 1.05, z_junc + 0.55), (x_end, sy_south - 1.05, z_end + 0.55), 0.07, 0.07, yellow_mat)
+
+        # 3. Comb-like 7.0-deg North-going transverse branches (1554.05 -> 1568.05) + vertical drop chutes & trestle bents
+        ns_run = north_cad_y - south_cad_y  # 14.0m
+        for c_cad_x in cols_cad_x:
+            cx_loc, _ = local(c_cad_x, south_cad_y)
+            z_col_south = z_junc - abs(c_cad_x - elv_cad_x) * tan_7
+            z_col_north = z_col_south - ns_run * tan_7
+
+            # Vertical support bents & feed drop pipe into South Row B silo center (Z = 33.3m)
+            cyl(target, f"{mid}-drop-B-{c_cad_x:.0f}", 0.26, max(0.6, z_col_south - 33.2), (cx_loc, sy_south, (z_col_south + 33.2) / 2.0), white_mat, 14)
+            for sdx in (-0.42, 0.42):
+                h_sup_s = max(0.5, z_col_south - 33.35)
+                cube(target, f"{mid}-sup-B-{c_cad_x:.0f}-{sdx:+.2f}", (0.16, 0.16, h_sup_s), (cx_loc + sdx, sy_south - 0.45, 33.35 + h_sup_s / 2.0), steel_mat)
+
+            # Sloped 7.0-deg North branch trough from Row B to Row A
+            rect_beam(target, f"{mid}-as-branch-{c_cad_x:.0f}", (cx_loc, sy_south, z_col_south - 0.08), (cx_loc, sy_north, z_col_north), 0.58, 0.44, airslide_cyan_mat)
+            rect_beam(target, f"{mid}-as-branch-cap-{c_cad_x:.0f}", (cx_loc, sy_south, z_col_south + 0.18), (cx_loc, sy_north, z_col_north + 0.26), 0.64, 0.10, white_mat)
+            # Mid-span steel trestle bent between Row B and Row A
+            mid_y = (sy_south + sy_north) / 2.0
+            mid_z = (z_col_south + z_col_north) / 2.0
+            for sdx in (-0.48, 0.48):
+                h_mid = max(1.2, mid_z - 31.8)
+                cube(target, f"{mid}-sup-mid-{c_cad_x:.0f}-{sdx:+.2f}", (0.16, 0.16, h_mid), (cx_loc + sdx, mid_y, 31.8 + h_mid / 2.0), steel_mat)
+            # Vertical drop pipe into North Row A silo center
+            cyl(target, f"{mid}-drop-A-{c_cad_x:.0f}", 0.26, max(0.4, z_col_north - 33.2), (cx_loc, sy_north, (z_col_north + 33.2) / 2.0), white_mat, 14)
+
+
 def add_unloading_rooms_and_elevators(
     target,
-    room_mat,
+    dark_shed_mat,
+    red_frame_mat,
+    white_frame_mat,
+    cyan_bag_mat,
+    green_hood_mat,
+    pit_magenta_mat,
     steel_mat,
     dark_mat,
-    cyan_glow,
-    amber_mat,
     yellow_mat,
     silver_mat,
-    glass_mat,
+    amber_mat,
+    sign_hopper_mat,
+    sign_exhaust_mat,
 ):
-    """Build 4 Unloading Complexes strictly matching D:\\CAD\\dalian.dxf plan (03) & elevation (09):
-    - 4 Parallel EAST-WEST Steel Rails per group (parallel to 货1/货2, gauge=3.50m, Y=1523.85 & Y=1529.55, X=3784.44..3806.94+dx)
-    - East Open-Sky Waiting Berth (X=3799.2+dx) + East Tilter Unloading Steel Frame (X=3783.89..3791.89+dx)
-    - Overhead Suction Ducts routing from top bellows hoods WEST into the West Workroom (翻箱机后方工作室, X=3778.19..3783.89+dx)
-    - Transparent-Windowed Workroom housing twin Cyclone Separators + Internal Workroom Belt Conveyor (Z=1.65m)
-    - Enclosed Belt Conveyor Gallery going straight NORTH (X=3781.04+dx) from Workroom -> 40m Bucket Elevator -> Silo Air-Slides
-    - Dual West Pulse-Jet Baghouse Dust Collectors (CAD item 9) & Air Compressor Station (空压机房 2*55kW)."""
+    """Build 4 Unloading Complexes strictly 1:1 per CAD A-A剖面图 (media_1795573574828_8e5bfc56.png) & Plan:
+    1. Unified 13.70m x 11.40m x 9.90m dark vertical-corrugated semi-enclosed unloading shed (4 white/red steel columns + cyan base gussets + concrete pedestals + Z=3.5/6.5m red girts; South wall cutaway window so 75-deg forward tilt & hopper are crystal-clear; East end open).
+    2. East-West yellow tipper rails stopping cleanly at East edge of the underground pit (X = 3784.05..3806.94 + dx).
+    3. Deep underground concrete pit (Z = 0..-5.20m) + open ground grating + white dual handrails (Z = 0..1.52m) + white 42m3 conical hopper (Z = +0.65..-2.92m) + green/yellow bottom feeder valve + UNDERGROUND conveyor tunnel north into 40m bucket elevator underground boot!
+    4. Indoor green 45-deg sloped dust hood + white cross-wall duct (Z=6.4m) -> outdoor dual parallel cyan high-frame pulse-jet baghouse dust collectors (cyan top guardrails, red pulse manifold + 7 white valves, dual lower pyramidal hoppers, 3 braced legs, green 13-deg sloped screw conveyor returning dust into 42m3 hopper, white S-curved downward exhaust duct with arrow sign, damped ground fan, 8.98m 7-ringed stack, West 2x55kW compressor house, and exact-centered 4.0x6.0m 510kW electrical room).
+    """
     complexes = BULK["unloadingComplexes"]
 
-    for idx, rm in enumerate(complexes):
+    for rm in complexes:
         dx_mod = rm["cadX"] - 3785.04
-        work_x, work_cy = local(rm.get("workroomX", 3781.04 + dx_mod), rm.get("cadY", 1526.70))
-        unload_x, _ = local(rm.get("tipperUnloadX", 3787.89 + dx_mod), 1526.70)
+        hopper_cad_x = rm.get("hopperCenterX", 3781.04 + dx_mod)
+        hopper_x, work_cy = local(hopper_cad_x, rm.get("cadY", 1526.70))
         wait_x, _ = local(rm.get("tipperWaitX", 3799.20 + dx_mod), 1526.70)
-        rail_x0, _ = local(rm.get("tipperRailMinX", 3784.44 + dx_mod), 1526.70)
+        rail_x0, _ = local(hopper_cad_x + 3.02, 1526.70)  # Stops right at East pit foundation!
         rail_x1, _ = local(rm.get("tipperRailMaxX", 3806.94 + dx_mod), 1526.70)
         south_y = local(rm["cadX"], rm.get("tipperSouthY", 1523.85))[1]
         north_y = local(rm["cadX"], rm.get("tipperNorthY", 1529.55))[1]
-        half_gauge = rm.get("tipperRailGaugeM", 3.50) / 2.0  # 1.75m exact CAD gauge
-        accent = emerald_mat_global if rm["material"] == "cement" else cyan_glow
+        half_gauge = rm.get("tipperRailGaugeM", 3.50) / 2.0  # 1.75m
 
-        # 1. Concrete Foundation Apron beneath the East-West Rails + Raised Workroom Floor (+0.04m)
-        pad_x0 = work_x - 3.2
-        pad_x1 = rail_x1 + 1.6
-        cube(target, f"{rm['id']}-runway-pad", (pad_x1 - pad_x0, 13.0, 0.12), ((pad_x0 + pad_x1) / 2.0, work_cy, -0.06), dark_mat, 0.02)
-        # Raised Indoor Workroom Floor Slab (+0.04m) under West Workroom (X: work_x - 2.85 .. work_x + 2.85)
-        cube(target, f"{rm['id']}-workroom-floor", (5.9, 11.6, 0.10), (work_x, work_cy, 0.00), steel_mat, 0.02)
-
-        # 2. 4 Parallel EAST-WEST Steel Rails per Group (STRICTLY PARALLEL TO 货1 / 货2!)
-        rail_len = rail_x1 - rail_x0  # 22.50m
-        rail_cx = (rail_x0 + rail_x1) / 2.0
+        # ---------------------------------------------------------------------
+        # 1. East-West Tipper Rail Runway (East of Pit: X = rail_x0 .. rail_x1)
+        # ---------------------------------------------------------------------
+        runway_len = rail_x1 - rail_x0
+        runway_cx = (rail_x0 + rail_x1) / 2.0
+        cube(target, f"{rm['id']}-runway-pad", (runway_len + 1.8, 12.6, 0.10), (runway_cx + 0.5, work_cy, -0.05), dark_mat, 0.02)
         for unit_tag, uy in (("south", south_y), ("north", north_y)):
             for r_side, r_dy in (("s", -half_gauge), ("n", half_gauge)):
                 ry_pos = uy + r_dy
-                cube(target, f"{rm['id']}-ew-plinth-{unit_tag}-{r_side}", (rail_len, 0.42, 0.10), (rail_cx, ry_pos, 0.01), dark_mat, 0.01)
-                cube(target, f"{rm['id']}-ew-rail-{unit_tag}-{r_side}", (rail_len, 0.14, 0.12), (rail_cx, ry_pos, 0.08), yellow_mat, 0.01)
-                # End rail buffer stops at West unloading end & East open-sky end
-                for stop_x in (rail_x0 - 0.15, rail_x1 + 0.15):
-                    cube(target, f"{rm['id']}-stop-{unit_tag}-{r_side}-{stop_x:.1f}", (0.38, 0.42, 0.42), (stop_x, ry_pos, 0.22), amber_mat, 0.02)
+                cube(target, f"{rm['id']}-ew-plinth-{unit_tag}-{r_side}", (runway_len, 0.42, 0.10), (runway_cx, ry_pos, 0.02), dark_mat, 0.01)
+                cube(target, f"{rm['id']}-ew-rail-{unit_tag}-{r_side}", (runway_len, 0.15, 0.14), (runway_cx, ry_pos, 0.10), yellow_mat, 0.01)
+                # Wheel stops at West pit edge & East runway end
+                cube(target, f"{rm['id']}-stop-w-{unit_tag}-{r_side}", (0.28, 0.38, 0.34), (rail_x0 + 0.05, ry_pos, 0.22), red_frame_mat, 0.02)
+                cube(target, f"{rm['id']}-stop-e-{unit_tag}-{r_side}", (0.34, 0.40, 0.40), (rail_x1 + 0.12, ry_pos, 0.24), amber_mat, 0.02)
+            # East open-sky gantry drop markings
+            cube(target, f"{rm['id']}-wait-mark-w-{unit_tag}", (0.18, 4.2, 0.03), (wait_x - 3.4, uy, 0.02), yellow_mat)
+            cube(target, f"{rm['id']}-wait-mark-e-{unit_tag}", (0.18, 4.2, 0.03), (wait_x + 3.4, uy, 0.02), yellow_mat)
 
-            # East Open-Sky Waiting Berth yellow ground safety markings (where gantry drops 20ft container!)
-            cube(target, f"{rm['id']}-wait-mark-w-{unit_tag}", (0.18, 4.4, 0.03), (wait_x - 3.6, uy, 0.02), yellow_mat)
-            cube(target, f"{rm['id']}-wait-mark-e-{unit_tag}", (0.18, 4.4, 0.03), (wait_x + 3.6, uy, 0.02), yellow_mat)
+        # ---------------------------------------------------------------------
+        # 2. Unified 13.70m x 11.40m x 9.90m Dark Corrugated Semi-Enclosed Shed
+        #    CAD X: 3778.19 .. 3791.89 + dx (hopper_x - 2.85 .. hopper_x + 10.85)
+        # ---------------------------------------------------------------------
+        shed_x0 = hopper_x - 2.85
+        shed_x1 = hopper_x + 10.85
+        shed_w = shed_x1 - shed_x0  # 13.70m
+        shed_cx = (shed_x0 + shed_x1) / 2.0
+        shed_d = 11.40
+        shed_h = 9.75
+        col_xs = (shed_x0, hopper_x + 2.85, hopper_x + 6.85, shed_x1)
 
-        # 3. East Bay — Open-Truss Tilter Unloading Steel Portal Frame (X: 3783.89..3791.89+dx, H=9.70m per CAD elevation)
-        #    Open steel portal girders & cross beams (NO opaque lid!) so top bellows + overhead suction pipe are 100% visible!
-        canopy_h = 9.70
-        bay_x0 = work_x + 2.85   # 3783.89+dx (shared portal line with West Workroom)
-        bay_x1 = work_x + 10.85  # 3791.89+dx (East end of unloading frame per CAD)
-        bay_cx = (bay_x0 + bay_x1) / 2.0
-        bay_w = bay_x1 - bay_x0  # 8.0m
-        for col_y in (work_cy - 5.70, work_cy, work_cy + 5.70):
-            cube(target, f"{rm['id']}-east-col-{col_y:.1f}", (0.34, 0.34, canopy_h), (bay_x1, col_y, canopy_h / 2.0), steel_mat)
-            # Longitudinal overhead roof steel tie-beam connecting Workroom to East columns
-            cube(target, f"{rm['id']}-bay-beam-{col_y:.1f}", (bay_w + 0.3, 0.32, 0.42), (bay_cx, col_y, canopy_h), steel_mat, 0.02)
-        # Transverse overhead cross-beams & slim accent fascia strip on East gable
-        cube(target, f"{rm['id']}-bay-cross-e", (0.34, 11.8, 0.46), (bay_x1, work_cy, canopy_h), steel_mat, 0.02)
-        cube(target, f"{rm['id']}-bay-cross-mid", (0.28, 11.6, 0.36), (unload_x - 0.33, work_cy, canopy_h - 0.10), steel_mat, 0.02)
-        cube(target, f"{rm['id']}-bay-trim-s", (bay_w + 0.4, 0.16, 0.22), (bay_cx, work_cy - 5.82, canopy_h + 0.12), accent)
-        cube(target, f"{rm['id']}-bay-trim-e", (0.16, 11.8, 0.22), (bay_x1 + 0.20, work_cy, canopy_h + 0.12), accent)
+        # 4 Bents of CAD White-Flange Red-Web Columns + Concrete Pedestals + Cyan Base Gussets
+        for c_i, cx_col in enumerate(col_xs):
+            for cy_col in (work_cy - shed_d / 2.0, work_cy + shed_d / 2.0):
+                cube(target, f"{rm['id']}-col-ped-{c_i}-{cy_col:.1f}", (0.78, 0.78, 0.52), (cx_col, cy_col, 0.26), silver_mat, 0.02)
+                cube(target, f"{rm['id']}-col-gusset-{c_i}-{cy_col:.1f}", (0.58, 0.42, 0.44), (cx_col, cy_col, 0.72), cyan_bag_mat, 0.01)
+                cube(target, f"{rm['id']}-col-flange-{c_i}-{cy_col:.1f}", (0.36, 0.34, shed_h - 0.50), (cx_col, cy_col, (shed_h + 0.50) / 2.0), white_frame_mat, 0.01)
+                cube(target, f"{rm['id']}-col-web-{c_i}-{cy_col:.1f}", (0.16, 0.38, shed_h - 0.54), (cx_col, cy_col, (shed_h + 0.50) / 2.0), red_frame_mat)
 
-        # Dual Overhead Bellows Hood Collars + PROMINENT Overhead Negative-Pressure Suction Pipes
-        # routing from top of tilted container (X=unload_x-0.33, Z=9.0m) WEST directly into the Workroom (X=work_x, Z=8.65m)!
-        for unit_tag, uy in (("south", south_y), ("north", north_y)):
-            chute_x = unload_x - 0.33
-            # Overhead bellows hood manifold anchored under cross-beam at Z=9.15m
-            cyl(target, f"{rm['id']}-bellows-hood-{unit_tag}", 0.68, 0.58, (chute_x, uy, 9.15), silver_mat, 24)
-            cyl(target, f"{rm['id']}-bellows-collar-{unit_tag}", 0.76, 0.16, (chute_x, uy, 8.85), accent, 24)
-            # Horizontal overhead pneumatic suction pipe routing WEST into the Workroom Cyclone!
-            beam(target, f"{rm['id']}-suction-pipe-{unit_tag}", (chute_x, uy, 9.05), (work_x, uy, 8.65), 0.56, silver_mat)
-            # Glowing cyan flow-direction flange collars along the overhead suction duct
-            for f_frac in (0.25, 0.55, 0.82):
-                fx = chute_x + (work_x - chute_x) * f_frac
-                fz = 9.05 + (8.65 - 9.05) * f_frac
-                cube(target, f"{rm['id']}-suction-ring-{unit_tag}-{f_frac:.2f}", (0.24, 0.76, 0.76), (fx, uy, fz), accent, 0.02)
+        # Red Horizontal Structural Girts at Z = 3.50m & Z = 6.50m (exact CAD A-A section detail!)
+        for z_girt in (3.50, 6.50):
+            cube(target, f"{rm['id']}-girt-n-{z_girt}", (shed_w, 0.18, 0.16), (shed_cx, work_cy + shed_d / 2.0 - 0.05, z_girt), red_frame_mat)
+            cube(target, f"{rm['id']}-girt-s-{z_girt}", (shed_w, 0.16, 0.14), (shed_cx, work_cy - shed_d / 2.0 + 0.05, z_girt), red_frame_mat)
 
-        # 4. West Chamber — THE UNLOADING WORKROOM (`翻箱机后方工作室 / 卸料室`, X: 3778.19..3783.89+dx, H=9.70m)
-        #    Architectural dark steel roof + cutaway crystal-clear viewing frames so Cyclone Separators + Internal Belt Conveyor shine!
-        wr_w = 5.70
-        wr_d = 11.40
-        for cx_w in (work_x - wr_w / 2.0, work_x + wr_w / 2.0):
-            for cy_w in (work_cy - wr_d / 2.0, work_cy, work_cy + wr_d / 2.0):
-                cube(target, f"{rm['id']}-wr-col-{cx_w:.1f}-{cy_w:.1f}", (0.36, 0.36, canopy_h), (cx_w, cy_w, canopy_h / 2.0), steel_mat)
-        # Clean industrial steel roof slab + thin perimeter accent cornice ONLY (NOT a solid glowing top!)
-        cube(target, f"{rm['id']}-wr-roof", (wr_w + 0.5, wr_d + 0.5, 0.36), (work_x, work_cy, canopy_h), room_mat, 0.04)
-        cube(target, f"{rm['id']}-wr-trim-s", (wr_w + 0.6, 0.18, 0.22), (work_x, work_cy - wr_d / 2.0 - 0.22, canopy_h + 0.14), accent)
-        cube(target, f"{rm['id']}-wr-trim-n", (wr_w + 0.6, 0.18, 0.22), (work_x, work_cy + wr_d / 2.0 + 0.22, canopy_h + 0.14), accent)
-        cube(target, f"{rm['id']}-wr-trim-w", (0.18, wr_d + 0.6, 0.22), (work_x - wr_w / 2.0 - 0.22, work_cy, canopy_h + 0.14), accent)
-        # Lower masonry dado walls (Z=0..1.1m) + Open architectural observation window mullions (clear unobstructed view into Workroom!)
-        cube(target, f"{rm['id']}-wr-dado-s", (wr_w, 0.24, 1.05), (work_x, work_cy - wr_d / 2.0, 0.525), room_mat)
-        cube(target, f"{rm['id']}-wr-lintel-s", (wr_w, 0.24, 0.90), (work_x, work_cy - wr_d / 2.0, canopy_h - 0.55), room_mat)
-        cube(target, f"{rm['id']}-wr-mullion-s", (0.12, 0.16, 7.6), (work_x, work_cy - wr_d / 2.0, 4.95), dark_mat)
-        cube(target, f"{rm['id']}-wr-dado-e", (0.22, wr_d, 1.05), (work_x + wr_w / 2.0, work_cy, 0.525), room_mat)
-        cube(target, f"{rm['id']}-wr-lintel-e", (0.22, wr_d, 0.90), (work_x + wr_w / 2.0, work_cy, canopy_h - 0.55), room_mat)
-        cube(target, f"{rm['id']}-wr-wall-w", (0.28, wr_d, canopy_h), (work_x - wr_w / 2.0, work_cy, canopy_h / 2.0), room_mat)
+        # Dark-Grey Vertical-Corrugated Cladding: North Upper Wall + Lower Dado (with Z=1.05..4.65m Sightline Window to ELV!) + West Wall + Roof + South Lintel
+        cube(target, f"{rm['id']}-wall-north-up", (shed_w, 0.20, shed_h - 4.75), (shed_cx, work_cy + shed_d / 2.0, (shed_h + 4.55) / 2.0), dark_shed_mat)
+        cube(target, f"{rm['id']}-wall-north-low", (shed_w, 0.20, 1.00), (shed_cx, work_cy + shed_d / 2.0, 0.50), dark_shed_mat)
+        for v_i in range(28):
+            vx = shed_x0 + 0.25 + v_i * ((shed_w - 0.5) / 27.0)
+            cube(target, f"{rm['id']}-rib-n-{v_i}", (0.12, 0.08, shed_h - 4.90), (vx, work_cy + shed_d / 2.0 - 0.12, (shed_h + 4.55) / 2.0), dark_shed_mat)
+        cube(target, f"{rm['id']}-wall-west", (0.22, shed_d, shed_h - 0.3), (shed_x0, work_cy, shed_h / 2.0 + 0.1), dark_shed_mat)
+        cube(target, f"{rm['id']}-wall-south-lintel", (shed_w, 0.20, 1.05), (shed_cx, work_cy - shed_d / 2.0, shed_h - 0.55), dark_shed_mat)
+        # Roof & White/Red CAD Eave Trim
+        cube(target, f"{rm['id']}-shed-roof", (shed_w + 0.45, shed_d + 0.45, 0.26), (shed_cx, work_cy, shed_h + 0.08), dark_shed_mat, 0.02)
+        cube(target, f"{rm['id']}-eave-white-s", (shed_w + 0.55, 0.16, 0.22), (shed_cx, work_cy - shed_d / 2.0 - 0.20, shed_h + 0.12), white_frame_mat)
+        cube(target, f"{rm['id']}-eave-red-s", (shed_w + 0.52, 0.12, 0.10), (shed_cx, work_cy - shed_d / 2.0 - 0.22, shed_h - 0.02), red_frame_mat)
+        cube(target, f"{rm['id']}-eave-white-n", (shed_w + 0.55, 0.16, 0.22), (shed_cx, work_cy + shed_d / 2.0 + 0.20, shed_h + 0.12), white_frame_mat)
+        cube(target, f"{rm['id']}-eave-white-e", (0.16, shed_d + 0.55, 0.22), (shed_x1 + 0.20, work_cy, shed_h + 0.12), white_frame_mat)
 
-        # INSIDE THE WORKROOM: Twin Cyclone Powder Separators + Receiving Hoppers (receiving overhead suction!)
-        for unit_tag, uy in (("south", south_y), ("north", north_y)):
-            # Upper cylindrical cyclone separator (Z = 5.4 .. 8.5m)
-            cyl(target, f"{rm['id']}-wr-cyclone-{unit_tag}", 1.35, 3.0, (work_x, uy, 7.05), silver_mat, 28)
-            cyl(target, f"{rm['id']}-wr-cyclone-band-{unit_tag}", 1.42, 0.28, (work_x, uy, 7.85), accent, 28)
-            # Conical separator hopper discharging directly onto the Workroom Internal Belt Conveyor at Z=2.2m!
-            cone(target, f"{rm['id']}-wr-hopper-{unit_tag}", 1.35, 0.42, 2.8, (work_x, uy, 4.15), yellow_mat, 24)
-            cyl(target, f"{rm['id']}-wr-rotary-valve-{unit_tag}", 0.45, 0.85, (work_x, uy, 2.40), amber_mat, 18)
-            # Exhaust air duct heading WEST out of cyclone top to the West Baghouse Dust Collector (CAD item 9)
-            beam(target, f"{rm['id']}-wr-exhaust-{unit_tag}", (work_x, uy, 8.65), (work_x - 6.8, uy, 7.6), 0.42, silver_mat)
-
-        # INSIDE THE WORKROOM: Main Internal Belt Conveyor (X = work_x = 3781.04+dx, Z = 1.65m, running NORTH from South hopper to North wall!)
-        wr_belt_y0 = south_y - 1.2
-        wr_belt_y1 = work_cy + wr_d / 2.0 + 0.4
-        wr_belt_len = wr_belt_y1 - wr_belt_y0
-        wr_belt_cy = (wr_belt_y0 + wr_belt_y1) / 2.0
-        cube(target, f"{rm['id']}-wr-belt-frame", (1.55, wr_belt_len, 0.42), (work_x, wr_belt_cy, 1.42), steel_mat, 0.03)
-        cube(target, f"{rm['id']}-wr-belt-bed", (1.18, wr_belt_len - 0.2, 0.14), (work_x, wr_belt_cy, 1.68), dark_mat)
-        cube(target, f"{rm['id']}-wr-belt-skirt-w", (0.12, wr_belt_len, 0.48), (work_x - 0.65, wr_belt_cy, 1.88), amber_mat)
-        cube(target, f"{rm['id']}-wr-belt-skirt-e", (0.12, wr_belt_len, 0.48), (work_x + 0.65, wr_belt_cy, 1.88), amber_mat)
-        for sup_y in (south_y - 0.8, work_cy, north_y + 1.2):
-            for sup_x in (-0.68, 0.68):
-                cube(target, f"{rm['id']}-wr-belt-leg-{sup_y:.1f}-{sup_x}", (0.16, 0.16, 1.40), (work_x + sup_x, sup_y, 0.72), steel_mat)
-
-        # 5. Enclosed Belt Conveyor Gallery (工作室至斗提机封闭皮带通廊, X = work_x = elevatorCadX, going straight NORTH!)
+        # ---------------------------------------------------------------------
+        # 3. Watertight Pit Deck Collar + 4-Sided Pyramidal 42m3 Hoppers + CAD *X71 Flanged Suction Hood + Continuous 23m Conveyor Gallery Bolted to ELV!
+        # ---------------------------------------------------------------------
+        pit_w = 5.60  # matches cutout [hopper_x - 2.80, hopper_x + 2.80]
+        pit_d = 11.40
+        pit_depth = 5.65
         ev_id = rm["elevatorId"]
         ex, ey = local(rm["elevatorCadX"], rm["elevatorCadY"])
-        eh = rm["elevatorHeightM"]  # 40.0m
-        rail_n_y = local(rm["cadX"], BULK["craneRunway"]["northRailY"])[1]
+        eh = rm["elevatorHeightM"]
 
-        # Segment A: Workroom North exit -> dips gently into armored gantry-rail crossing plate at Y=1536.294
-        p_out_start = (ex, wr_belt_y1, 1.65)
-        p_rail_cross = (ex, rail_n_y, 0.55)
-        beam(target, f"{rm['id']}-bcv-exit-hood", (ex, p_out_start[1], p_out_start[2] + 0.30), (ex, rail_n_y - 1.1, 0.95), 1.32, room_mat)
-        cube(target, f"{rm['id']}-bcv-rail-culvert", (2.2, 2.8, 0.18), (ex, rail_n_y, 0.05), dark_mat, 0.02)
-        cube(target, f"{rm['id']}-bcv-culvert-mark-s", (2.3, 0.24, 0.20), (ex, rail_n_y - 1.3, 0.07), yellow_mat)
-        cube(target, f"{rm['id']}-bcv-culvert-mark-n", (2.3, 0.24, 0.20), (ex, rail_n_y + 1.3, 0.07), yellow_mat)
+        # Pit floor & retaining walls + CAD magenta inspection trim
+        cube(target, f"{rm['id']}-pit-floor", (pit_w + 0.4, pit_d + 0.4, 0.28), (hopper_x, work_cy, -pit_depth), dark_mat)
+        cube(target, f"{rm['id']}-pit-wall-w", (0.28, pit_d, pit_depth), (hopper_x - pit_w / 2.0, work_cy, -pit_depth / 2.0), dark_mat)
+        cube(target, f"{rm['id']}-pit-wall-e", (0.28, pit_d, pit_depth), (hopper_x + pit_w / 2.0, work_cy, -pit_depth / 2.0), dark_mat)
+        cube(target, f"{rm['id']}-pit-wall-s", (pit_w, 0.28, pit_depth), (hopper_x, work_cy - pit_d / 2.0, -pit_depth / 2.0), dark_mat)
+        # Flush Steel Checker-Plate Pit Deck Frame eliminating ALL corner black voids around both 4.6m x 4.3m rectangular hopper mouths!
+        cube(target, f"{rm['id']}-deck-strip-w", (0.56, pit_d, 0.14), (hopper_x - 2.55, work_cy, -0.05), steel_mat, 0.01)
+        cube(target, f"{rm['id']}-deck-strip-e", (0.56, pit_d, 0.14), (hopper_x + 2.55, work_cy, -0.05), steel_mat, 0.01)
+        cube(target, f"{rm['id']}-deck-strip-mid", (4.60, 1.48, 0.14), (hopper_x, work_cy, -0.05), steel_mat, 0.01)
+        cube(target, f"{rm['id']}-deck-strip-s", (4.60, 0.74, 0.14), (hopper_x, south_y - 2.48, -0.05), steel_mat, 0.01)
+        cube(target, f"{rm['id']}-deck-strip-n", (4.60, 0.74, 0.14), (hopper_x, north_y + 2.48, -0.05), steel_mat, 0.01)
+        cube(target, f"{rm['id']}-pit-rim-magenta-s", (pit_w + 0.2, 0.18, 0.14), (hopper_x, work_cy - pit_d / 2.0 - 0.06, 0.04), pit_magenta_mat)
+        cube(target, f"{rm['id']}-pit-rim-magenta-e", (0.18, pit_d, 0.14), (hopper_x + pit_w / 2.0 + 0.06, work_cy, 0.04), pit_magenta_mat)
+        if sign_hopper_mat is not None:
+            add_signboard(target, f"SIGN-HOPPER-{rm['id']}", width=3.8, height=0.88, loc=(hopper_x, work_cy - pit_d / 2.0 - 0.14, 0.62), sign_mat=sign_hopper_mat, facing="-Y", thickness=0.08)
 
-        # Segment B: Main Inclined Enclosed Steel-Truss Belt Gallery (Y: 1537.4 -> 1543.4, rising to ELV boot Z=3.8m)
-        p_bcv_start = (ex, rail_n_y + 1.15, 0.65)
-        p_bcv_end = (ex, ey - 1.65, 3.65)
-        beam(target, f"{rm['id']}-bcv-truss-w", (ex - 0.78, p_bcv_start[1], p_bcv_start[2]), (ex - 0.78, p_bcv_end[1], p_bcv_end[2]), 0.24, steel_mat)
-        beam(target, f"{rm['id']}-bcv-truss-e", (ex + 0.78, p_bcv_start[1], p_bcv_start[2]), (ex + 0.78, p_bcv_end[1], p_bcv_end[2]), 0.24, steel_mat)
-        beam(target, f"{rm['id']}-bcv-hood-core", (ex, p_bcv_start[1], p_bcv_start[2] + 0.55), (ex, p_bcv_end[1], p_bcv_end[2] + 0.55), 1.42, room_mat)
-        beam(target, f"{rm['id']}-bcv-hood-cap", (ex, p_bcv_start[1], p_bcv_start[2] + 1.18), (ex, p_bcv_end[1], p_bcv_end[2] + 1.18), 0.36, accent)
-        beam(target, f"{rm['id']}-bcv-walk-rail", (ex + 1.25, p_bcv_start[1], p_bcv_start[2] + 1.05), (ex + 1.25, p_bcv_end[1], p_bcv_end[2] + 1.05), 0.09, yellow_mat)
-        for frac in (0.35, 0.72):
-            by_bent = p_bcv_start[1] + (p_bcv_end[1] - p_bcv_start[1]) * frac
-            bz_bent = p_bcv_start[2] + (p_bcv_end[2] - p_bcv_start[2]) * frac
-            for bx_leg in (-0.78, 0.78):
-                cube(target, f"{rm['id']}-bcv-bent-{frac:.2f}-{bx_leg}", (0.20, 0.20, bz_bent + 0.2), (ex + bx_leg, by_bent, bz_bent / 2.0 - 0.05), steel_mat)
-        cube(target, f"{rm['id']}-bcv-head-drive", (2.15, 1.45, 1.55), (ex, ey - 1.75, 3.85), amber_mat, 0.04)
-        cyl(target, f"{rm['id']}-bcv-head-motor", 0.36, 0.95, (ex + 1.35, ey - 1.75, 3.85), cyan_glow, 18)
+        # Continuous 23.2m Underground Sloped Conveyor Casing (`卸料室至提升机通廊`: Z=-4.22m under South Hopper -> Z=-5.52m inside ELV Boot!)
+        conv_y0 = south_y - 1.15
+        conv_y1 = ey + 0.15
+        conv_z0 = -4.22
+        conv_z1 = -5.52
+        ug_y0 = south_y - 1.40
+        ug_y1 = ey + 1.65
+        ug_len = ug_y1 - ug_y0
+        ug_cy = (ug_y0 + ug_y1) / 2.0
+
+        # Concrete Underground Conveyor Gallery Trough + Cyan Inspection LEDs
+        cube(target, f"{rm['id']}-ug-floor", (2.90, ug_len, 0.28), (ex, ug_cy, -6.20), dark_mat)
+        for wx_ug in (-1.36, 1.36):
+            cube(target, f"{rm['id']}-ug-wall-{wx_ug:+.2f}", (0.24, ug_len, 6.18), (ex + wx_ug, ug_cy, -3.10), dark_mat)
+            cube(target, f"{rm['id']}-ug-led-{wx_ug:+.2f}", (0.07, ug_len - 0.8, 0.09), (ex + wx_ug * 0.86, ug_cy, -1.55), cyan_bag_mat)
+
+        # Heavy Flanged Enclosed Drag/Belt Conveyor Casing + Tail Drive Motor + Stiffener Frames every 2.0m
+        rect_beam(target, f"{rm['id']}-ug-sloped-conveyor", (hopper_x, conv_y0, conv_z0), (ex, conv_y1, conv_z1), 1.46, 0.72, green_hood_mat)
+        rect_beam(target, f"{rm['id']}-ug-sloped-cover", (hopper_x, conv_y0, conv_z0 + 0.40), (ex, conv_y1, conv_z1 + 0.40), 1.58, 0.12, white_frame_mat)
+        cyl(target, f"{rm['id']}-ug-tail-motor", 0.30, 0.78, (hopper_x + 0.92, conv_y0 + 0.25, conv_z0), yellow_mat, 16)
         target.objects[-1].rotation_euler.y = math.radians(90)
+        for st_i in range(11):
+            u_st = st_i / 10.0
+            sy_st = conv_y0 + (conv_y1 - conv_y0) * u_st
+            sz_st = conv_z0 + (conv_z1 - conv_z0) * u_st
+            cube(target, f"{rm['id']}-ug-flange-{st_i}", (1.66, 0.10, 0.88), (ex, sy_st, sz_st + 0.04), white_frame_mat)
 
-        # 6. Dual West Pulse-Jet Baghouse Dust Collectors (CAD item 9: X ≈ 3768..3777+dx, South & North parallel units!)
+        # Dual 42m3 Rectangular Pyramidal Hoppers + Cross-Grid Grating + Bolted Bottom Feeders + Watertight Flanged *X71 Suction Hoods!
         for unit_tag, uy in (("south", south_y), ("north", north_y)):
-            dc_x = work_x - 8.4
-            # Steel support legs (Z = 0 .. 3.4m)
-            for lx_d in (-3.6, 0.0, 3.6):
-                for ly_d in (-1.2, 1.2):
-                    cube(target, f"{rm['id']}-dc-leg-{unit_tag}-{lx_d}-{ly_d}", (0.24, 0.24, 3.5), (dc_x + lx_d, uy + ly_d, 1.75), steel_mat)
-            # Rectangular pulse-jet baghouse chamber (8.8m × 2.8m × 4.6m, Z = 3.5..8.1m)
-            cube(target, f"{rm['id']}-dc-body-{unit_tag}", (8.8, 2.8, 4.6), (dc_x, uy, 5.8), room_mat, 0.04)
-            cube(target, f"{rm['id']}-dc-top-{unit_tag}", (9.0, 3.0, 0.32), (dc_x, uy, 8.2), silver_mat, 0.02)
-            cube(target, f"{rm['id']}-dc-trim-{unit_tag}", (9.0, 3.05, 0.18), (dc_x, uy, 8.45), accent)
-            # Centrifugal exhaust fan & stack at West end of baghouse (X ≈ work_x - 14.5)
-            cube(target, f"{rm['id']}-dc-fan-{unit_tag}", (2.2, 1.8, 2.1), (dc_x - 6.0, uy, 1.05), steel_mat, 0.04)
-            cyl(target, f"{rm['id']}-dc-stack-{unit_tag}", 0.42, 8.8, (dc_x - 6.2, uy, 4.4), silver_mat, 20)
+            # Heavy Rectangular Top Collar Rim + Cross-Grid Steel Bar Grating (flush at Z = 0.00m — zero cone poke-through!)
+            cube(target, f"{rm['id']}- rim-w-{unit_tag}", (0.14, 4.44, 0.12), (hopper_x - 2.28, uy, 0.01), cyan_bag_mat)
+            cube(target, f"{rm['id']}-rim-e-{unit_tag}", (0.14, 4.44, 0.12), (hopper_x + 2.28, uy, 0.01), cyan_bag_mat)
+            for gx_off in (-1.68, -0.84, 0.0, 0.84, 1.68):
+                cube(target, f"{rm['id']}-grate-ns-{unit_tag}-{gx_off:+.2f}", (0.07, 4.28, 0.07), (hopper_x + gx_off, uy, 0.01), silver_mat)
+            for gy_off in (-1.60, -0.80, 0.0, 0.80, 1.60):
+                cube(target, f"{rm['id']}-grate-ew-{unit_tag}-{gy_off:+.2f}", (4.50, 0.06, 0.06), (hopper_x, uy + gy_off, -0.01), silver_mat)
 
-        # High-Pressure Fluidizing Air Compressor Station (`空压机房 2*55kW`, West of baghouses per CAD) + Electrical Room
-        comp_x, comp_y = local(rm["compressorCadX"], rm["compressorCadY"])
-        cube(target, f"{rm['id']}-compressor-room", (7.8, 10.2, 4.8), (comp_x, work_cy, 2.4), steel_mat, 0.05)
-        cube(target, f"{rm['id']}-compressor-trim", (8.0, 10.4, 0.22), (comp_x, work_cy, 4.9), accent)
-        for tank_dy in (-1.6, 1.6):
-            cyl(target, f"{rm['id']}-air-tank-{tank_dy}", 0.82, 4.0, (comp_x + 4.8, work_cy + tank_dy, 2.1), cyan_glow, 24)
+            # Crisp White 2-Tier Safety Handrails around hopper mouth (Z = 0.08..1.46m; East side open for tilting container!)
+            for hy_rail in (uy - 2.22, uy + 2.22):
+                cube(target, f"{rm['id']}-hr-top-{unit_tag}-{hy_rail:.1f}", (4.9, 0.07, 0.07), (hopper_x, hy_rail, 1.46), white_frame_mat)
+                cube(target, f"{rm['id']}-hr-mid-{unit_tag}-{hy_rail:.1f}", (4.9, 0.06, 0.06), (hopper_x, hy_rail, 0.92), white_frame_mat)
+                for hpx in (-2.35, -1.15, 0.0, 1.15, 2.35):
+                    cube(target, f"{rm['id']}-hr-post-{unit_tag}-{hy_rail:.1f}-{hpx:+.1f}", (0.07, 0.07, 1.42), (hopper_x + hpx, hy_rail, 0.76), white_frame_mat)
+
+            # TRUE 4-Sided Rectangular Pyramidal Hollow 42m3 Steel Hopper (4.56m x 4.28m at Z=-0.04m -> 1.06m x 1.06m at Z=-3.05m!)
+            open_rect_pyramid(
+                target,
+                f"{rm['id']}-hopper42-{unit_tag}",
+                w_bot=1.06,
+                d_bot=1.06,
+                w_top=4.56,
+                d_top=4.28,
+                z_bot=-3.05,
+                z_top=-0.04,
+                wall_t=0.11,
+                cx=hopper_x,
+                cy=uy,
+                outer_mat=white_frame_mat,
+                inner_mat=dark_mat,
+            )
+            # External horizontal channel stiffener belts on pyramidal hopper
+            for z_belt, sc_b in ((-1.02, 0.68), (-2.04, 0.36)):
+                bw_x = 1.06 + (4.56 - 1.06) * sc_b + 0.16
+                bw_y = 1.06 + (4.28 - 1.06) * sc_b + 0.16
+                cube(target, f"{rm['id']}-h42-rib-w-{unit_tag}-{z_belt}", (0.10, bw_y, 0.12), (hopper_x - bw_x / 2.0, uy, z_belt), cyan_bag_mat)
+                cube(target, f"{rm['id']}-h42-rib-e-{unit_tag}-{z_belt}", (0.10, bw_y, 0.12), (hopper_x + bw_x / 2.0, uy, z_belt), cyan_bag_mat)
+                cube(target, f"{rm['id']}-h42-rib-s-{unit_tag}-{z_belt}", (bw_x, 0.10, 0.12), (hopper_x, uy - bw_y / 2.0, z_belt), cyan_bag_mat)
+                cube(target, f"{rm['id']}-h42-rib-n-{unit_tag}-{z_belt}", (bw_x, 0.10, 0.12), (hopper_x, uy + bw_y / 2.0, z_belt), cyan_bag_mat)
+
+            # Watertight Bottom Discharge Train: Flange -> Pneumatic Slide Gate -> Motorized Rotary Star-Feeder -> Saddle Chute Bolted ONTO Conveyor!
+            u_conv = (uy - conv_y0) / (conv_y1 - conv_y0)
+            z_conv_here = conv_z0 + (conv_z1 - conv_z0) * u_conv + 0.36
+            cube(target, f"{rm['id']}-h42-bot-flange-{unit_tag}", (1.26, 1.26, 0.10), (hopper_x, uy, -3.09), white_frame_mat)
+            cube(target, f"{rm['id']}-feeder-gate-{unit_tag}", (1.18, 1.18, 0.24), (hopper_x, uy, -3.26), green_hood_mat, 0.02)
+            cyl(target, f"{rm['id']}-gate-actuator-{unit_tag}", 0.11, 0.82, (hopper_x + 0.85, uy, -3.26), silver_mat, 12)
+            target.objects[-1].rotation_euler.y = math.radians(90)
+            cyl(target, f"{rm['id']}-feeder-valve-{unit_tag}", 0.42, 0.48, (hopper_x, uy, -3.62), yellow_mat, 20)
+            cyl(target, f"{rm['id']}-feeder-motor-{unit_tag}", 0.22, 0.62, (hopper_x - 0.62, uy, -3.62), cyan_bag_mat, 14)
+            target.objects[-1].rotation_euler.y = math.radians(90)
+            drop_top_z = -3.84
+            drop_h = max(0.32, drop_top_z - z_conv_here + 0.18)
+            cube(target, f"{rm['id']}-chute-drop-{unit_tag}", (1.02, 1.02, drop_h), (hopper_x, uy, drop_top_z - drop_h / 2.0), white_frame_mat, 0.01)
+            cube(target, f"{rm['id']}-chute-saddle-{unit_tag}", (1.36, 1.24, 0.14), (hopper_x, uy, z_conv_here + 0.05), yellow_mat)
+
+            # Watertight CAD *X71 High-Mounted Flared Sheet-Metal Suction Hood + Hanger Rods + Flanged Cross-Wall Trunk Mated Flush to Baghouse!
+            # Cross-wall flanged rectangular duct from Baghouse East wall (hopper_x - 4.30) through Shed West wall (hopper_x - 2.85) into Hood!
+            cube(target, f"{rm['id']}-cross-duct-{unit_tag}", (2.35, 1.96, 1.84), (hopper_x - 3.32, uy, 6.42), white_frame_mat, 0.02)
+            for fl_x in (hopper_x - 4.28, hopper_x - 2.85, hopper_x - 2.18):
+                cube(target, f"{rm['id']}-duct-flange-{unit_tag}-{fl_x:.2f}", (0.10, 2.14, 2.02), (fl_x, uy, 6.42), cyan_bag_mat)
+            # Solid flared intake plenum + beveled suction mouth (Z = +5.46m .. +7.36m, 100% enclosed sides, zero plank gaps!)
+            cube(target, f"{rm['id']}-hood-plenum-{unit_tag}", (1.15, 2.38, 1.88), (hopper_x - 1.65, uy, 6.42), white_frame_mat, 0.02)
+            cube(target, f"{rm['id']}-hood-canopy-ext-{unit_tag}", (1.05, 2.46, 0.18), (hopper_x - 0.65, uy, 7.28), white_frame_mat, 0.02)
+            for hcy in (-1.16, 1.16):
+                # Solid triangular side gusset plate closing the flared hood side completely
+                rect_beam(target, f"{rm['id']}-hood-sideplate-{unit_tag}-{hcy:+.2f}", (hopper_x - 1.15, uy + hcy, 5.95), (hopper_x - 0.22, uy + hcy, 7.15), 0.12, 0.95, white_frame_mat)
+            rect_beam(target, f"{rm['id']}-hood-louver-{unit_tag}", (hopper_x - 1.12, uy, 5.56), (hopper_x - 0.22, uy, 7.22), 2.24, 0.10, dark_mat)
+            for hrx in (hopper_x - 1.75, hopper_x - 0.55):
+                for hry in (uy - 1.05, uy + 1.05):
+                    cyl(target, f"{rm['id']}-hood-hanger-{unit_tag}-{hrx:.1f}-{hry:.1f}", 0.035, 2.35, (hrx, hry, 8.50), red_frame_mat, 10)
+
+        # Unbroken Open-Grating Conveyor Skylight Trench + Gantry Rail Portal Bridge + Above-Ground ELV Boot Transition Doghouse!
+        _, g_north_y = local(rm["cadX"], BULK["craneRunway"]["northRailY"])
+        trench_y_start = work_cy + shed_d / 2.0
+        trench_y_end = ey - 1.55  # Reaches 100% FLUSH to ELV concrete boot pit collar (ZERO asphalt gap!)
+        for seg_tag, sy_a, sy_b in (("south-span", trench_y_start, g_north_y - 0.72), ("north-span", g_north_y + 0.72, trench_y_end)):
+            if sy_b - sy_a > 0.4:
+                seg_l = sy_b - sy_a
+                seg_cy = (sy_a + sy_b) / 2.0
+                for cur_dx in (-1.38, 1.38):
+                    cube(target, f"{rm['id']}-ug-curb-{seg_tag}-{cur_dx:+.2f}", (0.22, seg_l + 0.1, 0.18), (ex + cur_dx, seg_cy, 0.06), amber_mat, 0.02)
+                    # Low yellow safety guardrails along open conveyor gallery trench
+                    cube(target, f"{rm['id']}-ug-rail-{seg_tag}-{cur_dx:+.2f}", (0.06, seg_l, 0.06), (ex + cur_dx, seg_cy, 0.82), yellow_mat)
+                    for r_post_y in (sy_a + 0.25, seg_cy, sy_b - 0.25):
+                        cube(target, f"{rm['id']}-ug-rpost-{seg_tag}-{cur_dx:+.2f}-{r_post_y:.1f}", (0.06, 0.06, 0.78), (ex + cur_dx, r_post_y, 0.44), yellow_mat)
+                n_bars = max(3, int(seg_l / 0.55))
+                for b_i in range(n_bars + 1):
+                    by_bar = sy_a + 0.18 + b_i * ((seg_l - 0.36) / max(1, n_bars))
+                    cube(target, f"{rm['id']}-ug-grate-{seg_tag}-{b_i}", (2.56, 0.10, 0.07), (ex, by_bar, 0.01), silver_mat)
+                for lx_bar in (-0.85, 0.0, 0.85):
+                    cube(target, f"{rm['id']}-ug-lbar-{seg_tag}-{lx_bar:+.2f}", (0.08, seg_l, 0.06), (ex + lx_bar, seg_cy, -0.01), silver_mat)
+
+        # Heavy Bolted Elevator Boot Inlet Transition Housing (`斗提机进料密封靴座罩` + Dedusting Vent Pipe locking gallery onto ELV-01..04!)
+        cube(target, f"{ev_id}-boot-inlet-collar", (3.65, 3.55, 0.26), (ex, ey, 0.08), amber_mat, 0.02)
+        rect_beam(target, f"{ev_id}-boot-doghouse", (ex, ey - 2.95, 0.15), (ex, ey - 0.55, 1.55), 1.72, 1.35, green_hood_mat)
+        rect_beam(target, f"{ev_id}-boot-doghouse-cap", (ex, ey - 2.95, 0.88), (ex, ey - 0.55, 2.28), 1.84, 0.14, white_frame_mat)
+        cube(target, f"{ev_id}-boot-throat-box", (2.35, 1.25, 2.65), (ex, ey - 0.85, 1.25), white_frame_mat, 0.03)
+        flanged_pipe(target, f"{ev_id}-boot-vent-pipe", (ex - 0.65, ey - 1.15, 2.25), (ex - 0.82, ey - 0.55, 4.85), 0.16, cyan_bag_mat, white_frame_mat, n_flanges=3)
+
+        # ---------------------------------------------------------------------
+        # 4. Outdoor Dual Parallel Cyan High-Frame Pulse-Jet Baghouse + Connected 13-deg Tubular Screw Return + Connected S-Duct/Fan/Stack!
+        # ---------------------------------------------------------------------
+        dc_x = hopper_x - 8.55
+        for unit_tag, uy in (("south", south_y), ("north", north_y)):
+            # 3 White/Red Steel Support Bents + Red X-Bracing (Z = 0..5.18m)
+            for lx_d in (-3.85, 0.0, 3.85):
+                for ly_d in (-1.35, 1.35):
+                    cube(target, f"{rm['id']}-dc-ped-{unit_tag}-{lx_d:+.1f}-{ly_d:+.1f}", (0.58, 0.58, 0.44), (dc_x + lx_d, uy + ly_d, 0.22), white_frame_mat, 0.01)
+                    cube(target, f"{rm['id']}-dc-leg-{unit_tag}-{lx_d:+.1f}-{ly_d:+.1f}", (0.24, 0.24, 4.90), (dc_x + lx_d, uy + ly_d, 2.72), red_frame_mat)
+            for bx_a, bx_b in ((-3.85, 0.0), (0.0, 3.85)):
+                for ly_b in (-1.35, 1.35):
+                    beam(target, f"{rm['id']}-dc-xbrace1-{unit_tag}-{bx_a}-{ly_b}", (dc_x + bx_a, uy + ly_b, 1.65), (dc_x + bx_b, uy + ly_b, 4.95), 0.10, red_frame_mat)
+                    beam(target, f"{rm['id']}-dc-xbrace2-{unit_tag}-{bx_a}-{ly_b}", (dc_x + bx_b, uy + ly_b, 1.65), (dc_x + bx_a, uy + ly_b, 4.95), 0.10, red_frame_mat)
+
+            # Cyan Ribbed Rectangular Baghouse Chamber (8.50m x 2.95m x 3.18m, Z = 5.18..8.36m)
+            cube(target, f"{rm['id']}-dc-body-{unit_tag}", (8.50, 2.95, 3.18), (dc_x, uy, 6.77), cyan_bag_mat, 0.03)
+            cube(target, f"{rm['id']}-dc-collar-low-{unit_tag}", (8.70, 3.10, 0.18), (dc_x, uy, 5.18), white_frame_mat)
+            cube(target, f"{rm['id']}-dc-collar-up-{unit_tag}", (8.75, 3.15, 0.22), (dc_x, uy, 8.40), white_frame_mat)
+            for r_i in range(15):
+                rx_rib = dc_x - 3.95 + r_i * (7.90 / 14.0)
+                for ry_rib in (-1.50, 1.50):
+                    cube(target, f"{rm['id']}-dc-rib-{unit_tag}-{r_i}-{ry_rib:+.1f}", (0.10, 0.08, 3.05), (rx_rib, uy + ry_rib, 6.77), cyan_bag_mat)
+
+            # Cyan Rooftop Guardrails (Z = 8.5..9.45m) + Red Pulse Air Manifold Header + 7 White Pulse Valves
+            for ry_gr in (-1.48, 1.48):
+                cube(target, f"{rm['id']}-dc-gr-top-{unit_tag}-{ry_gr:+.1f}", (8.6, 0.06, 0.06), (dc_x, uy + ry_gr, 9.42), cyan_bag_mat)
+                cube(target, f"{rm['id']}-dc-gr-mid-{unit_tag}-{ry_gr:+.1f}", (8.6, 0.05, 0.05), (dc_x, uy + ry_gr, 8.98), cyan_bag_mat)
+                for gpx in (-4.2, -2.1, 0.0, 2.1, 4.2):
+                    cube(target, f"{rm['id']}-dc-gr-p-{unit_tag}-{ry_gr:+.1f}-{gpx:+.1f}", (0.06, 0.06, 0.92), (dc_x + gpx, uy + ry_gr, 8.98), cyan_bag_mat)
+            manifold = cyl(target, f"{rm['id']}-dc-air-header-{unit_tag}", 0.14, 8.2, (dc_x, uy - 0.95, 8.75), red_frame_mat, 16)
+            manifold.rotation_euler.y = math.radians(90)
+            for pv_i in range(7):
+                pvx = dc_x - 3.45 + pv_i * 1.15
+                cyl(target, f"{rm['id']}-dc-pval-{unit_tag}-{pv_i}", 0.12, 0.36, (pvx, uy - 0.95, 8.98), white_frame_mat, 12)
+
+            # 100% Connected 13-deg Tubular Green Dust-Return Screw Conveyor (`螺旋回灰输送机`: Baghouse Hoppers -> Star Valves -> Screw Tube -> 90-deg Drop INTO 42m3 Hopper!)
+            sc_x0, sc_z0 = dc_x - 2.65, 2.58
+            sc_x1, sc_z1 = hopper_x - 1.62, 0.96
+            flanged_pipe(target, f"{rm['id']}-green-screw-{unit_tag}", (sc_x0, uy, sc_z0), (sc_x1, uy, sc_z1), 0.22, green_hood_mat, white_frame_mat, n_flanges=5)
+            # West Tail Support Stand + Bolted Reducer Gearbox + Drive Motor (ZERO gap!)
+            cube(target, f"{rm['id']}-screw-tail-ped-{unit_tag}", (0.52, 0.52, 0.36), (sc_x0 - 0.15, uy, 0.18), white_frame_mat, 0.01)
+            cube(target, f"{rm['id']}-screw-tail-leg-{unit_tag}", (0.18, 0.18, sc_z0 - 0.25), (sc_x0 - 0.15, uy, (sc_z0 + 0.25) / 2.0), red_frame_mat)
+            cube(target, f"{rm['id']}-screw-gearbox-{unit_tag}", (0.38, 0.42, 0.42), (sc_x0 - 0.18, uy, sc_z0 + 0.03), dark_mat, 0.02)
+            cyl(target, f"{rm['id']}-screw-motor-{unit_tag}", 0.22, 0.64, (sc_x0 - 0.66, uy, sc_z0 + 0.06), white_frame_mat, 16)
+            target.objects[-1].rotation_euler.y = math.radians(90)
+
+            # Dual Lower White Pyramidal Ash Hoppers + Motorized Rotary Star-Valves + Vertical Drop Necks Bolted SOLIDLY into Green Screw Tube!
+            for h_dx in (-1.95, 1.95):
+                hx_ash = dc_x + h_dx
+                u_sc = (hx_ash - sc_x0) / (sc_x1 - sc_x0)
+                z_sc_here = sc_z0 + (sc_z1 - sc_z0) * u_sc
+                open_rect_pyramid(
+                    target,
+                    f"{rm['id']}-dc-ash-hopper-{unit_tag}-{h_dx:+.1f}",
+                    w_bot=0.58,
+                    d_bot=0.58,
+                    w_top=3.92,
+                    d_top=2.82,
+                    z_bot=2.92,
+                    z_top=5.14,
+                    wall_t=0.06,
+                    cx=hx_ash,
+                    cy=uy,
+                    outer_mat=white_frame_mat,
+                    inner_mat=dark_mat,
+                )
+                cube(target, f"{rm['id']}-dc-hflange-{unit_tag}-{h_dx:+.1f}", (0.74, 0.74, 0.08), (hx_ash, uy, 2.90), cyan_bag_mat)
+                cyl(target, f"{rm['id']}-dc-starvalve-{unit_tag}-{h_dx:+.1f}", 0.28, 0.34, (hx_ash, uy, 2.70), yellow_mat, 18)
+                cyl(target, f"{rm['id']}-dc-svmotor-{unit_tag}-{h_dx:+.1f}", 0.14, 0.42, (hx_ash, uy - 0.36, 2.70), cyan_bag_mat, 12)
+                target.objects[-1].rotation_euler.x = math.radians(90)
+                flanged_pipe(target, f"{rm['id']}-dc-dropneck-{unit_tag}-{h_dx:+.1f}", (hx_ash, uy, 2.55), (hx_ash, uy, z_sc_here), 0.17, white_frame_mat, cyan_bag_mat, n_flanges=2)
+
+            # Wall-Penetration Seal Collar + 90-deg Downward Return Chute Dropping Directly INTO the 42m3 Pyramidal Hopper!
+            cube(target, f"{rm['id']}-screw-wall-seal-{unit_tag}", (0.14, 0.68, 0.68), (shed_x0, uy, sc_z1 + 0.22), white_frame_mat)
+            cyl(target, f"{rm['id']}-screw-head-elbow-{unit_tag}", 0.25, 0.44, (sc_x1 + 0.06, uy, sc_z1), green_hood_mat, 18)
+            flanged_pipe(target, f"{rm['id']}-screw-return-drop-{unit_tag}", (sc_x1 + 0.06, uy, sc_z1 + 0.08), (sc_x1 + 0.06, uy, -0.58), 0.18, green_hood_mat, white_frame_mat, n_flanges=3)
+
+            # 100% Connected Clean-Air S-Duct -> Flexible Canvas Joint -> Centrifugal Fan -> Discharge Breeching -> 8.98m 7-Ringed Stack!
+            duct_x = dc_x - 5.05
+            fan_x = dc_x - 6.72
+            stack_x = dc_x - 6.72
+            stack_y = uy - 1.38
+            # Top outlet plenum bolted flush to Baghouse West upper clean-air chamber
+            cube(target, f"{rm['id']}-sduct-in-flange-{unit_tag}", (0.10, 1.24, 1.24), (dc_x - 4.26, uy, 7.52), white_frame_mat)
+            cube(target, f"{rm['id']}-sduct-top-{unit_tag}", (1.36, 1.06, 1.06), (dc_x - 4.88, uy, 7.52), white_frame_mat, 0.04)
+            cube(target, f"{rm['id']}-sduct-vert-{unit_tag}", (1.02, 1.02, 6.22), (duct_x, uy, 4.46), white_frame_mat, 0.03)
+            for z_fl_s in (2.8, 4.5, 6.1):
+                cube(target, f"{rm['id']}-sduct-vfl-{unit_tag}-{z_fl_s}", (1.16, 1.16, 0.07), (duct_x, uy, z_fl_s), cyan_bag_mat)
+            # Bottom elbow + green flexible canvas collar bolted straight into East axial eye of Centrifugal Fan!
+            cube(target, f"{rm['id']}-sduct-bot-{unit_tag}", (1.35, 1.00, 0.98), (duct_x - 0.42, uy, 1.40), white_frame_mat, 0.04)
+            cyl(target, f"{rm['id']}-fan-canvas-joint-{unit_tag}", 0.48, 0.36, (fan_x + 0.72, uy, 1.40), green_hood_mat, 20)
+            target.objects[-1].rotation_euler.y = math.radians(90)
+            if sign_exhaust_mat is not None and unit_tag == "south":
+                add_signboard(target, f"SIGN-EXH-{rm['id']}", width=0.72, height=1.35, loc=(duct_x, uy - 0.56, 4.75), sign_mat=sign_exhaust_mat, facing="-Y", thickness=0.04)
+
+            # Shared Concrete Inertia Base + Centrifugal Volute Fan + West Shaft Motor + Tangential Breeching Duct INTO 8.98m Stack!
+            cube(target, f"{rm['id']}-fan-pad-{unit_tag}", (2.65, 2.85, 0.42), (fan_x - 0.15, uy - 0.52, 0.21), white_frame_mat, 0.02)
+            cube(target, f"{rm['id']}-fan-dampers-{unit_tag}", (2.45, 1.55, 0.12), (fan_x - 0.15, uy, 0.46), green_hood_mat)
+            cyl(target, f"{rm['id']}-fan-scroll-{unit_tag}", 0.84, 0.76, (fan_x + 0.16, uy, 1.40), white_frame_mat, 24)
+            target.objects[-1].rotation_euler.y = math.radians(90)
+            cube(target, f"{rm['id']}-fan-ped-{unit_tag}", (0.95, 0.95, 0.65), (fan_x - 0.65, uy, 0.82), silver_mat, 0.02)
+            cyl(target, f"{rm['id']}-fan-motor-{unit_tag}", 0.36, 0.82, (fan_x - 0.85, uy, 1.34), cyan_bag_mat, 18)
+            target.objects[-1].rotation_euler.y = math.radians(90)
+            # Tangential rectangular breeching duct connecting fan scroll side-outlet directly into exhaust stack base!
+            cube(target, f"{rm['id']}-fan-breeching-{unit_tag}", (0.78, 1.15, 0.86), (fan_x + 0.10, uy - 0.86, 1.72), white_frame_mat, 0.03)
+            cube(target, f"{rm['id']}-stack-flange-in-{unit_tag}", (0.92, 0.12, 0.98), (stack_x, stack_y + 0.44, 1.72), cyan_bag_mat)
+
+            cyl(target, f"{rm['id']}-stack-shaft-{unit_tag}", 0.44, 8.65, (stack_x, stack_y, 4.68), white_frame_mat, 24)
+            cyl(target, f"{rm['id']}-stack-base-{unit_tag}", 0.56, 0.95, (stack_x, stack_y, 0.88), silver_mat, 24)
+            for z_ring in (1.6, 2.8, 4.0, 5.2, 6.4, 7.6, 8.7):
+                cyl(target, f"{rm['id']}-stack-ring-{unit_tag}-{z_ring}", 0.52, 0.08, (stack_x, stack_y, z_ring), white_frame_mat, 24)
+            cone(target, f"{rm['id']}-stack-cap-{unit_tag}", 0.64, 0.16, 0.28, (stack_x, stack_y, 9.12), white_frame_mat, 20)
+            cube(target, f"{rm['id']}-stack-ladder-{unit_tag}", (0.08, 0.32, 8.2), (stack_x, stack_y - 0.48, 4.6), red_frame_mat)
+
+        # ---------------------------------------------------------------------
+        # 5. West 2x55kW Air Compressor Room + Exact-Centered 4.0x6.0m 510kW Electrical Room
+        # ---------------------------------------------------------------------
+        comp_x = hopper_x - 19.2
+        cube(target, f"{rm['id']}-compressor-room", (6.8, 9.6, 4.5), (comp_x, work_cy, 2.25), steel_mat, 0.05)
+        cube(target, f"{rm['id']}-compressor-trim", (7.0, 9.8, 0.22), (comp_x, work_cy, 4.6), cyan_bag_mat)
+        for tank_dy in (-1.5, 1.5):
+            cyl(target, f"{rm['id']}-air-tank-{tank_dy}", 0.76, 3.8, (comp_x + 4.1, work_cy + tank_dy, 1.95), cyan_bag_mat, 22)
+        # Compressed air supply header pipe connecting Air Receiver Tanks -> Baghouse Red Pulse Manifolds!
+        flanged_pipe(target, f"{rm['id']}-comp-air-main", (comp_x + 4.1, work_cy, 3.65), (dc_x, north_y - 0.95, 8.75), 0.09, red_frame_mat, white_frame_mat, n_flanges=4)
+
+        # Exact CAD centered 4.0m x 6.0m white Electrical Room (NO +5.5m road-blocking offset!)
         el_x, el_y = local(rm["electricalCadX"], rm["electricalCadY"])
-        cube(target, f"{rm['id']}-elec-room", (5.6, 4.2, 4.2), (el_x + 5.5, el_y, 2.1), room_mat, 0.04)
+        cube(target, f"{rm['id']}-elec-room", (4.0, 6.0, 3.9), (el_x, el_y, 1.95), white_frame_mat, 0.04)
+        cube(target, f"{rm['id']}-elec-roof", (4.2, 6.2, 0.22), (el_x, el_y, 4.00), red_frame_mat, 0.02)
 
-        # 7. 40m Steel Lattice Bucket Elevator Tower (ELV-01..04)
-        cube(target, f"{ev_id}-casing-w", (1.25, 1.65, eh - 2.5), (ex - 0.85, ey, (eh - 2.5) / 2), silver_mat, 0.03)
-        cube(target, f"{ev_id}-casing-e", (1.25, 1.65, eh - 2.5), (ex + 0.85, ey, (eh - 2.5) / 2), silver_mat, 0.03)
-        tower_hx, tower_hy = 1.95, 1.65
+        # ---------------------------------------------------------------------
+        # 6. 40m Steel Lattice Bucket Elevator Tower + Top Discharge Chute Bolted into 7-deg Air Slide!
+        # ---------------------------------------------------------------------
+        mod_is_cement = rm["material"] == "cement"
+        elv_top_h = 38.8 if mod_is_cement else 40.5
+        cube(target, f"{ev_id}-boot-pit", (3.6, 3.4, 5.8), (ex, ey, -2.9), dark_mat)
+        cube(target, f"{ev_id}-casing-w", (1.20, 1.55, elv_top_h + 2.0), (ex - 0.82, ey, (elv_top_h - 2.8) / 2.0), silver_mat, 0.03)
+        cube(target, f"{ev_id}-casing-e", (1.20, 1.55, elv_top_h + 2.0), (ex + 0.82, ey, (elv_top_h - 2.8) / 2.0), silver_mat, 0.03)
+        tower_hx, tower_hy = 1.90, 1.60
         for cx_s in (-tower_hx, tower_hx):
             for cy_s in (-tower_hy, tower_hy):
-                cube(target, f"{ev_id}-col", (0.28, 0.28, eh), (ex + cx_s, ey + cy_s, eh / 2), steel_mat)
-        for z_lvl in range(4, int(eh) - 3, 4):
+                cube(target, f"{ev_id}-col-{cx_s:+.1f}-{cy_s:+.1f}", (0.28, 0.28, elv_top_h), (ex + cx_s, ey + cy_s, elv_top_h / 2.0), red_frame_mat)
+        for z_lvl in range(4, int(elv_top_h) - 2, 4):
             z0, z1 = float(z_lvl), float(z_lvl + 4)
             for side_y in (-tower_hy, tower_hy):
-                beam(target, f"{ev_id}-xbrace-1", (ex - tower_hx, ey + side_y, z0), (ex + tower_hx, ey + side_y, z1), 0.14, yellow_mat)
-                beam(target, f"{ev_id}-xbrace-2", (ex + tower_hx, ey + side_y, z0), (ex - tower_hx, ey + side_y, z1), 0.14, yellow_mat)
+                beam(target, f"{ev_id}-xbrace-1-{z_lvl}-{side_y:+.1f}", (ex - tower_hx, ey + side_y, z0), (ex + tower_hx, ey + side_y, z1), 0.13, yellow_mat)
+                beam(target, f"{ev_id}-xbrace-2-{z_lvl}-{side_y:+.1f}", (ex + tower_hx, ey + side_y, z0), (ex - tower_hx, ey + side_y, z1), 0.13, yellow_mat)
         for z_plat in (12.0, 24.0, 34.5):
-            cube(target, f"{ev_id}-platform-{z_plat}", (4.8, 4.2, 0.18), (ex, ey, z_plat), dark_mat, 0.02)
-            cube(target, f"{ev_id}-plat-rail-{z_plat}", (4.9, 4.3, 0.12), (ex, ey, z_plat + 1.05), yellow_mat)
-        cube(target, f"{ev_id}-drive-house", (5.2, 4.8, 3.6), (ex, ey, eh + 0.4), steel_mat, 0.06)
-        cube(target, f"{ev_id}-drive-trim", (5.4, 5.0, 0.32), (ex, ey, eh + 2.2), accent)
-        south_silo_y = local(rm["cadX"], BULK["siloRowCentersY"][0])[1]
-        north_silo_y = local(rm["cadX"], BULK["siloRowCentersY"][1])[1]
-        beam(target, f"{ev_id}-chute-south", (ex, ey, eh + 0.2), (ex, south_silo_y, 34.2), 0.85, accent)
-        beam(target, f"{ev_id}-chute-north", (ex, ey, eh + 0.2), (ex, north_silo_y, 34.2), 0.85, accent)
-
-    # Rooftop Steel-Truss Air-Slide Conveyor Galleries spanning all 40 Silos + Individual Feed Chutes
-    x_first, y_south = local(BULK["silos"][0]["cadX"], BULK["siloRowCentersY"][0])
-    x_last, y_north = local(BULK["silos"][-1]["cadX"], BULK["siloRowCentersY"][1])
-    span = x_last - x_first + 12.0
-    cx = (x_first + x_last) / 2
-    for row_key, ry in (("south", y_south), ("north", y_north)):
-        cube(target, f"air-slide-gallery-{row_key}", (span, 2.35, 1.55), (cx, ry, 34.0), steel_mat, 0.05)
-        cube(target, f"air-slide-duct-{row_key}", (span + 0.4, 0.95, 0.55), (cx, ry, 34.95), cyan_glow, 0.03)
-        cube(target, f"air-slide-rail-s-{row_key}", (span, 0.08, 0.08), (cx, ry - 1.15, 35.65), yellow_mat)
-        cube(target, f"air-slide-rail-n-{row_key}", (span, 0.08, 0.08), (cx, ry + 1.15, 35.65), yellow_mat)
-    for row_idx in range(0, 40, 2):
-        sx = local(BULK["silos"][row_idx]["cadX"], BULK["siloRowCentersY"][0])[0]
-        beam(target, f"air-slide-cross-{row_idx + 1}", (sx, y_south, 34.0), (sx, y_north, 34.0), 0.95, steel_mat)
+            cube(target, f"{ev_id}-platform-{z_plat}", (4.6, 4.0, 0.18), (ex, ey, z_plat), dark_mat, 0.02)
+            cube(target, f"{ev_id}-plat-rail-{z_plat}", (4.7, 4.1, 0.10), (ex, ey, z_plat + 1.05), yellow_mat)
+        cube(target, f"{ev_id}-drive-house", (5.0, 4.6, 3.4), (ex, ey, elv_top_h + 1.2), steel_mat, 0.06)
+        cube(target, f"{ev_id}-drive-trim", (5.2, 4.8, 0.28), (ex, ey, elv_top_h + 2.95), cyan_bag_mat)
+        # Top Enclosed Discharge Head Chute physically connecting ELV Drive House into 7.0-deg Air Slide Feed Trough!
+        rect_beam(target, f"{ev_id}-head-chute", (ex, ey + 0.65, elv_top_h + 1.15), (ex, ey + 1.55, elv_top_h - 0.10), 1.08, 0.92, white_frame_mat)
 
 
 def build_tipper_and_containers(
@@ -552,318 +1013,264 @@ def build_tipper_and_containers(
     tilter_red_mat,
     tilter_blue_mat,
     tilter_yellow_mat,
-    container_green_mat,
+    container_cyan_mat,
     container_rust_mat,
     container_inner_mat,
-    bellows_canvas_mat,
     white_mark_mat,
     led_red_glow,
     crane_orange,
     crane_yellow,
     dark_mat,
-    cyan_mat,
     silver_mat,
     glass_mat,
 ):
-    """
-    Build 1:1 Mobile Container Tilter & 20ft China Railway Bulk Container strictly matching
-    site photos (1.jpg / 2.jpg) and 《集装箱移动式翻箱机三维建模与动画脚本规范.md》:
-    - Gantry_Frame_Static (`mobile-tipper-frame-v4`, anchor (0,0,0)):
-      4.2m span × 5.5m high #D9381E red-orange portal frame; Left (-Y) dual-column frame with
-      vertical silver hydraulic pipe manifold, black hoses & control box; Right (+Y) wide A-frame
-      diagonal outrigger base with #1C5D99 engineering blue gusset plates and bottom-right blue
-      hydraulic pump station; rail bogies on Y = ±1.80m.
-    - Cradle_Pivot_Group (`mobile-tipper-cradle-v4`, anchor (-0.43, 0.0, 3.20)):
-      #D9381E pivoting cradle & Side_Clamps_Arms, #1C5D99 twin main hydraulic lift cylinders +
-      chrome rods, +X top #E5A93B arched tubular Yellow_Safety_Cage, high-brightness red LED,
-      and high-frequency unloading vibrator.
-    - Blue_Clamp_Claws (`mobile-tipper-claws-v5`, anchor (-0.43, 0.0, 3.20)):
-      #1C5D99 hydraulic door-pressing clamp claws, pin extractor & swing linkage at +X door end.
-    - Container_20ft (`bulk-container-v4`, anchor (0,0,0)):
-      6.058m × 2.438m × 2.591m #1E352F China Railway 20ft dark-green bulk container with
-      14 transverse channel-steel reinforcing ribs + center longitudinal spine beam on bottom (-Z).
-    - Door_Left / Door_Right (`bulk-container-door-l-v5` / `bulk-container-door-r-v5`):
-      Narrow +X end double doors with 2 vertical locking bars each, anchored at side hinges.
-    - Overhead_Bellows_Chute (`tipper-bellows-chute-v5`, anchor (0,0,0)):
-      #B8B8B0 gray-white Φ0.6m corrugated telescopic chute with 8 bellows rings & steel collars.
+    """Build 1:1 CAD A-A剖面图 Mobile Container Tilter Trolley & Cyan 20ft Bulk Container:
+    - `mobile-tipper-frame-v4` (anchor (0,0,0)):
+      CAD *X588 red low-profile scissor/truss 3-axle 6-wheel rail trolley (gauge 3.50m, white-rimmed wheels at wx = -1.95, 0, +1.95, front hinge pedestals at (-3.029, +-1.34, 1.76m)).
+    - `mobile-tipper-cradle-v4` (anchor (-3.029, 0.0, 1.76)):
+      Pivots around West-lower front hinge (-3.029, 0.0, 1.76), tilting forward & downward (+75 deg normal, +90 deg max) over the 42m3 hopper!
+    - `mobile-tipper-claws-v5` (anchor (-3.029, 0.0, 1.76)):
+      Compact hydraulic door-latch unpinning & opener arms at the West (-X) discharge end.
+    - `bulk-container-v4` (anchor (0,0,0)):
+      CAD cyan vertical-corrugated 20ft bulk container with white frame/corner castings, 14 bottom steel ribs, closed East (+X) rear wall, and West (-X) discharge mouth + articulated `door-l-v5` / `door-r-v5`!
     """
     # -------------------------------------------------------------------------
-    # 1. Gantry_Frame_Static (`mobile-tipper-frame-v4`, anchored at (0, 0, 0))
+    # 1. Heavy Industrial Mobile Container Tilter Undercarriage & Open-Top U-Portal (`mobile-tipper-frame-v4`)
+    #    Fuses pre-V6.2 industrial detail (South dual-column hydraulic pipe manifold + PLC cabinet,
+    #    North A-frame outriggers with #1C5D99 blue bolted gusset plates + blue hydraulic pump station,
+    #    twin telescopic lift cylinders, and 3-axle CAD scissor rail bogies) with CAD West-lower pivot!
     # -------------------------------------------------------------------------
     tipper_frame = [
-        # Left (-Y = -1.75m) & Right (+Y = +1.75m) East-West rail runner sill beams (exact 3.50m CAD gauge!)
-        cube(col_eq, "gantry-sill-left", (5.9, 0.42, 0.46), (-0.25, -1.75, 0.56), tilter_red_mat, 0.03),
-        cube(col_eq, "gantry-sill-right", (6.2, 0.46, 0.48), (-0.15, 1.75, 0.56), tilter_red_mat, 0.03),
-        # Rear & Front low cross-ties (keeping central Y ∈ [-1.50, +1.50] open for vertical container bottom)
-        cube(col_eq, "gantry-cross-tie-rear", (0.48, 3.75, 0.36), (-2.85, 0.0, 0.52), dark_mat, 0.03),
-        cube(col_eq, "gantry-cross-tie-front", (0.44, 3.75, 0.34), (2.55, 0.0, 0.50), dark_mat, 0.03),
+        # Heavy longitudinal runner sill girders riding on Y = +-1.75m (exact 3.50m CAD gauge)
+        cube(col_eq, "trolley-wheel-beam-s", (6.20, 0.42, 0.38), (0.0, -1.75, 0.62), tilter_red_mat, 0.03),
+        cube(col_eq, "trolley-wheel-beam-n", (6.20, 0.44, 0.40), (0.0, 1.75, 0.62), tilter_red_mat, 0.03),
+        # Upper chassis bed sills at Z = 1.54m + heavy cross-tie girders
+        cube(col_eq, "trolley-bed-s", (6.28, 0.36, 0.26), (0.0, -1.48, 1.54), tilter_red_mat, 0.02),
+        cube(col_eq, "trolley-bed-n", (6.28, 0.36, 0.26), (0.0, 1.48, 1.54), tilter_red_mat, 0.02),
+        cube(col_eq, "trolley-cross-w", (0.42, 3.68, 0.28), (-2.85, 0.0, 1.50), dark_mat, 0.02),
+        cube(col_eq, "trolley-cross-m", (0.40, 3.68, 0.28), (0.0, 0.0, 0.64), dark_mat, 0.02),
+        cube(col_eq, "trolley-cross-e", (0.44, 3.68, 0.30), (2.92, 0.0, 1.50), dark_mat, 0.02),
 
-        # Left (-Y) Dual Vertical Column Frame (visible on left side of 1.jpg / 2.jpg)
-        cube(col_eq, "gantry-left-col-rear", (0.38, 0.38, 5.10), (-1.05, -1.80, 2.88), tilter_red_mat, 0.02),
-        cube(col_eq, "gantry-left-col-front", (0.38, 0.38, 5.10), (0.45, -1.80, 2.88), tilter_red_mat, 0.02),
-        cube(col_eq, "gantry-left-top-cap", (2.15, 0.44, 0.38), (-0.30, -1.80, 5.48), tilter_red_mat, 0.03),
-        # Horizontal ladder rungs / cross-bars between the two left vertical columns
-        cube(col_eq, "gantry-left-rung-1", (1.50, 0.32, 0.24), (-0.30, -1.80, 1.55), tilter_red_mat, 0.02),
-        cube(col_eq, "gantry-left-rung-2", (1.50, 0.32, 0.24), (-0.30, -1.80, 2.75), tilter_red_mat, 0.02),
-        cube(col_eq, "gantry-left-rung-3", (1.50, 0.32, 0.24), (-0.30, -1.80, 3.95), tilter_red_mat, 0.02),
-        cube(col_eq, "gantry-left-rung-4", (1.50, 0.32, 0.24), (-0.30, -1.80, 4.95), tilter_red_mat, 0.02),
-        # Left column rear diagonal brace
-        beam(col_eq, "gantry-left-rear-brace", (-2.65, -1.80, 0.72), (-1.05, -1.80, 4.65), 0.28, tilter_red_mat),
-        # Left column electrical control box & bright red status light
-        cube(col_eq, "gantry-left-ctrl-box", (0.52, 0.28, 0.68), (0.58, -2.06, 2.35), silver_mat, 0.02),
-        cyl(col_eq, "gantry-left-red-lamp", 0.09, 0.18, (0.58, -2.14, 2.86), led_red_glow, 16),
+        # West-lower Heavy Engineering-Blue (#1C5D99) Trunnion Bearing Pedestals at (-3.029, +-1.48, 1.76m)
+        cube(col_eq, "trolley-hinge-ped-s", (0.64, 0.44, 0.56), (-3.029, -1.48, 1.68), tilter_blue_mat, 0.03),
+        cube(col_eq, "trolley-hinge-ped-n", (0.64, 0.44, 0.56), (-3.029, 1.48, 1.68), tilter_blue_mat, 0.03),
 
-        # Right (+Y) Main Column + Wide-Stance A-Frame Triangular Diagonal Outrigger Base (1.jpg / 2.jpg right side)
-        cube(col_eq, "gantry-right-col-main", (0.42, 0.42, 5.10), (-0.43, 1.80, 2.88), tilter_red_mat, 0.02),
-        cube(col_eq, "gantry-right-col-rear", (0.36, 0.36, 4.85), (-1.35, 1.80, 2.75), tilter_red_mat, 0.02),
-        cube(col_eq, "gantry-right-top-cap", (2.35, 0.46, 0.38), (-0.43, 1.80, 5.48), tilter_red_mat, 0.03),
-        # Wide A-Frame diagonal struts sloping from upper column down to front (+X) & rear (-X) outrigger bases
-        beam(col_eq, "gantry-right-a-leg-front", (-0.25, 1.88, 3.85), (2.25, 2.02, 0.72), 0.34, tilter_red_mat),
-        beam(col_eq, "gantry-right-a-leg-rear", (-0.65, 1.88, 3.85), (-2.65, 2.02, 0.72), 0.34, tilter_red_mat),
-        beam(col_eq, "gantry-right-a-tie-mid", (-1.55, 1.94, 2.15), (1.15, 1.94, 2.15), 0.26, tilter_red_mat),
-        cube(col_eq, "gantry-right-outrigger-base", (5.2, 0.44, 0.36), (-0.20, 2.02, 0.62), tilter_red_mat, 0.03),
-        # Engineering Blue (#1C5D99) bolted structural gusset plates on the Right A-frame joints (1.jpg / 2.jpg detail)
-        cube(col_eq, "gantry-right-gusset-top", (0.85, 0.14, 0.68), (-0.43, 1.96, 3.82), tilter_blue_mat, 0.02),
-        cube(col_eq, "gantry-right-gusset-front", (0.72, 0.16, 0.52), (2.15, 2.08, 0.86), tilter_blue_mat, 0.02),
-        cube(col_eq, "gantry-right-gusset-rear", (0.72, 0.16, 0.52), (-2.55, 2.08, 0.86), tilter_blue_mat, 0.02),
-        cube(col_eq, "gantry-right-gusset-mid", (0.58, 0.14, 0.48), (0.95, 1.98, 2.15), tilter_blue_mat, 0.02),
+        # South (-Y = -1.78m) Dual-Column Hydraulic Control Tower (open top & open West for zero-clip crane drop & 75-deg tilt!)
+        cube(col_eq, "gantry-left-col-front", (0.34, 0.34, 3.45), (-0.65, -1.80, 2.32), tilter_red_mat, 0.02),
+        cube(col_eq, "gantry-left-col-rear", (0.34, 0.34, 3.45), (0.85, -1.80, 2.32), tilter_red_mat, 0.02),
+        cube(col_eq, "gantry-left-top-cap", (1.92, 0.40, 0.30), (0.10, -1.80, 4.10), tilter_red_mat, 0.02),
+        cube(col_eq, "gantry-left-rung-1", (1.46, 0.26, 0.20), (0.10, -1.80, 1.65), tilter_red_mat, 0.01),
+        cube(col_eq, "gantry-left-rung-2", (1.46, 0.26, 0.20), (0.10, -1.80, 2.55), tilter_red_mat, 0.01),
+        cube(col_eq, "gantry-left-rung-3", (1.46, 0.26, 0.20), (0.10, -1.80, 3.45), tilter_red_mat, 0.01),
+        beam(col_eq, "gantry-left-rear-brace", (2.68, -1.80, 0.78), (0.85, -1.80, 3.85), 0.24, tilter_red_mat),
+        cube(col_eq, "gantry-left-gusset-top", (0.68, 0.12, 0.48), (0.85, -1.94, 3.72), tilter_blue_mat, 0.01),
+        # Stainless PLC electrical control cabinet + high-brightness red warning strobe lamp
+        cube(col_eq, "gantry-left-ctrl-box", (0.56, 0.28, 0.72), (-0.72, -2.04, 2.25), silver_mat, 0.02),
+        cyl(col_eq, "gantry-left-red-lamp", 0.09, 0.20, (-0.72, -2.08, 2.78), led_red_glow, 16),
 
-        # Bottom-Right Engineering Blue (#1C5D99) Hydraulic Power Pack Station (1.jpg / 2.jpg bottom-right)
-        cube(col_eq, "gantry-blue-hyd-station", (1.85, 0.92, 1.28), (1.35, 2.38, 1.18), tilter_blue_mat, 0.04),
-        cube(col_eq, "gantry-blue-hyd-top", (1.92, 0.98, 0.12), (1.35, 2.38, 1.86), silver_mat, 0.02),
-        cyl(col_eq, "gantry-blue-hyd-motor", 0.24, 0.68, (1.05, 2.38, 2.18), tilter_blue_mat, 20),
-        cube(col_eq, "gantry-blue-hyd-manifold", (0.55, 0.42, 0.48), (1.72, 2.38, 2.12), silver_mat, 0.02),
-
-        # Open-Top Anti-Clipping U-Portal (NO overhead cross-girder blocking vertical container drop!)
-        # Rear-Upper Pivot Bearing Pedestals at (-0.43, ±1.58, 3.20)
-        cube(col_eq, "gantry-pivot-ped-l", (0.68, 0.48, 0.62), (-0.43, -1.58, 3.20), tilter_blue_mat, 0.03),
-        cube(col_eq, "gantry-pivot-ped-r", (0.68, 0.48, 0.62), (-0.43, 1.58, 3.20), tilter_blue_mat, 0.03),
+        # North (+Y = +1.82m) Wide-Stance A-Frame Outrigger + Bolted #1C5D99 Blue Gusset Plates + Hydraulic Power Pack Station!
+        cube(col_eq, "gantry-right-col-main", (0.38, 0.38, 3.55), (0.15, 1.80, 2.38), tilter_red_mat, 0.02),
+        cube(col_eq, "gantry-right-col-rear", (0.34, 0.34, 3.35), (1.15, 1.80, 2.28), tilter_red_mat, 0.02),
+        cube(col_eq, "gantry-right-top-cap", (1.68, 0.42, 0.30), (0.65, 1.80, 4.12), tilter_red_mat, 0.02),
+        beam(col_eq, "gantry-right-a-leg-w", (0.10, 1.86, 3.65), (-2.35, 1.98, 0.76), 0.28, tilter_red_mat),
+        beam(col_eq, "gantry-right-a-leg-e", (0.95, 1.86, 3.65), (2.75, 1.98, 0.76), 0.28, tilter_red_mat),
+        beam(col_eq, "gantry-right-a-tie", (-1.25, 1.92, 2.08), (1.85, 1.92, 2.08), 0.22, tilter_red_mat),
+        cube(col_eq, "gantry-right-outrigger-base", (5.35, 0.40, 0.32), (0.20, 1.98, 0.64), tilter_red_mat, 0.02),
+        cube(col_eq, "gantry-right-gusset-top", (0.82, 0.14, 0.56), (0.45, 1.95, 3.62), tilter_blue_mat, 0.02),
+        cube(col_eq, "gantry-right-gusset-w", (0.64, 0.14, 0.46), (-2.25, 2.04, 0.88), tilter_blue_mat, 0.02),
+        cube(col_eq, "gantry-right-gusset-e", (0.64, 0.14, 0.46), (2.65, 2.04, 0.88), tilter_blue_mat, 0.02),
+        # Engineering-Blue (#1C5D99) Hydraulic Power Pack Station (oil tank, chrome deck, pump motor & valve manifold)
+        cube(col_eq, "gantry-blue-hyd-station", (1.78, 0.86, 1.16), (1.65, 2.32, 1.14), tilter_blue_mat, 0.04),
+        cube(col_eq, "gantry-blue-hyd-top", (1.84, 0.92, 0.10), (1.65, 2.32, 1.76), silver_mat, 0.02),
+        cyl(col_eq, "gantry-blue-hyd-motor", 0.22, 0.64, (1.32, 2.32, 2.06), tilter_blue_mat, 18),
+        cube(col_eq, "gantry-blue-hyd-manifold", (0.52, 0.40, 0.44), (1.98, 2.32, 2.02), silver_mat, 0.02),
+        # Rear motorized power-cable reel drum
+        cyl(col_eq, "trolley-cable-reel", 0.42, 0.28, (2.78, -2.02, 1.15), tilter_yellow_mat, 20),
     ]
-    # 6 Parallel Vertical Silver Hydraulic Hard-Pipes + Black Rubber Hose Bundle on Left (-Y) Column (1.jpg detail)
-    for p_idx, px_off in enumerate((-0.08, 0.02, 0.12, 0.22, 0.32, 0.42)):
-        tipper_frame.append(cyl(col_eq, f"gantry-left-hyd-pipe-{p_idx}", 0.024, 3.65, (px_off, -2.03, 3.05), silver_mat, 12))
-    for z_clamp in (1.6, 2.4, 3.2, 4.0, 4.7):
-        tipper_frame.append(cube(col_eq, f"gantry-left-pipe-clamp-{z_clamp}", (0.62, 0.08, 0.08), (0.17, -2.03, z_clamp), tilter_blue_mat))
-    # Flexible black high-pressure hydraulic hoses
+    tipper_frame[-1].rotation_euler.x = math.radians(90)
+
+    # 6 Parallel Vertical Silver Hydraulic Hard-Pipes + Blue Clamps + Black High-Pressure Hoses on South Tower
+    for p_idx, px_off in enumerate((-0.24, -0.10, 0.04, 0.18, 0.32, 0.46)):
+        tipper_frame.append(cyl(col_eq, f"gantry-hyd-pipe-{p_idx}", 0.022, 2.95, (px_off, -2.01, 2.45), silver_mat, 10))
+    for z_clamp in (1.45, 2.15, 2.85, 3.55):
+        tipper_frame.append(cube(col_eq, f"gantry-pipe-clamp-{z_clamp}", (0.82, 0.07, 0.07), (0.11, -2.01, z_clamp), tilter_blue_mat))
     for h_idx, (p0, p1) in enumerate((
-        ((0.35, -2.05, 4.75), (-0.35, -1.62, 3.45)),
-        ((0.15, -2.05, 4.65), (-0.35, -1.62, 3.25)),
-        ((0.42, -2.05, 1.45), (-0.15, -1.65, 1.95)),
-        ((1.35, 2.12, 1.85), (-0.35, 1.65, 2.95)),
+        ((-0.18, -2.02, 3.68), (-1.45, -1.58, 2.05)),
+        ((0.12, -2.02, 3.58), (-1.25, -1.58, 1.92)),
+        ((1.65, 2.08, 1.78), (0.15, 1.62, 2.45)),
     )):
-        tipper_frame.append(beam(col_eq, f"gantry-black-hose-{h_idx}", p0, p1, 0.055, dark_mat))
+        tipper_frame.append(beam(col_eq, f"gantry-black-hose-{h_idx}", p0, p1, 0.05, dark_mat))
 
-    # 8 Flanged Steel Rail Wheels riding EAST-WEST (parallel to railway tracks 货1/货2!) on Y = ±1.75m (3.50m CAD gauge)
+    # CAD Signature Red X-Scissor / Fan Underframe Struts + Twin Heavy #1C5D99 Telescopic Hydraulic Lift Cylinders!
+    for wy_tr in (-1.60, 1.60):
+        tipper_frame.append(beam(col_eq, f"trolley-strut-fan-w-{wy_tr:+.1f}", (0.0, wy_tr, 0.62), (-2.55, wy_tr * 0.92, 1.52), 0.16, tilter_red_mat))
+        tipper_frame.append(beam(col_eq, f"trolley-strut-fan-e-{wy_tr:+.1f}", (0.0, wy_tr, 0.62), (2.55, wy_tr * 0.92, 1.52), 0.16, tilter_red_mat))
+        tipper_frame.append(beam(col_eq, f"trolley-strut-xw-{wy_tr:+.1f}", (-2.05, wy_tr, 0.62), (0.85, wy_tr * 0.92, 1.52), 0.13, tilter_red_mat))
+        tipper_frame.append(beam(col_eq, f"trolley-strut-xe-{wy_tr:+.1f}", (2.05, wy_tr, 0.62), (-0.85, wy_tr * 0.92, 1.52), 0.13, tilter_red_mat))
+    for side_y in (-1.54, 1.54):
+        tipper_frame.append(cube(col_eq, f"hyd-clevis-low-{side_y:+.2f}", (0.38, 0.30, 0.32), (0.45, side_y, 0.72), tilter_blue_mat, 0.02))
+        tipper_frame.append(beam(col_eq, f"hyd-main-barrel-{side_y:+.2f}", (0.45, side_y, 0.75), (-0.65, side_y, 1.68), 0.28, tilter_blue_mat))
+        tipper_frame.append(beam(col_eq, f"hyd-main-stage2-{side_y:+.2f}", (-0.65, side_y, 1.68), (-1.15, side_y, 2.05), 0.18, silver_mat))
+
+    # 3 Axles x 2 Wheels = 6 CAD White-Rimmed / Red-Hub Flanged Rail Wheels inside #1C5D99 Blue Bogie Axle Boxes!
     for wy in (-1.75, 1.75):
-        for wx in (-2.25, -1.35, 1.35, 2.25):
-            bogie = cube(col_eq, f"gantry-wheel-box-{wx}-{wy}", (0.58, 0.38, 0.30), (wx, wy, 0.38), tilter_blue_mat, 0.02)
-            tw = cyl(col_eq, f"gantry-wheel-{wx}-{wy}", 0.26, 0.16, (wx, wy, 0.26), silver_mat, 20)
-            tw.rotation_euler.x = math.radians(90)
-            tipper_frame.extend([bogie, tw])
+        for wx in (-2.10, 0.0, 2.10):
+            bogie = cube(col_eq, f"trolley-bogie-box-{wx:+.2f}-{wy:+.2f}", (0.62, 0.40, 0.30), (wx, wy, 0.44), tilter_blue_mat, 0.02)
+            rim = cyl(col_eq, f"trolley-w-rim-{wx:+.2f}-{wy:+.2f}", 0.30, 0.15, (wx, wy, 0.38), white_mark_mat, 24)
+            rim.rotation_euler.x = math.radians(90)
+            hub = cyl(col_eq, f"trolley-w-hub-{wx:+.2f}-{wy:+.2f}", 0.17, 0.18, (wx, wy, 0.38), tilter_red_mat, 18)
+            hub.rotation_euler.x = math.radians(90)
+            pin = cyl(col_eq, f"trolley-w-pin-{wx:+.2f}-{wy:+.2f}", 0.06, 0.24, (wx, wy, 0.38), silver_mat, 12)
+            pin.rotation_euler.x = math.radians(90)
+            tipper_frame.extend([bogie, rim, hub, pin])
 
     # -------------------------------------------------------------------------
-    # 2. Cradle_Pivot_Group (`mobile-tipper-cradle-v4`, anchored at (-0.43, 0.0, 3.20))
+    # 2. Heavy Box-Girder Tilting Cradle + 4 Pairs of Side Clamping Arms + West Yellow Safety Arch (`mobile-tipper-cradle-v4`)
     # -------------------------------------------------------------------------
-    pivot_anchor = (-0.43, 0.0, 3.20)
+    pivot_anchor = (-3.029, 0.0, 1.76)
     tipper_cradle = [
-        # Pivot trunnion pins at (-0.43, ±1.48, 3.20)
-        cyl(col_eq, "cradle-pivot-pin-l", 0.16, 0.48, (-0.43, -1.48, 3.20), silver_mat, 20),
-        cyl(col_eq, "cradle-pivot-pin-r", 0.16, 0.48, (-0.43, 1.48, 3.20), silver_mat, 20),
-
-        # Side_Clamps_Arms: Left (-Y) & Right (+Y) longitudinal cradle beams & clamping rails (#D9381E)
-        cube(col_eq, "cradle-lower-rail-l", (5.95, 0.22, 0.26), (0.0, -1.33, 1.88), tilter_red_mat, 0.02),
-        cube(col_eq, "cradle-lower-rail-r", (5.95, 0.22, 0.26), (0.0, 1.33, 1.88), tilter_red_mat, 0.02),
-        cube(col_eq, "cradle-upper-rail-l", (5.85, 0.20, 0.22), (0.05, -1.33, 4.30), tilter_red_mat, 0.02),
-        cube(col_eq, "cradle-upper-rail-r", (5.85, 0.20, 0.22), (0.05, 1.33, 4.30), tilter_red_mat, 0.02),
-
-        # Rear (-X) cradle base shoe (supports container bottom when tilted 90° vertical at Z = 0.60m)
-        cube(col_eq, "cradle-rear-shoe-beam", (0.28, 2.86, 0.32), (-3.12, 0.0, 1.88), tilter_red_mat, 0.02),
-        cube(col_eq, "cradle-rear-stop-wall", (0.18, 2.76, 1.15), (-3.14, 0.0, 2.45), tilter_red_mat, 0.02),
-        # End cross-ties at x = -2.85 and x = +2.85 (leaving central 14 bottom ribs 100% unobstructed!)
-        cube(col_eq, "cradle-under-tie-rear", (0.34, 2.76, 0.16), (-2.82, 0.0, 1.70), tilter_red_mat, 0.02),
-        cube(col_eq, "cradle-under-tie-front", (0.34, 2.76, 0.16), (2.82, 0.0, 1.70), tilter_red_mat, 0.02),
-
-        # High-frequency unloading vibrator motor module mounted on left cradle beam
-        cube(col_eq, "cradle-vibrator-base", (0.95, 0.26, 0.48), (-0.43, -1.48, 2.55), tilter_blue_mat, 0.03),
-        cyl(col_eq, "cradle-vibrator-drum", 0.18, 0.72, (-0.43, -1.56, 2.55), tilter_yellow_mat, 18),
+        cyl(col_eq, "cradle-hinge-pin-s", 0.16, 0.48, (-3.029, -1.46, 1.76), silver_mat, 20),
+        cyl(col_eq, "cradle-hinge-pin-n", 0.16, 0.48, (-3.029, 1.46, 1.76), silver_mat, 20),
+        # Lower & upper longitudinal clamping rails (#D9381E)
+        cube(col_eq, "cradle-rail-low-s", (6.18, 0.24, 0.26), (0.0, -1.33, 1.74), tilter_red_mat, 0.02),
+        cube(col_eq, "cradle-rail-low-n", (6.18, 0.24, 0.26), (0.0, 1.33, 1.74), tilter_red_mat, 0.02),
+        cube(col_eq, "cradle-rail-up-s", (5.92, 0.20, 0.22), (0.05, -1.35, 4.24), tilter_red_mat, 0.02),
+        cube(col_eq, "cradle-rail-up-n", (5.92, 0.20, 0.22), (0.05, 1.35, 4.24), tilter_red_mat, 0.02),
+        # Under-bed cross bolsters & East (+X) heavy rear thrust shoe wall
+        cube(col_eq, "cradle-bolster-w", (0.34, 2.82, 0.16), (-2.84, 0.0, 1.68), tilter_red_mat, 0.02),
+        cube(col_eq, "cradle-bolster-e", (0.34, 2.82, 0.18), (2.84, 0.0, 1.68), tilter_red_mat, 0.02),
+        cube(col_eq, "cradle-rear-shoe-e", (0.28, 2.86, 0.34), (3.12, 0.0, 1.84), tilter_red_mat, 0.02),
+        cube(col_eq, "cradle-rear-wall-e", (0.18, 2.74, 1.12), (3.14, 0.0, 2.42), tilter_red_mat, 0.02),
+        # Side-mounted high-frequency pneumatic vibrator module (blue housing + yellow motor drum)
+        cube(col_eq, "cradle-vib-mount", (0.92, 0.26, 0.46), (0.35, -1.48, 2.48), tilter_blue_mat, 0.02),
+        cyl(col_eq, "cradle-vib-motor", 0.18, 0.70, (0.35, -1.56, 2.48), tilter_yellow_mat, 18),
     ]
     tipper_cradle[0].rotation_euler.x = math.radians(90)
     tipper_cradle[1].rotation_euler.x = math.radians(90)
     tipper_cradle[-1].rotation_euler.y = math.radians(90)
 
-    # 4 pairs of Red-Orange Side Clamping Arms (`Side_Clamps_Arms`) gripping the container sides (inner clearance > ±1.225m for zero-clip drop)
-    for arm_x in (-2.25, -0.43, 1.25, 2.75):
+    # 4 Pairs of Red-Orange Side Clamping Arms (`Side_Clamps_Arms`) with #1C5D99 Blue Clamping Pads!
+    for arm_x in (-2.25, -0.65, 1.05, 2.65):
         for side_y in (-1.38, 1.38):
-            tipper_cradle.append(cube(col_eq, f"cradle-clamp-arm-{arm_x}-{side_y}", (0.28, 0.22, 2.66), (arm_x, side_y, 3.08), tilter_red_mat, 0.02))
-            tipper_cradle.append(cube(col_eq, f"cradle-clamp-pad-{arm_x}-{side_y}", (0.36, 0.10, 0.36), (arm_x, side_y * 0.945, 4.28), tilter_blue_mat, 0.02))
+            tipper_cradle.append(cube(col_eq, f"cradle-clamp-arm-{arm_x:+.2f}-{side_y:+.2f}", (0.28, 0.22, 2.62), (arm_x, side_y, 3.02), tilter_red_mat, 0.02))
+            tipper_cradle.append(cube(col_eq, f"cradle-clamp-pad-{arm_x:+.2f}-{side_y:+.2f}", (0.36, 0.10, 0.36), (arm_x, side_y * 0.945, 4.22), tilter_blue_mat, 0.02))
+    # 4 Corner yellow twistlock guides + upper hydraulic trunnion clevises
+    for cx_lk in (-2.92, 2.92):
+        for cy_lk in (-1.28, 1.28):
+            tipper_cradle.append(cube(col_eq, f"cradle-twist-{cx_lk:+.1f}-{cy_lk:+.1f}", (0.24, 0.14, 0.28), (cx_lk, cy_lk * 1.04, 1.88), tilter_yellow_mat, 0.01))
+    for cy_rod in (-1.48, 1.48):
+        tipper_cradle.append(cube(col_eq, f"cradle-hyd-clevis-{cy_rod:+.2f}", (0.40, 0.26, 0.36), (-1.15, cy_rod, 1.78), tilter_blue_mat, 0.02))
+        tipper_cradle.append(beam(col_eq, f"cradle-hyd-rod-{cy_rod:+.2f}", (-1.15, cy_rod, 1.76), (-1.95, cy_rod, 1.08), 0.15, silver_mat))
 
-    # Twin Main Lifting Hydraulic Cylinders (`Hydraulic_Cylinders`: #1C5D99 blue barrels + chrome piston rods anchored between frame sill and upper trunnion)
-    for side_y in (-1.56, 1.56):
-        cyl_barrel = beam(col_eq, f"gantry-hyd-barrel-{side_y}", (0.35, side_y, 0.72), (-0.12, side_y, 2.05), 0.32, tilter_blue_mat)
-        cyl_rod = beam(col_eq, f"gantry-hyd-rod-{side_y}", (-0.12, side_y, 2.05), (-0.38, side_y, 3.12), 0.18, silver_mat)
-        clevis_low = cube(col_eq, f"gantry-hyd-clevis-low-{side_y}", (0.38, 0.30, 0.34), (0.38, side_y, 0.70), tilter_blue_mat, 0.02)
-        tipper_frame.extend([cyl_barrel, cyl_rod, clevis_low])
-    for side_y in (-1.52, 1.52):
-        clevis_up = cube(col_eq, f"cradle-hyd-clevis-{side_y}", (0.42, 0.28, 0.42), (-0.43, side_y, 3.20), tilter_blue_mat, 0.02)
-        tipper_cradle.append(clevis_up)
-
-    # Top_Door_Actuator_Rig -> Yellow_Safety_Cage (#E5A93B arched tubular guard frame at +X door end, 1.jpg / 2.jpg top)
-    cage_x0, cage_x1 = 3.06, 3.56
-    for side_y in (-1.34, 1.34):
-        # Side vertical & arched tubular rails of the yellow safety cage
-        tipper_cradle.append(beam(col_eq, f"cage-arch-low-{side_y}", (cage_x0, side_y, 1.78), (cage_x1, side_y, 2.25), 0.09, tilter_yellow_mat))
-        tipper_cradle.append(beam(col_eq, f"cage-arch-up-{side_y}", (cage_x0, side_y, 4.38), (cage_x1, side_y, 3.92), 0.09, tilter_yellow_mat))
-        tipper_cradle.append(beam(col_eq, f"cage-arch-front-{side_y}", (cage_x1, side_y, 2.25), (cage_x1, side_y, 3.92), 0.09, tilter_yellow_mat))
-    # Cross tubular bars forming the signature yellow protective cage above the end doors
-    for cz in (1.82, 2.28, 3.90, 4.36):
-        tipper_cradle.append(beam(col_eq, f"cage-cross-bar-{cz}", (cage_x1 - 0.06, -1.34, cz), (cage_x1 - 0.06, 1.34, cz), 0.085, tilter_yellow_mat))
-    # Arched top safety bow rail (stands highest at Z ≈ 7.15m when tilted 90°)
-    tipper_cradle.append(beam(col_eq, "cage-top-bow-l", (cage_x1, -1.34, 3.92), (cage_x1 + 0.16, -0.55, 4.25), 0.085, tilter_yellow_mat))
-    tipper_cradle.append(beam(col_eq, "cage-top-bow-m", (cage_x1 + 0.16, -0.55, 4.25), (cage_x1 + 0.16, 0.55, 4.25), 0.085, tilter_yellow_mat))
-    tipper_cradle.append(beam(col_eq, "cage-top-bow-r", (cage_x1 + 0.16, 0.55, 4.25), (cage_x1, 1.34, 3.92), 0.085, tilter_yellow_mat))
-    # Left-side high-brightness red LED status warning lamp on the actuator rig
-    tipper_cradle.append(cyl(col_eq, "cage-status-led-red", 0.08, 0.16, (cage_x0 + 0.18, -1.44, 3.10), led_red_glow, 16))
+    # West (-X) Discharge End Arched Yellow Tubular Protective Frame (`Yellow_Safety_Cage`, outside +-1.38m so 105-deg doors swing 100% clear!)
+    cage_x0, cage_x1 = -3.04, -3.48
+    for side_y in (-1.38, 1.38):
+        tipper_cradle.append(beam(col_eq, f"cage-arch-low-{side_y:+.2f}", (cage_x0, side_y, 1.82), (cage_x1, side_y, 2.25), 0.085, tilter_yellow_mat))
+        tipper_cradle.append(beam(col_eq, f"cage-arch-up-{side_y:+.2f}", (cage_x0, side_y, 4.38), (cage_x1, side_y, 4.52), 0.085, tilter_yellow_mat))
+        tipper_cradle.append(beam(col_eq, f"cage-arch-front-{side_y:+.2f}", (cage_x1, side_y, 2.25), (cage_x1, side_y, 4.52), 0.085, tilter_yellow_mat))
+    tipper_cradle.append(beam(col_eq, "cage-top-cross-1", (cage_x1, -1.38, 4.52), (cage_x1, 1.38, 4.52), 0.085, tilter_yellow_mat))
+    tipper_cradle.append(beam(col_eq, "cage-top-bow-l", (cage_x1, -1.38, 4.52), (cage_x1 - 0.14, -0.55, 4.78), 0.085, tilter_yellow_mat))
+    tipper_cradle.append(beam(col_eq, "cage-top-bow-m", (cage_x1 - 0.14, -0.55, 4.78), (cage_x1 - 0.14, 0.55, 4.78), 0.085, tilter_yellow_mat))
+    tipper_cradle.append(beam(col_eq, "cage-top-bow-r", (cage_x1 - 0.14, 0.55, 4.78), (cage_x1, 1.38, 4.52), 0.085, tilter_yellow_mat))
+    tipper_cradle.append(cyl(col_eq, "cage-status-led-red", 0.08, 0.16, (cage_x0 - 0.16, -1.46, 3.15), led_red_glow, 16))
 
     # -------------------------------------------------------------------------
-    # 3. Blue_Clamp_Claws + Door_Swing_Linkage (`mobile-tipper-claws-v5`, anchor (-0.43, 0.0, 3.20))
+    # 3. West-End Engineering-Blue Pin-Extractor & Dual-Door Opener Linkage (`mobile-tipper-claws-v5`, anchor (-3.029, 0.0, 1.76))
     # -------------------------------------------------------------------------
     tipper_claws = [
-        # Main blue actuator cross-beam & hydraulic manifold at +X door end
-        cube(col_eq, "claw-main-beam-low", (0.24, 2.52, 0.24), (3.22, 0.0, 1.76), tilter_blue_mat, 0.02),
-        cube(col_eq, "claw-main-beam-high", (0.24, 2.52, 0.24), (3.22, 0.0, 4.42), tilter_blue_mat, 0.02),
+        # Lower & upper #1C5D99 blue actuator cross-beams (above Z=4.44m & below Z=1.72m so doors swing 0..105 deg unobstructed!)
+        cube(col_eq, "claw-west-beam-low", (0.22, 2.68, 0.22), (-3.20, 0.0, 1.66), tilter_blue_mat, 0.02),
+        cube(col_eq, "claw-west-beam-high", (0.22, 2.68, 0.22), (-3.20, 0.0, 4.46), tilter_blue_mat, 0.02),
     ]
-    for cy_claw in (-0.58, 0.58):
-        # Symmetrical engineering-blue hydraulic door-pressing clamp claws (`Blue_Clamp_Claws`, x_min >= +3.04m clear of +3.029m container end)
-        tipper_claws.append(cube(col_eq, f"claw-arm-low-{cy_claw}", (0.28, 0.28, 0.42), (3.18, cy_claw, 2.02), tilter_blue_mat, 0.02))
-        tipper_claws.append(cube(col_eq, f"claw-arm-high-{cy_claw}", (0.28, 0.28, 0.42), (3.18, cy_claw, 4.16), tilter_blue_mat, 0.02))
-        tipper_claws.append(cube(col_eq, f"claw-pad-face-{cy_claw}", (0.10, 0.42, 0.75), (3.10, cy_claw, 3.09), tilter_blue_mat, 0.02))
-        # Pin-extracting latch cylinders (`拔销锁扣机构`)
-        tipper_claws.append(cyl(col_eq, f"claw-pin-cyl-{cy_claw}", 0.06, 0.48, (3.20, cy_claw * 1.35, 2.15), silver_mat, 14))
-        tipper_claws.append(cube(col_eq, f"claw-pin-hook-{cy_claw}", (0.18, 0.16, 0.22), (3.12, cy_claw * 1.35, 1.92), tilter_yellow_mat, 0.01))
-    # Door_Swing_Linkage: Left & Right hydraulic door-opening linkage arms
-    for side_y in (-1.08, 1.08):
-        tipper_claws.append(beam(col_eq, f"claw-swing-link-{side_y}", (3.26, side_y, 4.40), (3.10, side_y * 0.65, 4.12), 0.12, tilter_blue_mat))
-        tipper_claws.append(beam(col_eq, f"claw-swing-cyl-{side_y}", (3.28, side_y * 1.12, 4.42), (3.16, side_y * 0.82, 4.22), 0.08, silver_mat))
+    for cy_cl in (-1.34, 1.34):
+        tipper_claws.append(cube(col_eq, f"claw-side-post-{cy_cl:+.2f}", (0.22, 0.18, 2.86), (-3.18, cy_cl, 3.06), tilter_blue_mat, 0.02))
+        # Hydraulic vertical lock-bar pin extractor cylinders & yellow latch hooks (`自动拔销锁扣机构`)
+        tipper_claws.append(cyl(col_eq, f"claw-pin-cyl-{cy_cl:+.2f}", 0.06, 0.52, (-3.22, cy_cl * 0.72, 1.64), silver_mat, 14))
+        tipper_claws.append(cube(col_eq, f"claw-pin-hook-{cy_cl:+.2f}", (0.18, 0.16, 0.20), (-3.12, cy_cl * 0.72, 1.82), tilter_yellow_mat, 0.01))
+        # Overhead hydraulic door-opening swing linkage arms + chrome cylinders (`自动推开门连杆机械臂`)
+        tipper_claws.append(beam(col_eq, f"claw-swing-link-{cy_cl:+.2f}", (-3.24, cy_cl * 0.92, 4.46), (-3.08, cy_cl * 0.58, 4.26), 0.11, tilter_blue_mat))
+        tipper_claws.append(beam(col_eq, f"claw-swing-cyl-{cy_cl:+.2f}", (-3.26, cy_cl * 1.02, 4.48), (-3.14, cy_cl * 0.74, 4.30), 0.075, silver_mat))
 
     # -------------------------------------------------------------------------
-    # 4. Container_20ft -> Box_Body (`bulk-container-v4`, anchored at (0, 0, 0))
-    #    Standard 20ft China Railway Bulk Container: 6.058m (L) × 2.438m (W) × 2.591m (H)
+    # 4. CAD Cyan 20ft Bulk Container (`bulk-container-v4`, anchor (0,0,0), West -X discharge mouth!)
     # -------------------------------------------------------------------------
     c_len, c_wid, c_ht = 6.058, 2.438, 2.591
     hx, hy = c_len / 2.0, c_wid / 2.0  # 3.029, 1.219
     bulk_container = [
-        # Left (-Y) & Right (+Y) deep dark-green (#1E352F) side walls, roof (+Z), and rear (-X) end wall
-        cube(col_eq, "c20-wall-left", (c_len - 0.16, 0.09, c_ht - 0.24), (-0.04, -hy + 0.045, c_ht / 2 + 0.04), container_green_mat, 0.01),
-        cube(col_eq, "c20-wall-right", (c_len - 0.16, 0.09, c_ht - 0.24), (-0.04, hy - 0.045, c_ht / 2 + 0.04), container_green_mat, 0.01),
-        cube(col_eq, "c20-roof-panel", (c_len - 0.16, c_wid - 0.12, 0.09), (-0.04, 0.0, c_ht - 0.045), container_green_mat, 0.01),
-        cube(col_eq, "c20-wall-rear", (0.10, c_wid - 0.12, c_ht - 0.24), (-hx + 0.05, 0.0, c_ht / 2 + 0.04), container_green_mat, 0.01),
-        # Dark metallic interior cavity behind the +X narrow end-door opening (visible when doors open at 90°)
-        cube(col_eq, "c20-interior-cavity", (0.55, c_wid - 0.24, c_ht - 0.34), (hx - 0.34, 0.0, c_ht / 2 + 0.04), container_inner_mat),
-        # Top & side perimeter frame rails (#1E352F)
-        cube(col_eq, "c20-top-rail-l", (c_len, 0.14, 0.14), (0.0, -hy + 0.07, c_ht - 0.07), container_green_mat, 0.01),
-        cube(col_eq, "c20-top-rail-r", (c_len, 0.14, 0.14), (0.0, hy - 0.07, c_ht - 0.07), container_green_mat, 0.01),
-        cube(col_eq, "c20-corner-post-rl", (0.16, 0.16, c_ht), (-hx + 0.08, -hy + 0.08, c_ht / 2), container_green_mat, 0.01),
-        cube(col_eq, "c20-corner-post-rr", (0.16, 0.16, c_ht), (-hx + 0.08, hy - 0.08, c_ht / 2), container_green_mat, 0.01),
-        cube(col_eq, "c20-corner-post-fl", (0.16, 0.16, c_ht), (hx - 0.08, -hy + 0.08, c_ht / 2), container_green_mat, 0.01),
-        cube(col_eq, "c20-corner-post-fr", (0.16, 0.16, c_ht), (hx - 0.08, hy - 0.08, c_ht / 2), container_green_mat, 0.01),
-
-        # White "中国铁路 CHINA RAILWAY" side markings & yellow warning triangles
-        cube(col_eq, "c20-logo-left", (1.85, 0.02, 0.28), (-0.45, -hy - 0.005, 1.85), white_mark_mat),
-        cube(col_eq, "c20-logo-right", (1.85, 0.02, 0.28), (-0.45, hy + 0.005, 1.85), white_mark_mat),
-        cube(col_eq, "c20-num-left", (1.15, 0.02, 0.18), (1.45, -hy - 0.005, 2.05), white_mark_mat),
-        cube(col_eq, "c20-num-right", (1.15, 0.02, 0.18), (1.45, hy + 0.005, 2.05), white_mark_mat),
-        cube(col_eq, "c20-warn-left", (0.32, 0.02, 0.32), (-2.15, -hy - 0.005, 1.85), tilter_yellow_mat),
-        cube(col_eq, "c20-warn-right", (0.32, 0.02, 0.32), (-2.15, hy + 0.005, 1.85), tilter_yellow_mat),
-
-        # =====================================================================
-        # CRITICAL: Container Bottom Structure (-Z face, faces camera at 90° tilt)
-        # Recessed dark underfloor + 2 side bottom rails + center longitudinal beam
-        # + EXACTLY 14 Transverse Channel-Steel Reinforcing Ribs (棕黄色铁锈与粉尘质感)
-        # =====================================================================
+        cube(col_eq, "c20-wall-left", (c_len - 0.16, 0.09, c_ht - 0.24), (0.04, -hy + 0.045, c_ht / 2 + 0.04), container_cyan_mat, 0.01),
+        cube(col_eq, "c20-wall-right", (c_len - 0.16, 0.09, c_ht - 0.24), (0.04, hy - 0.045, c_ht / 2 + 0.04), container_cyan_mat, 0.01),
+        cube(col_eq, "c20-roof-panel", (c_len - 0.16, c_wid - 0.12, 0.09), (0.04, 0.0, c_ht - 0.045), container_cyan_mat, 0.01),
+        # Closed rear wall at EAST (+X = +hx)!
+        cube(col_eq, "c20-wall-east-rear", (0.10, c_wid - 0.12, c_ht - 0.24), (hx - 0.05, 0.0, c_ht / 2 + 0.04), container_cyan_mat, 0.01),
+        # Dark interior cavity at WEST (-X = -hx) discharge opening!
+        cube(col_eq, "c20-interior-cavity", (0.65, c_wid - 0.24, c_ht - 0.32), (-hx + 0.36, 0.0, c_ht / 2 + 0.04), container_inner_mat),
+        # White CAD perimeter rails & corner posts
+        cube(col_eq, "c20-top-rail-l", (c_len, 0.14, 0.14), (0.0, -hy + 0.07, c_ht - 0.07), white_mark_mat, 0.01),
+        cube(col_eq, "c20-top-rail-r", (c_len, 0.14, 0.14), (0.0, hy - 0.07, c_ht - 0.07), white_mark_mat, 0.01),
+        cube(col_eq, "c20-corner-post-wl", (0.16, 0.16, c_ht), (-hx + 0.08, -hy + 0.08, c_ht / 2), white_mark_mat, 0.01),
+        cube(col_eq, "c20-corner-post-wr", (0.16, 0.16, c_ht), (-hx + 0.08, hy - 0.08, c_ht / 2), white_mark_mat, 0.01),
+        cube(col_eq, "c20-corner-post-el", (0.16, 0.16, c_ht), (hx - 0.08, -hy + 0.08, c_ht / 2), white_mark_mat, 0.01),
+        cube(col_eq, "c20-corner-post-er", (0.16, 0.16, c_ht), (hx - 0.08, hy - 0.08, c_ht / 2), white_mark_mat, 0.01),
+        # Side markings & top loading hatches
+        cube(col_eq, "c20-logo-left", (1.95, 0.02, 0.28), (0.15, -hy - 0.005, 1.85), white_mark_mat),
+        cube(col_eq, "c20-logo-right", (1.95, 0.02, 0.28), (0.15, hy + 0.005, 1.85), white_mark_mat),
+        cube(col_eq, "c20-warn-left", (0.32, 0.02, 0.32), (-1.85, -hy - 0.005, 1.85), tilter_yellow_mat),
+        cube(col_eq, "c20-warn-right", (0.32, 0.02, 0.32), (-1.85, hy + 0.005, 1.85), tilter_yellow_mat),
+        cyl(col_eq, "c20-top-hatch-w", 0.30, 0.09, (-1.55, 0.0, c_ht + 0.03), white_mark_mat, 18),
+        cyl(col_eq, "c20-top-hatch-e", 0.30, 0.09, (1.55, 0.0, c_ht + 0.03), white_mark_mat, 18),
+        # Bottom structure (-Z) with 14 transverse channel-steel ribs
         cube(col_eq, "c20-underfloor-recess", (c_len - 0.24, c_wid - 0.24, 0.06), (0.0, 0.0, 0.17), container_inner_mat),
-        cube(col_eq, "c20-bottom-side-rail-l", (c_len, 0.15, 0.18), (0.0, -hy + 0.075, 0.09), container_rust_mat, 0.01),
-        cube(col_eq, "c20-bottom-side-rail-r", (c_len, 0.15, 0.18), (0.0, hy - 0.075, 0.09), container_rust_mat, 0.01),
+        cube(col_eq, "c20-bottom-side-rail-l", (c_len, 0.15, 0.18), (0.0, -hy + 0.075, 0.09), white_mark_mat, 0.01),
+        cube(col_eq, "c20-bottom-side-rail-r", (c_len, 0.15, 0.18), (0.0, hy - 0.075, 0.09), white_mark_mat, 0.01),
         cube(col_eq, "c20-bottom-center-spine", (c_len - 0.20, 0.18, 0.16), (0.0, 0.0, 0.08), container_rust_mat, 0.01),
     ]
-    # 14 Transverse Channel-Steel Reinforcing Cross-Members (`14道横向加强筋槽钢`) on the bottom (-Z) face
     for rib_idx in range(14):
         rx_rib = -2.73 + rib_idx * (5.46 / 13.0)
-        # Channel web & flanges in weathered brown-yellow rust/dust finish so all 14 ribs stand out sharply
-        bulk_container.append(cube(col_eq, f"c20-bottom-rib-web-{rib_idx + 1:02d}", (0.11, c_wid - 0.18, 0.16), (rx_rib, 0.0, 0.08), container_rust_mat, 0.008))
-        bulk_container.append(cube(col_eq, f"c20-bottom-rib-lip-{rib_idx + 1:02d}", (0.16, c_wid - 0.22, 0.035), (rx_rib, 0.0, 0.018), container_rust_mat))
-
-    # Corrugated vertical ribs along Left (-Y) and Right (+Y) container walls
+        bulk_container.append(cube(col_eq, f"c20-bottom-rib-{rib_idx + 1:02d}", (0.11, c_wid - 0.18, 0.16), (rx_rib, 0.0, 0.08), container_rust_mat, 0.008))
     for corr_i in range(18):
         cx_corr = -2.65 + corr_i * (5.30 / 17.0)
         for sy_wall in (-hy + 0.02, hy - 0.02):
-            bulk_container.append(cube(col_eq, f"c20-side-corr-{corr_i}-{sy_wall:.2f}", (0.12, 0.045, c_ht - 0.34), (cx_corr, sy_wall, c_ht / 2 + 0.04), container_green_mat))
-    # 8 ISO corner castings
-    for cx_iso in (-hx + 0.09, hx - 0.09):
-        for cy_iso in (-hy + 0.08, hy - 0.08):
-            for cz_iso in (0.09, c_ht - 0.09):
-                bulk_container.append(cube(col_eq, f"c20-iso-{cx_iso:.1f}-{cy_iso:.1f}-{cz_iso:.1f}", (0.18, 0.16, 0.18), (cx_iso, cy_iso, cz_iso), container_rust_mat))
+            bulk_container.append(cube(col_eq, f"c20-side-corr-{corr_i}-{sy_wall:.2f}", (0.12, 0.045, c_ht - 0.34), (cx_corr, sy_wall, c_ht / 2 + 0.04), container_cyan_mat))
 
     # -------------------------------------------------------------------------
-    # 5. Narrow-End Articulated Double Doors (`Door_Left` & `Door_Right`)
-    #    Each anchored at its own side hinge (0, 0, 0) for independent hinge rotation!
+    # 5. High-Detail West-End (-X = -3.029m) Articulated Double Doors (`door-l-v5` & `door-r-v5`)
+    #    Complete with 8 hinge knuckles, 4 full-height chrome locking bars, 4 yellow cam-lock handles & warning decals!
     # -------------------------------------------------------------------------
-    # Door_Left (`bulk-container-door-l-v5`): hinge at container (+3.029, -1.219, 0.0), extends +Y (0 .. +1.215)
     door_left = [
-        cube(col_eq, "door-l-panel-outer", (0.055, 1.18, 2.34), (0.0, 0.61, 1.31), container_green_mat, 0.01),
-        cube(col_eq, "door-l-panel-inner", (0.035, 1.14, 2.28), (-0.025, 0.61, 1.31), container_inner_mat),
-        cube(col_eq, "door-l-logo-mark", (0.015, 0.68, 0.18), (0.032, 0.62, 1.88), white_mark_mat),
-        cube(col_eq, "door-l-warn-decal", (0.015, 0.24, 0.24), (0.032, 0.45, 1.42), tilter_yellow_mat),
+        cube(col_eq, "door-l-panel-outer", (0.058, 1.18, 2.34), (0.0, 0.61, 1.31), container_cyan_mat, 0.01),
+        cube(col_eq, "door-l-panel-inner", (0.036, 1.14, 2.28), (0.026, 0.61, 1.31), container_inner_mat),
+        cube(col_eq, "door-l-logo-mark", (0.016, 0.68, 0.18), (-0.034, 0.62, 1.88), white_mark_mat),
+        cube(col_eq, "door-l-warn-decal", (0.016, 0.24, 0.24), (-0.034, 0.46, 1.44), tilter_yellow_mat),
     ]
     for dz_rib in (0.55, 1.05, 1.55, 2.05):
-        door_left.append(cube(col_eq, f"door-l-stiff-{dz_rib}", (0.07, 1.14, 0.08), (0.01, 0.61, dz_rib), container_green_mat))
+        door_left.append(cube(col_eq, f"door-l-stiff-{dz_rib}", (0.072, 1.14, 0.08), (-0.01, 0.61, dz_rib), white_mark_mat))
     for hz_knuckle in (0.32, 0.96, 1.64, 2.28):
-        door_left.append(cyl(col_eq, f"door-l-hinge-{hz_knuckle}", 0.045, 0.16, (0.02, 0.02, hz_knuckle), container_rust_mat, 14))
-    # 2 Vertical Steel Locking Bars (插销杆) on Door_Left exterior
+        door_left.append(cyl(col_eq, f"door-l-hinge-{hz_knuckle}", 0.046, 0.16, (-0.02, 0.02, hz_knuckle), container_rust_mat, 14))
     for by_lock in (0.38, 0.88):
-        door_left.append(cyl(col_eq, f"door-l-lockbar-{by_lock}", 0.022, 2.38, (0.055, by_lock, 1.31), silver_mat, 14))
-        door_left.append(cube(col_eq, f"door-l-handle-{by_lock}", (0.06, 0.22, 0.05), (0.075, by_lock, 0.82), tilter_yellow_mat))
+        door_left.append(cyl(col_eq, f"door-l-lockbar-{by_lock}", 0.025, 2.38, (-0.058, by_lock, 1.31), silver_mat, 14))
+        door_left.append(cube(col_eq, f"door-l-handle-{by_lock}", (0.065, 0.24, 0.055), (-0.082, by_lock, 0.86), tilter_yellow_mat))
 
-    # Door_Right (`bulk-container-door-r-v5`): hinge at container (+3.029, +1.219, 0.0), extends -Y (-1.215 .. 0)
     door_right = [
-        cube(col_eq, "door-r-panel-outer", (0.055, 1.18, 2.34), (0.0, -0.61, 1.31), container_green_mat, 0.01),
-        cube(col_eq, "door-r-panel-inner", (0.035, 1.14, 2.28), (-0.025, -0.61, 1.31), container_inner_mat),
-        cube(col_eq, "door-r-cr-plaque", (0.015, 0.76, 0.20), (0.032, -0.60, 1.88), white_mark_mat),
-        cube(col_eq, "door-r-warn-decal", (0.015, 0.24, 0.24), (0.032, -0.45, 1.42), tilter_yellow_mat),
+        cube(col_eq, "door-r-panel-outer", (0.058, 1.18, 2.34), (0.0, -0.61, 1.31), container_cyan_mat, 0.01),
+        cube(col_eq, "door-r-panel-inner", (0.036, 1.14, 2.28), (0.026, -0.61, 1.31), container_inner_mat),
+        cube(col_eq, "door-r-cr-plaque", (0.016, 0.76, 0.20), (-0.034, -0.60, 1.88), white_mark_mat),
+        cube(col_eq, "door-r-warn-decal", (0.016, 0.24, 0.24), (-0.034, -0.46, 1.44), tilter_yellow_mat),
     ]
     for dz_rib in (0.55, 1.05, 1.55, 2.05):
-        door_right.append(cube(col_eq, f"door-r-stiff-{dz_rib}", (0.07, 1.14, 0.08), (0.01, -0.61, dz_rib), container_green_mat))
+        door_right.append(cube(col_eq, f"door-r-stiff-{dz_rib}", (0.072, 1.14, 0.08), (-0.01, -0.61, dz_rib), white_mark_mat))
     for hz_knuckle in (0.32, 0.96, 1.64, 2.28):
-        door_right.append(cyl(col_eq, f"door-r-hinge-{hz_knuckle}", 0.045, 0.16, (0.02, -0.02, hz_knuckle), container_rust_mat, 14))
-    # 2 Vertical Steel Locking Bars (插销杆) on Door_Right exterior
+        door_right.append(cyl(col_eq, f"door-r-hinge-{hz_knuckle}", 0.046, 0.16, (-0.02, -0.02, hz_knuckle), container_rust_mat, 14))
     for by_lock in (-0.38, -0.88):
-        door_right.append(cyl(col_eq, f"door-r-lockbar-{by_lock}", 0.022, 2.38, (0.055, by_lock, 1.31), silver_mat, 14))
-        door_right.append(cube(col_eq, f"door-r-handle-{by_lock}", (0.06, 0.22, 0.05), (0.075, by_lock, 0.82), tilter_yellow_mat))
+        door_right.append(cyl(col_eq, f"door-r-lockbar-{by_lock}", 0.025, 2.38, (-0.058, by_lock, 1.31), silver_mat, 14))
+        door_right.append(cube(col_eq, f"door-r-handle-{by_lock}", (0.065, 0.24, 0.055), (-0.082, by_lock, 0.86), tilter_yellow_mat))
 
     # -------------------------------------------------------------------------
-    # 6. Overhead_Bellows_Chute (`tipper-bellows-chute-v5`, anchored at (0, 0, 0))
-    #    Gray-white (#B8B8B0) Φ0.6m cylindrical corrugated telescopic chute with 8 folds
-    # -------------------------------------------------------------------------
-    bellows_chute = [
-        # Bottom docking nozzle skirt (inserts into the open vertical container top mouth at Z=6.66m)
-        cyl(col_eq, "bellows-nozzle-skirt", 0.32, 0.22, (0.0, 0.0, 0.11), tilter_blue_mat, 28),
-        cyl(col_eq, "bellows-upper-flange", 0.42, 0.18, (0.0, 0.0, 2.15), silver_mat, 28),
-        cyl(col_eq, "bellows-guide-rod-l", 0.028, 2.25, (0.0, -0.38, 1.12), silver_mat, 12),
-        cyl(col_eq, "bellows-guide-rod-r", 0.028, 2.25, (0.0, 0.38, 1.12), silver_mat, 12),
-    ]
-    # 8 Corrugated Canvas/Rubber Bellows Folds (#B8B8B0) + Steel Collar Rings
-    for seg_i in range(8):
-        z_base = 0.22 + seg_i * 0.23
-        bellows_chute.append(cone(col_eq, f"bellows-fold-low-{seg_i}", 0.28, 0.34, 0.115, (0.0, 0.0, z_base + 0.057), bellows_canvas_mat, 28))
-        bellows_chute.append(cone(col_eq, f"bellows-fold-high-{seg_i}", 0.34, 0.28, 0.115, (0.0, 0.0, z_base + 0.172), bellows_canvas_mat, 28))
-        bellows_chute.append(cyl(col_eq, f"bellows-steel-ring-{seg_i}", 0.35, 0.032, (0.0, 0.0, z_base + 0.115), dark_mat, 28))
-
-    # -------------------------------------------------------------------------
-    # 7. Under-Silo Telescopic Loader Head & 6-Axle Bulk Powder Tank Semi-Truck
+    # 6. Under-Silo Telescopic Loader Head & 6-Axle Bulk Powder Tank Semi-Truck
     # -------------------------------------------------------------------------
     loader_head = [
         cyl(col_eq, "loader-upper-collar", 0.72, 0.42, (0, 0, 0.72), crane_yellow, 28),
         cone(col_eq, "loader-bellows-1", 0.68, 0.56, 0.55, (0, 0, 0.25), dark_mat, 28),
-        cone(col_eq, "loader-bellows-2", 0.58, 0.46, 0.55, (0, 0, -0.22), cyan_mat, 28),
+        cone(col_eq, "loader-bellows-2", 0.58, 0.46, 0.55, (0, 0, -0.22), container_cyan_mat, 28),
         cyl(col_eq, "loader-dust-skirt", 0.64, 0.28, (0, 0, -0.58), crane_orange, 28),
         cyl(col_eq, "loader-actuator-w", 0.08, 1.35, (-0.78, 0, 0.10), silver_mat, 14),
         cyl(col_eq, "loader-actuator-e", 0.08, 1.35, (0.78, 0, 0.10), silver_mat, 14),
@@ -889,8 +1296,8 @@ def build_tipper_and_containers(
         cube(col_eq, "ttruck-taillight-l", (0.10, 0.38, 0.16), (-6.88, -0.92, 0.96), led_red_glow),
         cube(col_eq, "ttruck-taillight-r", (0.10, 0.38, 0.16), (-6.88, 0.92, 0.96), led_red_glow),
         cyl(col_eq, "ttruck-tank-main", 1.22, 8.8, (-1.65, 0, 2.48), silver_mat, 40),
-        cone(col_eq, "ttruck-tank-front-cone", 1.22, 0.45, 0.95, (3.22, 0, 2.48), cyan_mat, 40),
-        cone(col_eq, "ttruck-tank-rear-cone", 1.22, 0.45, 0.95, (-6.52, 0, 2.48), cyan_mat, 40),
+        cone(col_eq, "ttruck-tank-front-cone", 1.22, 0.45, 0.95, (3.22, 0, 2.48), container_cyan_mat, 40),
+        cone(col_eq, "ttruck-tank-rear-cone", 1.22, 0.45, 0.95, (-6.52, 0, 2.48), container_cyan_mat, 40),
         cube(col_eq, "ttruck-catwalk", (8.4, 0.65, 0.08), (-1.65, 0, 3.74), dark_mat),
         cube(col_eq, "ttruck-catwalk-rail", (8.4, 0.06, 0.06), (-1.65, 0.32, 4.18), crane_yellow),
         cube(col_eq, "ttruck-rear-ladder", (0.12, 0.48, 2.6), (-6.98, 0, 2.45), crane_yellow),
@@ -916,74 +1323,116 @@ def build_tipper_and_containers(
         bulk_container,
         door_left,
         door_right,
-        bellows_chute,
         loader_head,
         tank_truck,
     )
 
 
-emerald_mat_global = None
-
-
 def build_all():
-    global emerald_mat_global
     clear()
     scene = bpy.context.scene
     scene.unit_settings.system = "METRIC"
     scene.unit_settings.length_unit = "METERS"
     scene.render.engine = "BLENDER_EEVEE"
 
-    # V5 Industrial Bright PBR Materials
-    apron_mat = mat("v5_bulk_apron", (0.20, 0.25, 0.32), metallic=0.06, roughness=0.78)
-    ballast_mat = mat("v5_bulk_ballast", (0.28, 0.32, 0.38), metallic=0.04, roughness=0.88)
-    cement_shell_mat = mat("v5_cement_silo", (0.85, 0.88, 0.92), metallic=0.34, roughness=0.34)
-    flyash_shell_mat = mat("v5_flyash_silo", (0.74, 0.80, 0.87), metallic=0.44, roughness=0.32)
-    leg_steel_mat = mat("v5_silo_steel", (0.30, 0.42, 0.55), metallic=0.52, roughness=0.36)
-    room_mat = mat("v5_unload_cladding", (0.22, 0.32, 0.44), metallic=0.36, roughness=0.44)
-    dark_mat = mat("v5_bulk_gunmetal", (0.15, 0.19, 0.25), metallic=0.62, roughness=0.38)
-    silver_mat = mat("v5_bulk_silver", (0.76, 0.81, 0.86), metallic=0.82, roughness=0.22)
-    crane_orange = mat("v5_bulk_orange", (0.94, 0.38, 0.06), metallic=0.30, roughness=0.34, emission=(0.35, 0.10, 0.01), strength=0.45)
-    crane_yellow = mat("v5_bulk_yellow", (0.96, 0.72, 0.08), metallic=0.26, roughness=0.34, emission=(0.32, 0.22, 0.02), strength=0.40)
-    cyan_glow = mat("v5_bulk_cyan", (0.06, 0.78, 0.96), metallic=0.22, roughness=0.28, emission=(0.04, 0.48, 0.78), strength=1.4)
-    emerald_mat_global = mat("v5_bulk_emerald", (0.08, 0.82, 0.56), metallic=0.22, roughness=0.28, emission=(0.04, 0.52, 0.34), strength=1.4)
-    glass_mat = mat("v5_bulk_glass", (0.35, 0.78, 0.98), metallic=0.12, roughness=0.14, alpha=0.38, emission=(0.12, 0.45, 0.72), strength=1.1)
-    rail_mat = mat("v5_bulk_rail", (0.62, 0.68, 0.74), metallic=0.85, roughness=0.24)
-    tie_mat = mat("v5_bulk_tie", (0.38, 0.40, 0.44), metallic=0.06, roughness=0.82)
-    reserved_mat = mat("v5_reserved_ring", (0.28, 0.36, 0.46), metallic=0.15, roughness=0.70)
-    loco_blue = mat("v5_bulk_loco", (0.12, 0.46, 0.78), metallic=0.38, roughness=0.34)
+    # V6.2 CAD-Accurate Industrial PBR Materials
+    apron_mat = mat("v62_bulk_apron", (0.20, 0.25, 0.32), metallic=0.06, roughness=0.78)
+    ballast_mat = mat("v62_bulk_ballast", (0.28, 0.32, 0.38), metallic=0.04, roughness=0.88)
+    cement_shell_mat = mat("v62_cement_silo", (0.85, 0.88, 0.92), metallic=0.34, roughness=0.34)
+    flyash_shell_mat = mat("v62_flyash_silo", (0.74, 0.80, 0.87), metallic=0.44, roughness=0.32)
+    leg_steel_mat = mat("v62_silo_steel", (0.30, 0.42, 0.55), metallic=0.52, roughness=0.36)
+    dark_shed_mat = mat("v62_dark_shed_corrugated", (0.14, 0.17, 0.21), metallic=0.45, roughness=0.46)
+    red_frame_mat = mat("v62_cad_red_steel", (0.86, 0.18, 0.12), metallic=0.36, roughness=0.34, emission=(0.24, 0.03, 0.02), strength=0.35)
+    white_frame_mat = mat("v62_cad_white_steel", (0.94, 0.96, 0.98), metallic=0.14, roughness=0.30, emission=(0.20, 0.22, 0.24), strength=0.30)
+    cyan_bag_mat = mat("v62_cad_cyan_baghouse", (0.04, 0.72, 0.86), metallic=0.30, roughness=0.32, emission=(0.02, 0.32, 0.44), strength=0.55)
+    green_hood_mat = mat("v62_cad_green_hood", (0.12, 0.78, 0.28), metallic=0.28, roughness=0.34, emission=(0.04, 0.34, 0.10), strength=0.50)
+    pit_magenta_mat = mat("v62_cad_pit_magenta", (0.82, 0.16, 0.78), metallic=0.22, roughness=0.32, emission=(0.45, 0.06, 0.42), strength=0.80)
+    dark_mat = mat("v62_bulk_gunmetal", (0.15, 0.19, 0.25), metallic=0.62, roughness=0.38)
+    silver_mat = mat("v62_bulk_silver", (0.76, 0.81, 0.86), metallic=0.82, roughness=0.22)
+    crane_orange = mat("v62_bulk_orange", (0.94, 0.38, 0.06), metallic=0.30, roughness=0.34, emission=(0.35, 0.10, 0.01), strength=0.45)
+    crane_yellow = mat("v62_bulk_yellow", (0.96, 0.72, 0.08), metallic=0.26, roughness=0.34, emission=(0.32, 0.22, 0.02), strength=0.40)
+    cyan_glow = mat("v62_bulk_cyan_glow", (0.06, 0.78, 0.96), metallic=0.22, roughness=0.28, emission=(0.04, 0.48, 0.78), strength=1.2)
+    emerald_glow = mat("v62_bulk_emerald_glow", (0.08, 0.82, 0.56), metallic=0.22, roughness=0.28, emission=(0.04, 0.52, 0.34), strength=1.2)
+    glass_mat = mat("v62_bulk_glass", (0.35, 0.78, 0.98), metallic=0.12, roughness=0.14, alpha=0.42, emission=(0.12, 0.45, 0.72), strength=1.0)
+    rail_mat = mat("v62_bulk_rail", (0.62, 0.68, 0.74), metallic=0.85, roughness=0.24)
+    tie_mat = mat("v62_bulk_tie", (0.38, 0.40, 0.44), metallic=0.06, roughness=0.82)
+    reserved_mat = mat("v62_reserved_ring", (0.28, 0.36, 0.46), metallic=0.15, roughness=0.70)
 
-    # Exact Specification Materials for 1:1 Mobile Container Tilter & 20ft China Railway Bulk Container
-    tilter_red_mat = mat("v5_tilter_red", (0.851, 0.220, 0.118), metallic=0.36, roughness=0.34, emission=(0.28, 0.05, 0.02), strength=0.30)       # #D9381E
-    tilter_blue_mat = mat("v5_tilter_blue", (0.110, 0.365, 0.600), metallic=0.40, roughness=0.32, emission=(0.03, 0.12, 0.24), strength=0.30)     # #1C5D99
-    tilter_yellow_mat = mat("v5_tilter_yellow", (0.898, 0.663, 0.231), metallic=0.28, roughness=0.32, emission=(0.28, 0.18, 0.03), strength=0.35) # #E5A93B
-    container_green_mat = mat("v5_cr20_green", (0.118, 0.208, 0.184), metallic=0.26, roughness=0.42, emission=(0.03, 0.07, 0.05), strength=0.25)  # #1E352F
-    container_rust_mat = mat("v5_cr20_bottom_rust", (0.58, 0.38, 0.18), metallic=0.42, roughness=0.62, emission=(0.14, 0.08, 0.03), strength=0.25)
-    container_inner_mat = mat("v5_cr20_inner_dark", (0.14, 0.16, 0.18), metallic=0.52, roughness=0.55)
-    bellows_canvas_mat = mat("v5_bellows_canvas", (0.722, 0.722, 0.690), metallic=0.08, roughness=0.68, emission=(0.12, 0.12, 0.11), strength=0.20) # #B8B8B0
-    white_mark_mat = mat("v5_cr20_white_mark", (0.94, 0.96, 0.98), metallic=0.10, roughness=0.30, emission=(0.25, 0.26, 0.28), strength=0.35)
-    led_red_glow = mat("v5_tilter_led_red", (1.0, 0.12, 0.08), metallic=0.15, roughness=0.20, emission=(1.0, 0.10, 0.05), strength=3.6)
-    loco_orange = mat("v6_df7g_orange", (0.88, 0.24, 0.10), metallic=0.34, roughness=0.32, emission=(0.24, 0.05, 0.01), strength=0.32)
-    loco_cream = mat("v6_df7g_cream", (0.94, 0.91, 0.82), metallic=0.18, roughness=0.34)
-    headlight_glow = mat("v6_df7g_headlight", (1.0, 0.96, 0.82), emission=(1.0, 0.94, 0.76), strength=5.5)
-    hazard_mat = mat("v6_bulk_hazard", (0.95, 0.74, 0.08), metallic=0.18, roughness=0.40)
+    # CAD 4-Color Silo Group Box Materials (supports both color names and hex codes from siteLayoutV4.json)
+    _red_box = mat("v62_silo_box_red", (0.94, 0.22, 0.20), metallic=0.20, roughness=0.32, emission=(0.55, 0.08, 0.08), strength=1.1)
+    _blue_box = mat("v62_silo_box_blue", (0.18, 0.52, 0.96), metallic=0.20, roughness=0.32, emission=(0.08, 0.28, 0.65), strength=1.1)
+    _green_box = mat("v62_silo_box_green", (0.14, 0.82, 0.38), metallic=0.20, roughness=0.32, emission=(0.06, 0.45, 0.18), strength=1.1)
+    _yellow_box = mat("v62_silo_box_yellow", (0.96, 0.76, 0.10), metallic=0.20, roughness=0.32, emission=(0.55, 0.40, 0.04), strength=1.1)
+    box_mats = {
+        "red": _red_box, "#EF4444": _red_box,
+        "blue": _blue_box, "#3B82F6": _blue_box,
+        "green": _green_box, "#22C55E": _green_box,
+        "yellow": _yellow_box, "#EAB308": _yellow_box,
+    }
 
-    # V6 Procedural PBR Texture Binding
+    # Tipper, Container & DF4D Locomotive Materials
+    tilter_blue_mat = mat("v62_tilter_blue", (0.11, 0.37, 0.62), metallic=0.40, roughness=0.32)
+    container_cyan_mat = mat("v62_c20_cyan", (0.04, 0.68, 0.84), metallic=0.28, roughness=0.36, emission=(0.02, 0.24, 0.34), strength=0.35)
+    container_rust_mat = mat("v62_c20_rust", (0.58, 0.38, 0.18), metallic=0.42, roughness=0.62)
+    container_inner_mat = mat("v62_c20_inner", (0.14, 0.16, 0.18), metallic=0.52, roughness=0.55)
+    led_red_glow = mat("v62_led_red", (1.0, 0.12, 0.08), emission=(1.0, 0.10, 0.05), strength=3.6)
+    loco_teal = mat("v62_df4d_teal", (0.08, 0.34, 0.42), metallic=0.38, roughness=0.32)
+    loco_cream = mat("v62_df4d_cream", (0.95, 0.92, 0.83), metallic=0.18, roughness=0.34)
+    loco_red = mat("v62_df4d_red", (0.84, 0.16, 0.12), metallic=0.28, roughness=0.34)
+    headlight_glow = mat("v62_df4d_headlight", (1.0, 0.96, 0.82), emission=(1.0, 0.94, 0.76), strength=5.5)
+    hazard_mat = mat("v62_bulk_hazard", (0.95, 0.74, 0.08), metallic=0.18, roughness=0.40)
+
+    # PBR Textures & Signboards
     attach_pbr_textures(apron_mat, albedo_file="concrete_albedo.png", rough_file="concrete_rough.png", uv_tile_m=14.0)
     attach_pbr_textures(ballast_mat, albedo_file="ballast_albedo.png", uv_tile_m=5.0)
     attach_pbr_textures(cement_shell_mat, albedo_file="silo_cement_albedo.png", normal_file="silo_steel_normal.png", normal_strength=0.42, uv_tile_m=10.0)
     attach_pbr_textures(flyash_shell_mat, albedo_file="silo_flyash_albedo.png", normal_file="silo_steel_normal.png", normal_strength=0.42, uv_tile_m=10.0)
-    attach_pbr_textures(room_mat, albedo_file="corrugated_blue_albedo.png", rough_file="corrugated_rough.png", normal_file="corrugated_normal.png", normal_strength=0.46, uv_tile_m=6.0)
+    attach_pbr_textures(dark_shed_mat, rough_file="corrugated_rough.png", normal_file="corrugated_normal.png", normal_strength=0.48, uv_tile_m=5.0)
     attach_pbr_textures(hazard_mat, albedo_file="hazard_stripe_albedo.png", uv_tile_m=2.2)
-    sign_cem_mat = make_sign_material("v6_sign_silo_cem", "sign_silo_cement.png", emission_strength=0.42)
-    sign_ash_mat = make_sign_material("v6_sign_silo_ash", "sign_silo_flyash.png", emission_strength=0.42)
 
-    env_col = col("V5-BULK-ENV")
-    # Engineered concrete floor slab strictly bounded inside Bulk Rail + Silo Yard (Y: 1503.6..1608.0, top=-0.04m — ZERO road overlap!)
-    x0, y0 = local(3470.0, 1503.6)
-    x1, y1 = local(4228.0, 1608.0)
-    cube(env_col, "bulk-floor-slab", (x1 - x0, y1 - y0, 0.24), ((x0 + x1) / 2, (y0 + y1) / 2, -0.16), apron_mat, 0.03)
+    sign_mats = {
+        "SILO-MOD-01": make_sign_material("v62_sign_silo_mod1", "sign_silo_cement.png", emission_strength=0.42),
+        "SILO-MOD-02": make_sign_material("v62_sign_silo_mod2", "sign_silo_flyash.png", emission_strength=0.42),
+        "SILO-MOD-03": make_sign_material("v62_sign_silo_mod3", "sign_silo_flyash_2.png", emission_strength=0.42),
+        "SILO-MOD-04": make_sign_material("v62_sign_silo_mod4", "sign_silo_flyash_3.png", emission_strength=0.42),
+    }
+    sign_hopper_mat = make_sign_material("v62_sign_hopper_42m3", "sign_hopper_42m3.png", emission_strength=0.48)
+    sign_exhaust_mat = make_sign_material("v62_sign_exhaust_down", "sign_exhaust_down.png", emission_strength=0.45)
 
-    # 30m Span Outdoor Gantry Crane Runway Rails & Buffer Stops
+    env_col = col("V62-BULK-ENV")
+    # Bulk Yard Floor Slab WITH 4 Clean Pit Cutouts ([hopperCenterX - 2.8, hopperCenterX + 2.8] x [1521.0, 1532.4])
+    # AND 4 Underground Conveyor Trench Skylight Cutouts ([elevatorCadX - 1.35, elevatorCadX + 1.35] x [1532.4, 1546.8])!
+    pit_y0_cad, pit_y1_cad = 1521.0, 1532.4
+    trench_y2_cad = 1546.8
+    yard_x0_cad, yard_x1_cad = 3470.0, 4228.0
+    yard_y0_cad, yard_y1_cad = 1503.6, 1608.0
+
+    def add_slab_rect(tag, cx0_cad, cx1_cad, cy0_cad, cy1_cad):
+        sx0, sy0 = local(cx0_cad, cy0_cad)
+        sx1, sy1 = local(cx1_cad, cy1_cad)
+        cube(env_col, f"bulk-floor-{tag}", (sx1 - sx0, sy1 - sy0, 0.24), ((sx0 + sx1) / 2.0, (sy0 + sy1) / 2.0, -0.16), apron_mat, 0.02)
+
+    add_slab_rect("south", yard_x0_cad, yard_x1_cad, yard_y0_cad, pit_y0_cad)
+    add_slab_rect("north", yard_x0_cad, yard_x1_cad, trench_y2_cad, yard_y1_cad)
+    pit_intervals = sorted((rm.get("hopperCenterX", rm["cadX"] - 4.0) - 2.80, rm.get("hopperCenterX", rm["cadX"] - 4.0) + 2.80) for rm in BULK["unloadingComplexes"])
+    cur_x = yard_x0_cad
+    for p_i, (px0, px1) in enumerate(pit_intervals):
+        if px0 > cur_x + 0.1:
+            add_slab_rect(f"mid-pit-{p_i}", cur_x, px0, pit_y0_cad, pit_y1_cad)
+        cur_x = px1
+    if yard_x1_cad > cur_x + 0.1:
+        add_slab_rect("mid-pit-end", cur_x, yard_x1_cad, pit_y0_cad, pit_y1_cad)
+
+    trench_intervals = sorted((rm["elevatorCadX"] - 1.35, rm["elevatorCadX"] + 1.35) for rm in BULK["unloadingComplexes"])
+    cur_tx = yard_x0_cad
+    for t_i, (tx0, tx1) in enumerate(trench_intervals):
+        if tx0 > cur_tx + 0.1:
+            add_slab_rect(f"mid-trench-{t_i}", cur_tx, tx0, pit_y1_cad, trench_y2_cad)
+        cur_tx = tx1
+    if yard_x1_cad > cur_tx + 0.1:
+        add_slab_rect("mid-trench-end", cur_tx, yard_x1_cad, pit_y1_cad, trench_y2_cad)
+
+    # 30m Span Outdoor Gantry Crane Runway Rails
     rw = BULK["craneRunway"]
     rx0, _ = local(rw["minX"], rw["southRailY"])
     rx1, _ = local(rw["maxX"], rw["northRailY"])
@@ -996,23 +1445,40 @@ def build_all():
 
     for t in BULK["tracks"]:
         add_rail_track(env_col, t["id"], t["cadY"], BULK["trackRangeX"][0], BULK["trackRangeX"][1], rail_mat, tie_mat, ballast_mat, buffer_mat=hazard_mat)
-    # Note: Track H1 active train is now pulled dynamically by standalone `df7g-locomotive-v6-medium.glb` in CesiumJS!
-    add_40_silos(env_col, cement_shell_mat, flyash_shell_mat, leg_steel_mat, dark_mat, cyan_glow, emerald_mat_global, crane_yellow, silver_mat)
-    # V6 Silo Zone Physical Rooftop Fascia Signs facing South (-Y) cleanly centered BETWEEN elevator towers (ZERO obstruction!)
-    silo_south_y = min(BULK["siloRowCentersY"]) - 4.8
-    cem_sx, cem_sy = local(3815.0, silo_south_y)
-    ash_sx, ash_sy = local(3970.0, silo_south_y)
-    for tag_s, sx_s, sy_s, w_s, h_s, mat_s in (
-        ("CEMENT", cem_sx, cem_sy, 22.0, 5.4, sign_cem_mat),
-        ("FLYASH", ash_sx, ash_sy, 26.0, 5.8, sign_ash_mat),
-    ):
-        add_signboard(env_col, f"SIGN-SILO-{tag_s}", width=w_s, height=h_s, loc=(sx_s, sy_s, 37.4), sign_mat=mat_s, facing="-Y", thickness=0.26)
-        for post_dx in (-w_s * 0.34, w_s * 0.34):
-            cube(env_col, f"SIGN-SILO-{tag_s}-post-{post_dx:.0f}", (0.34, 0.34, 5.8), (sx_s + post_dx, sy_s + 0.25, 33.6), leg_steel_mat)
-    add_reserved_silo_rings(env_col, reserved_mat, crane_orange)
-    add_unloading_rooms_and_elevators(env_col, room_mat, leg_steel_mat, dark_mat, cyan_glow, crane_orange, crane_yellow, silver_mat, glass_mat)
 
-    eq_col = col("V5-BULK-EQUIP")
+    add_40_silos_and_4_boxes(
+        env_col,
+        cement_shell_mat,
+        flyash_shell_mat,
+        leg_steel_mat,
+        dark_mat,
+        cyan_glow,
+        emerald_glow,
+        crane_yellow,
+        silver_mat,
+        box_mats,
+        sign_mats,
+    )
+    add_reserved_silo_rings(env_col, reserved_mat, crane_orange)
+    add_unloading_rooms_and_elevators(
+        env_col,
+        dark_shed_mat,
+        red_frame_mat,
+        white_frame_mat,
+        cyan_bag_mat,
+        green_hood_mat,
+        pit_magenta_mat,
+        leg_steel_mat,
+        dark_mat,
+        crane_yellow,
+        silver_mat,
+        crane_orange,
+        sign_hopper_mat,
+        sign_exhaust_mat,
+    )
+    add_cad_sloped_air_slides(env_col, leg_steel_mat, cyan_bag_mat, white_frame_mat, crane_yellow)
+
+    eq_col = col("V62-BULK-EQUIP")
     (
         t_frame,
         t_cradle,
@@ -1021,30 +1487,48 @@ def build_all():
         b_container,
         b_door_l,
         b_door_r,
-        b_bellows,
         l_head,
         t_truck,
     ) = build_tipper_and_containers(
         eq_col,
-        tilter_red_mat,
+        red_frame_mat,
         tilter_blue_mat,
-        tilter_yellow_mat,
-        container_green_mat,
+        crane_yellow,
+        container_cyan_mat,
         container_rust_mat,
         container_inner_mat,
-        bellows_canvas_mat,
-        white_mark_mat,
+        white_frame_mat,
         led_red_glow,
         crane_orange,
         crane_yellow,
         dark_mat,
-        cyan_glow,
         silver_mat,
         glass_mat,
     )
-    df7g_col = col("V6-DF7G-LOCO")
-    df7g_objs = build_df7g_locomotive_actor(
-        df7g_col, loco_orange, loco_cream, crane_yellow, dark_mat, glass_mat, silver_mat, headlight_glow
+
+    df4d_col = col("V62-DF4D-LOCO")
+    df4d_objs = build_df4d_locomotive_actor(
+        df4d_col, loco_teal, loco_cream, loco_red, crane_yellow, dark_mat, glass_mat, silver_mat, headlight_glow
+    )
+
+    wagon_empty_col = col("V62-BULK-WAGON-EMPTY")
+    wagon_empty_objs = make_container_flatcar_chassis(
+        wagon_empty_col, "bwag-empty", leg_steel_mat, dark_mat, silver_mat, crane_yellow
+    )
+
+    wagon_dual_col = col("V62-BULK-WAGON-DUAL20")
+    wagon_dual_objs = make_container_flatcar_chassis(
+        wagon_dual_col, "bwag-dual", leg_steel_mat, dark_mat, silver_mat, crane_yellow
+    )
+    wagon_dual_objs.extend(
+        make_closed_20ft_bulk_container(
+            wagon_dual_col, "bwag-c20-west", (-3.26, 0.0, 1.31), container_cyan_mat, white_frame_mat, crane_yellow, dark_mat
+        )
+    )
+    wagon_dual_objs.extend(
+        make_closed_20ft_bulk_container(
+            wagon_dual_col, "bwag-c20-east", (3.26, 0.0, 1.31), container_cyan_mat, white_frame_mat, crane_yellow, dark_mat
+        )
     )
 
     assets = {
@@ -1055,16 +1539,22 @@ def build_all():
         "bulk-container-v4": (b_container, (0.0, 0.0, 0.0)),
         "bulk-container-door-l-v5": (b_door_l, (0.0, 0.0, 0.0)),
         "bulk-container-door-r-v5": (b_door_r, (0.0, 0.0, 0.0)),
-        "tipper-bellows-chute-v5": (b_bellows, (0.0, 0.0, 0.0)),
         "silo-loader-head-v4": (l_head, (0.0, 0.0, 0.0)),
         "tank-truck-v4": (t_truck, (0.0, 0.0, 0.0)),
-        "df7g-locomotive-v6": (df7g_objs, (0.0, 0.0, 0.0)),
+        "df7g-locomotive-v6": (df4d_objs, (0.0, 0.0, 0.0)),
+        "bulk-wagon-empty-v6": (wagon_empty_objs, (0.0, 0.0, 0.0)),
+        "bulk-wagon-dual20-v6": (wagon_dual_objs, (0.0, 0.0, 0.0)),
     }
     for key, (objs, anchor) in assets.items():
         export_group(objs, f"{key}-medium.glb", anchor)
 
+    # Remove deprecated bellows chute GLB if present
+    stale_bellows = EXPORT_DIR / "tipper-bellows-chute-v5-medium.glb"
+    if stale_bellows.exists():
+        stale_bellows.unlink()
+
     bpy.ops.wm.save_as_mainfile(filepath=str(BLEND_PATH))
-    print("BULK_V6_DRACO_PBR_ASSETS_EXPORTED")
+    print("BULK_V62_CAD_DRACO_ASSETS_EXPORTED")
 
 
 if __name__ == "__main__":

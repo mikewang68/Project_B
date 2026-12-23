@@ -1,7 +1,7 @@
 {
-  "version": "4.0.0-dalian-20261116",
-  "project": "雅鲁藏布江下游水电工程·中沙坝转运站铁路专用线变更设计",
-  "source": "给大连大.dwg (中铁二院 CREEC 2026.05/2026.10, DXF=dalian.dxf)",
+  "version": "6.2.0-project-b-20261125",
+  "project": "B项目示范场站数字孪生工程",
+  "source": "B项目冻结版CAD施工图",
   "confidence": "surveyed-cad-geometry",
   "axis": "cad-x",
   "pivotOffset": [
@@ -73,9 +73,13 @@
       }
     ],
     "wagonXs": [
-      3736.237,
+      3735.377,
       3751.737,
-      3767.237
+      3768.097,
+      3784.457,
+      3800.817,
+      3817.177,
+      3833.537
     ],
     "transferApronY": [
       1663.045,
@@ -418,7 +422,11 @@
           1547.05,
           3809.04,
           1575.05
-        ]
+        ],
+        "boxColor": "#EF4444",
+        "airSlideApexZ": 38.79,
+        "slopeDeg": 7.0,
+        "symmetry": "2+2"
       },
       {
         "id": "SILO-MOD-02",
@@ -429,7 +437,11 @@
           1547.05,
           3893.04,
           1575.05
-        ]
+        ],
+        "boxColor": "#3B82F6",
+        "airSlideApexZ": 40.51,
+        "slopeDeg": 7.0,
+        "symmetry": "3+3"
       },
       {
         "id": "SILO-MOD-03",
@@ -440,7 +452,11 @@
           1547.05,
           3963.04,
           1575.05
-        ]
+        ],
+        "boxColor": "#22C55E",
+        "airSlideApexZ": 40.51,
+        "slopeDeg": 7.0,
+        "symmetry": "3+2"
       },
       {
         "id": "SILO-MOD-04",
@@ -451,7 +467,11 @@
           1547.05,
           4033.04,
           1575.05
-        ]
+        ],
+        "boxColor": "#EAB308",
+        "airSlideApexZ": 40.51,
+        "slopeDeg": 7.0,
+        "symmetry": "3+2"
       }
     ],
     "silos": [
@@ -1071,7 +1091,7 @@
         "roomWidthM": 13.7,
         "roomDepthM": 11.4,
         "tipperParkX": 3799.2,
-        "tipperUnloadX": 3787.89,
+        "tipperUnloadX": 3786.47,
         "tipperRailY": 1523.85,
         "tipperNorthRailY": 1529.55,
         "hopperCapacityM3": 42,
@@ -1093,7 +1113,11 @@
         "tipperRailMaxX": 3806.94,
         "tipperSouthY": 1523.85,
         "tipperNorthY": 1529.55,
-        "tipperRailGaugeM": 3.5
+        "tipperRailGaugeM": 3.5,
+        "hopperCenterX": 3781.04,
+        "hopperPitDepthM": 9.0,
+        "normalTiltDeg": 75,
+        "maxTiltDeg": 90
       },
       {
         "id": "BULK-UNLOAD-02",
@@ -1104,7 +1128,7 @@
         "roomWidthM": 13.7,
         "roomDepthM": 11.4,
         "tipperParkX": 3869.2,
-        "tipperUnloadX": 3857.89,
+        "tipperUnloadX": 3856.47,
         "tipperRailY": 1523.85,
         "tipperNorthRailY": 1529.55,
         "hopperCapacityM3": 42,
@@ -1126,7 +1150,11 @@
         "tipperRailMaxX": 3876.94,
         "tipperSouthY": 1523.85,
         "tipperNorthY": 1529.55,
-        "tipperRailGaugeM": 3.5
+        "tipperRailGaugeM": 3.5,
+        "hopperCenterX": 3851.04,
+        "hopperPitDepthM": 9.0,
+        "normalTiltDeg": 75,
+        "maxTiltDeg": 90
       },
       {
         "id": "BULK-UNLOAD-03",
@@ -1137,7 +1165,7 @@
         "roomWidthM": 13.7,
         "roomDepthM": 11.4,
         "tipperParkX": 3953.2,
-        "tipperUnloadX": 3941.89,
+        "tipperUnloadX": 3940.47,
         "tipperRailY": 1523.85,
         "tipperNorthRailY": 1529.55,
         "hopperCapacityM3": 42,
@@ -1159,7 +1187,11 @@
         "tipperRailMaxX": 3960.94,
         "tipperSouthY": 1523.85,
         "tipperNorthY": 1529.55,
-        "tipperRailGaugeM": 3.5
+        "tipperRailGaugeM": 3.5,
+        "hopperCenterX": 3935.04,
+        "hopperPitDepthM": 9.0,
+        "normalTiltDeg": 75,
+        "maxTiltDeg": 90
       },
       {
         "id": "BULK-UNLOAD-04",
@@ -1170,7 +1202,7 @@
         "roomWidthM": 13.7,
         "roomDepthM": 11.4,
         "tipperParkX": 4023.2,
-        "tipperUnloadX": 4011.89,
+        "tipperUnloadX": 4010.47,
         "tipperRailY": 1523.85,
         "tipperNorthRailY": 1529.55,
         "hopperCapacityM3": 42,
@@ -1192,11 +1224,15 @@
         "tipperRailMaxX": 4030.94,
         "tipperSouthY": 1523.85,
         "tipperNorthY": 1529.55,
-        "tipperRailGaugeM": 3.5
+        "tipperRailGaugeM": 3.5,
+        "hopperCenterX": 4005.04,
+        "hopperPitDepthM": 9.0,
+        "normalTiltDeg": 75,
+        "maxTiltDeg": 90
       }
     ],
-    "tankerRoadY": 1587.0,
-    "tankerUnderSiloY": 1554.046
+    "tankerRoadY": 1582.5,
+    "tankerUnderSiloY": 1568.048
   },
   "weighbridges": [
     {

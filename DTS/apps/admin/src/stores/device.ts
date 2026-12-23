@@ -18,11 +18,16 @@ export interface DeviceTelemetry {
 }
 
 export interface EhmsHealthSnapshot {
-  healthScore: number
-  healthLevel: 'healthy' | 'attention' | 'risk' | 'critical'
+  healthScore: number | null
+  healthLevel: 'healthy' | 'attention' | 'risk' | 'critical' | 'stale' | 'unknown'
+  summaryStatus?: 'AVAILABLE' | 'STALE' | 'UNKNOWN'
+  generatedAt?: string | null
+  validUntil?: string | null
+  detailUrl?: string | null
+  ehmsDeviceId?: string | null
   riskSubsystem: string
   riskReason: string
-  predictedRulDays: number
+  predictedRulDays?: number | null
   activeAlarmCount?: number
   dataSource?: string
 }
@@ -121,7 +126,7 @@ export const useDeviceStore = defineStore('device', () => {
   const ehmsTopRisks = computed(() =>
     Object.values(devices.value)
       .filter((d) => d.ehms)
-      .sort((a, b) => (a.ehms?.healthScore ?? 100) - (b.ehms?.healthScore ?? 100))
+      .sort((a, b) => (a.ehms?.healthScore ?? 999) - (b.ehms?.healthScore ?? 999))
       .slice(0, 6),
   )
 

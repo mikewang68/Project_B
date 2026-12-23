@@ -7,7 +7,7 @@ import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
-TEX_DIR = Path(r"D:\智慧仓储项目\dt-system\assets\3d\blender\textures_v6")
+TEX_DIR = (Path(__file__).resolve().parent / "textures_v6")
 
 
 def _load_img(filename: str, non_color: bool = False):

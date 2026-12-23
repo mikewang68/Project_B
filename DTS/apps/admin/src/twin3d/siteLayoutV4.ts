@@ -82,6 +82,10 @@ export interface SiloModuleSpec {
   name: string
   material: 'cement' | 'fly_ash'
   bounds: [number, number, number, number]
+  boxColor?: string
+  airSlideApexZ?: number
+  slopeDeg?: number
+  symmetry?: string
 }
 
 export interface UnloadingComplexSpec {
@@ -93,6 +97,10 @@ export interface UnloadingComplexSpec {
   roomWidthM: number
   roomDepthM: number
   workroomX?: number
+  hopperCenterX?: number
+  hopperPitDepthM?: number
+  normalTiltDeg?: number
+  maxTiltDeg?: number
   tipperParkX: number
   tipperWaitX?: number
   tipperUnloadX: number

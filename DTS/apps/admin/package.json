@@ -13,6 +13,7 @@
     "build:subpath": "vue-tsc -b && vite build --base=/dts/",
     "preview": "vite preview --host",
     "typecheck": "vue-tsc --noEmit",
+    "test": "node --test tests/psmsProcessClient.test.mjs",
     "lint": "eslint . --fix && prettier --write . && stylelint \"src/**/*.{css,scss}\" --fix"
   },
   "dependencies": {
