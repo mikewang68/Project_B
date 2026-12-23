@@ -1,0 +1,680 @@
+{
+  "enable": {
+    "eventId": "SIG-1203-EN",
+    "source": "PSMS",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "areaCode": "A1",
+    "workPosition": "P01",
+    "operation": "ENABLE",
+    "effectiveAt": "2026-12-22T08:35:00+08:00"
+  },
+  "enabled": {
+    "eventId": "SIG-1203-EN",
+    "source": "PSMS",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "areaCode": "A1",
+    "canonicalAreaCode": "AREA-RAIL-STEEL",
+    "workPosition": "P01",
+    "operation": "ENABLE",
+    "effectiveAt": "2026-12-22T08:35:00+08:00",
+    "receivedAt": "2026-12-22T08:35:00+08:00",
+    "applyStatus": "APPLIED",
+    "duplicate": false,
+    "physicalControlLinked": false,
+    "isolationNote": "仅记录工艺侧工位围栏业务意图信号；与场站网关物理检测隔离，不直接联动真实控制回路"
+  },
+  "disable": {
+    "eventId": "SIG-1203-DIS",
+    "source": "PSMS",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "taskId": "TL-1203",
+    "taskVersion": 8,
+    "areaCode": "A1",
+    "workPosition": "P01",
+    "operation": "DISABLE",
+    "effectiveAt": "2026-12-22T08:35:30+08:00"
+  },
+  "disabled": {
+    "eventId": "SIG-1203-DIS",
+    "source": "PSMS",
+    "taskId": "TL-1203",
+    "taskVersion": 8,
+    "areaCode": "A1",
+    "canonicalAreaCode": "AREA-RAIL-STEEL",
+    "workPosition": "P01",
+    "operation": "DISABLE",
+    "effectiveAt": "2026-12-22T08:35:30+08:00",
+    "receivedAt": "2026-12-22T08:35:00+08:00",
+    "applyStatus": "APPLIED",
+    "duplicate": false,
+    "physicalControlLinked": false,
+    "isolationNote": "仅记录工艺侧工位围栏业务意图信号；与场站网关物理检测隔离，不直接联动真实控制回路"
+  },
+  "duplicate": {
+    "eventId": "SIG-1203-EN",
+    "source": "PSMS",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "areaCode": "A1",
+    "canonicalAreaCode": "AREA-RAIL-STEEL",
+    "workPosition": "P01",
+    "operation": "ENABLE",
+    "effectiveAt": "2026-12-22T08:35:00+08:00",
+    "receivedAt": "2026-12-22T08:35:00+08:00",
+    "applyStatus": "APPLIED",
+    "duplicate": true,
+    "physicalControlLinked": false,
+    "isolationNote": "仅记录工艺侧工位围栏业务意图信号；与场站网关物理检测隔离，不直接联动真实控制回路"
+  },
+  "stale": {
+    "eventId": "SIG-1203-OLD",
+    "source": "PSMS",
+    "taskId": "TL-1203",
+    "taskVersion": 6,
+    "areaCode": "A1",
+    "canonicalAreaCode": "AREA-RAIL-STEEL",
+    "workPosition": "P01",
+    "operation": "DISABLE",
+    "effectiveAt": "2026-12-22T08:34:00+08:00",
+    "receivedAt": "2026-12-22T08:35:00+08:00",
+    "applyStatus": "IGNORED_STALE_VERSION",
+    "duplicate": false,
+    "physicalControlLinked": false,
+    "isolationNote": "仅记录工艺侧工位围栏业务意图信号；与场站网关物理检测隔离，不直接联动真实控制回路"
+  },
+  "forbidden": {
+    "code": "FORBIDDEN",
+    "message": "未授权的工艺围栏业务信号来源（仅接受工艺侧来源，禁止冒充现场传感器）: GATEWAY-SENSOR",
+    "traceId": "<trace-id>",
+    "timestamp": "2026-12-22T20:48:47+08:00"
+  },
+  "wrong": {
+    "code": "UNPROCESSABLE_ENTITY",
+    "message": "工位与区域不匹配（错工位）: areaCode=A1, workPosition=P04",
+    "traceId": "<trace-id>",
+    "timestamp": "2026-12-22T20:48:47+08:00"
+  },
+  "conflict": {
+    "code": "STATE_CONFLICT",
+    "message": "围栏信号事件号已存在且报文内容不一致: SIG-1203-EN",
+    "traceId": "<trace-id>",
+    "timestamp": "2026-12-22T20:48:47+08:00"
+  },
+  "unknown": {
+    "requestId": "REQ-1203-INDET",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "stage": "工序组织",
+    "action": "卸车",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "riskLevel": "MEDIUM",
+    "riskLabel": "待核定",
+    "clearanceScope": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "workPosition": "P01",
+      "fenceIds": [
+        "FENCE-REBAR-CRANE-ZONE",
+        "FENCE-REBAR-HANDOVER"
+      ],
+      "deviceId": "CRANE-01"
+    },
+    "clearanceConclusion": "UNKNOWN",
+    "psmsClearanceLabel": "未通过",
+    "verifierRole": "安全联锁系统(SCS)/现场安全核验岗",
+    "permitStatus": "INDETERMINATE",
+    "psmsPermitLabel": "拒绝",
+    "assessedAt": "2026-12-22T08:35:00+08:00",
+    "reasonCodes": [
+      "AUTHORITATIVE_CLEARANCE_SOURCE_UNAVAILABLE"
+    ],
+    "reasons": [
+      "缺少经确认的许可判定来源，返回不可判定（不得映射为有效）"
+    ],
+    "evidenceRefs": [
+      "CATALOG:AREA-RAIL-STEEL:P01",
+      "DEVICE:CRANE-01",
+      "SIGNAL:SIG-1203-EN2",
+      "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER"
+    ],
+    "conditions": [
+      {
+        "key": "WORK_POSITION_MATCH",
+        "target": "P01",
+        "result": "PASS",
+        "detail": "工位与区域映射核验通过",
+        "evidenceRef": "CATALOG:AREA-RAIL-STEEL:P01"
+      },
+      {
+        "key": "DEVICE_MATCH",
+        "target": "CRANE-01",
+        "result": "PASS",
+        "detail": "设备与作业区域匹配通过",
+        "evidenceRef": "DEVICE:CRANE-01"
+      },
+      {
+        "key": "PSMS_ZONE_FENCE_SIGNAL",
+        "target": "P01",
+        "result": "PASS",
+        "detail": "已接收工艺侧工位围栏 ENABLE 业务信号",
+        "evidenceRef": "SIG-1203-EN2"
+      },
+      {
+        "key": "SCS_FENCE_EFFECTIVE",
+        "target": "AREA-RAIL-STEEL",
+        "result": "PASS",
+        "detail": "关联电子围栏已生效: FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER",
+        "evidenceRef": "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER"
+      },
+      {
+        "key": "AUTHORITATIVE_CLEARANCE",
+        "target": "AREA-RAIL-STEEL",
+        "result": "UNKNOWN",
+        "reasonCode": "AUTHORITATIVE_CLEARANCE_SOURCE_UNAVAILABLE",
+        "detail": "区域缺少经确认且在线新鲜的实测清场传感来源（禁止仅凭人员数为 0 或占位态推断清场有效）"
+      }
+    ],
+    "idempotentReplay": false
+  },
+  "reject": {
+    "requestId": "REQ-1203-REJ",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "stage": "工序组织",
+    "action": "卸车",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "riskLevel": "HIGH",
+    "riskLabel": "高风险",
+    "clearanceScope": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "workPosition": "P04",
+      "fenceIds": [
+        "FENCE-REBAR-CRANE-ZONE",
+        "FENCE-REBAR-HANDOVER"
+      ],
+      "deviceId": "CRANE-01"
+    },
+    "clearanceConclusion": "CLEAR",
+    "psmsClearanceLabel": "未通过",
+    "verifierRole": "安全联锁系统(SCS)/现场安全核验岗",
+    "permitStatus": "REJECTED",
+    "psmsPermitLabel": "拒绝",
+    "assessedAt": "2026-12-22T08:35:00+08:00",
+    "reasonCodes": [
+      "WORK_POSITION_MISMATCH",
+      "ZONE_FENCE_SIGNAL_MISSING"
+    ],
+    "reasons": [
+      "错工位：请求工位与目标作业区域不匹配，拒绝签发许可",
+      "缺少工艺侧工位围栏启动信号，拒绝签发许可"
+    ],
+    "evidenceRefs": [
+      "DEVICE:CRANE-01",
+      "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER",
+      "SENSOR:LOADING-A@2026-12-22T08:35:00+08:00"
+    ],
+    "conditions": [
+      {
+        "key": "WORK_POSITION_MATCH",
+        "target": "P04",
+        "result": "FAIL",
+        "reasonCode": "WORK_POSITION_MISMATCH",
+        "detail": "工位 P04 不属于区域 AREA-RAIL-STEEL（钢材铁路卸车与转接区）"
+      },
+      {
+        "key": "DEVICE_MATCH",
+        "target": "CRANE-01",
+        "result": "PASS",
+        "detail": "设备与作业区域匹配通过",
+        "evidenceRef": "DEVICE:CRANE-01"
+      },
+      {
+        "key": "PSMS_ZONE_FENCE_SIGNAL",
+        "target": "P04",
+        "result": "FAIL",
+        "reasonCode": "ZONE_FENCE_SIGNAL_MISSING",
+        "detail": "未收到工艺侧显式工位围栏启动信号（禁止由步骤号推断）"
+      },
+      {
+        "key": "SCS_FENCE_EFFECTIVE",
+        "target": "AREA-RAIL-STEEL",
+        "result": "PASS",
+        "detail": "关联电子围栏已生效: FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER",
+        "evidenceRef": "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER"
+      },
+      {
+        "key": "AUTHORITATIVE_CLEARANCE",
+        "target": "AREA-RAIL-STEEL",
+        "result": "PASS",
+        "detail": "权威传感在线且新鲜、围栏实时在场人数为 0，确认区域清场",
+        "evidenceRef": "SENSOR:LOADING-A@2026-12-22T08:35:00+08:00"
+      }
+    ],
+    "idempotentReplay": false
+  },
+  "valid": {
+    "requestId": "REQ-1203-VALID1",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "stage": "工序组织",
+    "action": "卸车",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "riskLevel": "LOW",
+    "riskLabel": "受控低风险",
+    "clearanceScope": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "workPosition": "P01",
+      "fenceIds": [
+        "FENCE-REBAR-CRANE-ZONE",
+        "FENCE-REBAR-HANDOVER"
+      ],
+      "deviceId": "CRANE-01"
+    },
+    "clearanceConclusion": "CLEAR",
+    "psmsClearanceLabel": "通过",
+    "verifierRole": "安全联锁系统(SCS)/现场安全核验岗",
+    "permitStatus": "VALID",
+    "psmsPermitLabel": "有效",
+    "permitId": "P-20261222204838-1087-105",
+    "permitRevision": 1,
+    "issuedAt": "2026-12-22T08:35:00+08:00",
+    "validUntil": "2026-12-22T08:37:00+08:00",
+    "assessedAt": "2026-12-22T08:35:00+08:00",
+    "reasonCodes": [],
+    "reasons": [
+      "许可在有效期内"
+    ],
+    "evidenceRefs": [
+      "CATALOG:AREA-RAIL-STEEL:P01",
+      "DEVICE:CRANE-01",
+      "SIGNAL:SIG-1203-EN2",
+      "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER",
+      "SENSOR:LOADING-A@2026-12-22T08:35:00+08:00"
+    ],
+    "conditions": [
+      {
+        "key": "WORK_POSITION_MATCH",
+        "target": "P01",
+        "result": "PASS",
+        "detail": "工位与区域映射核验通过",
+        "evidenceRef": "CATALOG:AREA-RAIL-STEEL:P01"
+      },
+      {
+        "key": "DEVICE_MATCH",
+        "target": "CRANE-01",
+        "result": "PASS",
+        "detail": "设备与作业区域匹配通过",
+        "evidenceRef": "DEVICE:CRANE-01"
+      },
+      {
+        "key": "PSMS_ZONE_FENCE_SIGNAL",
+        "target": "P01",
+        "result": "PASS",
+        "detail": "已接收工艺侧工位围栏 ENABLE 业务信号",
+        "evidenceRef": "SIG-1203-EN2"
+      },
+      {
+        "key": "SCS_FENCE_EFFECTIVE",
+        "target": "AREA-RAIL-STEEL",
+        "result": "PASS",
+        "detail": "关联电子围栏已生效: FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER",
+        "evidenceRef": "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER"
+      },
+      {
+        "key": "AUTHORITATIVE_CLEARANCE",
+        "target": "AREA-RAIL-STEEL",
+        "result": "PASS",
+        "detail": "权威传感在线且新鲜、围栏实时在场人数为 0，确认区域清场",
+        "evidenceRef": "SENSOR:LOADING-A@2026-12-22T08:35:00+08:00"
+      }
+    ],
+    "idempotentReplay": false
+  },
+  "expired": {
+    "requestId": "REQ-1203-VALID1",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "stage": "工序组织",
+    "action": "卸车",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "riskLevel": "HIGH",
+    "riskLabel": "已失效",
+    "clearanceScope": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "workPosition": "P01",
+      "fenceIds": [
+        "FENCE-REBAR-CRANE-ZONE",
+        "FENCE-REBAR-HANDOVER"
+      ],
+      "deviceId": "CRANE-01"
+    },
+    "clearanceConclusion": "UNKNOWN",
+    "psmsClearanceLabel": "未通过",
+    "verifierRole": "安全联锁系统(SCS)/现场安全核验岗",
+    "permitStatus": "EXPIRED",
+    "psmsPermitLabel": "拒绝",
+    "permitId": "P-20261222204838-1087-105",
+    "permitRevision": 1,
+    "issuedAt": "2026-12-22T08:35:00+08:00",
+    "validUntil": "2026-12-22T08:37:00+08:00",
+    "assessedAt": "2026-12-22T08:35:00+08:00",
+    "reasonCodes": [
+      "PERMIT_EXPIRED"
+    ],
+    "reasons": [
+      "许可已过期，禁止继续作为有效依据"
+    ],
+    "evidenceRefs": [
+      "CATALOG:AREA-RAIL-STEEL:P01",
+      "DEVICE:CRANE-01",
+      "SIGNAL:SIG-1203-EN2",
+      "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER",
+      "SENSOR:LOADING-A@2026-12-22T08:35:00+08:00"
+    ],
+    "conditions": [
+      "...与签发快照一致（5项）..."
+    ],
+    "idempotentReplay": false
+  },
+  "revoked": {
+    "requestId": "REQ-1203-VALID2",
+    "taskId": "TL-1203",
+    "taskVersion": 7,
+    "stage": "工序组织",
+    "action": "卸车",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "riskLevel": "CRITICAL",
+    "riskLabel": "已撤销高危",
+    "clearanceScope": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "workPosition": "P01",
+      "fenceIds": [
+        "FENCE-REBAR-CRANE-ZONE",
+        "FENCE-REBAR-HANDOVER"
+      ],
+      "deviceId": "CRANE-01"
+    },
+    "clearanceConclusion": "UNKNOWN",
+    "psmsClearanceLabel": "未通过",
+    "verifierRole": "安全联锁系统(SCS)/现场安全核验岗",
+    "permitStatus": "REVOKED",
+    "psmsPermitLabel": "撤销",
+    "permitId": "P-20261222204838-1087-106",
+    "permitRevision": 2,
+    "issuedAt": "2026-12-22T08:37:05+08:00",
+    "validUntil": "2026-12-22T08:39:05+08:00",
+    "assessedAt": "2026-12-22T08:37:05+08:00",
+    "reasonCodes": [
+      "PERMIT_REVOKED"
+    ],
+    "reasons": [
+      "许可已撤销: 隔离测试撤销验证"
+    ],
+    "evidenceRefs": [
+      "CATALOG:AREA-RAIL-STEEL:P01",
+      "DEVICE:CRANE-01",
+      "SIGNAL:SIG-1203-EN2",
+      "FENCES:FENCE-REBAR-CRANE-ZONE,FENCE-REBAR-HANDOVER",
+      "SENSOR:LOADING-A@2026-12-22T08:37:05+08:00"
+    ],
+    "conditions": [
+      "...与签发快照一致（5项）..."
+    ],
+    "revocation": {
+      "eventId": "REV-1203-01",
+      "taskId": "TL-1203",
+      "permitId": "P-20261222204838-1087-106",
+      "permitRevision": 2,
+      "areaCode": "A1",
+      "workPosition": "P01",
+      "action": "卸车",
+      "status": "撤销",
+      "statusCode": "REVOKED",
+      "occurredAt": "2026-12-22T08:37:05+08:00",
+      "reason": "隔离测试撤销验证",
+      "evidenceRef": "EV-1203-01",
+      "triggeredBy": "安全值班员"
+    },
+    "idempotentReplay": false
+  },
+  "occupiedRequest": {
+    "reviewRequestId": "REVW-REQ-OCC",
+    "taskId": "TL-1203",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "rectificationEvidenceRefs": [
+      "PHOTO-RECT-1203"
+    ],
+    "fieldVerificationEvidenceRefs": [
+      "FIELD-CHECK-1203"
+    ],
+    "fieldVerifiedBy": "安全主管 王海",
+    "fieldVerificationRole": "现场安全复核岗",
+    "fieldVerifiedAt": "2026-12-22T08:37:15+08:00",
+    "authorizationBasis": "安全规程-联锁复核单-20261222-02"
+  },
+  "occupied": {
+    "reviewId": "REVW-20261222204838-1087-103",
+    "reviewRequestId": "REVW-REQ-OCC",
+    "taskId": "TL-1203",
+    "originalPermitId": "P-20261222204838-1087-106",
+    "originalPermitStatus": "REVOKED",
+    "originalRevocation": {
+      "eventId": "REV-1203-01",
+      "taskId": "TL-1203",
+      "permitId": "P-20261222204838-1087-106",
+      "permitRevision": 2,
+      "areaCode": "A1",
+      "workPosition": "P01",
+      "action": "卸车",
+      "status": "撤销",
+      "statusCode": "REVOKED",
+      "occurredAt": "2026-12-22T08:37:05+08:00",
+      "reason": "隔离测试撤销验证",
+      "evidenceRef": "EV-1203-01",
+      "triggeredBy": "安全值班员"
+    },
+    "observedOccupancy": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "sensorZoneCode": "LOADING-A",
+      "sensorOnline": true,
+      "personnelWorking": true,
+      "vehiclePresent": false,
+      "fenceInsidePersonCount": 0,
+      "fenceBufferPersonCount": 0,
+      "occupancyConclusion": "OCCUPIED",
+      "observedAt": "2026-12-22T08:37:15+08:00"
+    },
+    "continuousConditions": [
+      {
+        "key": "PSMS_ZONE_FENCE_SIGNAL",
+        "target": "P01",
+        "result": "PASS",
+        "detail": "工艺工位围栏业务信号处于 ENABLE 态",
+        "evidenceRef": "SIG-1203-EN2"
+      },
+      {
+        "key": "OBSERVED_OCCUPANCY",
+        "target": "AREA-RAIL-STEEL",
+        "result": "FAIL",
+        "reasonCode": "OCCUPANCY_STILL_PRESENT",
+        "detail": "复查实测区域仍存在占用"
+      }
+    ],
+    "rectificationEvidenceRefs": [
+      "PHOTO-RECT-1203"
+    ],
+    "fieldVerificationEvidenceRefs": [
+      "FIELD-CHECK-1203"
+    ],
+    "fieldVerifiedBy": "安全主管 王海",
+    "fieldVerificationRole": "现场安全复核岗",
+    "fieldVerifiedAt": "2026-12-22T08:37:15+08:00",
+    "authorizationBasis": "安全规程-联锁复核单-20261222-02",
+    "reviewStatus": "REJECTED_OCCUPANCY_PRESENT",
+    "reapplyAllowed": false,
+    "reviewedAt": "2026-12-22T08:37:15+08:00",
+    "blockingReasons": [
+      "OCCUPANCY_STILL_PRESENT"
+    ],
+    "originalRevocationImmutable": true,
+    "idempotentReplay": false
+  },
+  "photoRequest": {
+    "reviewRequestId": "REVW-REQ-PHOTO",
+    "taskId": "TL-1203",
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "siteId": "SITE-ZSB-01",
+    "rectificationEvidenceRefs": [
+      "PHOTO-RECT-1203"
+    ]
+  },
+  "photo": {
+    "reviewId": "REVW-20261222204838-1087-104",
+    "reviewRequestId": "REVW-REQ-PHOTO",
+    "taskId": "TL-1203",
+    "originalPermitId": "P-20261222204838-1087-106",
+    "originalPermitStatus": "REVOKED",
+    "observedOccupancy": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "sensorZoneCode": "LOADING-A",
+      "sensorOnline": true,
+      "personnelWorking": false,
+      "vehiclePresent": false,
+      "fenceInsidePersonCount": 0,
+      "fenceBufferPersonCount": 0,
+      "occupancyConclusion": "CLEAR",
+      "observedAt": "2026-12-22T08:37:15+08:00"
+    },
+    "rectificationEvidenceRefs": [
+      "PHOTO-RECT-1203"
+    ],
+    "fieldVerificationEvidenceRefs": [],
+    "reviewStatus": "OPEN_PENDING_FIELD_VERIFICATION",
+    "reapplyAllowed": false,
+    "reviewedAt": "2026-12-22T08:37:15+08:00",
+    "blockingReasons": [
+      "FIELD_VERIFICATION_REQUIRED_PHOTO_ONLY_PROHIBITED",
+      "AUTHORIZATION_BASIS_MISSING",
+      "FIELD_VERIFIED_AT_MISSING"
+    ],
+    "originalRevocationImmutable": true,
+    "idempotentReplay": false
+  },
+  "closed": {
+    "reviewId": "REVW-20261222204838-1087-105",
+    "reviewRequestId": "REVW-REQ-OK",
+    "taskId": "TL-1203",
+    "originalPermitId": "P-20261222204838-1087-106",
+    "originalPermitStatus": "REVOKED",
+    "originalRevocation": {
+      "eventId": "REV-1203-01",
+      "taskId": "TL-1203",
+      "permitId": "P-20261222204838-1087-106",
+      "permitRevision": 2,
+      "areaCode": "A1",
+      "workPosition": "P01",
+      "action": "卸车",
+      "status": "撤销",
+      "statusCode": "REVOKED",
+      "occurredAt": "2026-12-22T08:37:05+08:00",
+      "reason": "隔离测试撤销验证",
+      "evidenceRef": "EV-1203-01",
+      "triggeredBy": "安全值班员"
+    },
+    "observedOccupancy": {
+      "areaCode": "AREA-RAIL-STEEL",
+      "areaName": "钢材铁路卸车与转接区",
+      "sensorZoneCode": "LOADING-A",
+      "sensorOnline": true,
+      "personnelWorking": false,
+      "vehiclePresent": false,
+      "fenceInsidePersonCount": 0,
+      "fenceBufferPersonCount": 0,
+      "occupancyConclusion": "CLEAR",
+      "observedAt": "2026-12-22T08:37:15+08:00"
+    },
+    "continuousConditions": [
+      {
+        "key": "PSMS_ZONE_FENCE_SIGNAL",
+        "target": "P01",
+        "result": "PASS",
+        "detail": "工艺工位围栏业务信号处于 ENABLE 态",
+        "evidenceRef": "SIG-1203-EN2"
+      },
+      {
+        "key": "OBSERVED_OCCUPANCY",
+        "target": "AREA-RAIL-STEEL",
+        "result": "PASS",
+        "detail": "现场实测无占用且权威传感在线新鲜",
+        "evidenceRef": "SENSOR:LOADING-A"
+      }
+    ],
+    "rectificationEvidenceRefs": [
+      "PHOTO-RECT-1203"
+    ],
+    "fieldVerificationEvidenceRefs": [
+      "FIELD-CHECK-1203"
+    ],
+    "fieldVerifiedBy": "安全主管 王海",
+    "fieldVerificationRole": "现场安全复核岗",
+    "fieldVerifiedAt": "2026-12-22T08:37:15+08:00",
+    "authorizationBasis": "安全规程-联锁复核单-20261222-03",
+    "reviewStatus": "CLOSED_READY_FOR_REAPPLY",
+    "reapplyAllowed": true,
+    "reviewValidUntil": "2026-12-22T08:42:15+08:00",
+    "reviewedAt": "2026-12-22T08:37:15+08:00",
+    "blockingReasons": [],
+    "originalRevocationImmutable": true,
+    "idempotentReplay": false
+  },
+  "inspection": {
+    "sourceEventId": "ALM-20261222-003",
+    "sourceChannel": "SCS_MOBILE_HAZARD_INSPECTION",
+    "authorityOwner": "SCS_SAFETY_INSPECTION",
+    "areaCode": "AREA-RAIL-STEEL",
+    "areaName": "钢材铁路卸车与转接区",
+    "inspectionPoint": "CRANE-01",
+    "responsibleRole": "现场安全巡检岗",
+    "inspectionConclusion": "HAZARD_FOUND",
+    "conclusion": "HAZARD_FOUND",
+    "hazardSummary": "现场安全巡检发现钢材门吊卸车通道临时堆料侵限",
+    "affectedLocations": [
+      "H3",
+      "H4",
+      "H1"
+    ],
+    "occurredAt": "2026-12-22T08:37:15+08:00",
+    "evidenceRefs": [
+      "ALERT:ALM-20261222-003",
+      "PHOTO:PH-INSP-1203"
+    ],
+    "duplicateReportGuard": "SCS 仅归口上报经安全巡检通道登记的隐患事件；若现场岗位已在班组台账登记，请按 authorityOwner 归口，避免重复上报",
+    "railwayBoundaryNote": "铁路股道状态与摘挂巡检由铁路侧系统提供，不属于 SCS 安全巡检上报范围"
+  }
+}

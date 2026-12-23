@@ -1,0 +1,591 @@
+{
+  "run": "GY-1221201829-63be49",
+  "start": "2026-12-21T20:18:29+08:00",
+  "peer": "LOCAL_CONTRACT_STUB",
+  "deliveries": [
+    {
+      "at": "2026-12-21T20:18:37+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-55aa9603-17e1-430a-b00f-4db9b6ee8f6c",
+        "taskId": "GY-1221201829-63be49",
+        "version": 1,
+        "sequence": 1,
+        "eventType": "WAREHOUSE_CONFIRMED",
+        "occurredAt": "2026-12-21T12:18:37.5878107Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-009",
+        "receiptOperationCode": null,
+        "lines": []
+      },
+      "http": 503,
+      "ack": false
+    },
+    {
+      "at": "2026-12-21T20:18:38+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-9080d45d-1793-4259-bd71-b319bfd17cc3",
+        "taskId": "GY-1221201829-63be49-A",
+        "version": 1,
+        "sequence": 1,
+        "eventType": "WAREHOUSE_CONFIRMED",
+        "occurredAt": "2026-12-21T12:18:38.7981223Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-010",
+        "receiptOperationCode": null,
+        "lines": []
+      },
+      "http": "DISCONNECTED",
+      "ack": false
+    },
+    {
+      "at": "2026-12-21T20:18:42+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-55aa9603-17e1-430a-b00f-4db9b6ee8f6c",
+        "taskId": "GY-1221201829-63be49",
+        "version": 1,
+        "sequence": 1,
+        "eventType": "WAREHOUSE_CONFIRMED",
+        "occurredAt": "2026-12-21T12:18:37.5878107Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-009",
+        "receiptOperationCode": null,
+        "lines": []
+      },
+      "http": 200,
+      "ack": true
+    },
+    {
+      "at": "2026-12-21T20:18:42+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-ed88767a-00a1-46e9-b1f2-1918e313bce1",
+        "taskId": "GY-1221201829-63be49",
+        "version": 1,
+        "sequence": 2,
+        "eventType": "PARTIALLY_RECEIVED",
+        "occurredAt": "2026-12-21T12:18:37.910716Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-009",
+        "receiptOperationCode": "IR2612-013",
+        "lines": [
+          {
+            "lineId": "01",
+            "goodCode": "R16",
+            "unit": "捆",
+            "receivedDelta": 5,
+            "receivedQty": 5,
+            "remainingQty": 7
+          }
+        ]
+      },
+      "http": 200,
+      "ack": false
+    },
+    {
+      "at": "2026-12-21T20:18:44+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-9080d45d-1793-4259-bd71-b319bfd17cc3",
+        "taskId": "GY-1221201829-63be49-A",
+        "version": 1,
+        "sequence": 1,
+        "eventType": "WAREHOUSE_CONFIRMED",
+        "occurredAt": "2026-12-21T12:18:38.7981223Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-010",
+        "receiptOperationCode": null,
+        "lines": []
+      },
+      "http": 200,
+      "ack": true
+    },
+    {
+      "at": "2026-12-21T20:18:44+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-5aa57049-aa94-4fbb-b7f2-927ca2386d22",
+        "taskId": "GY-1221201829-63be49-A",
+        "version": 1,
+        "sequence": 2,
+        "eventType": "FULLY_RECEIVED",
+        "occurredAt": "2026-12-21T12:18:39.0616174Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-010",
+        "receiptOperationCode": "IR2612-015",
+        "lines": [
+          {
+            "lineId": "01",
+            "goodCode": "ASH",
+            "unit": "t",
+            "receivedDelta": 20,
+            "receivedQty": 20,
+            "remainingQty": 0
+          }
+        ]
+      },
+      "http": 200,
+      "ack": true
+    },
+    {
+      "at": "2026-12-21T20:18:48+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-ed88767a-00a1-46e9-b1f2-1918e313bce1",
+        "taskId": "GY-1221201829-63be49",
+        "version": 1,
+        "sequence": 2,
+        "eventType": "PARTIALLY_RECEIVED",
+        "occurredAt": "2026-12-21T12:18:37.910716Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-009",
+        "receiptOperationCode": "IR2612-013",
+        "lines": [
+          {
+            "lineId": "01",
+            "goodCode": "R16",
+            "unit": "捆",
+            "receivedDelta": 5,
+            "receivedQty": 5,
+            "remainingQty": 7
+          }
+        ]
+      },
+      "http": 200,
+      "ack": true
+    },
+    {
+      "at": "2026-12-21T20:18:48+08:00",
+      "event": {
+        "schemaVersion": "1.0",
+        "eventId": "WMS-e226b3d8-fc2c-412c-ad35-a7d17b802091",
+        "taskId": "GY-1221201829-63be49",
+        "version": 1,
+        "sequence": 3,
+        "eventType": "FULLY_RECEIVED",
+        "occurredAt": "2026-12-21T12:18:38.2483991Z",
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "wmsOrderCode": "R2612-009",
+        "receiptOperationCode": "IR2612-014",
+        "lines": [
+          {
+            "lineId": "01",
+            "goodCode": "R16",
+            "unit": "捆",
+            "receivedDelta": 7,
+            "receivedQty": 12,
+            "remainingQty": 0
+          }
+        ]
+      },
+      "http": 200,
+      "ack": true
+    }
+  ],
+  "R16": {
+    "task": {
+      "schemaVersion": "1.0",
+      "eventId": "SEND-GY-1221201829-63be49",
+      "taskId": "GY-1221201829-63be49",
+      "version": 1,
+      "planId": "PL-GY-1221201829-63be49",
+      "workOrderId": "WO-GY-1221201829-63be49",
+      "companyCode": "LAB",
+      "ownerCode": "LAB-A",
+      "expectedArrivalAt": "2026-12-21T20:18:37+08:00",
+      "lines": [
+        {
+          "lineId": "01",
+          "goodCode": "R16",
+          "plannedQty": 12,
+          "unit": "捆",
+          "batchCode": "GY-1221201829-63be49"
+        }
+      ]
+    },
+    "orderCode": "R2612-009",
+    "initial": [
+      0,
+      0,
+      0
+    ],
+    "receipts": [
+      [
+        2,
+        "IR2612-013",
+        5,
+        "2026-12-21T20:18:38+08:00"
+      ],
+      [
+        3,
+        "IR2612-014",
+        12,
+        "2026-12-21T20:18:38+08:00"
+      ]
+    ]
+  },
+  "siloHold": {
+    "reservationId": "IN-GY-1221201829-63be49-A",
+    "state": "HELD",
+    "line": {
+      "companyCode": "LAB",
+      "ownerCode": "LAB-A",
+      "warehouseCode": "LAB-01",
+      "workOrderId": "WO-GY-1221201829-63be49-A",
+      "planId": "PL-GY-1221201829-63be49-A",
+      "lineId": "01",
+      "purpose": "IN",
+      "goodCode": "ASH",
+      "batchCode": "GY-1221201829-63be49-A",
+      "specification": "Ⅱ级",
+      "quantity": 20,
+      "unit": "t",
+      "stationCode": "ST-01"
+    },
+    "locationCode": "SILO-03",
+    "expiresAt": "2026-12-21T12:18:50.699242Z",
+    "reservedQty": 20,
+    "current": {
+      "areaCode": "BULK",
+      "locationCode": "SILO-03",
+      "availableQty": 0,
+      "allocatedQty": 0,
+      "frozenQty": 0,
+      "remainingKg": 2920000,
+      "eligible": true,
+      "reason": "满足条件",
+      "warning": "NORMAL"
+    },
+    "reason": "满足条件"
+  },
+  "ASH": {
+    "task": {
+      "schemaVersion": "1.0",
+      "eventId": "SEND-GY-1221201829-63be49-A",
+      "taskId": "GY-1221201829-63be49-A",
+      "version": 1,
+      "planId": "PL-GY-1221201829-63be49-A",
+      "workOrderId": "WO-GY-1221201829-63be49-A",
+      "companyCode": "LAB",
+      "ownerCode": "LAB-A",
+      "expectedArrivalAt": "2026-12-21T20:18:38+08:00",
+      "lines": [
+        {
+          "lineId": "01",
+          "goodCode": "ASH",
+          "plannedQty": 20,
+          "unit": "t",
+          "batchCode": "GY-1221201829-63be49-A"
+        }
+      ]
+    },
+    "orderCode": "R2612-010",
+    "initial": [
+      0,
+      0,
+      0
+    ],
+    "receipts": [
+      [
+        2,
+        "IR2612-015",
+        20,
+        "2026-12-21T20:18:39+08:00"
+      ]
+    ]
+  },
+  "inboundEvidence": {
+    "task": {
+      "id": 9,
+      "taskId": "GY-1221201829-63be49",
+      "workOrderId": "WO-GY-1221201829-63be49",
+      "planId": "PL-GY-1221201829-63be49",
+      "status": "FULLY_RECEIVED",
+      "wmsOrderId": 9,
+      "wmsOrderCode": "R2612-009"
+    },
+    "lines": [
+      {
+        "lineId": "01",
+        "goodCode": "R16",
+        "batchCode": "GY-1221201829-63be49",
+        "unit": "捆",
+        "plannedQty": 12,
+        "actualQty": 12,
+        "remainingQty": 0
+      }
+    ],
+    "entries": [
+      {
+        "transactionId": 159,
+        "operationCode": "IR2612-013",
+        "lineId": "01",
+        "locationCode": "01-03",
+        "quantity": 5,
+        "occurredAt": "2026-12-21T12:18:37.88158Z"
+      },
+      {
+        "transactionId": 160,
+        "operationCode": "IR2612-014",
+        "lineId": "01",
+        "locationCode": "01-03",
+        "quantity": 7,
+        "occurredAt": "2026-12-21T12:18:38.230564Z"
+      }
+    ],
+    "review": "已有实收，保留原单，冲正须双方复核"
+  },
+  "ashEvidence": {
+    "task": {
+      "id": 10,
+      "taskId": "GY-1221201829-63be49-A",
+      "workOrderId": "WO-GY-1221201829-63be49-A",
+      "planId": "PL-GY-1221201829-63be49-A",
+      "status": "FULLY_RECEIVED",
+      "wmsOrderId": 10,
+      "wmsOrderCode": "R2612-010"
+    },
+    "lines": [
+      {
+        "lineId": "01",
+        "goodCode": "ASH",
+        "batchCode": "GY-1221201829-63be49-A",
+        "unit": "t",
+        "plannedQty": 20,
+        "actualQty": 20,
+        "remainingQty": 0
+      }
+    ],
+    "entries": [
+      {
+        "transactionId": 161,
+        "operationCode": "IR2612-015",
+        "lineId": "01",
+        "locationCode": "SILO-03",
+        "quantity": 20,
+        "occurredAt": "2026-12-21T12:18:39.053189Z"
+      }
+    ],
+    "review": "已有实收，保留原单，冲正须双方复核",
+    "silo": {
+      "locationCode": "SILO-03",
+      "warning": "NORMAL",
+      "levelM": 0,
+      "measuredKg": 0,
+      "updatedAt": "2026-12-21T12:06:13.528811Z"
+    },
+    "measurementSource": "SIMULATED_SENSOR",
+    "nextCandidate": "SILO-07"
+  },
+  "short": {
+    "instructionId": "SHORT-GY-1221201829-63be49",
+    "lineId": "01",
+    "status": "SHORTAGE",
+    "reason": "无符合要求且整行可发的单一库存批次"
+  },
+  "hold": {
+    "reservationId": "RES-GY-1221201829-63be49",
+    "state": "HELD",
+    "line": {
+      "companyCode": "LAB",
+      "ownerCode": "LAB-A",
+      "warehouseCode": "LAB-01",
+      "workOrderId": "FY-GY-1221201829-63be49",
+      "planId": "PL-GY-1221201829-63be49",
+      "lineId": "01",
+      "purpose": "OUT",
+      "goodCode": "R16",
+      "batchCode": "GY-1221201829-63be49",
+      "specification": "HRB400E Φ16",
+      "quantity": 4,
+      "unit": "捆",
+      "stationCode": "FY-1204"
+    },
+    "locationCode": "01-03",
+    "expiresAt": "2026-12-21T12:18:52.123899Z",
+    "reservedQty": 4,
+    "current": {
+      "areaCode": "SP-01",
+      "locationCode": "01-03",
+      "availableQty": 8,
+      "allocatedQty": 4,
+      "frozenQty": 0,
+      "eligible": true,
+      "reason": "满足条件"
+    },
+    "holdOperation": "PH2612-007",
+    "reason": "满足条件"
+  },
+  "dispatch": {
+    "request": {
+      "instructionId": "DO-GY-1221201829-63be49",
+      "line": {
+        "companyCode": "LAB",
+        "ownerCode": "LAB-A",
+        "warehouseCode": "LAB-01",
+        "workOrderId": "FY-GY-1221201829-63be49",
+        "planId": "PL-GY-1221201829-63be49",
+        "lineId": "01",
+        "purpose": "OUT",
+        "goodCode": "R16",
+        "batchCode": "GY-1221201829-63be49",
+        "specification": "HRB400E Φ16",
+        "unit": "捆",
+        "quantity": 4,
+        "stationCode": "FY-1204"
+      },
+      "plateNo": "TEST-01",
+      "requirements": "逐捆核对",
+      "reservationId": "RES-GY-1221201829-63be49"
+    },
+    "acceptance": {
+      "instructionId": "DO-GY-1221201829-63be49",
+      "lineId": "01",
+      "status": "ACCEPTED",
+      "reason": "已分配，待仓管实际拣货、发运",
+      "reservationId": "RES-GY-1221201829-63be49",
+      "wmsOrderCode": "O2612-003"
+    },
+    "allocated": [
+      12,
+      8,
+      4
+    ],
+    "posting": [
+      {
+        "time": "2026-12-21T20:18:40+08:00",
+        "before": [
+          12,
+          8,
+          4
+        ],
+        "after": [
+          11,
+          8,
+          3
+        ],
+        "operationCode": "OS2612-005"
+      },
+      {
+        "time": "2026-12-21T20:18:41+08:00",
+        "before": [
+          11,
+          8,
+          3
+        ],
+        "after": [
+          8,
+          8,
+          0
+        ],
+        "operationCode": "OS2612-006"
+      }
+    ]
+  },
+  "outEvidence": {
+    "review": "已实发，冲正须双方复核",
+    "actualQty": 4,
+    "acceptance": {
+      "instructionId": "DO-GY-1221201829-63be49",
+      "lineId": "01",
+      "status": "ACCEPTED",
+      "reason": "已分配，待仓管实际拣货、发运",
+      "reservationId": "RES-GY-1221201829-63be49",
+      "wmsOrderCode": "O2612-003"
+    },
+    "pickedQty": 4,
+    "line": {
+      "companyCode": "LAB",
+      "ownerCode": "LAB-A",
+      "warehouseCode": "LAB-01",
+      "workOrderId": "FY-GY-1221201829-63be49",
+      "planId": "PL-GY-1221201829-63be49",
+      "lineId": "01",
+      "purpose": "OUT",
+      "goodCode": "R16",
+      "batchCode": "GY-1221201829-63be49",
+      "specification": "HRB400E Φ16",
+      "quantity": 4,
+      "unit": "捆",
+      "stationCode": "FY-1204"
+    },
+    "entries": [
+      {
+        "transactionId": 165,
+        "operationCode": "OS2612-005",
+        "lineId": "01",
+        "locationCode": "01-03",
+        "quantity": 1,
+        "occurredAt": "2026-12-21T12:18:40.681905Z"
+      },
+      {
+        "transactionId": 166,
+        "operationCode": "OS2612-006",
+        "lineId": "01",
+        "locationCode": "01-03",
+        "quantity": 3,
+        "occurredAt": "2026-12-21T12:18:40.954024Z"
+      }
+    ],
+    "state": "COMPLETED",
+    "remainingQty": 0
+  },
+  "affected": [
+    {
+      "workOrderId": "FY-GY-1221201829-63be49",
+      "planId": "PL-GY-1221201829-63be49",
+      "lineId": "01",
+      "locationCode": "01-03",
+      "frozenQty": 1
+    },
+    {
+      "workOrderId": "WO-GY-1221201829-63be49",
+      "planId": "PL-GY-1221201829-63be49",
+      "lineId": "01",
+      "locationCode": "01-03",
+      "frozenQty": 1
+    }
+  ],
+  "expiry": "PR2612-005",
+  "countDifference": [
+    {
+      "workOrderId": "FY-GY-1221201829-63be49",
+      "planId": "PL-GY-1221201829-63be49",
+      "lineId": "01",
+      "locationCode": "01-03",
+      "frozenQty": 0,
+      "countId": 2,
+      "differenceQty": -1,
+      "countState": "PENDING"
+    },
+    {
+      "workOrderId": "WO-GY-1221201829-63be49",
+      "planId": "PL-GY-1221201829-63be49",
+      "lineId": "01",
+      "locationCode": "01-03",
+      "frozenQty": 0,
+      "countId": 2,
+      "differenceQty": -1,
+      "countState": "PENDING"
+    }
+  ],
+  "end": "2026-12-21T20:18:54+08:00"
+}

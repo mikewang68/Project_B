@@ -1,0 +1,7 @@
+ARG NODE_BASE
+FROM ${NODE_BASE}
+WORKDIR /opt/psms
+COPY server.mjs ./server.mjs
+COPY web/ ./web/
+USER 10001:10001
+ENTRYPOINT ["node","/opt/psms/server.mjs"]

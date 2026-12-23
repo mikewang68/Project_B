@@ -32,6 +32,14 @@ async function bootstrap(): Promise<void> {
     createRoot(document.getElementById('root')!).render(<StrictMode><RealApp /></StrictMode>);
     return;
   }
+  const { appBasePath } = await import('./runtime/appBasePath');
+  const path = window.location.pathname.slice(appBasePath.length);
+  if (path === '' || path === '/' || path.startsWith('/process/')) {
+    document.title = 'B项目工艺管理系统';
+    const { default: ProcessDemo } = await import('./process/ProcessDemo');
+    createRoot(document.getElementById('root')!).render(<StrictMode><ProcessDemo /></StrictMode>);
+    return;
+  }
   const [{ default: App }, { bootstrapDemoRuntime, enableMocking }] = await Promise.all([
     import('./app/App'), import('./runtime'),
   ]);

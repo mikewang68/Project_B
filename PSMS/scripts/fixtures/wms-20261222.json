@@ -1,0 +1,195 @@
+{
+  "说明": "WMS 本地独立测试库的实际 HTTP 响应，工艺回调接收端为测试替身。编号仅供核对字段，不能用于公共实例。测试预留时限 12 秒，公共联调采用 900 秒。",
+  "生成时间": "2026-12-22T00:05:54+08:00",
+  "basePath": "/api/v1/integrations/psms/ex",
+  "examples": [
+    {
+      "name": "钢材入库整行重量",
+      "method": "POST",
+      "path": "/reservations",
+      "status": 200,
+      "response": {
+        "reservationId": "ST-IN-GY-1222000528-458b41",
+        "state": "HELD",
+        "line": {
+          "companyCode": "LAB",
+          "ownerCode": "LAB-A",
+          "warehouseCode": "LAB-01",
+          "workOrderId": "WO-GY-1222000528-458b41",
+          "planId": "PL-GY-1222000528-458b41",
+          "lineId": "01",
+          "purpose": "IN",
+          "goodCode": "R16",
+          "batchCode": "GY-1222000528-458b41",
+          "specification": "HRB400E Φ16",
+          "quantity": 12,
+          "unit": "捆",
+          "stationCode": "ST-01",
+          "weightKg": 24120
+        },
+        "locationCode": "02-08",
+        "expiresAt": "2026-12-21T16:05:48.060452Z",
+        "reservedQty": 12,
+        "current": {
+          "areaCode": "SP-02",
+          "locationCode": "02-08",
+          "availableQty": 0,
+          "allocatedQty": 0,
+          "frozenQty": 0,
+          "remainingKg": 31802.0,
+          "eligible": true,
+          "reason": "满足条件"
+        },
+        "reason": "满足条件"
+      }
+    },
+    {
+      "name": "仓管确认后复查原预留",
+      "method": "POST",
+      "path": "/reservations/ST-IN-GY-1222000528-458b41/recheck",
+      "status": 200,
+      "response": {
+        "reservationId": "ST-IN-GY-1222000528-458b41",
+        "state": "BOUND",
+        "line": {
+          "companyCode": "LAB",
+          "ownerCode": "LAB-A",
+          "warehouseCode": "LAB-01",
+          "workOrderId": "WO-GY-1222000528-458b41",
+          "planId": "PL-GY-1222000528-458b41",
+          "lineId": "01",
+          "purpose": "IN",
+          "goodCode": "R16",
+          "batchCode": "GY-1222000528-458b41",
+          "specification": "HRB400E Φ16",
+          "quantity": 12,
+          "unit": "捆",
+          "stationCode": "ST-01",
+          "weightKg": 24120
+        },
+        "locationCode": "02-08",
+        "expiresAt": "2026-12-21T16:05:48.060452Z",
+        "reservedQty": 0,
+        "current": {
+          "areaCode": "SP-02",
+          "locationCode": "02-08",
+          "availableQty": 0,
+          "allocatedQty": 0,
+          "frozenQty": 0,
+          "remainingKg": 31802.0,
+          "eligible": false,
+          "reason": "其他货主在库或已有互斥预留"
+        },
+        "reason": "预留已结束，按原单核验"
+      }
+    },
+    {
+      "name": "按指令号查出库",
+      "method": "GET",
+      "path": "/outbound-orders/DO-GY-1222000528-458b41",
+      "status": 200,
+      "response": {
+        "review": "已实发，冲正须双方复核",
+        "actualQty": 4.0,
+        "acceptance": {
+          "instructionId": "DO-GY-1222000528-458b41",
+          "lineId": "01",
+          "status": "ACCEPTED",
+          "reason": "已分配，待仓管实际拣货、发运",
+          "reservationId": "RES-GY-1222000528-458b41",
+          "wmsOrderCode": "O2612-004"
+        },
+        "pickedQty": 4.0,
+        "line": {
+          "companyCode": "LAB",
+          "ownerCode": "LAB-A",
+          "warehouseCode": "LAB-01",
+          "workOrderId": "FY-GY-1222000528-458b41",
+          "planId": "PL-GY-1222000528-458b41",
+          "lineId": "01",
+          "purpose": "OUT",
+          "goodCode": "R16",
+          "batchCode": "GY-1222000528-458b41",
+          "specification": "HRB400E Φ16",
+          "quantity": 4,
+          "unit": "捆",
+          "stationCode": "FY-1204"
+        },
+        "entries": [
+          {
+            "transactionId": 180,
+            "operationCode": "OS2612-007",
+            "lineId": "01",
+            "locationCode": "02-08",
+            "quantity": 1.0,
+            "occurredAt": "2026-12-21T16:05:39.8462Z"
+          },
+          {
+            "transactionId": 181,
+            "operationCode": "OS2612-008",
+            "lineId": "01",
+            "locationCode": "02-08",
+            "quantity": 3.0,
+            "occurredAt": "2026-12-21T16:05:40.133899Z"
+          }
+        ],
+        "state": "COMPLETED",
+        "remainingQty": 0.0
+      }
+    },
+    {
+      "name": "按出库预留号查实绩",
+      "method": "GET",
+      "path": "/performance?kind=RESERVATION&ref=RES-GY-1222000528-458b41",
+      "status": 200,
+      "response": {
+        "review": "已实发，冲正须双方复核",
+        "actualQty": 4.0,
+        "acceptance": {
+          "instructionId": "DO-GY-1222000528-458b41",
+          "lineId": "01",
+          "status": "ACCEPTED",
+          "reason": "已分配，待仓管实际拣货、发运",
+          "reservationId": "RES-GY-1222000528-458b41",
+          "wmsOrderCode": "O2612-004"
+        },
+        "pickedQty": 4.0,
+        "line": {
+          "companyCode": "LAB",
+          "ownerCode": "LAB-A",
+          "warehouseCode": "LAB-01",
+          "workOrderId": "FY-GY-1222000528-458b41",
+          "planId": "PL-GY-1222000528-458b41",
+          "lineId": "01",
+          "purpose": "OUT",
+          "goodCode": "R16",
+          "batchCode": "GY-1222000528-458b41",
+          "specification": "HRB400E Φ16",
+          "quantity": 4,
+          "unit": "捆",
+          "stationCode": "FY-1204"
+        },
+        "entries": [
+          {
+            "transactionId": 180,
+            "operationCode": "OS2612-007",
+            "lineId": "01",
+            "locationCode": "02-08",
+            "quantity": 1.0,
+            "occurredAt": "2026-12-21T16:05:39.8462Z"
+          },
+          {
+            "transactionId": 181,
+            "operationCode": "OS2612-008",
+            "lineId": "01",
+            "locationCode": "02-08",
+            "quantity": 3.0,
+            "occurredAt": "2026-12-21T16:05:40.133899Z"
+          }
+        ],
+        "state": "COMPLETED",
+        "remainingQty": 0.0
+      }
+    }
+  ]
+}

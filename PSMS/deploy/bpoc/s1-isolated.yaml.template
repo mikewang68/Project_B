@@ -1,0 +1,86 @@
+# Render only after the target namespace, image digest, gateway identity, PVC and Secret are approved.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: psms-s1-isolated
+  namespace: "${S1_NAMESPACE}"
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: psms-s1-isolated}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: psms-s1-isolated}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: process
+          image: "${S1_IMAGE_DIGEST}"
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: GY_S1_ONLY, value: "1"}
+            - {name: GY_PUBLIC_ORIGIN, value: "${S1_ORIGIN}"}
+            - {name: PROCESS_DEMO_DB, value: /data/s1.sqlite}
+            - name: GY_S1_POD_IP
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+            - name: GY_GATEWAY_KEY
+              valueFrom:
+                secretKeyRef: {name: "${S1_GATEWAY_SECRET}", key: gateway-key}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: ledger, mountPath: /data}
+          startupProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+      volumes:
+        - name: ledger
+          persistentVolumeClaim: {claimName: "${S1_PVC}"}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: psms-s1-isolated
+  namespace: "${S1_NAMESPACE}"
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: psms-s1-isolated}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: psms-s1-isolated
+  namespace: "${S1_NAMESPACE}"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: psms-s1-isolated}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: "${S1_GATEWAY_NAMESPACE}"}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: "${S1_GATEWAY_APP}"}
+      ports:
+        - {protocol: TCP, port: 8080}
