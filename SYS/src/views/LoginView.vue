@@ -20,9 +20,13 @@ const rules: FormRules = {
 }
 
 function goPortal() {
-  const configured = import.meta.env.VITE_PORTAL_URL as string | undefined
-  const url = configured || 'https://portal.bpoc.internal/'
-  window.location.href = url
+  // 统一门户登录：进入本站标准 SSO 启动端点，未登录自动跳中央门户登录页，登录后免登回跳本系统
+  const redirect = (router.currentRoute.value.query.redirect as string) || ''
+  const pageKey =
+    redirect.startsWith('/maintain/logs') ? 'SYS:logs'
+      : redirect.startsWith('/maintain/config') ? 'SYS:config'
+        : 'SYS:dict'
+  window.location.href = `/sso/start?page=${encodeURIComponent(pageKey)}`
 }
 
 async function handleLogin() {

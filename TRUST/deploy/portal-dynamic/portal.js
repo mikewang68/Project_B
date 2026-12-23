@@ -1526,6 +1526,8 @@
         if (currentProvider && currentProvider.setAuthToken) {
           currentProvider.setAuthToken(null);
         }
+        const loginFormAfterLogout = document.querySelector('#portal-login-form');
+        if (loginFormAfterLogout) loginFormAfterLogout.hidden = false;
         this.renderError(40101, '会话已安全退出，请重新登录');
       }
     }
