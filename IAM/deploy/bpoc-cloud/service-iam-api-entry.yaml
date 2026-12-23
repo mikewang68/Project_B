@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "iam-api-entry",
+    "namespace": "bpoc-cloud",
+    "labels": {
+      "app": "iam",
+      "bpoc/entry-purpose": "haproxy-iam-api-8009"
+    },
+    "annotations": {
+      "bpoc/created-for": "HAProxy IAM /api forwarding on SELinux http_port_t (8009) without altering SELinux policy"
+    }
+  },
+  "spec": {
+    "clusterIP": "10.96.144.217",
+    "clusterIPs": [
+      "10.96.144.217"
+    ],
+    "internalTrafficPolicy": "Cluster",
+    "ipFamilies": [
+      "IPv4"
+    ],
+    "ipFamilyPolicy": "SingleStack",
+    "ports": [
+      {
+        "name": "http",
+        "port": 8009,
+        "protocol": "TCP",
+        "targetPort": 28184
+      }
+    ],
+    "selector": {
+      "app": "iam"
+    },
+    "sessionAffinity": "None",
+    "type": "ClusterIP"
+  }
+}
