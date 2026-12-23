@@ -1,0 +1,46 @@
+{
+  "releaseId": "scs-api-20261223-68cd7d1",
+  "recordedAtUtc": "2026-12-23T05:13:20Z",
+  "status": "pushed-to-harbor-pending-k8s-deployment",
+  "service": "scs-api",
+  "module": "SCS/backend",
+  "note": "bpoc-cloud/Deployment scs is not yet created; image is built, audited, self-tested, pushed to Harbor, and verified pullable by digest.",
+  "source": {
+    "gitBranch": "main",
+    "gitCommit": "68cd7d1d3a1102131b1df3b79b92c6b1abaec2e3",
+    "giteaRepo": "ssh://git@192.168.101.42:2222/bpoc/project-b.git"
+  },
+  "image": {
+    "platform": "linux/amd64",
+    "harborRepository": "harbor.bpoc.internal/bpoc/scs-api",
+    "releaseTag": "release-50469a2b9e0c9f35",
+    "manifestDigest": "sha256:50469a2b9e0c9f359c159453d6b8496a009d645de1c17082f2c386c9879ab051",
+    "configDigest": "sha256:9274da6aeb36aced7364bf846945da7bf73641f8bd6496308d7112707590f60d",
+    "deployImageRef": "harbor.bpoc.internal/bpoc/scs-api@sha256:50469a2b9e0c9f359c159453d6b8496a009d645de1c17082f2c386c9879ab051",
+    "jarName": "safety-gate-service.jar",
+    "jarSha256": "29f7f392f2db06f5d650ccc2a202d50118610a4d34e1829ec405974f622fc08b",
+    "runtimeLayerSha256": "bdd7a295e00156f87b4accbe48c38ca13048e268487d2adeca3b8687e1bed3f6"
+  },
+  "verification": {
+    "zeroRocketmqJarAuditPassed": true,
+    "bootInfLibJarCount": 83,
+    "rocketmqEntryCount": 0,
+    "bn2OfflineBuild": {
+      "networkMode": "none",
+      "pullPolicy": "never",
+      "loopbackSelfTestUid": "65532:65532",
+      "loopbackSelfTestReadOnly": true,
+      "loopbackSelfTestPassed": true,
+      "checkedEndpoints": [
+        "/health/live",
+        "/health/ready",
+        "/api/v1/meta/dictionaries?keys=areas",
+        "/api/v1/ops/overview"
+      ]
+    },
+    "harborPush": {
+      "pushedDigestMatchesReceipt": true,
+      "remotePullByDigestVerified": true
+    }
+  }
+}
