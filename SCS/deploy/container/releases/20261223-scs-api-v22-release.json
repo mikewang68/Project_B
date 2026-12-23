@@ -1,0 +1,77 @@
+{
+  "releaseId": "scs-api-20261223-d4d3e3c-v22",
+  "releasedAtUtc": "2026-12-23T07:06:10Z",
+  "service": "scs-api",
+  "module": "SCS/backend",
+  "status": "deployed-in-bpoc-cloud-isolated-memory-mode",
+  "highlights": [
+    "Zero RocketMQ residue (83 BOOT-INF/lib jars, 0 RocketMQ entries)",
+    "V2.2 X-Exec-Time-Ms & X-Server-Timestamp response timing headers + slow request audit log",
+    "V2.2 SYS /configs/effective client (with X-SSO-Service-Token) & IAM /directory/projects client",
+    "Deployed in bpoc-cloud without modifying shared bpoc-db-drill / HAProxy / Coreflux resources"
+  ],
+  "cluster": {
+    "namespace": "bpoc-cloud",
+    "deployment": "scs",
+    "container": "api",
+    "service": "scs",
+    "serviceClusterIP": "10.96.171.153",
+    "servicePort": 18082,
+    "runtimeProfile": "cloud-mem",
+    "securityEnforced": true,
+    "browserSsoOnly": true,
+    "secretRef": "bpoc-cloud/scs-runtime",
+    "pendingSharedInfra": [
+      "HAProxy /api /ws /sso routing for scs.bpoc.internal (managed by project lead)",
+      "Coreflux MQTT cross-host broker & ACL (managed by project lead)",
+      "openGauss database & bpoc-db-drill NetworkPolicy allocation (switch SPRING_PROFILES_ACTIVE=server once allocated)"
+    ]
+  },
+  "source": {
+    "gitBranch": "main",
+    "gitCommit": "d4d3e3ce42236a2993431e352459a1c1fb336842",
+    "giteaRepo": "ssh://git@192.168.101.42:2222/bpoc/project-b.git"
+  },
+  "image": {
+    "platform": "linux/amd64",
+    "harborRepository": "harbor.bpoc.internal/bpoc/scs-api",
+    "releaseTag": "release-72a90a6a14e7ca1e",
+    "manifestDigest": "sha256:72a90a6a14e7ca1e2786f2f7e2cb91db5d2f2f2ceda52f7c567590a0d40a60f5",
+    "configDigest": "sha256:85a0b88aa35ee072c11cf7e8affecbe1933a0b8ffb87f8a890ddb9535ed102d7",
+    "deployImageRef": "harbor.bpoc.internal/bpoc/scs-api@sha256:72a90a6a14e7ca1e2786f2f7e2cb91db5d2f2f2ceda52f7c567590a0d40a60f5",
+    "jarName": "safety-gate-service.jar",
+    "jarSha256": "7366e09de259206d569650fa6c4214882d16d1d339b320b4f428f422062baf8b",
+    "runtimeLayerSha256": "bdd7a295e00156f87b4accbe48c38ca13048e268487d2adeca3b8687e1bed3f6"
+  },
+  "rollback": {
+    "previousImageRef": "harbor.bpoc.internal/bpoc/scs-api@sha256:50469a2b9e0c9f359c159453d6b8496a009d645de1c17082f2c386c9879ab051",
+    "scaleDownCommand": "kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud scale deployment/scs --replicas=0",
+    "rollbackImageCommand": "kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud set image deployment/scs api=harbor.bpoc.internal/bpoc/scs-api@sha256:50469a2b9e0c9f359c159453d6b8496a009d645de1c17082f2c386c9879ab051"
+  },
+  "verification": {
+    "zeroRocketmqJarAuditPassed": true,
+    "backendTestsRun": 651,
+    "backendTestsFailed": 0,
+    "harborPush": {
+      "pushedDigestMatchesReceipt": true,
+      "remotePullByDigestVerified": true
+    },
+    "k8sRollout": {
+      "readyReplicas": "2/2",
+      "nodes": [
+        "bpoc-node4",
+        "bpoc-node5"
+      ],
+      "restarts": 0,
+      "podErrorLogLines": 0,
+      "checkedLiveEndpoints": [
+        "GET /health/live -> 200 UP + X-Exec-Time-Ms + X-Server-Timestamp",
+        "GET /health/ready -> rocketmq=ABSENT",
+        "GET /v3/api-docs -> 404 (disabled)",
+        "GET /api/v1/overview/summary (unauth) -> 401 + X-Exec-Time-Ms",
+        "GET /api/v1/meta/effective-config (unauth) -> 401 + X-Exec-Time-Ms",
+        "GET /api/v1/meta/projects (unauth) -> 401 + X-Exec-Time-Ms"
+      ]
+    }
+  }
+}
