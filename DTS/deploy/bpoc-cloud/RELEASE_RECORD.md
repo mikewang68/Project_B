@@ -41,3 +41,16 @@ curl -sf http://10.96.101.4/healthz
 $K patch deployment dts-web --type=json --patch-file=DTS/deploy/bpoc-cloud/rollback-dts-web.json
 $K rollout status deployment/dts-web --timeout=120s
 ```
+
+
+## 3. 最新滚动上线批次（`eda900a3` / 发版清单提交 `330b9362`，2026-12-23 已上线）— PSMS 作业进度面板、两次挂起异常复核与 11-25 三维工艺修正正式上线
+
+- **变更内容**：正式将 `0a65fc34` 合流内容（PSMS 作业进度面板、`observedExceptions` 两次挂起恢复后保留原异常号复核、11-25 三维工艺修正：顺轨前倾 75°/90° 入地下料斗、液压抱爪、东风 4D 机车与双箱平车、30 个 Draco GLB）部署上线至 `Deployment/dts-web`。
+- **构建与入库自测**：基于 `eda900a3` 干净快照生产构建（`--base=/dts/`），`verify_dts_v4.py` **19/19 PASS**、前端单测 **8/8**、无头 Edge E2E **6/6**（`s1Writes=0`、`tokenLeaks=0`）、`.map=0`、`bproject.de5.net=0`；`bn2` 离线构建 + UID `65534` 只读自测通过；Harbor 标签 `release-a10b976023047f0c` 回读 **`exact_oci_match=True`**，回退标签 `release-9012ceab1696d5e5` 与存量 `release-69d42c34fa0dfd0a` 均保留。
+- **当前线上镜像与实测结果**：
+  - 线上镜像：`harbor.bpoc.internal/bpoc/dts-web@sha256:a10b976023047f0ca324bb158d4b35830c41f97e0a45bca7383442524d3bc993`（`release-a10b976023047f0c`），**2/2 Ready、0 重启**；
+  - 集群内本机探活：两副本 `/healthz`=`200`、`/dts/`=`200`、`/dts/bigscreen`=`200`、新抱爪模型 GLB=`200`、`/api/`=`503`；
+  - 正式域名 `https://dts.bpoc.internal/dts/`（经 HAProxy `.49:443`）实测返回 `200`、新 GLB 返回 `200`；无头 Edge 浏览器实测页面 `200`、Cesium Canvas 挂载、JS 异常 = 0、控制台错误 = 0，页面已展示 `东风4D+8车16箱`、`75°顺轨前倾` 新工艺链；
+  - `?mode=realtime_readonly&panel=stock` 打开时新 PSMS 进度面板在线上真实渲染，因 DTS API 入口未转发（503），面板严格显示“HTTP 503 上游暂不可达，暂无数据（禁止自动切回模拟值）”，**零假数据**。
+- **边界**：`StatefulSet/dts-api` **保持存量未动**；DTS API 外网路由未通前，`dts-web` 内 `/api/` 守卫保持 Fail-Closed `503`，`DTS_PSMS_ENABLED` 在后端默认 `0`。
+- **回退**：`kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud patch deployment dts-web --type=json --patch-file=DTS/deploy/bpoc-cloud/rollback-dts-web.json`

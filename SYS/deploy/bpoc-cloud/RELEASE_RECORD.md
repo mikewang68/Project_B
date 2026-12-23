@@ -41,3 +41,13 @@ curl -sf http://10.96.248.232/healthz
 $K patch deployment sys --type=json --patch-file=SYS/deploy/bpoc-cloud/rollback-sys.json
 $K patch deployment sys-web --type=json --patch-file=SYS/deploy/bpoc-cloud/rollback-sys-web.json
 ```
+
+
+## 4. 最新滚动上线批次（`eda900a3` / 发版清单提交 `330b9362`，2026-12-23 已上线）— 入站服务令牌解耦 `SYS_SSO_INBOUND_SERVICE_TOKENS`
+
+- **变更内容**：支持 `SYS_SSO_INBOUND_SERVICE_TOKENS` 多下游调用方令牌（与 SYS 自身回 IAM 验票的 `SYS_SSO_SERVICE_TOKEN` 解耦），纯服务调用不再依赖 `bindings-file`/`scope-v2`；修正 `001-scoped-config-dict.sql` 在 openGauss 6.0.5 的 `DO $$` 幂等列自举（已在真实 openGauss 6.0.5 实测 2 遍通过）。
+- **构建与入库自测**：`bn6` Maven **38/38 PASS**（`opengauss-jdbc-6.0.0` 驱动保留、RocketMQ=0）；`bn2` 离线构建 + UID `65532` 只读自测（无令牌 `401`、错误令牌 `403`、SCS 合法下游令牌穿过 `authorizeService` 进入业务层）；Harbor 标签 `release-34cf5d5906c0c4c1` 回读 **`exact_oci_match=True`**，存量 `release-77948b9db96beffc` 与 `release-5ddb3599a964aa59` 均保留。
+- **当前线上镜像（2/2 Ready、0 重启）**：`harbor.bpoc.internal/bpoc/sys@sha256:34cf5d5906c0c4c1d3af1c4020e8b778f036ad457860f5f51b764cadd0be717a`（回退基准 `sha256:7bd88c46c4aaa651d5d8cdc1f9d49d313434f7453ffc6acadcd751a819f544d2`）。
+  - 双副本本机探活：`/api/v1/sys/auth/me`=`401`、`/api/v1/sys/configs/effective`（无令牌）=`401`、带非法令牌在 `SYS_SSO_ENABLED=false` 下按 Fail-Closed 返回 `503`。
+  - **环境变量与 NetworkPolicy 边界说明**：本次只替换镜像，`SYS_SSO_ENABLED` 仍保持 `false` 未开启（待统一登录窗口注入令牌并落库 `SYS 001` SQL 后再开启）；**集群现有 `NetworkPolicy/sys` 仅放行 `app=portal-bff` 访问 `20982` 且 egress 仅放行 DNS 与 `bpoc-db-drill:5433`**——若要 `iam` 拉取 `sys` 安全策略、`scs`/`wms` 拉取 `/configs/effective`、`sys` 回 `iam` 做 SSO 验票，**须由组长在 NetworkPolicy 中补充相应入站/出站放行规则**（我方未擅改共享 NetworkPolicy）。
+- **回退**：`kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud patch deployment sys --type=json --patch-file=SYS/deploy/bpoc-cloud/rollback-sys.json`

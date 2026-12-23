@@ -1,7 +1,7 @@
 # IAM 云底座（`bpoc-cloud`）发版记录、镜像版本与回退方案
 
 - **发布批次**：V2.2 云底座接入与统一登录路由迁移（2026-12-23）
-- **源码仓库与提交号**：`https://github.com/mikewang68/Project_B.git` 分支 `feat/iam-sys-v22-20261214`，构建提交 **`8c82e0d145e5f4fb2d1c67b4dd9cf672679c0b0c`**（含前置 PG17 兼容提交 `45bfa04c260c`）
+- **源码仓库与提交号**：`https://github.com/mikewang68/Project_B.git` 分支 `feat/iam-sys-v22-20261214`，初始构建提交 `8c82e0d145e5f4fb2d1c67b4dd9cf672679c0b0c`（最新 `iam` 镜像构建提交见第 3 节 **`eda900a3`**）
 - **RocketMQ 清理核查**：`0` 直接/间接依赖（Maven 依赖树与 Fat JAR 均已复核）
 - **构建位置**：`bn2`（普通账号 `leiwen`，rootless Podman `4.9.4`，离线 `--network=none --pull=never --platform=linux/amd64`），目录 `/home/leiwen/builds/iam-sys-v22-20261223-8c82e0d145e5`
 
@@ -50,3 +50,18 @@ curl -sf http://10.96.72.167/healthz
 $K patch deployment iam-web --type=json --patch-file=IAM/deploy/bpoc-cloud/rollback-iam-web.json
 $K scale deployment/iam --replicas=0
 ```
+
+
+## 3. 最新滚动上线批次（`eda900a3` / 发版清单提交 `330b9362`，2026-12-23 已上线）— 人员目录与移动端班组字段 `teamId`/`teamName`
+
+- **变更内容**：人员目录 `GET /api/v1/iam/directory/personnel` 与移动端 `personnelProfile` 同步返回 `teamId`（=`group_code`）/`teamName`（=`group_name`），目录新增 `teamId` 精确筛选参数，档案维护支持传 `teamId` 同步组织链（对应 PSMS 李润泽 2026-12-23 确认单）。
+- **构建与入库自测**：
+  - `bn6` Java 17 离线 Maven 全套 **266 通过 / 0 失败**（26 个外部真库用例跳过）；`bn4` 真 PG17 冒烟 `/health/ready=UP`、`teamId` 字段与筛选 SQL 实测通过；`-Popengauss` 编译通过、RocketMQ 依赖 = 0、`postgresql-42.7.11` 驱动保留；
+  - `bn2` 普通账号 rootless Podman `--network=none --pull=never --platform=linux/amd64` 离线构建，UID `65532` + `readOnlyRootFilesystem` + `cap-drop ALL` 自测通过；
+  - Harbor 标签 `release-0dd58ff890fc7239`，Registry V2 按标签与按摘要双重回读 **`exact_oci_match=True`**，存量标签保留。
+- **线上新旧镜像对照与实测上线状态（2/2 Ready、0 重启）**：
+  - 回退基准：`harbor.bpoc.internal/bpoc/iam@sha256:e7291cf63e35ed004737d2b53ea4f3e8f9b9451054735c018fc4714cea1b5b5c`（`release-e7291cf63e35ed00`）
+  - 当前线上：`harbor.bpoc.internal/bpoc/iam@sha256:0dd58ff890fc72396a1fd1cf26fc2ac635f94fcc44e63d771ae9dcc13dde8e9c`（`release-0dd58ff890fc7239`）
+  - 运行 Pod `iam-5f88d5457c-dsvr8` / `iam-5f88d5457c-v444k` 实测 JAR SHA-256 = `a16421f4044c22ecc2208be8aa94b314a9185d3f983d3b678bed909e7dd079ce`（与构建产物逐字节一致）；`GET /health/ready`=`200 {"status":"UP"}`、`/health/live`=`200`、`/auth/me`=`401`、`/directory/personnel` 无令牌=`401`、`/auth/login` 错误口令实查 PG17 返回正常 `400`；异常日志 = 0。
+- **SQL 004 执行记录**：已先全量备份至 `bn4:/var/lib/pgsql/backups/iam_identity_dev_pre_004_20261223.dump`（972 KB），随后对 `iam_identity_dev` 幂等执行 `IAM/backend/db/v22/004-personnel-team-clarify.sql` **2 遍通过**，注释与索引 `ix_v22_iam_user_team_dispatch` 已生效（0 数据变更）。
+- **回退**：`kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud patch deployment iam --type=json --patch-file=IAM/deploy/bpoc-cloud/rollback-iam.json`
