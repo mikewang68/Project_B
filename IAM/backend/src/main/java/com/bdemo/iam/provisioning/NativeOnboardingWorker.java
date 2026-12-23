@@ -36,6 +36,23 @@ public final class NativeOnboardingWorker {
   static String value(JsonNode node,String field){String v=node.path(field).asText("");require(v.matches("[A-Za-z0-9_-]{1,64}"),"INVALID_POLICY_IDENTIFIER");return v;}
   static String alias(String module,String subject){require(subject.matches("[a-f0-9]{32}"),"INVALID_NEW_SUBJECT");return module.equals("EMCS")?"lw_"+subject.substring(0,24):subject;}
   static String label(String value,int maximum){return value.codePointCount(0,value.length())<=maximum?value:value.substring(0,value.offsetByCodePoints(0,maximum));}
+  /**
+   * PSMS native local role ceiling for newly provisioned V2 identities.
+   * Business writes (create work order / edit dispatch details / dispatch command) require local role in
+   * {admin, super_admin, scheduler, dispatcher} in addition to central menu actions. Hard-coded "operator"
+   * could never dispatch. We allow explicit policy "roleCode" from a bounded non-admin set by default,
+   * never auto-grant super_admin/admin, and keep L2 project readers fixed to viewer.
+   */
+  static String psmsNativeRole(String level,JsonNode policy){
+    if("L2_PROJECT".equals(level))return "viewer";
+    String requested=policy==null?"":policy.path("roleCode").asText("").trim();
+    if(requested.isEmpty())return "operator";
+    Set<String> allowed="L3_SUBSYSTEM".equals(level)
+        ?Set.of("operator","scheduler","dispatcher")
+        :Set.of("operator","scheduler");
+    require(allowed.contains(requested),"PSMS_NATIVE_ROLE_NOT_ALLOWED_FOR_LEVEL");
+    return requested;
+  }
   static boolean eligible(Person p,JsonNode policy){
     return p.id()!=null&&p.id().matches("[a-f0-9]{32}")&&Set.of("L3_SUBSYSTEM","L4_OPERATOR").contains(p.level())
       &&MODULES.contains(p.module())&&p.project().equals(policy.path("projectId").asText())
@@ -176,8 +193,10 @@ public final class NativeOnboardingWorker {
             intent.put("nativeUserId",user);
           }
           case "PSMS" -> {
-            String actor="IAM-V2-"+p.id();var existing=rows(db,"SELECT id,actor_id,password_hash FROM users WHERE username=? OR id=?",local,actor);
-            if(existing.isEmpty())update(db,"INSERT INTO users(id,actor_id,username,password_hash,display_name,role_code) VALUES(?,?,?,?,?,?)",actor,actor,local,PASSWORD_MARKER,p.username(),p.level().equals("L2_PROJECT")?"viewer":"operator");
+            String actor="IAM-V2-"+p.id();
+            String nativeRole=psmsNativeRole(p.level(),policy);
+            var existing=rows(db,"SELECT id,actor_id,password_hash FROM users WHERE username=? OR id=?",local,actor);
+            if(existing.isEmpty())update(db,"INSERT INTO users(id,actor_id,username,password_hash,display_name,role_code) VALUES(?,?,?,?,?,?)",actor,actor,local,PASSWORD_MARKER,p.username(),nativeRole);
             else require(existing.size()==1&&actor.equals(existing.get(0).get("id"))&&actor.equals(existing.get(0).get("actor_id"))&&PASSWORD_MARKER.equals(existing.get(0).get("password_hash")),"PREEXISTING_NATIVE_USER_NOT_OWNED");
             for(var scope:policy.path("workAreas")){
               require(scope.asText().matches("[A-Za-z0-9_-]{1,64}"),"INVALID_NATIVE_WORK_AREA");

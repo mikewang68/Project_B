@@ -36,6 +36,13 @@ final class NativeProjectPlan {
       for(var m:mappings)NativeOnboardingWorker.require(value.equals(m.policy().path(key).asText()),"NATIVE_BOUNDARY_COMBINATION_UNSUPPORTED_"+key);
       anchor.put(key,value);
     }
+    // PSMS optional native role ceiling (scheduler/dispatcher/operator); when specified, all regions of
+    // one merged native identity must agree on it, and it is bound into the immutable L2 anchor.
+    if("PSMS".equals(app) && first.path("roleCode").isTextual() && !first.path("roleCode").asText().isBlank()) {
+      String rc=first.path("roleCode").asText();
+      for(var m:mappings)NativeOnboardingWorker.require(rc.equals(m.policy().path("roleCode").asText()),"NATIVE_BOUNDARY_COMBINATION_UNSUPPORTED_roleCode");
+      anchor.put("roleCode",rc);
+    }
     for(String array:List.of("permissions","routes","workAreas")) {
       var union=NativeOnboardingWorker.JSON.createArrayNode();Set<JsonNode> seen=new LinkedHashSet<>();
       for(var m:mappings)for(var v:m.policy().path(array))if(seen.add(v))union.add(v);

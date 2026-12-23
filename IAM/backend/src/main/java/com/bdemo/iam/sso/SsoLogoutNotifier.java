@@ -233,13 +233,20 @@ public class SsoLogoutNotifier {
     return s.length() <= 200 ? s : s.substring(0, 200);
   }
 
-  /** 格式：{@code wms=http://host/path;scs=http://host/path} */
+  /**
+   * 格式：{@code wms=http://host/path;scs=http://host/path}。
+   *
+   * <p>兼容线上环境变量历史写法：同时接受分号或英文逗号分隔，受众键统一转小写
+   * （此前线上 {@code SSO_LOGOUT_ENDPOINTS="SYS=...,WMS=..."} 被当作单个分号项解析，
+   * 只剩 {@code SYS} 键且值为拼接串，导致注销通知全部找不到端点）。
+   * 值本身为 URL，禁止包含逗号或分号；如出现非法项直接跳过，不会把前一个 URL 污染成拼接串。
+   */
   static Map<String, String> parseEndpoints(String spec) {
     Map<String, String> out = new LinkedHashMap<>();
     if (spec == null || spec.isBlank()) {
       return out;
     }
-    for (String entry : spec.split(";")) {
+    for (String entry : spec.split("[;,]")) {
       String item = entry.trim();
       if (item.isEmpty()) {
         continue;
@@ -248,7 +255,16 @@ public class SsoLogoutNotifier {
       if (eq <= 0) {
         continue;
       }
-      out.put(item.substring(0, eq).trim(), item.substring(eq + 1).trim());
+      String aud = item.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT);
+      String url = item.substring(eq + 1).trim();
+      if (!aud.matches("[a-z0-9_-]{1,32}")
+          || !(url.startsWith("http://") || url.startsWith("https://"))) {
+        continue;
+      }
+      if (url.contains(";") || url.contains(",") || url.chars().anyMatch(c -> c <= 32)) {
+        continue;
+      }
+      out.put(aud, url);
     }
     return out;
   }
