@@ -1,0 +1,183 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scs-web-unified-nginx
+  namespace: bpoc-cloud
+  labels:
+    app: scs-web
+    bpoc.internal/entry-mode: unified-ready
+data:
+  default.conf: |
+    # bpoc-cloud / Service scs-web:80 unified single-entry Nginx config
+    # Compatible with BOTH HAProxy preview mode (static only reaches here)
+    # and HAProxy unified mode (/, /api/, /ws/, /health/live, /health/ready).
+    map $http_x_forwarded_proto $scs_forwarded_proto {
+        default $http_x_forwarded_proto;
+        ""      $scheme;
+    }
+
+    map $http_x_forwarded_port $scs_forwarded_port {
+        default $http_x_forwarded_port;
+        ""      $server_port;
+    }
+
+    map $http_x_real_ip $scs_real_ip {
+        default $http_x_real_ip;
+        ""      $remote_addr;
+    }
+
+    map $http_upgrade $scs_connection_upgrade {
+        default upgrade;
+        ""      close;
+    }
+
+    server {
+        listen 8080;
+        server_name _;
+
+        root /srv/scs-web;
+        index index.html;
+        charset utf-8;
+        client_max_body_size 10m;
+
+        # Re-resolve Service/scs dynamically via kube-dns (ClusterIP 10.96.0.10)
+        resolver 10.96.0.10 valid=30s ipv6=off;
+        set $scs_api_upstream "http://scs.bpoc-cloud.svc.cluster.local:18082";
+
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options SAMEORIGIN always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+        # ---- Frontend container self-test & probe ----
+        location = /health/frontend {
+            access_log off;
+            default_type application/json;
+            return 200 '{"status":"UP","service":"scs-web"}';
+        }
+
+        # ---- Backend health probes (proxied to Service/scs:18082) ----
+        location = /health/live {
+            proxy_pass $scs_api_upstream;
+            proxy_http_version 1.1;
+            proxy_buffering off;
+            proxy_connect_timeout 3s;
+            proxy_send_timeout 10s;
+            proxy_read_timeout 10s;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $scs_real_ip;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Proto $scs_forwarded_proto;
+            proxy_set_header X-Forwarded-Port $scs_forwarded_port;
+        }
+
+        location = /health/ready {
+            proxy_pass $scs_api_upstream;
+            proxy_http_version 1.1;
+            proxy_buffering off;
+            proxy_connect_timeout 3s;
+            proxy_send_timeout 10s;
+            proxy_read_timeout 10s;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $scs_real_ip;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Proto $scs_forwarded_proto;
+            proxy_set_header X-Forwarded-Port $scs_forwarded_port;
+        }
+
+        # ---- Backend REST API (/api/...) ----
+        # ^~ ensures /api/v1/ai-events/snapshots/*.jpg is NOT hijacked by static regex below
+        location ^~ /api/ {
+            proxy_pass $scs_api_upstream;
+            proxy_http_version 1.1;
+            proxy_buffering off;
+            proxy_connect_timeout 5s;
+            proxy_send_timeout 60s;
+            proxy_read_timeout 60s;
+            proxy_set_header Host $host;
+            proxy_set_header Connection "";
+            proxy_set_header X-Real-IP $scs_real_ip;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Proto $scs_forwarded_proto;
+            proxy_set_header X-Forwarded-Port $scs_forwarded_port;
+        }
+
+        # ---- Backend WebSocket (/ws/live, /ws/v1/safety/dts-events) ----
+        location ^~ /ws/ {
+            proxy_pass $scs_api_upstream;
+            proxy_http_version 1.1;
+            proxy_buffering off;
+            proxy_connect_timeout 5s;
+            proxy_send_timeout 3600s;
+            proxy_read_timeout 3600s;
+            proxy_set_header Host $host;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $scs_connection_upgrade;
+            proxy_set_header X-Real-IP $scs_real_ip;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Proto $scs_forwarded_proto;
+            proxy_set_header X-Forwarded-Port $scs_forwarded_port;
+        }
+
+        # ---- Unified portal SSO not yet opened on standalone scs.bpoc.internal ----
+        location ^~ /sso/ {
+            default_type text/html;
+            add_header Cache-Control "no-store" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header X-Frame-Options SAMEORIGIN always;
+            add_header Referrer-Policy strict-origin-when-cross-origin always;
+            return 503 '<meta charset="utf-8"><p>统一登录暂未开放，请联系系统负责人。</p>';
+        }
+
+        # ---- Defense-in-depth: never expose Swagger/Actuator/Source Maps ----
+        location ^~ /v3/api-docs {
+            return 404;
+        }
+        location ^~ /swagger-ui {
+            return 404;
+        }
+        location ^~ /actuator {
+            return 404;
+        }
+        location ~* \.map$ {
+            access_log off;
+            return 404;
+        }
+
+        # ---- HTML entry: never immutably cached ----
+        location = /index.html {
+            add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header X-Frame-Options SAMEORIGIN always;
+            add_header Referrer-Policy strict-origin-when-cross-origin always;
+            try_files $uri =404;
+        }
+
+        # ---- Content-hashed Vite assets ----
+        location /assets/ {
+            expires 30d;
+            add_header Cache-Control "public, immutable" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header X-Frame-Options SAMEORIGIN always;
+            add_header Referrer-Policy strict-origin-when-cross-origin always;
+            try_files $uri =404;
+        }
+
+        # ---- Static files directly under root should 404 when missing ----
+        location ~* \.(?:js|mjs|css|png|jpg|jpeg|gif|svg|ico|webp|woff2?|ttf|wasm)$ {
+            expires 7d;
+            add_header Cache-Control "public, immutable" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header X-Frame-Options SAMEORIGIN always;
+            add_header Referrer-Policy strict-origin-when-cross-origin always;
+            try_files $uri =404;
+        }
+
+        # ---- Vue Router history mode fallback ----
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+    }

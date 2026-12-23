@@ -1,0 +1,44 @@
+{
+  "spec": {
+    "template": {
+      "metadata": {
+        "annotations": {
+          "bpoc.internal/entry-mode": "unified-ready"
+        }
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "web",
+            "volumeMounts": [
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              },
+              {
+                "name": "unified-nginx-conf",
+                "mountPath": "/etc/nginx/conf.d",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "32Mi"
+            }
+          },
+          {
+            "name": "unified-nginx-conf",
+            "configMap": {
+              "name": "scs-web-unified-nginx",
+              "defaultMode": 420
+            }
+          }
+        ]
+      }
+    }
+  }
+}
