@@ -34,10 +34,26 @@
         "https://scs.bpoc.internal/health/ready x4 -> cache=UP"
       ]
     },
+    "openGaussIntegration": {
+      "probeVerified": true,
+      "wiredAtUtc": "2026-12-23T11:59:00Z",
+      "vip": "192.168.101.248:15432",
+      "database": "bpoc_integrated_v10",
+      "username": "bpoc_scs_app",
+      "jdbcUrl": "jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=safety,common&connectTimeout=5&socketTimeout=15&tcpKeepAlive=true",
+      "passwordSecretKey": "bpoc-cloud/scs-runtime:OPENGAUSS_PASSWORD",
+      "runtimeProfile": "cloud-mem (database probe verified; awaiting safety_legacy INSERT/UPDATE+sequence grant and legacy repo schema refactor before switching to server profile)",
+      "verifiedEndpoints": [
+        "bpoc-node4 (10.244.108.112) -> HTTP 200 /health/ready status=UP (application=UP, cache=UP, database=UP, openGemini=DISABLED)",
+        "bpoc-node5 (10.244.121.7) -> HTTP 200 /health/ready status=UP (application=UP, cache=UP, database=UP, openGemini=DISABLED)",
+        "https://scs.bpoc.internal/health/ready x4 -> HTTP/2 200 status=UP in 1.56-2.15 ms, 0 ERROR/WARN logs"
+      ],
+      "safetyLegacyPrivilegeCheck": "33 tables (SELECT only, INSERT=0, UPDATE=0, DELETE=0) and 22 sequences in safety_legacy; awaiting DBA grant before legacy repo write switch"
+    },
     "pendingSharedInfra": [
+      "DBA (周绪敬) grant INSERT, UPDATE on safety_legacy tables + USAGE, SELECT, UPDATE on 22 safety_legacy sequences to bpoc_scs_app, then refactor 11 legacy Jdbc*Repository classes to safety_legacy and PsmsPilotStore to safety",
       "IAM sso-service-tokens entry for SCS -> inject APP_SECURITY_IAM_SERVICE_TOKEN into Secret/scs-runtime",
-      "openGauss merged database allocation -> switch SPRING_PROFILES_ACTIVE=server once allocated",
-      "Coreflux MQTT credentials/ACL verification on bpoc-cloud/service/coreflux (10.96.216.192:1883 -> 192.168.101.58:1883)"
+      "Coreflux MQTT client integration targeting coreflux.bpoc-cloud.svc.cluster.local:1883 (anonymous, unique clientId)"
     ]
   },
   "source": {
