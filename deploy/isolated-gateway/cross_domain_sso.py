@@ -136,6 +136,39 @@ def workspace_hint(query, audience):
     return value
 
 
+def deep_link_next(query):
+    """Optional same-origin deep-link continuation for deep-linked business pages (e.g. PSMS /process/records?taskId=...).
+
+    Security rules:
+    - Must be a relative path starting with single '/', never '//host' or containing backslashes/control chars.
+    - Path component must not contain credentials; query keys must never carry token/ticket/secret/password/session.
+    - Stored ONLY in the edge bridge's HttpOnly-bound server transaction (never sent to central bridge or in URL),
+      and after native exchange it replaces ONLY the path+query of the already-authorized IAM target URL on the
+      exact same registered origin.
+    """
+    if "next" not in query:
+        return None
+    value = one(query, "next")
+    if not value or len(value) > 1024 or not value.startswith("/") or value.startswith("//"):
+        raise Denied(400, "Invalid deep-link next parameter")
+    if "\\" in value or re.search(r"[\x00-\x20\x7f]", value):
+        raise Denied(400, "Invalid deep-link next parameter")
+    parts = urllib.parse.urlsplit(value)
+    if parts.scheme or parts.netloc or parts.fragment or not parts.path.startswith("/"):
+        raise Denied(400, "Invalid deep-link next parameter")
+    decoded_path = urllib.parse.unquote(parts.path)
+    if not decoded_path.startswith("/") or decoded_path.startswith("//") or "\\" in decoded_path \
+            or re.search(r"[\x00-\x20\x7f]", decoded_path) or "%2f" in parts.path.lower() or "%5c" in parts.path.lower():
+        raise Denied(400, "Invalid deep-link next parameter")
+    for seg in decoded_path.split("/"):
+        if seg in (".", ".."):
+            raise Denied(400, "Invalid deep-link next parameter")
+    for key, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if re.search(r"(?:password|token|ticket|secret|session|authorization|credential)", key, re.I):
+            raise Denied(400, "Credentials are not permitted in deep-link query parameters")
+    return parts.path + (("?" + parts.query) if parts.query else "")
+
+
 def read_json(handler):
     if handler.headers.get("Transfer-Encoding"):
         raise Denied(400, "Unsupported request framing")
@@ -297,6 +330,7 @@ class EdgeBridge:
                 page = one(q, "page")
                 project_id = project_hint(q, self.audience)
                 workspace = workspace_hint(q, self.audience)
+                next_target = deep_link_next(q)
                 if not re.fullmatch(r"[A-Za-z0-9_:.\-]{1,160}", page):
                     raise Denied(400, "Invalid page identifier")
                 state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -306,9 +340,10 @@ class EdgeBridge:
                     parameters = {"page": page}
                     if project_id is not None: parameters["projectId"] = project_id
                     if workspace is not None: parameters["workspace"] = workspace
+                    if next_target is not None: parameters["next"] = next_target
                     reply(handler, 303, location=public + "/sso/start?" + urllib.parse.urlencode(parameters))
                     return True
-                transaction = self.transactions.put({"state": state, "verifier": verifier, "page": page, "origin": public, "projectId": project_id, "workspace": workspace})
+                transaction = self.transactions.put({"state": state, "verifier": verifier, "page": page, "origin": public, "projectId": project_id, "workspace": workspace, "next": next_target})
                 parameters = {"app": self.audience, "page": page, "state": state, "code_challenge": challenge(verifier)}
                 if project_id is not None: parameters["projectId"] = project_id
                 if workspace is not None: parameters["workspace"] = workspace
@@ -350,6 +385,12 @@ class EdgeBridge:
                     safe_cookies.append(morsel.OutputString())
             if not safe_cookies:
                 raise Denied(502, "Business session cookie missing")
+            if record.get("next") is not None:
+                # Re-validate the persisted server-side hint and apply ONLY onto the already-authorized target origin.
+                final_next = deep_link_next({"next": [record["next"]]})
+                base_t = urllib.parse.urlsplit(target)
+                target = urllib.parse.urlunsplit((base_t.scheme, base_t.netloc, final_next.split("?", 1)[0],
+                                                 final_next.split("?", 1)[1] if "?" in final_next else "", ""))
             reply(handler, 303, location=target, cookies=safe_cookies + [self.cookie("", 0)])
         except Denied as failure:
             reply(handler, failure.status, {"message": failure.message})

@@ -22,6 +22,18 @@ IAM前端收到提示后，用可信项目目录和当前用户层级核验，�
 提示本身不授予权限、不改变人员归属；其他业务受众保持既有协议。
 发布此功能须同步中央桥与IAM边缘桥，不能仅更新门户链接。
 
+## 深链原路径回跳（`next` 参数，边缘桥本地事务）
+
+当用户从外部系统（如 DTS 跳转 PSMS `/process/records?taskId=<工单号>&from=dts`、`/process/exceptions?exceptionId=<异常号>&from=dts`）打开业务深链但尚未登录时，目标系统前端应跳转：
+`/sso/start?page=<已登记的stableMenuKey>&next=<URL编码后的同源相对路径+查询串>`。
+
+安全规则（由目标边缘桥强制执行）：
+1. `next` 必须是单斜杠 `/` 开头的相对路径，严禁 `//host`、反斜杠、`..` 路径穿越、`%2f`/`%5c` 路径编码以及控制字符，总长度不超过 1024 字符。
+2. `next` 查询参数键不得包含 `token`/`ticket`/`password`/`secret`/`session`/`authorization`/`credential` 等敏感字样。
+3. `next` **只保存在目标边缘桥服务端一次性事务（绑定 HttpOnly Cookie）**，不传给 `/sso/authorize` 中央桥、不进入回调 URL。用户登录并消费 IAM 短票后，边缘桥仅在中央桥返回的已授权 `target` 同源地址上替换路径与查询串。
+4. 未携带 `next` 时保持原有按菜单 `entryPath` 跳转的行为不变。
+
+
 ## 配置边界
 
 门户网关配置：
