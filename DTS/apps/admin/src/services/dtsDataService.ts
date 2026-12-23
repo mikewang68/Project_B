@@ -563,20 +563,7 @@ export function buildPsmsAlertUrl(
   return buildPsmsTaskUrl(baseUrl, { taskId })
 }
 
-export function buildWmsLocationUrl(baseUrl: string, targetId?: string, batchNo?: string): string {
-  try {
-    const u = new URL(baseUrl, window.location.origin)
-    if (targetId) {
-      const locCode = targetId.startsWith('BC-') ? targetId.replace('BC-', 'REBAR-BAY-') : targetId
-      u.searchParams.set('locationCode', locCode)
-    }
-    if (batchNo) u.searchParams.set('batchNo', batchNo)
-    u.searchParams.set('from', 'dts')
-    return u.href
-  } catch {
-    return baseUrl
-  }
-}
+export { buildWmsLocationUrl } from './wmsJumpUrl'
 
 const FORBIDDEN_CREDENTIAL_PARAMS = ['token', 'jwt', 'access_token', 'id_token', 'authorization', 'password', 'secret']
 

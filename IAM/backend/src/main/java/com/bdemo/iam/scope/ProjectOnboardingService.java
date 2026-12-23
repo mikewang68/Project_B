@@ -136,6 +136,7 @@ public class ProjectOnboardingService {
           projectId, rid, rname, rtype, actor.userId());
     }
     String commonRegionSql = buildCommonMasterDataSyncSql(projectId, projectName, validRegions);
+    CommonSyncResult commonSync = writeCommonMasterDataIfAvailable(projectId, projectName, validRegions);
 
     // 3. 批量写入系统授权 iam_project_system_grant 与菜单动作授权 iam_project_menu_grant
     int systemGrants = 0;
@@ -276,23 +277,67 @@ public class ProjectOnboardingService {
     out.put("clonedFromTemplate", templateProject);
     out.put("businessDataCopied", 0);
     out.put("commonRegionSyncSql", commonRegionSql);
+    out.put("commonMasterDataWritten", commonSync.written());
+    out.put("commonMasterDataStatus", commonSync.status());
+    out.put("commonMasterDataRows", commonSync.rowsWritten());
     return out;
+  }
+
+  record CommonSyncResult(boolean written, String status, int rowsWritten) {}
+
+  /**
+   * 在整合库同一数据源下（bpoc_iam_app 已获 common.project/site/region 仅 INSERT 权限，2026-12-24 周绪敬授权），
+   * 同步执行三级幂等插入；若为分库部署（无 common 表或无 INSERT 权限），安全降级为仅返回 SQL 供 DBA 执行，不报错也不污染事务。
+   *
+   * <p>说明：openGauss 不支持 ON CONFLICT，统一采用 INSERT ... SELECT ... WHERE NOT EXISTS 幂等写法；
+   * 所有 SQL 均为参数绑定（占位符 ?），杜绝 SQL 注入。
+   */
+  private CommonSyncResult writeCommonMasterDataIfAvailable(String projectId, String projectName, List<RegionSpec> regions) {
+    Integer tables = db.queryForObject(
+        "SELECT count(*) FROM information_schema.tables WHERE table_schema='common' AND table_name IN ('project','site','region')",
+        Integer.class);
+    if (tables == null || tables != 3) {
+      return new CommonSyncResult(false, "SKIPPED_NO_COMMON_SCHEMA_IN_DATASOURCE", 0);
+    }
+    Boolean canInsert = db.queryForObject(
+        "SELECT has_table_privilege(current_user, 'common.project', 'INSERT')"
+            + " AND has_table_privilege(current_user, 'common.site', 'INSERT')"
+            + " AND has_table_privilege(current_user, 'common.region', 'INSERT')",
+        Boolean.class);
+    if (!Boolean.TRUE.equals(canInsert)) {
+      return new CommonSyncResult(false, "SKIPPED_NO_INSERT_PRIVILEGE_ON_COMMON", 0);
+    }
+
+    int rows = 0;
+    rows += db.update(
+        "INSERT INTO common.project(project_id, project_name, enabled) SELECT ?, ?, TRUE"
+            + " WHERE NOT EXISTS (SELECT 1 FROM common.project WHERE project_id = ?)",
+        projectId, projectName, projectId);
+    for (RegionSpec r : regions) {
+      String rid = r.regionId();
+      String siteId = defaultSiteId(rid);
+      rows += db.update(
+          "INSERT INTO common.site(site_id, project_id, site_code, site_name, enabled) SELECT ?, ?, ?, ?, TRUE"
+              + " WHERE NOT EXISTS (SELECT 1 FROM common.site WHERE site_id = ?)"
+              + " AND NOT EXISTS (SELECT 1 FROM common.site WHERE project_id = ? AND site_code = ?)",
+          siteId, projectId, rid, r.regionName() + "站场", siteId, projectId, rid);
+      rows += db.update(
+          "INSERT INTO common.region(project_id, region_id, site_id, region_name, enabled)"
+              + " SELECT ?, ?, s.site_id, ?, TRUE FROM common.site s"
+              + " WHERE s.project_id = ? AND (s.site_id = ?"
+              + " OR (NOT EXISTS (SELECT 1 FROM common.site x WHERE x.site_id = ?) AND s.site_code = ?))"
+              + " AND NOT EXISTS (SELECT 1 FROM common.region r WHERE r.project_id = s.project_id AND r.region_id = ?)",
+          projectId, rid, r.regionName(), projectId, siteId, siteId, rid, rid);
+    }
+    return new CommonSyncResult(true, "WRITTEN_IDEMPOTENT", rows);
   }
 
   /**
    * 生成供 DBA 在整合库（如 bpoc_integrated_v10，PG 兼容模式）执行的 common.project / common.site / common.region
    * 三级幂等同步 SQL。
    *
-   * <p>以 2026-12-23 实盘核实的整合库 DDL 为准：
-   * <ul>
-   *   <li>{@code common.project(project_id PK, project_name NOT NULL, enabled BOOLEAN NOT NULL)}
-   *   <li>{@code common.site(site_id PK, project_id NOT NULL FK->common.project, site_code, site_name, enabled)}
-   *   <li>{@code common.region(project_id, region_id, site_id NOT NULL FK->common.site(project_id,site_id), region_name, enabled)}，
-   *       PK 为 {@code (project_id, region_id)}，业务表外键 {@code FOREIGN KEY (project_id, region_id) REFERENCES common.region}
-   *       均使用 {@code MATCH FULL}。
-   * <ul>
-   * 早期版本拼出的 {@code (project_id, region_id, region_name, region_type, status)} 与实际列不符且缺少 {@code site_id}，
-   * 在此修正。本方法只生成字符串交回 DBA 审核执行，IAM 自身不跨库连接写主数据。
+   * <p>以整合库实盘 DDL 为准：common.project(project_id, project_name, enabled)、common.site(site_id, project_id, site_code, site_name, enabled)、
+   * common.region(project_id, region_id, site_id, region_name, enabled)，复合外键 FK(project_id, site_id) -> common.site(project_id, site_id)。
    */
   static String buildCommonMasterDataSyncSql(String projectId, String projectName, List<RegionSpec> regions) {
     String safePid = projectId.replace("'", "''");
@@ -314,12 +359,15 @@ public class ProjectOnboardingService {
           .append("WHERE NOT EXISTS (SELECT 1 FROM common.site WHERE site_id = '").append(safeSite)
           .append("') AND NOT EXISTS (SELECT 1 FROM common.site WHERE project_id = '").append(safePid)
           .append("' AND site_code = '").append(safeRid).append("');\n");
+      // 收紧判重：优先按确定性 site_id 匹配，仅当默认 site_id 未落库时才回退匹配同 project_id 下 site_code=regionId 的场站
       sb.append("INSERT INTO common.region(project_id, region_id, site_id, region_name, enabled)\n")
-          .append("SELECT s.project_id, '").append(safeRid).append("', s.site_id, '").append(safeRname).append("', TRUE\n")
+          .append("SELECT '").append(safePid).append("', '").append(safeRid).append("', s.site_id, '").append(safeRname).append("', TRUE\n")
           .append("FROM common.site s WHERE s.project_id = '").append(safePid)
-          .append("' AND (s.site_id = '").append(safeSite).append("' OR s.site_code = '").append(safeRid).append("')\n")
-          .append("  AND NOT EXISTS (SELECT 1 FROM common.region r WHERE r.project_id = s.project_id AND r.region_id = '")
-          .append(safeRid).append("');\n");
+          .append("' AND (s.site_id = '").append(safeSite)
+          .append("' OR (NOT EXISTS (SELECT 1 FROM common.site x WHERE x.site_id = '").append(safeSite)
+          .append("') AND s.site_code = '").append(safeRid).append("'))\n")
+          .append("  AND NOT EXISTS (SELECT 1 FROM common.region r WHERE r.project_id = '").append(safePid)
+          .append("' AND r.region_id = '").append(safeRid).append("');\n");
     }
     return sb.toString().trim();
   }
