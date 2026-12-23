@@ -1,0 +1,167 @@
+# bpoc-cloud 新建 IAM Deployment 清单（严格零明文凭据，已对齐集群真实调度与安全上下文基线）
+# 源码提交：8c82e0d145e5f4fb2d1c67b4dd9cf672679c0b0c
+# 前置条件：
+# 1. Harbor 已完成推送并读回核对清单摘要 sha256:e7291cf63e35ed004737d2b53ea4f3e8f9b9451054735c018fc4714cea1b5b5c
+# 2. bn4 PostgreSQL 17.12 (iam_identity_dev，实测 databaseOid=16399) 已开通集群可达端点 Service/EndpointSlice iam-db-primary:5432 与低权账号（禁止 postgres/omm/root）
+# 3. 管理员已创建 Secret `iam-runtime-secret` 与 ConfigMap `iam-isolation-config`（含 instances.json 与 identity.json）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iam
+  namespace: bpoc-cloud
+  labels:
+    app: iam
+    bpoc.project/module: iam
+    bpoc.project/git-commit: 8c82e0d145e5
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: iam
+  template:
+    metadata:
+      labels:
+        app: iam
+    spec:
+      imagePullSecrets:
+        - name: bpoc-harbor-pull-20261217
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
+        runAsUser: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: harbor.bpoc.internal/bpoc/iam@sha256:e7291cf63e35ed004737d2b53ea4f3e8f9b9451054735c018fc4714cea1b5b5c
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 28184
+              protocol: TCP
+          env:
+            - name: IAM_SERVER_ADDRESS
+              value: "0.0.0.0"
+            - name: IAM_SERVER_PORT
+              value: "28184"
+            - name: SPRING_DATASOURCE_URL
+              value: "jdbc:postgresql://iam-db-primary.bpoc-cloud.svc.cluster.local:5432/iam_identity_dev?currentSchema=iam"
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: db-username
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: db-password
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: jwt-secret
+            - name: SSO_TICKET_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: sso-ticket-secret
+            - name: SSO_ISSUER
+              value: "project-b-iam"
+            - name: SSO_TICKET_TTL_SECONDS
+              value: "45"
+            - name: SSO_SERVICE_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: sso-service-tokens
+                  optional: true
+            - name: SSO_LOGOUT_ENDPOINTS
+              value: "SYS=http://sys.bpoc-cloud.svc.cluster.local:20982/api/v1/sys/auth/sso/logout,WMS=http://wms.bpoc-cloud.svc.cluster.local:18081/api/v1/auth/sso/logout"
+            - name: IAM_IDEMPOTENCY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: idempotency-secret
+            - name: CORS_ALLOWED_ORIGINS
+              value: "https://portal.bpoc.internal,https://iam.bpoc.internal,https://sys.bpoc.internal,https://wms.bpoc.internal,https://psms.bpoc.internal,https://dts.bpoc.internal,https://ehms.bpoc.internal,https://scs.bpoc.internal,https://emcs.bpoc.internal"
+            - name: IAM_ISOLATION_ENABLED
+              value: "true"
+            - name: IAM_ROOT
+              value: "/app/IAM"
+            - name: IAM_INSTANCE
+              value: "bpoc-cloud-iam"
+            - name: IAM_INSTANCE_ALLOWLIST
+              value: "/etc/iam/instances.json"
+            - name: IAM_IDENTITY_CONFIG
+              value: "/etc/iam/identity.json"
+            - name: IAM_IDENTITY_DELIVERY_ENABLED
+              value: "false"
+            - name: IAM_PUBLIC_AUDIT_ENABLED
+              value: "false"
+            - name: IAM_SCOPE_V2_ENABLED
+              value: "true"
+            - name: IAM_NAV_DATA_SOURCE
+              value: "database"
+            - name: IAM_NAV_EXTERNAL_ADDRESSES_ENABLED
+              value: "true"
+            - name: IAM_NAV_ALLOWED_HOST_SUFFIXES
+              value: "bpoc.internal"
+            - name: IAM_SYS_CONFIG_BASE_URL
+              value: "http://sys.bpoc-cloud.svc.cluster.local:20982/api/v1/sys"
+            - name: IAM_SYS_CONFIG_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: sys-service-token
+                  optional: true
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "384Mi"
+            limits:
+              cpu: "1"
+              memory: "768Mi"
+          readinessProbe:
+            httpGet:
+              path: /api/v1/iam/health/ready
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v1/iam/health/live
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: iam-config
+              mountPath: /etc/iam
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: iam-config
+          configMap:
+            name: iam-isolation-config
+            optional: true

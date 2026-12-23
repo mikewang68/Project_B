@@ -1,0 +1,4 @@
+[
+  { "op": "test", "path": "/spec/template/spec/containers/0/name", "value": "web" },
+  { "op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "harbor.bpoc.internal/bpoc/iam-web@sha256:142a63f39e8b38760d599cfb7f1890410c63f405c45d78f8b7a48003e6abc3ea" }
+]
