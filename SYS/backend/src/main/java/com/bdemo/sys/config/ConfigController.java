@@ -36,14 +36,18 @@ public class ConfigController {
         return R.ok(configService.list());
     }
 
-    /** 按 GLOBAL → PROJECT → REGION_SYSTEM 合并返回生效配置（支持各业务系统与前端消费）。 */
+    /** 按 GLOBAL → PROJECT → REGION_SYSTEM 合并返回生效配置（支持已登录用户或内部服务令牌）。 */
     @GetMapping("/effective")
     public R<Map<String, Object>> effective(
             @RequestParam(required = false) String projectId,
             @RequestParam(required = false) String regionId,
-            @RequestParam(required = false) String subsystemCode) {
+            @RequestParam(required = false) String subsystemCode,
+            @RequestHeader(value = "X-SSO-Service-Token", required = false) String serviceToken) {
         if (JwtAuthFilter.currentUser() == null) {
-            throw BizException.unauthorized("未登录或登录已过期");
+            if (ssoSessions == null || serviceToken == null || serviceToken.isBlank()) {
+                throw BizException.unauthorized("需要有效会话或内部服务令牌");
+            }
+            ssoSessions.authorizeService(serviceToken);
         }
         return R.ok(configService.effectiveBundle(projectId, regionId, subsystemCode));
     }

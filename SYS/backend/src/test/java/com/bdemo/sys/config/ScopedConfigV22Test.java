@@ -148,4 +148,41 @@ class ScopedConfigV22Test {
 
         assertThat(service.saveGroup("安全策略", req)).isEqualTo(1);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void effectiveEndpointAllowsValidServiceTokenAndRejectsMissingOrInvalidToken() {
+        ConfigService configService = mock(ConfigService.class);
+        com.bdemo.sys.log.LogService logService = mock(com.bdemo.sys.log.LogService.class);
+        com.bdemo.sys.security.LoginUserLoader loader = mock(com.bdemo.sys.security.LoginUserLoader.class);
+        String validToken = "svc-token-0123456789abcdef0123456789abcdef";
+        com.bdemo.sys.security.SysSsoSessions ssoSessions = new com.bdemo.sys.security.SysSsoSessions(
+                loader, "http://iam.local", validToken, true, "bindings.json");
+        ConfigController controller = new ConfigController(configService, logService);
+        ReflectionTestUtils.setField(controller, "ssoSessions", ssoSessions);
+
+        when(configService.effectiveBundle("PROJECT_C", "SITE_C1", "SCS"))
+                .thenReturn(Map.of("count", 1, "values", Map.of("scs.fence.warnBufferM", "18")));
+
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        try {
+            // 1. 缺会话且缺服务令牌 -> 401
+            assertThatThrownBy(() -> controller.effective("PROJECT_C", "SITE_C1", "SCS", null))
+                    .isInstanceOf(BizException.class)
+                    .hasMessageContaining("需要有效会话或内部服务令牌");
+
+            // 2. 错误服务令牌 -> 403 FORBIDDEN
+            assertThatThrownBy(() -> controller.effective("PROJECT_C", "SITE_C1", "SCS", "wrong-token"))
+                    .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                    .hasMessageContaining("403");
+
+            // 3. 合法服务令牌 -> 放行并返回 PROJECT_C 生效配置
+            var resp = controller.effective("PROJECT_C", "SITE_C1", "SCS", validToken);
+            assertThat(resp.getCode()).isEqualTo(0);
+            Map<String, String> values = (Map<String, String>) resp.getData().get("values");
+            assertThat(values).containsEntry("scs.fence.warnBufferM", "18");
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
 }
