@@ -21,10 +21,23 @@
     "securityEnforced": true,
     "browserSsoOnly": true,
     "secretRef": "bpoc-cloud/scs-runtime",
+    "kvrocksIntegration": {
+      "enabled": true,
+      "wiredAtUtc": "2026-12-23T10:45:00Z",
+      "service": "kvrocks.bpoc-cloud.svc.cluster.local:6666",
+      "endpoint": "192.168.101.57:6666 (bn4 bpoc-kvrocks, reconciled by bpoc-kvrocks-access.timer)",
+      "database": 0,
+      "passwordSecretKey": "bpoc-cloud/scs-runtime:KVROCKS_PASSWORD",
+      "verifiedPods": [
+        "bpoc-node4 (10.244.108.117) -> /health/ready cache=UP",
+        "bpoc-node5 (10.244.121.50) -> /health/ready cache=UP",
+        "https://scs.bpoc.internal/health/ready x4 -> cache=UP"
+      ]
+    },
     "pendingSharedInfra": [
-      "HAProxy /api /ws /sso routing for scs.bpoc.internal (managed by project lead)",
-      "Coreflux MQTT cross-host broker & ACL (managed by project lead)",
-      "openGauss database & bpoc-db-drill NetworkPolicy allocation (switch SPRING_PROFILES_ACTIVE=server once allocated)"
+      "IAM sso-service-tokens entry for SCS -> inject APP_SECURITY_IAM_SERVICE_TOKEN into Secret/scs-runtime",
+      "openGauss merged database allocation -> switch SPRING_PROFILES_ACTIVE=server once allocated",
+      "Coreflux MQTT credentials/ACL verification on bpoc-cloud/service/coreflux (10.96.216.192:1883 -> 192.168.101.58:1883)"
     ]
   },
   "source": {
