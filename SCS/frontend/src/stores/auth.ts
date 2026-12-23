@@ -39,6 +39,10 @@ export const useAuthStore = defineStore('auth', () => {
   const roleLabel = computed(() => user.value?.role ?? '')
   const team = computed(() => user.value?.team ?? '')
   const shift = computed(() => user.value?.shift ?? null)
+  const activeProjectId = computed(() => user.value?.activeProjectId ?? null)
+  const activeRegionId = computed(() => user.value?.activeRegionId ?? null)
+  const scopeMode = computed(() => user.value?.scopeMode ?? null)
+  const allowedScopes = computed(() => user.value?.allowedScopes ?? [])
   const readonlyActions = new Set(['VIEW', 'DOWNLOAD', 'EXPORT', 'AUDIT_VERIFY'])
   const canAction = (menu:string, action:string, nativePermission:string, adapted=true, globalManagement=false):boolean => {
     const current=user.value
@@ -156,6 +160,10 @@ export const useAuthStore = defineStore('auth', () => {
     roleLabel,
     team,
     shift,
+    activeProjectId,
+    activeRegionId,
+    scopeMode,
+    allowedScopes,
     ensureLoaded,
     refresh,
     can,

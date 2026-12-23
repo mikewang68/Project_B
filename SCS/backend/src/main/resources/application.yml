@@ -118,6 +118,12 @@ app:
     iam-service-token: ${APP_SECURITY_IAM_SERVICE_TOKEN:}
     iam-audience: ${APP_SECURITY_IAM_AUDIENCE:scs}
     iam-timeout-ms: ${APP_SECURITY_IAM_TIMEOUT_MS:3000}
+  sys:
+    # SYS 分层生效配置（V2.2：GET /api/v1/sys/configs/effective），留空时自动使用本地默认值
+    base-url: ${APP_SYS_BASE_URL:}
+    timeout-ms: ${APP_SYS_TIMEOUT_MS:2000}
+    cache-ttl-seconds: ${APP_SYS_CACHE_TTL_SECONDS:30}
+    subsystem-code: ${APP_SYS_SUBSYSTEM_CODE:SCS}
   cors:
     # 环境变量 CORS_ALLOWED_ORIGINS，逗号分隔；生产同源时可只填实际域名
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173}

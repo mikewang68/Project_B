@@ -65,11 +65,22 @@ public class AuthController {
         var session=request.getSession(false);String csrf=session==null?"":java.util.Objects.toString(session.getAttribute("SCS_CSRF"),"");
         var actor=request.getAttribute("SCS_ACTOR") instanceof com.bproject.safety.config.ScsLocalPolicy.Actor a?a:null;
         var context=com.bproject.safety.config.ScsCentralScope.current();
+        java.util.List<ScopeSummary> allowedScopes = context == null ? null
+                : context.allowedScopes().stream()
+                        .map(s -> new ScopeSummary(s.projectId(), s.regionId(), s.subsystemCode()))
+                        .toList();
         return new CurrentUser(subject,name,role,"","",true,csrf,actor==null?java.util.Set.of():actor.permissions(),actor!=null&&actor.readOnly(),java.util.Objects.toString(request.getAttribute("SCS_AUTHORIZATION_VERSION"),""),
-            context==null?null:context.menuOperations(),context==null?null:context.adminLevel(),context!=null&&actor!=null&&com.bproject.safety.common.realtime.ScopedLiveEventPolicy.mayConnect(actor));
+            context==null?null:context.menuOperations(),context==null?null:context.adminLevel(),context!=null&&actor!=null&&com.bproject.safety.common.realtime.ScopedLiveEventPolicy.mayConnect(actor),
+            context==null?null:context.projectId(),context==null?null:context.regionId(),context==null?null:context.scopeMode().name(),allowedScopes);
     }
 
-    /** 与 docs/backend-demo-api-inventory.json 中 /auth/me 的 response 字段一致。 */
-    public record CurrentUser(String id, String name, String role, String team, String shift, boolean online, String csrfToken,java.util.Set<String> permissions,boolean readOnly,String authorizationVersion,java.util.Map<String,java.util.Set<String>> menuOperations,String centralAdminLevel,boolean scopedRealtime) {
+    public record ScopeSummary(String projectId, String regionId, String subsystemCode) {
+    }
+
+    /** 与 docs/backend-demo-api-inventory.json 中 /auth/me 的 response 字段一致，并增量透出 V2.2 项目/区域范围。 */
+    public record CurrentUser(String id, String name, String role, String team, String shift, boolean online, String csrfToken,java.util.Set<String> permissions,boolean readOnly,String authorizationVersion,java.util.Map<String,java.util.Set<String>> menuOperations,String centralAdminLevel,boolean scopedRealtime,String activeProjectId,String activeRegionId,String scopeMode,java.util.List<ScopeSummary> allowedScopes) {
+        public CurrentUser(String id, String name, String role, String team, String shift, boolean online, String csrfToken,java.util.Set<String> permissions,boolean readOnly,String authorizationVersion,java.util.Map<String,java.util.Set<String>> menuOperations,String centralAdminLevel,boolean scopedRealtime) {
+            this(id, name, role, team, shift, online, csrfToken, permissions, readOnly, authorizationVersion, menuOperations, centralAdminLevel, scopedRealtime, null, null, null, null);
+        }
     }
 }

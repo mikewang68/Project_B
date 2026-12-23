@@ -130,7 +130,7 @@ public final class ScsCentralScope {
     // 的 required 码判定（中央目录对 SCS:analytics 仅发 VIEW，菜单动作适配不适用）。
     if(post&&p.equals("analytics/simulate-surge"))return action(c,"VIEW","SCS:analytics");
     if(read&&p.equals("zones"))return action(c,"VIEW","SCS:overview","SCS:people","SCS:safety-screen");
-    if(read&&(p.equals("state")||p.equals("meta/dictionaries")))return action(c,"VIEW","SCS:overview","SCS:alarms","SCS:people","SCS:devices","SCS:ai","SCS:ai-models","SCS:rules","SCS:operations","SCS:analytics","SCS:fences","SCS:mobile-home","SCS:mobile-alerts","SCS:safety-screen");
+    if(read&&(p.equals("state")||p.equals("meta/dictionaries")||p.equals("meta/effective-config")||p.matches("meta/projects(?:/[^/]+/regions)?")))return action(c,"VIEW","SCS:overview","SCS:alarms","SCS:people","SCS:devices","SCS:ai","SCS:ai-models","SCS:rules","SCS:operations","SCS:analytics","SCS:fences","SCS:mobile-home","SCS:mobile-alerts","SCS:safety-screen");
     // Ingest, background generators and broadcasts have no trusted request tuple.
     return false;
   }
