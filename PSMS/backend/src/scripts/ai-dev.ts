@@ -10,7 +10,7 @@ const app = express();
 app.use((req, res, next) => {
   const allowedHosts = ['127.0.0.1', 'localhost', '[::1]'];
   const origin = req.get('origin');
-  if (!allowedHosts.includes(req.hostname) || (origin && !['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'].includes(origin))) {
+  if (!allowedHosts.includes(req.hostname) || (origin && !['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5182', 'http://127.0.0.1:5182', 'http://localhost:4173', 'http://127.0.0.1:4173'].includes(origin))) {
     res.status(403).json({ message: '本地 AI 服务只接受本机页面请求' }); return;
   }
   next();

@@ -1,0 +1,258 @@
+{
+"01-availability-valid": {
+  "assetCode" : "CRANE-01",
+  "areaCode" : "UNASSIGNED",
+  "componentCode" : null,
+  "online" : true,
+  "fault" : false,
+  "occupied" : false,
+  "maintenance" : false,
+  "source" : "EHMS",
+  "collectedAt" : "2026-12-23T10:42:14.952954500Z",
+  "validUntil" : "2026-12-23T10:42:49.952954500Z",
+  "quality" : "VALID",
+  "evidenceRef" : "OBS-maintenance",
+  "signals" : {
+    "online" : {
+      "value" : true,
+      "quality" : "VALID",
+      "reason" : null,
+      "source" : "TEST-SOURCE",
+      "collectedAt" : "2026-12-23T10:42:14.952954500Z",
+      "validUntil" : "2026-12-23T10:42:59.952954500Z",
+      "evidenceRef" : "OBS-online"
+    },
+    "fault" : {
+      "value" : false,
+      "quality" : "VALID",
+      "reason" : null,
+      "source" : "TEST-SOURCE",
+      "collectedAt" : "2026-12-23T10:42:16.952954500Z",
+      "validUntil" : "2026-12-23T10:43:19.952954500Z",
+      "evidenceRef" : "OBS-fault"
+    },
+    "occupied" : {
+      "value" : false,
+      "quality" : "VALID",
+      "reason" : null,
+      "source" : "TEST-SOURCE",
+      "collectedAt" : "2026-12-23T10:42:17.952954500Z",
+      "validUntil" : "2026-12-23T10:42:49.952954500Z",
+      "evidenceRef" : "OBS-occupied"
+    },
+    "maintenance" : {
+      "value" : false,
+      "quality" : "VALID",
+      "reason" : null,
+      "source" : "TEST-SOURCE",
+      "collectedAt" : "2026-12-23T10:42:17.952954500Z",
+      "validUntil" : "2026-12-23T10:43:09.952954500Z",
+      "evidenceRef" : "OBS-maintenance"
+    }
+  },
+  "restrictiveOrders" : [ ],
+  "advisoryOnly" : true
+},
+"02-availability-restricted": {
+  "assetCode" : "CRANE-01",
+  "areaCode" : "UNASSIGNED",
+  "componentCode" : null,
+  "online" : true,
+  "fault" : false,
+  "occupied" : false,
+  "maintenance" : true,
+  "source" : "EHMS",
+  "collectedAt" : null,
+  "validUntil" : null,
+  "quality" : "RESTRICTED",
+  "evidenceRef" : "WO-02",
+  "signals" : {
+    "online" : {
+      "value" : true,
+      "quality" : "VALID",
+      "reason" : null,
+      "source" : "TEST-SOURCE",
+      "collectedAt" : "2026-12-23T10:42:14.952954500Z",
+      "validUntil" : "2026-12-23T10:42:59.952954500Z",
+      "evidenceRef" : "OBS-online"
+    },
+    "fault" : {
+      "value" : false,
+      "quality" : "VALID",
+      "reason" : null,
+      "source" : "TEST-SOURCE",
+      "collectedAt" : "2026-12-23T10:42:16.952954500Z",
+      "validUntil" : "2026-12-23T10:43:19.952954500Z",
+      "evidenceRef" : "OBS-fault"
+    },
+    "occupied" : {
+      "value" : false,
+      "quality" : "VALID",
+      "reason" : null,
+      "source" : "TEST-SOURCE",
+      "collectedAt" : "2026-12-23T10:42:17.952954500Z",
+      "validUntil" : "2026-12-23T10:42:49.952954500Z",
+      "evidenceRef" : "OBS-occupied"
+    },
+    "maintenance" : {
+      "value" : true,
+      "quality" : "RESTRICTED",
+      "reason" : "ORDER_RESTRICTION",
+      "source" : "EHMS",
+      "collectedAt" : "2026-12-23T10:42:19.952954500Z",
+      "validUntil" : null,
+      "evidenceRef" : "WO-02"
+    }
+  },
+  "restrictiveOrders" : [ "WO-02" ],
+  "advisoryOnly" : true
+},
+"03-performance-request": {
+  "areaCode" : "UNASSIGNED",
+  "eventId" : "PERF-02",
+  "taskId" : "TASK-02",
+  "node" : "EQUIPMENT_STATE_RECORD",
+  "assetCode" : "CRANE-01",
+  "siloCode" : null,
+  "startedAt" : "2026-12-23T10:28:59.952954500Z",
+  "endedAt" : "2026-12-23T10:33:59.952954500Z",
+  "quantity" : 12,
+  "unit" : "捆",
+  "evidenceRef" : "EVD-02"
+},
+"04-performance-receipt": {
+  "receiptId" : "R-85d5abec-4c9e-4901-b3e8-9d2739c2efc1",
+  "eventId" : "PERF-02",
+  "taskId" : "TASK-02",
+  "receivedAt" : "2026-12-23T10:42:26.119750800Z",
+  "status" : "RECEIVED"
+},
+"05-review-message": {
+  "source" : "EHMS",
+  "kind" : "review",
+  "eventId" : "R-REV-02",
+  "areaCode" : "UNASSIGNED",
+  "taskId" : "TASK-02",
+  "performanceEventId" : "PERF-02",
+  "receiptId" : "R-85d5abec-4c9e-4901-b3e8-9d2739c2efc1",
+  "node" : "EQUIPMENT_STATE_RECORD",
+  "assetCode" : "CRANE-01",
+  "componentCode" : null,
+  "faultId" : null,
+  "level" : null,
+  "matching" : "MATCHED",
+  "workOrderNo" : null,
+  "conclusion" : "PENDING_REVIEW",
+  "occurredAt" : "2026-12-23T10:42:19.952954500Z",
+  "validUntil" : null,
+  "evidenceRefs" : [ "STEEL:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:CHECK-02", "EVD-02" ],
+  "advisoryOnly" : true
+},
+"06-fault-notice": {
+  "source" : "EHMS",
+  "kind" : "faultNotice",
+  "eventId" : "F-AL-02",
+  "areaCode" : "UNASSIGNED",
+  "taskId" : "TASK-02",
+  "performanceEventId" : "PERF-02",
+  "receiptId" : "R-85d5abec-4c9e-4901-b3e8-9d2739c2efc1",
+  "node" : "EQUIPMENT_STATE_RECORD",
+  "assetCode" : "CRANE-01",
+  "componentCode" : null,
+  "faultId" : "AL-02",
+  "level" : "L2",
+  "matching" : "MATCHED",
+  "workOrderNo" : "WO-02",
+  "conclusion" : null,
+  "occurredAt" : "2026-12-23T10:32:19.952954500Z",
+  "validUntil" : null,
+  "evidenceRefs" : [ "AL-02", "DIA-AL-02-1" ],
+  "advisoryOnly" : true
+},
+"07-recheck-valid": [ {
+  "faultNotice" : {
+    "source" : "EHMS",
+    "kind" : "faultNotice",
+    "eventId" : "F-AL-02",
+    "areaCode" : "UNASSIGNED",
+    "taskId" : "TASK-02",
+    "performanceEventId" : "PERF-02",
+    "receiptId" : "R-85d5abec-4c9e-4901-b3e8-9d2739c2efc1",
+    "node" : "EQUIPMENT_STATE_RECORD",
+    "assetCode" : "CRANE-01",
+    "componentCode" : null,
+    "faultId" : "AL-02",
+    "level" : "L2",
+    "matching" : "MATCHED",
+    "workOrderNo" : "WO-02",
+    "conclusion" : null,
+    "occurredAt" : "2026-12-23T10:32:19.952954500Z",
+    "validUntil" : null,
+    "evidenceRefs" : [ "AL-02", "DIA-AL-02-1" ],
+    "advisoryOnly" : true
+  },
+  "workOrderNo" : "WO-02",
+  "orderStatus" : "CLOSED",
+  "completedScope" : [ "EXE-AL-02-1" ],
+  "retests" : [ {
+    "retestId" : "RET-AL-02-1",
+    "pointCode" : "PT-02",
+    "testedAt" : "2026-12-23T10:40:49.952954500Z",
+    "passed" : true
+  }, {
+    "retestId" : "RET-AL-02-2",
+    "pointCode" : "PT-02",
+    "testedAt" : "2026-12-23T10:42:17.952954500Z",
+    "passed" : true
+  } ],
+  "conclusion" : "AVAILABLE",
+  "reviewedAt" : "2026-12-23T10:42:19.952954500Z",
+  "authorizationRef" : "AL-02:RECOVERY_DECISION",
+  "validUntil" : "2026-12-23T10:43:17.952954500Z",
+  "quality" : "VALID",
+  "advisoryOnly" : true
+} ],
+"08-recheck-stale": [ {
+  "faultNotice" : {
+    "source" : "EHMS",
+    "kind" : "faultNotice",
+    "eventId" : "F-AL-02",
+    "areaCode" : "UNASSIGNED",
+    "taskId" : "TASK-02",
+    "performanceEventId" : "PERF-02",
+    "receiptId" : "R-85d5abec-4c9e-4901-b3e8-9d2739c2efc1",
+    "node" : "EQUIPMENT_STATE_RECORD",
+    "assetCode" : "CRANE-01",
+    "componentCode" : null,
+    "faultId" : "AL-02",
+    "level" : "L2",
+    "matching" : "MATCHED",
+    "workOrderNo" : "WO-02",
+    "conclusion" : null,
+    "occurredAt" : "2026-12-23T10:32:19.952954500Z",
+    "validUntil" : null,
+    "evidenceRefs" : [ "AL-02", "DIA-AL-02-1" ],
+    "advisoryOnly" : true
+  },
+  "workOrderNo" : "WO-02",
+  "orderStatus" : "CLOSED",
+  "completedScope" : [ "EXE-AL-02-1" ],
+  "retests" : [ {
+    "retestId" : "RET-AL-02-1",
+    "pointCode" : "PT-02",
+    "testedAt" : "2026-12-23T10:40:49.952954500Z",
+    "passed" : true
+  }, {
+    "retestId" : "RET-AL-02-2",
+    "pointCode" : "PT-02",
+    "testedAt" : "2026-12-23T10:42:17.952954500Z",
+    "passed" : true
+  } ],
+  "conclusion" : "AVAILABLE",
+  "reviewedAt" : "2026-12-23T10:42:19.952954500Z",
+  "authorizationRef" : "AL-02:RECOVERY_DECISION",
+  "validUntil" : "2026-12-23T10:42:18.952954500Z",
+  "quality" : "STALE",
+  "advisoryOnly" : true
+} ]
+}

@@ -10,7 +10,7 @@ import {
   Typography,
   type MenuProps,
 } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, Outlet, matchPath, useLocation } from 'react-router-dom';
 import { authorizePage, loadCurrentDemoSession } from '../auth';
 import {connectedLivePageIds}from'../auth/livePagePolicy';
@@ -20,7 +20,10 @@ import {
   THEME_OPTIONS,
   usePreferenceStore,
 } from '../stores/preference';
+import { modules } from '../process/catalog';
 import { navIcon } from './navIcons';
+import { getJournal, subscribe } from '../process/journal';
+import ProcessAssistant from '../process/ProcessAssistant';
 import AiAssistant from '../features/ai-assistant/AiAssistant';
 
 const groups: RouteGroup[] = ['调度', '执行', '安全', '治理'];
@@ -66,7 +69,7 @@ function CheckIcon() {
   );
 }
 
-export default function SkeletonLayout() {
+export default function SkeletonLayout({ processDemo = false }: { processDemo?: boolean }) {
   const location = useLocation();
   const screens = Grid.useBreakpoint();
   const mobile = !screens.md;
@@ -82,6 +85,16 @@ export default function SkeletonLayout() {
   const reset = usePreferenceStore((state) => state.reset);
 
   const session = loadCurrentDemoSession();
+  const { wms } = useSyncExternalStore(subscribe,getJournal);
+  const brand = processDemo ? '工艺管理中心' : '生产调度中心';
+  const processParams = new URLSearchParams(location.search);
+  const processSearch = processParams.get('from') === 'dts'
+    ? (processParams.has('task') ? '?task=' + encodeURIComponent(processParams.get('task')!) : '')
+    : location.search;
+  const processItems = modules.map(([path, name, icon]) => ({
+    key: '/process/' + path, icon: navIcon(icon),
+    label: <Link to={'/process/' + path + processSearch}>{name}</Link>,
+  }));
   const visibleRoutes = routeCatalog.filter((route) => authorizePage(session, route.id).allow);
 
   const selectedRoute = routeCatalog.find((route) =>
@@ -132,7 +145,7 @@ export default function SkeletonLayout() {
   const siderCollapsed = mobile ? !mobileNavigationOpen : isCompact || collapsed;
   const siderCollapsedWidth = mobile ? 0 : SIDEBAR_COLLAPSED;
 
-  const selectedKeys = selectedRoute ? [selectedRoute.id] : [];
+  const selectedKeys = processDemo ? [location.pathname] : selectedRoute ? [selectedRoute.id] : [];
 
   return (
     <Layout className="skeleton-shell" data-layout={layout}>
@@ -144,14 +157,14 @@ export default function SkeletonLayout() {
           trigger={null}
           className={`skeleton-sider${mobileNavigationOpen ? ' is-mobile-open' : ''}`}
         >
-          <div className="skeleton-brand">生产调度中心</div>
+          <div className="skeleton-brand">{brand}</div>
           <nav className="skeleton-navigation" aria-label="页面导航">
             <Menu
               className="skeleton-menu"
               theme="dark"
               mode="inline"
               inlineCollapsed={siderCollapsed && !mobile}
-              items={groupedItems}
+              items={processDemo ? [{ key: 'process', type: 'group', label: '工艺执行', children: processItems }] : groupedItems}
               selectedKeys={selectedKeys}
             />
           </nav>
@@ -192,24 +205,24 @@ export default function SkeletonLayout() {
             ) : null}
             {isTop ? (
               <>
-                <span className="skeleton-brand-inline">生产调度中心</span>
+                <span className="skeleton-brand-inline">{brand}</span>
                 <Menu
                   className="skeleton-top-menu"
                   theme="light"
                   mode="horizontal"
-                  items={flatItems}
+                  items={processDemo ? processItems : flatItems}
                   selectedKeys={selectedKeys}
                 />
               </>
             ) : (
               <Typography.Title level={1} className="skeleton-header-title">
-                B项目生产调度管理模块
+                {processDemo ? 'B项目工艺管理系统' : 'B项目生产调度管理模块'}
               </Typography.Title>
             )}
           </div>
           <Space size={12}>
-            {session.menuOperations == null && <Button href="?railway=1">铁路工单运行台</Button>}
-            <AiAssistant />
+            {!processDemo && session.menuOperations == null && <Button href="?railway=1">铁路工单运行台</Button>}
+            {processDemo ? <ProcessAssistant /> : <AiAssistant />}
             <Tooltip title="外观设置：切换皮肤与布局" placement="bottom">
               <Button
                 className="skeleton-pref-trigger"
@@ -219,8 +232,8 @@ export default function SkeletonLayout() {
                 <BrushIcon />
               </Button>
             </Tooltip>
-            <Tag color="processing">{import.meta.env.VITE_PSMS_REAL_API === 'true' ? '业务数据' : '静态演示'}</Tag>
-            <Typography.Text className="skeleton-version">{import.meta.env.VITE_PSMS_REAL_API === 'true' ? '服务端会话' : '演示版 0.1'}</Typography.Text>
+            <Tag color="processing">{import.meta.env.VITE_PSMS_REAL_API === 'true' ? '业务数据' : processDemo ? (wms?(wms.exchangeWarehouse?'仓储收发联调':'仓储入库联调'):'模拟联动') : '静态演示'}</Tag>
+            <Typography.Text className="skeleton-version">{import.meta.env.VITE_PSMS_REAL_API === 'true' ? '服务端会话' : processDemo ? '工艺管理' : '演示版 0.1'}</Typography.Text>
           </Space>
         </Layout.Header>
         <Layout.Content className="skeleton-content">

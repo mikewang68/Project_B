@@ -6,7 +6,7 @@ import { BackendConnectionFields, useBackendConnection } from '../backend-connec
 import { consultationStatus, consultationTopics, orderExplanation, type ConsultationOrder } from './workOrderSnapshot';
 import './workOrderChat.css';
 
-type AiStatus = { configured: boolean; demoSession?: boolean; sso?: boolean; workOrderConsultation?: boolean; liveWorkOrderConsultation?: boolean };
+type AiStatus = { model?: string; configured: boolean; demoSession?: boolean; sso?: boolean; workOrderConsultation?: boolean; liveWorkOrderConsultation?: boolean };
 type Turn = { question: string; answer?: string; mode?: 'rules' | 'model'; error?: string };
 
 function explainWithoutModel(question: string, order: ConsultationOrder) {
@@ -20,7 +20,9 @@ function explainWithoutModel(question: string, order: ConsultationOrder) {
     + orderExplanation(order.snapshot, 'progress');
 }
 
-export default function WorkOrderConsultation({ order }: { order: ConsultationOrder }) {
+type ProcessHelp = { advice: string; progress: string; blockers: string; context: string };
+
+export default function WorkOrderConsultation({ order, processHelp }: { order: ConsultationOrder; processHelp?: ProcessHelp }) {
   const [status, setStatus] = useState<AiStatus>();
   const [checking, setChecking] = useState(true);
   const [detection, setDetection] = useState(0);
@@ -60,8 +62,14 @@ export default function WorkOrderConsultation({ order }: { order: ConsultationOr
     const question = text.trim();
     if (!question || checking || request.current) return;
     setDraft('');
+    const localAnswer = /阻塞|卡住|卡在|挂起|暂停|异常/.test(question) ? processHelp?.blockers
+      : /下一步|接下来|谁|岗位|员工|派发|怎么做|办理方式/.test(question) ? processHelp?.advice : undefined;
+    if (localAnswer) {
+      setTurns(previous => [...previous, { question, answer: localAnswer, mode: 'rules' }]);
+      return;
+    }
     if (!modelEnabled || !status || needsLogin) {
-      setTurns(previous => [...previous, { question, answer: explainWithoutModel(question, order), mode: 'rules' }]);
+      setTurns(previous => [...previous, { question, answer: processHelp?.progress ?? explainWithoutModel(question, order), mode: 'rules' }]);
       return;
     }
     const controller = new AbortController();
@@ -75,7 +83,8 @@ export default function WorkOrderConsultation({ order }: { order: ConsultationOr
       if (!controller.signal.aborted) setTurns(previous => [...previous.slice(0, -1), { question, ...reply }]);
     };
     try {
-      const body = JSON.stringify({ question, context: order.snapshot, ...(history.length ? { history } : {}) });
+      const prompt = processHelp ? '工艺工单当前记录（' + processHelp.context + '）\n' + question : question;
+      const body = JSON.stringify({ question: prompt.length <= 1000 ? prompt : question, context: order.snapshot, ...(history.length ? { history } : {}) });
       let result: { answer?: unknown; message?: string };
       if (status.sso) {
         result = await liveApi('/ai/assist', { method: 'POST', body, signal });
@@ -102,7 +111,7 @@ export default function WorkOrderConsultation({ order }: { order: ConsultationOr
       finish({
         error: signal.aborted ? '大模型响应超时。' : cause instanceof Error ? cause.message : '大模型暂未返回回答。',
         mode: 'rules',
-        answer: explainWithoutModel(question, order),
+        answer: processHelp?.progress ?? explainWithoutModel(question, order),
       });
     } finally {
       if (request.current === controller) {
@@ -116,6 +125,7 @@ export default function WorkOrderConsultation({ order }: { order: ConsultationOr
     <Space wrap>
       <Typography.Text strong>{order.label}</Typography.Text>
       <Tag>{consultationStatus(order.snapshot.status)}</Tag>
+      {modelEnabled && status?.model && <Tag>模型 · {status.model}</Tag>}
       <Tag color={business ? 'blue' : 'orange'}>{business ? '业务工单' : '模拟工单'}</Tag>
     </Space>
     {!checking && !modelEnabled && <Alert type="info" showIcon

@@ -1,0 +1,15 @@
+{
+  "url": "https://bpoc-node6:18444",
+  "ui": "https://bpoc-node6:18444",
+  "expectedInstance": "wms-s1-20261222.1",
+  "exchangeWarehouse": "LAB-01",
+  "company": "LAB",
+  "owner": "LAB-A",
+  "callbackPort": 20910,
+  "send": "",
+  "receive": "",
+  "goods": {
+    "钢筋|HRB400E Φ16": "R16",
+    "钢筋|Φ16": "R16"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "url": "https://wms-api.example.invalid",
+  "ui": "https://wms-ui.example.invalid",
+  "exchangeWarehouse": "LAB-01",
+  "company": "LAB",
+  "owner": "LAB-A",
+  "callbackPort": 20910,
+  "send": "",
+  "receive": "",
+  "goods": {
+    "钢筋|HRB400E Φ16": "R16",
+    "钢筋|Φ16": "R16",
+    "粉煤灰": "ASH"
+  }
+}
