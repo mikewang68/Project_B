@@ -1,0 +1,86 @@
+{
+  "releaseId": "20261223-scs-web-unified-entry",
+  "date": "2026-12-23",
+  "subsystem": "SCS",
+  "namespace": "bpoc-cloud",
+  "workload": "Deployment/scs-web",
+  "service": {
+    "name": "scs-web",
+    "clusterIp": "10.96.158.117",
+    "port": 80,
+    "targetPort": 8080,
+    "entryMode": "unified-ready"
+  },
+  "upstreamBackend": {
+    "service": "scs.bpoc-cloud.svc.cluster.local:18082",
+    "clusterIp": "10.96.171.153",
+    "imageDigest": "harbor.bpoc.internal/bpoc/scs-api@sha256:72a90a6a14e7ca1e2786f2f7e2cb91db5d2f2f2ceda52f7c567590a0d40a60f5",
+    "replicas": 2
+  },
+  "frontendImageDigest": "harbor.bpoc.internal/bpoc/scs-web@sha256:0b96001c6e6da35e536ff87eea1f4e046cb5060a76b3972478b90fdcffbf10af",
+  "configMap": {
+    "name": "scs-web-unified-nginx",
+    "mountPath": "/etc/nginx/conf.d",
+    "readOnly": true,
+    "manifest": "SCS/deploy/container/k8s/scs-web-unified-nginx-configmap.yaml",
+    "patchTemplate": "SCS/deploy/container/k8s/scs-web-unified-patch.json"
+  },
+  "routes": {
+    "staticSpa": [
+      "/",
+      "/overview",
+      "/assets/*",
+      "/index.html",
+      "/health/frontend"
+    ],
+    "proxiedToScsBackend": [
+      "/api/*",
+      "/ws/*",
+      "/health/live",
+      "/health/ready"
+    ],
+    "blockedOrPending": {
+      "/sso/*": "503 until unified portal SSO is opened",
+      "*.map": "404",
+      "/v3/api-docs*": "404",
+      "/swagger-ui*": "404",
+      "/actuator*": "404"
+    }
+  },
+  "verification": {
+    "rollout": "2/2 Ready across bpoc-node4 (10.244.108.120) and bpoc-node5 (10.244.121.46), 0 restarts",
+    "inClusterServiceChecks": {
+      "GET /": "200 (SPA index.html, no-cache)",
+      "GET /overview": "200 (SPA fallback)",
+      "GET /health/frontend": "200 {\"status\":\"UP\",\"service\":\"scs-web\"}",
+      "GET /health/live": "200 {\"status\":\"UP\"} + X-Exec-Time-Ms + X-Server-Timestamp + X-Trace-Id",
+      "GET /health/ready": "proxied to scs (application=UP, rocketmq absent)",
+      "GET /api/v1/auth/sso/health": "200 contractVersion=1.1",
+      "GET /api/v1/meta/effective-config?projectId=PROJECT_C&regionId=SITE_C1": "401 UNAUTHORIZED + X-Exec-Time-Ms",
+      "GET /api/v1/auth/me": "401 UNAUTHORIZED + X-Exec-Time-Ms",
+      "GET /api/v1/ai-events/snapshots/test.jpg": "401 UNAUTHORIZED (confirms ^~ /api/ takes precedence over static regex)",
+      "GET /ws/live (WebSocket upgrade)": "401 UNAUTHORIZED (reached backend WsHandshakeAuthInterceptor)",
+      "GET /sso/start?page=SCS:overview": "503 HTML",
+      "GET /assets/index-COt_xmGI.js.map": "404",
+      "GET /v3/api-docs": "404",
+      "GET /actuator/health": "404"
+    },
+    "externalHttpsPreviewRegression": {
+      "endpoint": "https://scs.bpoc.internal (VIP 192.168.101.49)",
+      "GET /": "200",
+      "GET /health/frontend": "200",
+      "GET /assets/index-COt_xmGI.js": "200",
+      "GET /assets/index-COt_xmGI.js.map": "404",
+      "GET /api/v1/meta/effective-config": "503 (HAProxy still in preview mode; pending lead switch to unified)"
+    }
+  },
+  "gatewaySwitchPrerequisite": {
+    "owner": "platform-lead (bpoc-view-https HAProxy on bn4 + bn5)",
+    "action": "Switch scs.bpoc.internal mode from preview to unified targeting existing Service/scs-web (10.96.158.117:80); preserve Cookie, Authorization, X-SCS-CSRF, X-SSO-Ticket, X-SSO-Service-Token, Idempotency-Key, X-Trace-Id, Upgrade/Connection headers and allow GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS plus WebSocket tunnel timeout.",
+    "inMemorySessionNote": "While Deployment/scs runs cloud-mem without external openGauss/Redis session store, temporarily scale Deployment/scs to replicas=1 during interactive SSO or PSMS A1 joint tests."
+  },
+  "rollback": {
+    "deploymentUndo": "kubectl -n bpoc-cloud rollout undo deployment/scs-web",
+    "cleanupConfigMap": "kubectl -n bpoc-cloud delete configmap scs-web-unified-nginx"
+  }
+}
