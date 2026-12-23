@@ -1,5 +1,5 @@
 [
   { "op": "test", "path": "/spec/template/spec/containers/0/name", "value": "api" },
-  { "op": "test", "path": "/spec/template/spec/containers/0/image", "value": "harbor.bpoc.internal/bpoc/sys@sha256:5ddb3599a964aa5932b0e84afacdfa7592388be20a0d29aa5c0af89a88b042d2" },
-  { "op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "harbor.bpoc.internal/bpoc/sys@sha256:77948b9db96beffc07a8f0d3da9eb6cbd1cf200e7a43d1ed4a53673505ed6635" }
+  { "op": "test", "path": "/spec/template/spec/containers/0/image", "value": "harbor.bpoc.internal/bpoc/sys@sha256:77948b9db96beffc07a8f0d3da9eb6cbd1cf200e7a43d1ed4a53673505ed6635" },
+  { "op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "harbor.bpoc.internal/bpoc/sys@sha256:7bd88c46c4aaa651d5d8cdc1f9d49d313434f7453ffc6acadcd751a819f544d2" }
 ]
