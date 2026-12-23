@@ -1,5 +1,17 @@
 [
-  { "op": "test", "path": "/spec/template/spec/containers/0/name", "value": "api" },
-  { "op": "test", "path": "/spec/template/spec/containers/0/image", "value": "harbor.bpoc.internal/bpoc/sys@sha256:77948b9db96beffc07a8f0d3da9eb6cbd1cf200e7a43d1ed4a53673505ed6635" },
-  { "op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "harbor.bpoc.internal/bpoc/sys@sha256:7bd88c46c4aaa651d5d8cdc1f9d49d313434f7453ffc6acadcd751a819f544d2" }
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/name",
+    "value": "api"
+  },
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/sys@sha256:7bd88c46c4aaa651d5d8cdc1f9d49d313434f7453ffc6acadcd751a819f544d2"
+  },
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/sys@sha256:34cf5d5906c0c4c1d3af1c4020e8b778f036ad457860f5f51b764cadd0be717a"
+  }
 ]
