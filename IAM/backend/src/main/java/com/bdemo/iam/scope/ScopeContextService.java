@@ -165,6 +165,52 @@ public class ScopeContextService {
     new ScopeSessionSelection(db).save(new Selection(user.getUserId(),sid,global,values));
     forRequest(user,request);return user.getUserContext();
   }
+  /**
+   * Server-to-server scope selection for an existing central session (e.g. PSMS embedded workspace switcher).
+   *
+   * <p>Security invariants:
+   * <ul>
+   *   <li>Caller holds the service token of {@code audience}; every requested tuple MUST belong to
+   *       {@code audience} (so PSMS can never select WMS/SCS tuples on the user's behalf).
+   *   <li>Requested tuples must be in the live upper {@code allowedScopes}; L3/L4 remain fixed to their locked tuple.
+   *   <li>Other subsystems' tuples in the user's current selection are preserved.
+   *   <li>An explicit empty selection persists as an empty tuple list which resolves to {@code DENY}
+   *       for non-L1 identities (never widens to all allowed scopes).
+   *   <li>Intentionally does NOT gate on {@code NativeScopeReadiness} before writing: a session stuck on an
+   *       unready tuple must still be able to move back to a ready tuple; the subsequent assertion is gated.
+   * </ul>
+   */
+  public UserContext selectForSession(LoginUser user,String sid,String audience,List<ScopeTriple> requested) {
+    if(!enabled||user==null)throw BizException.forbidden("当前账号不支持范围选择");
+    String app=audience==null?"":audience.trim().toUpperCase(Locale.ROOT);
+    if(app.isEmpty()||sid==null||sid.isBlank())throw BizException.unauthorized("会话标识或受众缺失");
+    String subject=user.getUserId();
+    var currentSession=db.queryForList("SELECT id FROM iam.iam_session WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>CURRENT_TIMESTAMP",sid,subject);
+    if(currentSession.size()!=1)throw BizException.unauthorized("会话已失效");
+    var account=account(subject);
+    var base=build(user,account,null,"IAM");
+    if(base.allowedScopes().isEmpty()&&!Set.of("L1_SUPER","L1_READONLY").contains(base.adminLevel()))
+      throw BizException.forbidden("账号尚未迁移至新版范围或无有效授权");
+    var values=requested==null?List.<ScopeTriple>of():requested.stream().distinct().sorted().toList();
+    boolean l1=Set.of("L1_SUPER","L1_READONLY").contains(base.adminLevel());
+    for(var t:values) {
+      if(!app.equals(t.subsystemCode()))throw BizException.forbidden("只能为当前服务受众选择业务范围");
+      if(!l1&&!base.allowedScopes().contains(t))throw BizException.forbidden("查看范围超出授权");
+    }
+    if(!l1&&Set.of("L3_SUBSYSTEM","L4_OPERATOR").contains(base.adminLevel())) {
+      var locked=base.allowedScopes().stream().filter(s->app.equals(s.subsystemCode())).toList();
+      if(!values.equals(locked))throw BizException.forbidden("当前账号的项目、区域、子系统已锁定");
+    }
+    var prior=new ScopeSessionSelection(db).load(subject,sid);
+    var merged=new ArrayList<ScopeTriple>();
+    if(prior!=null&&!prior.global()) {
+      for(var t:prior.scopes())if(!app.equals(t.subsystemCode())&&base.allowedScopes().contains(t))merged.add(t);
+    }
+    merged.addAll(values);
+    new ScopeSessionSelection(db).save(new Selection(subject,sid,false,merged));
+    forSession(user,sid);
+    return user.getUserContext();
+  }
   public UserContext forAudience(LoginUser user,String app) {
     var context=user.getUserContext();if(context==null)return null;
     if(ScopeManagementAccess.allowed(context,app))
