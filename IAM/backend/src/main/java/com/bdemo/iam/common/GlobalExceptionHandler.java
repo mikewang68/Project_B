@@ -60,8 +60,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
     public ResponseEntity<R<Void>> handleStatus(org.springframework.web.server.ResponseStatusException ex) {
         int status = ex.getStatusCode().value();
-        return ResponseEntity.status(status).body(R.fail(status,
-                status == 401 ? "登录会话已失效" : status == 403 ? "当前操作未获授权" : "请求无法完成"));
+        String reason = ex.getReason();
+        String msg = (reason != null && !reason.isBlank())
+                ? reason
+                : (status == 401 ? "登录会话已失效" : status == 403 ? "当前操作未获授权" : "请求无法完成");
+        return ResponseEntity.status(status).body(R.fail(status, msg));
     }
 
     @ExceptionHandler(Exception.class)

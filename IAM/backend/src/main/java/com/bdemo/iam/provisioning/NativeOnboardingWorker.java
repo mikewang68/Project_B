@@ -200,7 +200,8 @@ public final class NativeOnboardingWorker {
             else require(existing.size()==1&&actor.equals(existing.get(0).get("id"))&&actor.equals(existing.get(0).get("actor_id"))&&PASSWORD_MARKER.equals(existing.get(0).get("password_hash")),"PREEXISTING_NATIVE_USER_NOT_OWNED");
             for(var scope:policy.path("workAreas")){
               require(scope.asText().matches("[A-Za-z0-9_-]{1,64}"),"INVALID_NATIVE_WORK_AREA");
-              if(rows(db,"SELECT actor_id FROM user_data_scopes WHERE actor_id=? AND scope=?",actor,scope.asText()).isEmpty())update(db,"INSERT INTO user_data_scopes(actor_id,scope) VALUES(?,?)",actor,scope.asText());
+              // PSMS soft-delete migration enforces partial unique index uk_user_data_scopes_valid on (actor_id, scope) WHERE valid=1.
+              if(rows(db,"SELECT actor_id FROM user_data_scopes WHERE actor_id=? AND scope=? AND valid=1",actor,scope.asText()).isEmpty())update(db,"INSERT INTO user_data_scopes(actor_id,scope) VALUES(?,?)",actor,scope.asText());
             }
             require(policy.path("workAreas").isArray()&&!policy.path("workAreas").isEmpty(),"EXPLICIT_NATIVE_WORK_AREA_REQUIRED");intent.put("nativeActorId",actor);
           }

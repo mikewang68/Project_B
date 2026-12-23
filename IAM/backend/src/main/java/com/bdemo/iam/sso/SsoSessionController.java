@@ -50,7 +50,11 @@ public class SsoSessionController {
       scopeContexts.selectForSession(user, request.sessionId(), request.audience(), request.scopes());
       return R.ok(authorization.current(request.subject(), request.sessionId(), request.audience()));
     } catch (SsoTicketService.SsoTicketException denied) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "会话或授权已失效");
+      String reason = denied.getMessage() == null ? "" : denied.getMessage();
+      boolean nativeGate = reason.startsWith("NATIVE_SCOPE_");
+      throw new ResponseStatusException(
+          nativeGate ? HttpStatus.FORBIDDEN : HttpStatus.UNAUTHORIZED,
+          nativeGate ? reason : "会话或授权已失效");
     } catch (com.bdemo.iam.common.BizException denied) {
       throw new ResponseStatusException(
           org.springframework.http.HttpStatusCode.valueOf(denied.getHttpStatus()), denied.getMessage());
