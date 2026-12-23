@@ -9,7 +9,7 @@
     "clusterIp": "10.96.158.117",
     "port": 80,
     "targetPort": 8080,
-    "entryMode": "unified-ready"
+    "entryMode": "unified"
   },
   "upstreamBackend": {
     "service": "scs.bpoc-cloud.svc.cluster.local:18082",
@@ -24,6 +24,36 @@
     "readOnly": true,
     "manifest": "SCS/deploy/container/k8s/scs-web-unified-nginx-configmap.yaml",
     "patchTemplate": "SCS/deploy/container/k8s/scs-web-unified-patch.json"
+  },
+  "gatewaySwitch": {
+    "domain": "scs.bpoc.internal",
+    "vip": "192.168.101.49:443",
+    "mode": "unified",
+    "service": "bpoc-view-https.service",
+    "configPath": "/etc/haproxy/bpoc-view-20261208.cfg",
+    "reloadMethod": "haproxy -c validation + master-worker hitless SIGUSR2 reload",
+    "symmetryCheck": "bn4=299 lines, bn5=299 lines, normalized diff=0 (only X-BPOC-Entry bn4 vs bn5)",
+    "nodes": {
+      "bn4": {
+        "ip": "192.168.101.57",
+        "vrrpRole": "MASTER",
+        "backupDir": "/etc/haproxy/bpoc-scs-unified.20261223183258",
+        "beforeSha256": "54aaf137cd8d7374fd4b50fef3c80d31bc755617a3481abcf8b216c088f5457e",
+        "afterSha256": "a3c51c9760a0bf63f2ff69d53b3c629ce92b47265439972a201ca7211fd98960"
+      },
+      "bn5": {
+        "ip": "192.168.101.58",
+        "vrrpRole": "BACKUP",
+        "backupDir": "/etc/haproxy/bpoc-scs-unified.20261223183255",
+        "beforeSha256": "bfa7712a6701a328006c2d2f6e58e889f1afbe8bf3ca869fd1557b01a8111803",
+        "afterSha256": "abd47844f88410c637d577e469c57b831ad507977b15ee5996eff5830b190920"
+      }
+    },
+    "changesScopedStrictlyToScs": [
+      "frontend review (dev_scs_sni & dev_scs_host): allow GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS; keep /ceph/, /headlamp/, /v2/ denied; remove 503 preview blocks so all site traffic routes to backend dev_scs",
+      "backend dev_scs: remove Cookie/Authorization/Proxy-Authorization header stripping; add timeout server 60s, timeout tunnel 1h, disable-l7-retry for POST/PATCH/PUT/DELETE; preserve X-Forwarded-* anti-spoofing and target 10.96.158.117:80"
+    ],
+    "leadTemplateSyncNote": "Notify platform lead to mark scs=unified in the central three-mode gateway template so future regenerations preserve unified mode on bn4 and bn5."
   },
   "routes": {
     "staticSpa": [
@@ -41,6 +71,7 @@
     ],
     "blockedOrPending": {
       "/sso/*": "503 until unified portal SSO is opened",
+      "/ceph/*, /headlamp/*, /v2/*": "403 by HAProxy",
       "*.map": "404",
       "/v3/api-docs*": "404",
       "/swagger-ui*": "404",
@@ -49,37 +80,40 @@
   },
   "verification": {
     "rollout": "2/2 Ready across bpoc-node4 (10.244.108.120) and bpoc-node5 (10.244.121.46), 0 restarts",
-    "inClusterServiceChecks": {
-      "GET /": "200 (SPA index.html, no-cache)",
-      "GET /overview": "200 (SPA fallback)",
-      "GET /health/frontend": "200 {\"status\":\"UP\",\"service\":\"scs-web\"}",
-      "GET /health/live": "200 {\"status\":\"UP\"} + X-Exec-Time-Ms + X-Server-Timestamp + X-Trace-Id",
+    "externalHttpsUnifiedChecksFromBn2": {
+      "endpoint": "https://scs.bpoc.internal (VIP 192.168.101.49, x-bpoc-entry=bn4, x-bpoc-backend=scs)",
+      "GET /": "HTTP/2 200 (SPA index.html, no-cache)",
+      "GET /overview": "HTTP/2 200 (SPA fallback)",
+      "GET /health/frontend": "HTTP/2 200 {\"status\":\"UP\",\"service\":\"scs-web\"}",
+      "GET /health/live": "HTTP/2 200 {\"status\":\"UP\"} + X-Exec-Time-Ms + X-Server-Timestamp + X-Trace-Id",
       "GET /health/ready": "proxied to scs (application=UP, rocketmq absent)",
-      "GET /api/v1/auth/sso/health": "200 contractVersion=1.1",
-      "GET /api/v1/meta/effective-config?projectId=PROJECT_C&regionId=SITE_C1": "401 UNAUTHORIZED + X-Exec-Time-Ms",
-      "GET /api/v1/auth/me": "401 UNAUTHORIZED + X-Exec-Time-Ms",
-      "GET /api/v1/ai-events/snapshots/test.jpg": "401 UNAUTHORIZED (confirms ^~ /api/ takes precedence over static regex)",
-      "GET /ws/live (WebSocket upgrade)": "401 UNAUTHORIZED (reached backend WsHandshakeAuthInterceptor)",
-      "GET /sso/start?page=SCS:overview": "503 HTML",
-      "GET /assets/index-COt_xmGI.js.map": "404",
-      "GET /v3/api-docs": "404",
-      "GET /actuator/health": "404"
+      "GET /api/v1/auth/sso/health": "HTTP/2 200 contractVersion=1.1 + X-Exec-Time-Ms",
+      "GET /api/v1/meta/effective-config?projectId=PROJECT_C&regionId=SITE_C1": "HTTP/2 401 UNAUTHORIZED + X-Exec-Time-Ms",
+      "POST /api/v1/auth/sso/exchange": "HTTP/2 401 SSO_TICKET_MISSING (confirms POST & body/headers pass through)",
+      "GET /api/v1/ai-events/snapshots/test.jpg": "HTTP/2 401 UNAUTHORIZED (confirms ^~ /api/ beats static regex)",
+      "GET /ws/live (HTTP/1.1 WebSocket upgrade)": "HTTP/1.1 401 Unauthorized (reached backend WsHandshakeAuthInterceptor)",
+      "GET /sso/start?page=SCS:overview": "HTTP/2 503 HTML",
+      "GET /ceph/ & /v2/": "HTTP/2 403 Forbidden",
+      "GET /assets/index-COt_xmGI.js.map": "HTTP/2 404",
+      "GET /v3/api-docs & /actuator/health": "HTTP/2 404"
     },
-    "externalHttpsPreviewRegression": {
-      "endpoint": "https://scs.bpoc.internal (VIP 192.168.101.49)",
-      "GET /": "200",
-      "GET /health/frontend": "200",
-      "GET /assets/index-COt_xmGI.js": "200",
-      "GET /assets/index-COt_xmGI.js.map": "404",
-      "GET /api/v1/meta/effective-config": "503 (HAProxy still in preview mode; pending lead switch to unified)"
+    "siblingSitesZeroRegression": {
+      "https://wms.bpoc.internal/": "200",
+      "https://psms.bpoc.internal/": "302",
+      "https://psms.bpoc.internal/api/v1/test": "503",
+      "https://dts.bpoc.internal/": "302",
+      "https://ehms.bpoc.internal/": "302",
+      "https://portal.bpoc.internal/": "200",
+      "https://iam.bpoc.internal/": "200",
+      "https://harbor.bpoc.internal/api/v2.0/ping": "200"
     }
   },
-  "gatewaySwitchPrerequisite": {
-    "owner": "platform-lead (bpoc-view-https HAProxy on bn4 + bn5)",
-    "action": "Switch scs.bpoc.internal mode from preview to unified targeting existing Service/scs-web (10.96.158.117:80); preserve Cookie, Authorization, X-SCS-CSRF, X-SSO-Ticket, X-SSO-Service-Token, Idempotency-Key, X-Trace-Id, Upgrade/Connection headers and allow GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS plus WebSocket tunnel timeout.",
+  "operationalNotes": {
     "inMemorySessionNote": "While Deployment/scs runs cloud-mem without external openGauss/Redis session store, temporarily scale Deployment/scs to replicas=1 during interactive SSO or PSMS A1 joint tests."
   },
   "rollback": {
+    "haproxyBn4": "sudo install -o root -g haproxy -m 0640 /etc/haproxy/bpoc-scs-unified.20261223183258/before.cfg /etc/haproxy/bpoc-view-20261208.cfg && sudo kill -USR2 $(systemctl show -p MainPID --value bpoc-view-https.service)",
+    "haproxyBn5": "sudo install -o root -g haproxy -m 0640 /etc/haproxy/bpoc-scs-unified.20261223183255/before.cfg /etc/haproxy/bpoc-view-20261208.cfg && sudo kill -USR2 $(systemctl show -p MainPID --value bpoc-view-https.service)",
     "deploymentUndo": "kubectl -n bpoc-cloud rollout undo deployment/scs-web",
     "cleanupConfigMap": "kubectl -n bpoc-cloud delete configmap scs-web-unified-nginx"
   }
