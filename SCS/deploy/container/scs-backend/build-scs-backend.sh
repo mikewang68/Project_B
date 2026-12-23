@@ -71,10 +71,31 @@ done
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+extract_tar() {
+  local archive="$1"
+  local dest="$2"
+  mkdir -p "$dest"
+  if command -v tar >/dev/null 2>&1; then
+    tar -xf "$archive" -C "$dest"
+  else
+    python3 - "$archive" "$dest" <<'PYTAR'
+import os, sys, tarfile
+archive, dest = sys.argv[1], sys.argv[2]
+dest_abs = os.path.abspath(dest)
+with tarfile.open(archive, "r:*") as tf:
+    for member in tf.getmembers():
+        target = os.path.abspath(os.path.join(dest_abs, member.name))
+        if target != dest_abs and not target.startswith(dest_abs + os.sep):
+            raise RuntimeError(f"Unsafe tar entry path: {member.name}")
+    tf.extractall(dest_abs)
+PYTAR
+  fi
+}
+
 [[ -n "$BASE_IMAGE" && -n "$RUNTIME_LAYER" ]] && die "Specify only ONE of --base-image or --runtime-layer"
 [[ -z "$BASE_IMAGE" && -z "$RUNTIME_LAYER" ]] && die "Must specify either --base-image <local-java17-image> or --runtime-layer <tarball>"
 
-for bin in podman python3 sha256sum tar curl; do
+for bin in podman python3 sha256sum curl; do
   command -v "$bin" >/dev/null 2>&1 || die "Required command not found: $bin"
 done
 
@@ -119,7 +140,7 @@ else
 
   if [[ -n "$SOURCE_TAR" ]]; then
     [[ -f "$SOURCE_TAR" ]] || die "Source archive not found: $SOURCE_TAR"
-    tar -xzf "$SOURCE_TAR" -C "${WORK_ROOT}/src"
+    extract_tar "$SOURCE_TAR" "${WORK_ROOT}/src"
     SOURCE_DIR="${WORK_ROOT}/src"
   fi
   [[ -n "$SOURCE_DIR" && -f "${SOURCE_DIR}/SCS/backend/pom.xml" ]] || die "Missing SCS/backend/pom.xml under source dir"
@@ -127,7 +148,7 @@ else
 
   if [[ -n "$M2_TAR" ]]; then
     [[ -f "$M2_TAR" ]] || die "Maven offline repo archive not found: $M2_TAR"
-    tar -xzf "$M2_TAR" -C "${WORK_ROOT}/m2"
+    extract_tar "$M2_TAR" "${WORK_ROOT}/m2"
     if [[ -d "${WORK_ROOT}/m2/repository" ]]; then
       M2_DIR="${WORK_ROOT}/m2/repository"
     else
@@ -218,12 +239,13 @@ if [[ -n "$RUNTIME_LAYER" ]]; then
   fi
 
   mkdir -p "${CONTEXT}/rootfs"
-  tar -xf "$RUNTIME_LAYER" -C "${CONTEXT}/rootfs"
+  extract_tar "$RUNTIME_LAYER" "${CONTEXT}/rootfs"
   mkdir -p "${CONTEXT}/rootfs/tmp" "${CONTEXT}/rootfs/app"
+  chmod 0755 "${CONTEXT}/rootfs/app"
   chmod 1777 "${CONTEXT}/rootfs/tmp"
 
   JAVA_BIN=""
-  for candidate in opt/java/openjdk/bin/java usr/lib/jvm/java-17/bin/java usr/bin/java opt/java17/bin/java; do
+  for candidate in opt/java17/bin/java opt/java/openjdk/bin/java usr/lib/jvm/java-17/bin/java usr/bin/java; do
     if [[ -x "${CONTEXT}/rootfs/${candidate}" ]]; then
       JAVA_BIN="/${candidate}"
       break
@@ -265,6 +287,7 @@ FREE_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0
 TEST_CONTAINER="scs-backend-selftest-$$"
 echo "== [4/5] Starting loopback self-test container on 127.0.0.1:${FREE_PORT} -> 18082"
 podman run -d --name "$TEST_CONTAINER" \
+  --user 65532:65532 \
   --read-only \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   -p "127.0.0.1:${FREE_PORT}:18082" \
