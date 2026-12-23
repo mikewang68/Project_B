@@ -462,7 +462,7 @@ export async function probeReadonly405Guard(): Promise<{
 export function getPortalUrl(): string {
   const envPortal = import.meta.env.VITE_URL_PORTAL
   if (envPortal) return String(envPortal)
-  return 'https://bproject.de5.net/portal/'
+  return 'https://portal.bpoc.internal/'
 }
 
 export function getCrossSystemLinks(): CrossSystemLink[] {
@@ -471,25 +471,25 @@ export function getCrossSystemLinks(): CrossSystemLink[] {
     {
       key: 'S1',
       name: 'S1 装卸工艺管理系统',
-      url: String(env.VITE_URL_S1 || 'https://psms.bproject.de5.net/production-dispatch/'),
+      url: String(env.VITE_URL_S1 || 'https://psms.bpoc.internal/production-dispatch/'),
       badge: '工艺调度',
     },
     {
       key: 'S2',
       name: 'S2 装卸区仓储管理系统 (WMS)',
-      url: String(env.VITE_URL_S2 || 'https://wms.bproject.de5.net/'),
+      url: String(env.VITE_URL_S2 || 'https://wms.bpoc.internal/'),
       badge: '仓位台账',
     },
     {
       key: 'S3',
       name: 'S3 设备健康与维护系统 (EHMS)',
-      url: String(env.VITE_URL_S3 || 'https://ehms.bproject.de5.net/ehm/'),
+      url: String(env.VITE_URL_S3 || 'https://ehms.bpoc.internal/ehm/'),
       badge: 'BOM健康',
     },
     {
       key: 'S4',
       name: 'S4 安全监控与联锁系统 (SCS)',
-      url: String(env.VITE_URL_S4 || 'https://scs.bproject.de5.net/'),
+      url: String(env.VITE_URL_S4 || 'https://scs.bpoc.internal/'),
       badge: '防撞联锁',
     },
   ]

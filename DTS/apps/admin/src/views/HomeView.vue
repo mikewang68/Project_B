@@ -221,7 +221,7 @@ const selectedStorageSummary = computed(() =>
 )
 
 const selectedPsmsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bproject.de5.net/production-dispatch/'
+  const base = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bpoc.internal/production-dispatch/'
   return buildPsmsTaskUrl(base, {
     taskId: activeLiveTask.value?.taskId,
     planNo: activeLiveTask.value?.planNo,
@@ -230,15 +230,15 @@ const selectedPsmsUrl = computed(() => {
   })
 })
 const selectedWmsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S2')?.url ?? 'https://wms.bproject.de5.net/'
+  const base = crossLinks.find((c) => c.key === 'S2')?.url ?? 'https://wms.bpoc.internal/'
   return buildWmsLocationUrl(base, selectedInfo.id || undefined, selectedStorageSummary.value?.batchNo ?? undefined)
 })
 const selectedEhmsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S3')?.url ?? 'https://ehms.bproject.de5.net/ehm/'
+  const base = crossLinks.find((c) => c.key === 'S3')?.url ?? 'https://ehms.bpoc.internal/ehm/'
   return buildEhmsAssetUrl(base, selectedInfo.id || undefined)
 })
 const selectedScsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bproject.de5.net/'
+  const base = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bpoc.internal/'
   return buildScsAlertUrl(base, { deviceId: selectedInfo.id || undefined })
 })
 

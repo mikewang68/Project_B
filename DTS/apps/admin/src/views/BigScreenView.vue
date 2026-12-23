@@ -139,7 +139,7 @@ const deviceStore = useDeviceStore()
 const alertStore = useAlertStore()
 const crossLinks = getCrossSystemLinks()
 const portalUrl = getPortalUrl()
-const s1DispatchUrl = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bproject.de5.net/production-dispatch/'
+const s1DispatchUrl = crossLinks.find((c) => c.key === 'S1')?.url ?? 'https://psms.bpoc.internal/production-dispatch/'
 
 const activeTheme = ref<ThemeId>('overview')
 const activeProcess = ref<ProcessKind>('bulk')
@@ -235,15 +235,15 @@ const selectedPsmsUrl = computed(() =>
   }),
 )
 const selectedWmsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S2')?.url ?? 'https://wms.bproject.de5.net/'
+  const base = crossLinks.find((c) => c.key === 'S2')?.url ?? 'https://wms.bpoc.internal/'
   return buildWmsLocationUrl(base, selectedInfo.value?.id || undefined, selectedStorageSummary.value?.batchNo ?? undefined)
 })
 const ehmsUrlForSelected = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S3')?.url ?? 'https://ehms.bproject.de5.net/ehm/'
+  const base = crossLinks.find((c) => c.key === 'S3')?.url ?? 'https://ehms.bpoc.internal/ehm/'
   return buildEhmsAssetUrl(base, selectedInfo.value?.id || undefined)
 })
 const selectedScsUrl = computed(() => {
-  const base = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bproject.de5.net/'
+  const base = crossLinks.find((c) => c.key === 'S4')?.url ?? 'https://scs.bpoc.internal/'
   return buildScsAlertUrl(base, { deviceId: selectedInfo.value?.id || undefined })
 })
 

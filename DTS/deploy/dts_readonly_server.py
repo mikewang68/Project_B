@@ -397,7 +397,7 @@ class ReadonlyAggregator:
             f"{PORTAL_BASE_URL}/api/v1/portal/session/login",
             method="POST",
             body={"username": READER_USERNAME, "password": READER_PASSWORD},
-            headers={"Origin": "https://bproject.de5.net"},
+            headers={"Origin": _env("DTS_PORTAL_ORIGIN", "https://portal.bpoc.internal")},
         )
         if st2 == 200:
             merge_cookies(self._portal_jar, sc2)
@@ -441,7 +441,7 @@ class ReadonlyAggregator:
                     return jar
         if aud in ("ehms", "scs") and self._portal_jar:
             port = EHMS_EDGE_PORT if aud == "ehms" else SCS_EDGE_PORT
-            host = "ehms.bproject.de5.net" if aud == "ehms" else "scs.bproject.de5.net"
+            host = _env("DTS_EHMS_HOST", "ehms.bpoc.internal") if aud == "ehms" else _env("DTS_SCS_HOST", "scs.bpoc.internal")
             page = "EHMS:cockpit" if aud == "ehms" else "SCS:overview"
             edge_jar = {}
             st1, sc1, l1, _ = http_call(
@@ -453,7 +453,7 @@ class ReadonlyAggregator:
                 u1 = urllib.parse.urlsplit(l1)
                 st2, _, l2, _ = http_call(
                     f"{PORTAL_BASE_URL}{u1.path}?{u1.query}",
-                    headers={"Host": "bproject.de5.net", "Cookie": cookie_header(self._portal_jar)},
+                    headers={"Host": _env("DTS_PORTAL_HOST", "portal.bpoc.internal"), "Cookie": cookie_header(self._portal_jar)},
                 )
                 if st2 in (302, 303) and l2 and "/sso/callback" in l2:
                     u2 = urllib.parse.urlsplit(l2)
@@ -1252,7 +1252,14 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
 
     def _cors_headers(self):
         origin = self.headers.get("Origin", "")
-        if origin.startswith("https://bproject.de5.net") or origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost"):
+        parsed_origin = urllib.parse.urlsplit(origin)
+        host = (parsed_origin.hostname or "").lower()
+        allowed_origin = (
+            (parsed_origin.scheme == "https" and (host == "bpoc.internal" or host.endswith(".bpoc.internal")))
+            or origin.startswith("http://127.0.0.1")
+            or origin.startswith("http://localhost")
+        )
+        if allowed_origin:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
