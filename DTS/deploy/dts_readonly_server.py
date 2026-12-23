@@ -28,6 +28,7 @@ if _DEPLOY_DIR not in sys.path:
     sys.path.insert(0, _DEPLOY_DIR)
 
 from psms_readonly_adapter import PsmsReadonlyAdapter
+from opengauss_readonly_bridge import OpenGaussReadOnlyBridge
 
 
 def _env(name: str, default: str = "") -> str:
@@ -1500,6 +1501,7 @@ class ReadonlyAggregator:
 
 AGGREGATOR = ReadonlyAggregator()
 PSMS_ADAPTER = PsmsReadonlyAdapter()
+OG_BRIDGE = OpenGaussReadOnlyBridge()
 
 
 class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
@@ -1568,6 +1570,29 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         region_id = (qs.get("regionId") or qs.get("region_id") or ["SHEN_TIE"])[0]
         project_id = (qs.get("projectId") or qs.get("project_id") or [""])[0]
+
+        if path == "/api/v1/dts/integrated/scene":
+            # 整合库 bpoc_integrated_v10 的 dts schema 只读场景视图：默认关闭（开关=0 时返回 503 明确提示未启用，绝不回退旧项目或伪造数据）。
+            if not OG_BRIDGE.enabled():
+                self._reply_json(503, {
+                    "ok": False,
+                    "code": "OPENGAUSS_READ_DISABLED",
+                    "message": "整合库只读接入开关未开启（DTS_OPENGAUSS_READ_ENABLED=0）",
+                })
+                return
+            eff_pid = (project_id or "").strip()
+            eff_rid = (region_id or "").strip()
+            # 强制要求明确项目与区域，避免未指定范围时读取跨项目全量或默认落到 PROJECT_B
+            if not eff_pid or not eff_rid:
+                self._reply_json(400, {
+                    "ok": False,
+                    "code": "PROJECT_AND_REGION_REQUIRED",
+                    "message": "读取整合库场景必须同时指定有效的 projectId 与 regionId",
+                })
+                return
+            res = OG_BRIDGE.get_scene_bundle(eff_pid, eff_rid)
+            self._reply_json(200 if res.get("ok") else 503, res)
+            return
 
         if path in ("/api/v1/dts/process/plans", "/api/v1/dts/process/executions", "/api/v1/dts/process/progress"):
             # 对齐 S1 确认单参数规范：省略 taskId 或传单个非空 taskId；空值或重复 taskId 返回 400

@@ -1,4 +1,4 @@
-# 独立增量 NetworkPolicy：仅允许 app=sys Pod 出站访问整合库浮动 VIP TCP 15432（不影响 NetworkPolicy/sys 原有规则）
+# 独立增量 NetworkPolicy（部署时把 <INTEGRATED_DB_VIP> 替换为整合库浮动 VIP 再 kubectl apply）：仅允许 app=sys Pod 出站访问整合库浮动 VIP TCP 15432（不影响 NetworkPolicy/sys 原有规则）
 # 先例：平台 2026-12-08 为 wms 接入整合库时新建的 wms-db-cm-egress
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -16,7 +16,7 @@ spec:
   egress:
     - to:
         - ipBlock:
-            cidr: 192.168.101.248/32
+            cidr: <INTEGRATED_DB_VIP>/32
       ports:
         - port: 15432
           protocol: TCP

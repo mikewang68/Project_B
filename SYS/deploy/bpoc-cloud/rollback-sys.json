@@ -30,7 +30,7 @@
   {
     "op": "test",
     "path": "/spec/template/spec/containers/0/env/2/value",
-    "value": "jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=sys&ApplicationName=sys-backend&tcpKeepAlive=true"
+    "value": "jdbc:postgresql://integrated-db.bpoc-cloud.svc.cluster.local:15432/bpoc_integrated_v10?currentSchema=sys&ApplicationName=sys-backend&tcpKeepAlive=true"
   },
   {
     "op": "replace",

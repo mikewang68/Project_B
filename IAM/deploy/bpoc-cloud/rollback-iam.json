@@ -2,7 +2,7 @@
   {
     "op": "test",
     "path": "/spec/template/spec/containers/0/env/2/value",
-    "value": "jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=iam"
+    "value": "jdbc:postgresql://integrated-db.bpoc-cloud.svc.cluster.local:15432/bpoc_integrated_v10?currentSchema=iam"
   },
   {
     "op": "replace",
@@ -12,7 +12,7 @@
   {
     "op": "test",
     "path": "/spec/template/spec/containers/0/env/5/value",
-    "value": "jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=iam"
+    "value": "jdbc:postgresql://integrated-db.bpoc-cloud.svc.cluster.local:15432/bpoc_integrated_v10?currentSchema=iam"
   },
   {
     "op": "replace",

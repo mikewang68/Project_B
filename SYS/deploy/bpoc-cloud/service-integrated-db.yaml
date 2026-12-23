@@ -1,0 +1,27 @@
+# 集群内整合库 Service 别名（无 Selector，外部 Endpoint 指向整合库浮动 VIP）
+# 部署时由管理员将 <INTEGRATED_DB_VIP> 替换为组长下发的整合库浮动 VIP 地址，避免明文内网 IP 进入 Git
+apiVersion: v1
+kind: Service
+metadata:
+  name: integrated-db
+  namespace: bpoc-cloud
+spec:
+  type: ClusterIP
+  ports:
+    - name: sql
+      port: 15432
+      targetPort: 15432
+      protocol: TCP
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: integrated-db
+  namespace: bpoc-cloud
+subsets:
+  - addresses:
+      - ip: <INTEGRATED_DB_VIP>
+    ports:
+      - name: sql
+        port: 15432
+        protocol: TCP

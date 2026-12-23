@@ -64,3 +64,6 @@ $K patch deployment sys-web --type=json --patch-file=SYS/deploy/bpoc-cloud/rollb
 - **网络放行**：新建独立增量策略 `networkpolicy-sys-integrated-db-egress.yaml`（仅放行 `app=sys` 出站至整合库 VIP `TCP 15432`），先例为平台 12-08 为 `wms` 新建的 `wms-db-cm-egress`；**不修改存量 `NetworkPolicy/sys` 任何规则**。
 - **镜像**：`harbor.bpoc.internal/bpoc/sys@sha256:366f23b00a58951571a711c1216c726d9a6eff2de73ed5233ae6e2c5033a0052`（标签 `release-366f23b00a589515`），Harbor 回读 `exact_oci_match=True`。
 - **回退基线**：上一线上镜像 `harbor.bpoc.internal/bpoc/sys@sha256:34cf5d5906c0c4c1d3af1c4020e8b778f036ad457860f5f51b764cadd0be717a`（已确认保留在 Harbor）；切库前旧 SYS 库全量 `gs_dump` 备份 `bn4:/var/lib/pgsql/backups/sys_old_og_backup_20261223_210852.tar.gz`；`rollback-sys.json` 一键恢复旧镜像、旧 URL 和 `sys_cloud_ro` 账号。
+
+
+> **切库实测结果（2026-12-23 21:13 完成上线）**：`Deployment/sys` **2/2 Ready、0 重启**，线上镜像 `harbor.bpoc.internal/bpoc/sys@sha256:366f23b00a58951571a711c1216c726d9a6eff2de73ed5233ae6e2c5033a0052`；在整合库实测 `PROJECT` 覆盖配置插入、查询、删除全通过（0 残留）；双副本 `/configs/effective?projectId=PROJECT_C&...`（携带入站服务令牌）=`200`（返回 14 项生效配置，含工种/运行监测配置）、`/configs/security-policy`=`200`（正确返回 7 项安全/会话策略）、错误令牌=`403`、无令牌=`401`、未登录 `/auth/me`=`401`。数据库 URL 经 `Service/integrated-db`（`integrated-db.bpoc-cloud.svc.cluster.local:15432`）接入，配套独立出站 NetworkPolicy `sys-integrated-db-egress` 已生效。
