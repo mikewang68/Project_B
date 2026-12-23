@@ -1,0 +1,22 @@
+# 独立增量 NetworkPolicy：仅允许 app=sys Pod 出站访问整合库浮动 VIP TCP 15432（不影响 NetworkPolicy/sys 原有规则）
+# 先例：平台 2026-12-08 为 wms 接入整合库时新建的 wms-db-cm-egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sys-integrated-db-egress
+  namespace: bpoc-cloud
+  annotations:
+    description: "Allow app=sys egress to integrated openGauss VIP TCP 15432 for bpoc_integrated_v10 cutover"
+spec:
+  podSelector:
+    matchLabels:
+      app: sys
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.168.101.248/32
+      ports:
+        - port: 15432
+          protocol: TCP

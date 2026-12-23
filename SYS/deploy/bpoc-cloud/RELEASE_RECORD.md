@@ -51,3 +51,16 @@ $K patch deployment sys-web --type=json --patch-file=SYS/deploy/bpoc-cloud/rollb
   - 双副本本机探活：`/api/v1/sys/auth/me`=`401`、`/api/v1/sys/configs/effective`（无令牌）=`401`、带非法令牌在 `SYS_SSO_ENABLED=false` 下按 Fail-Closed 返回 `503`。
   - **环境变量与 NetworkPolicy 边界说明**：本次只替换镜像，`SYS_SSO_ENABLED` 仍保持 `false` 未开启（待统一登录窗口注入令牌并落库 `SYS 001` SQL 后再开启）；**集群现有 `NetworkPolicy/sys` 仅放行 `app=portal-bff` 访问 `20982` 且 egress 仅放行 DNS 与 `bpoc-db-drill:5433`**——若要 `iam` 拉取 `sys` 安全策略、`scs`/`wms` 拉取 `/configs/effective`、`sys` 回 `iam` 做 SSO 验票，**须由组长在 NetworkPolicy 中补充相应入站/出站放行规则**（我方未擅改共享 NetworkPolicy）。
 - **回退**：`kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud patch deployment sys --type=json --patch-file=SYS/deploy/bpoc-cloud/rollback-sys.json`
+
+
+## 4. 切库上线批次（2026-12-23 21:xx，`2fbd23e9` 源码构建）— SYS 接入整合库 `bpoc_integrated_v10` 可写账号 `bpoc_sys_app`
+
+- **背景**：按组长统一指令，SYS 数据源从旧 `bpoc-db-drill` openGauss 只读库（`sys_cloud_ro`）切换到整合库 `bpoc_integrated_v10` 的 `sys` schema（含 V2.2 分层作用域约束 `ck_v22_*_scope_shape` 与复合唯一索引 `uk_sys_config_key_scope`，已预置工种字典 6 项），使用可写账号 `bpoc_sys_app`。
+- **适配改动（提交 `2fbd23e9`，SYS 40/40 单测 PASS）**：
+  - 驱动：`opengauss-jdbc-6.0.0`（URL 保持 `jdbc:postgresql://...` 前缀），实测 `PROJECT`/`REGION_SYSTEM` 分层配置写入、字典写入、`sys_operation_log` 插入全部在整合库约束下通过；
+  - `SYS_IAM_DIRECT_SCHEMA_ACCESS=false`：整合库 `bpoc_sys_app` 按组长最小权限规则**禁止访问 `iam` schema**，开启该开关后本地 JWT 直查 `iam.iam_user` 的路径关闭（返回标准 401 而非 500 SQL 权限异常），`self-menu` 走受控兜底不查 `iam`；后续开启 V2 中央 SSO 时 `resolveCentral` 直接使用 IAM 断言中的 `userContext`，不访问 `iam` 表；
+  - `authorizeService`（仅用于只读 `/configs/effective` 与 `/configs/security-policy`）与交互式 SSO 开关解耦：注入 `SYS_SSO_INBOUND_SERVICE_TOKENS`（引用 `Secret/sys-runtime` 的 `sso-inbound-service-tokens` 键，`optional: true`，密码不进 Git）后，下游持有效服务令牌可读取配置（错误令牌 403，未配令牌 503 Fail-Closed），`/auth/sso/exchange` 登录仍受 `SYS_SSO_ENABLED` 控制；
+  - `securityPolicy()` 直接按全局作用域读取 `security.*`/`session.*`（避免 `owner_app_code='SYS'` 过滤把 `owner_app_code='GLOBAL'` 的安全参数漏掉）。
+- **网络放行**：新建独立增量策略 `networkpolicy-sys-integrated-db-egress.yaml`（仅放行 `app=sys` 出站至整合库 VIP `TCP 15432`），先例为平台 12-08 为 `wms` 新建的 `wms-db-cm-egress`；**不修改存量 `NetworkPolicy/sys` 任何规则**。
+- **镜像**：`harbor.bpoc.internal/bpoc/sys@sha256:366f23b00a58951571a711c1216c726d9a6eff2de73ed5233ae6e2c5033a0052`（标签 `release-366f23b00a589515`），Harbor 回读 `exact_oci_match=True`。
+- **回退基线**：上一线上镜像 `harbor.bpoc.internal/bpoc/sys@sha256:34cf5d5906c0c4c1d3af1c4020e8b778f036ad457860f5f51b764cadd0be717a`（已确认保留在 Harbor）；切库前旧 SYS 库全量 `gs_dump` 备份 `bn4:/var/lib/pgsql/backups/sys_old_og_backup_20261223_210852.tar.gz`；`rollback-sys.json` 一键恢复旧镜像、旧 URL 和 `sys_cloud_ro` 账号。

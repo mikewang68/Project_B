@@ -43,7 +43,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: harbor.bpoc.internal/bpoc/iam@sha256:e7291cf63e35ed004737d2b53ea4f3e8f9b9451054735c018fc4714cea1b5b5c
+          image: harbor.bpoc.internal/bpoc/iam@sha256:5fbfeb83269e3a08f5e10d5564be2fdfeb00e19f268774bfc16056a937df009e
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -55,7 +55,7 @@ spec:
             - name: IAM_SERVER_PORT
               value: "28184"
             - name: IAM_DB_URL
-              value: "jdbc:postgresql://iam-db-primary.bpoc-cloud.svc.cluster.local:5432/iam_identity_dev?currentSchema=iam"
+              value: "jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=iam"
             - name: IAM_DB_USER
               valueFrom:
                 secretKeyRef:
@@ -67,7 +67,7 @@ spec:
                   name: iam-runtime-secret
                   key: db-password
             - name: SPRING_DATASOURCE_URL
-              value: "jdbc:postgresql://iam-db-primary.bpoc-cloud.svc.cluster.local:5432/iam_identity_dev?currentSchema=iam"
+              value: "jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=iam"
             - name: SPRING_DATASOURCE_USERNAME
               valueFrom:
                 secretKeyRef:

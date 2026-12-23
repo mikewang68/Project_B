@@ -65,3 +65,18 @@ $K scale deployment/iam --replicas=0
   - 运行 Pod `iam-5f88d5457c-dsvr8` / `iam-5f88d5457c-v444k` 实测 JAR SHA-256 = `a16421f4044c22ecc2208be8aa94b314a9185d3f983d3b678bed909e7dd079ce`（与构建产物逐字节一致）；`GET /health/ready`=`200 {"status":"UP"}`、`/health/live`=`200`、`/auth/me`=`401`、`/directory/personnel` 无令牌=`401`、`/auth/login` 错误口令实查 PG17 返回正常 `400`；异常日志 = 0。
 - **SQL 004 执行记录**：已先全量备份至 `bn4:/var/lib/pgsql/backups/iam_identity_dev_pre_004_20261223.dump`（972 KB），随后对 `iam_identity_dev` 幂等执行 `IAM/backend/db/v22/004-personnel-team-clarify.sql` **2 遍通过**，注释与索引 `ix_v22_iam_user_team_dispatch` 已生效（0 数据变更）。
 - **回退**：`kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud patch deployment iam --type=json --patch-file=IAM/deploy/bpoc-cloud/rollback-iam.json`
+
+
+## 4. 切库上线批次（2026-12-23 21:xx，`2fbd23e9` 源码构建）— IAM 接入整合库 `bpoc_integrated_v10`
+
+- **背景**：按组长统一指令，IAM 数据源从 `bn4` 单机 PostgreSQL `iam_identity_dev`（通过 `iam-db-primary` Service 转发）切换到物理机一主两备 openGauss 6.0.6 整合库 VIP `192.168.101.248:15432` 数据库 `bpoc_integrated_v10`（PG 兼容模式，OID `32768`，应用账号 `bpoc_iam_app`）。
+- **关键兼容结论（切前实测）**：
+  - 标准 `postgresql-42.7.11` JDBC 驱动连接 OG 6.0.6 报 `Invalid SCRAM client initialization`，必须使用 `opengauss-jdbc-6.0.0` 驱动；因此本次 IAM 以 Maven **`-Popengauss` profile** 离线构建（JAR 内嵌 `opengauss-jdbc-6.0.0.jar`，0 个原生 pgjdbc 包），URL 保持 `jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=iam`（精确满足 `IamIsolationGuard` 对 `currentSchema=iam` 的硬校验）。
+  - `opengauss-jdbc-6.0.0` 不支持在 `executeQuery` 上执行 `UPDATE...RETURNING`（报“传回预期之外的结果”），`SessionMapper` 改为同事务内 `SELECT ... FOR UPDATE` + `UPDATE` 两步（提交 `2fbd23e9`）。
+  - `SecurityPolicyService` 同库优先只读 `sys.sys_config`（`bpoc_iam_app` 有 SELECT 权限），无需跨 Pod HTTP 调用 `sys`。
+- **配套非 Secret 变更**（不进镜像、不含密码）：
+  - `ConfigMap/iam-isolation-config`：`instances.json` 中 `databaseUrl/databaseHost/databasePort(15432)/databaseName(bpoc_integrated_v10)/databaseOid(32768)/appRole(bpoc_iam_app)` 更新至整合库值；
+  - `Secret/iam-runtime-secret`：`db-username`/`db-password` 更新为 `bpoc_iam_app` 凭据（密码不入仓，通过 `kubectl patch secret` 保密更新）；
+  - IAM `instances.json` 的 `root` 与 `deploymentProfile` 保持原生产配置（`deploymentProfile=ISOLATED`、`OID=32768` 启动校验通过）。
+- **镜像**：`harbor.bpoc.internal/bpoc/iam@sha256:5fbfeb83269e3a08f5e10d5564be2fdfeb00e19f268774bfc16056a937df009e`（标签 `release-5fbfeb83269e3a08`），Harbor Registry V2 按标签与摘要回读均 `exact_oci_match=True`。
+- **回退基线**：上一线上镜像 `harbor.bpoc.internal/bpoc/iam@sha256:0dd58ff890fc72396a1fd1cf26fc2ac635f94fcc44e63d771ae9dcc13dde8e9c`（已确认保留在 Harbor）；切库前 `bn4` PG17 全量备份 `/var/lib/pgsql/backups/iam_identity_dev_pre_integ_20261223_210852.dump`（996,483 字节）；切库前 9 张核心权限/账号/菜单表新旧库内容哈希比对完全一致（`CORE_TABLE_DIFFS={}`），并将 PG17 迁移窗口后新增的 2 条登录审计幂等补入整合库。

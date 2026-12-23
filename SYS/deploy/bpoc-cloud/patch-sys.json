@@ -1,17 +1,54 @@
 [
   {
     "op": "test",
-    "path": "/spec/template/spec/containers/0/name",
-    "value": "api"
-  },
-  {
-    "op": "test",
     "path": "/spec/template/spec/containers/0/image",
-    "value": "harbor.bpoc.internal/bpoc/sys@sha256:7bd88c46c4aaa651d5d8cdc1f9d49d313434f7453ffc6acadcd751a819f544d2"
+    "value": "harbor.bpoc.internal/bpoc/sys@sha256:34cf5d5906c0c4c1d3af1c4020e8b778f036ad457860f5f51b764cadd0be717a"
   },
   {
     "op": "replace",
     "path": "/spec/template/spec/containers/0/image",
-    "value": "harbor.bpoc.internal/bpoc/sys@sha256:34cf5d5906c0c4c1d3af1c4020e8b778f036ad457860f5f51b764cadd0be717a"
+    "value": "harbor.bpoc.internal/bpoc/sys@sha256:366f23b00a58951571a711c1216c726d9a6eff2de73ed5233ae6e2c5033a0052"
+  },
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/env/2/value",
+    "value": "jdbc:postgresql://opengauss-primary.bpoc-db-drill:5433/iam_sys_demo_lw_20261015_191500_e4f5a6b7?currentSchema=sys"
+  },
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/env/2/value",
+    "value": "jdbc:postgresql://192.168.101.248:15432/bpoc_integrated_v10?currentSchema=sys&ApplicationName=sys-backend&tcpKeepAlive=true"
+  },
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/env/3/value",
+    "value": "sys_cloud_ro"
+  },
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/env/3/value",
+    "value": "bpoc_sys_app"
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "SYS_IAM_DIRECT_SCHEMA_ACCESS",
+      "value": "false"
+    }
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "SYS_SSO_INBOUND_SERVICE_TOKENS",
+      "valueFrom": {
+        "secretKeyRef": {
+          "name": "sys-runtime",
+          "key": "sso-inbound-service-tokens",
+          "optional": true
+        }
+      }
+    }
   }
 ]
