@@ -6,7 +6,7 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /**
- * 就绪检查聚合器：汇总 application 与四项基础设施探针。
+ * 就绪检查聚合器：汇总 application 与各基础设施探针。
  * 任一探针 DOWN 则整体 DOWN；DISABLED 视为未启用、不阻断就绪。
  */
 @Component

@@ -55,7 +55,7 @@ function buildRequest(): Record<string, unknown> {
     生成场景: form.scenario || '未选择',
     建议时长_分钟: form.durationMin,
     备注: form.remark || '无',
-    交付约定: '由董博涵在公共底座侧显式启动生成；SCS 经 MQ b-device-committed-v1 组 b-device-committed-scs-v1 接收',
+    交付约定: '由董博涵在公共底座侧显式启动生成；SCS 保留 HTTP 历史补读，实时消息待统一接入 Coreflux (MQTT)',
   }
 }
 
@@ -109,10 +109,10 @@ function clearRequests() {
       <el-descriptions-item label="已处理 PROCESSED">{{ status.processed }}</el-descriptions-item>
       <el-descriptions-item label="失败 FAILED">{{ status.failed }}</el-descriptions-item>
       <el-descriptions-item label="补读游标">{{ status.cursor || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="消费组">{{ status.group }}</el-descriptions-item>
-      <el-descriptions-item label="Topic">{{ status.topic }}</el-descriptions-item>
+      <el-descriptions-item label="接收方式">{{ status.transport || 'http-backfill-only' }}</el-descriptions-item>
+      <el-descriptions-item label="历史补读">{{ status.backfillEnabled ? '已启用' : '未启用' }}</el-descriptions-item>
     </el-descriptions>
-    <p v-else class="muted scs-gap">SCS 后端接口登记代理后，此处自动展示收件箱计数、补读游标与消费组信息。</p>
+    <p v-else class="muted scs-gap">SCS 后端接口登记代理后，此处自动展示收件箱计数、补读游标与接收链路状态。</p>
 
     <h3 class="scs-section">设备绑定覆盖（交付快照 {{ snapshot.devices.length }} 台 / S3 字典 {{ snapshot.s3_fields.length }} 字段）</h3>
     <el-table :data="devices" size="small" border>

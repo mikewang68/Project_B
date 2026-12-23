@@ -1,7 +1,8 @@
 {
   "schema": "scs.sim.vehicle-profiles.v1",
+  "_说明": "path_m 为 CAD-ZSB 局部米制坐标（《给大连大.dwg》图纸坐标减去原点平移量），画在真实道路上；换算成首页底图百分比由 common/site_window.py 完成。",
   "vehicles": [
-    {"code": "VEH-07", "speed_mps": 2.0, "battery_pct": 86, "path_m": [[30, 50], [70, 50], [70, 60], [30, 60]]},
-    {"code": "VEH-08", "speed_mps": 1.5, "battery_pct": 78, "path_m": [[40, 25], [65, 25], [65, 35], [40, 35]]}
+    {"code": "VEH-07", "speed_mps": 2.0, "battery_pct": 86, "path_m": [[3860, 1617], [4230, 1617], [4230, 1621], [3860, 1621]]},
+    {"code": "VEH-08", "speed_mps": 1.5, "battery_pct": 78, "path_m": [[3545, 1745], [3920, 1745], [3920, 1749], [3545, 1749]]}
   ]
 }

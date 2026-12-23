@@ -9,8 +9,8 @@ describe('analytics adapter', () => {
       riskTypes: [{ type: '人员越界', count: 5, high: 2 }],
       areas: [{ area: '装卸区 A', total: 5, high: 2, score: 9 }],
       teams: [{ team: '装卸一班', confirmSec: null, arriveSec: 90, closeSec: null, eventCount: 5 }],
-      devices: [{ deviceId: 'G-CRANE-01', name: '龙门吊 01', count: 2, primaryRisk: '设备距离风险', primaryCount: 2, trend: 'flat', recentRisk: '', typeSplit: [], recentEvents: [] }],
-      persons: [{ personId: 'P-1003', name: '赵磊', team: '装卸一班', count: 1, mainType: '人员越界', recent: [] }],
+      devices: [{ deviceId: 'G-CRANE-01', name: '龙门吊 01', count: 2, primaryRisk: '设备距离风险', primaryCount: 2, trend: 'flat', recentRisk: '', typeSplit: [], recentEvents: [], ledgerMatched: true }],
+      persons: [{ personId: 'P-1003', name: '赵磊', team: '装卸一班', count: 1, mainType: '人员越界', recent: [], ledgerMatched: false }],
       levels: [{ level: '紧急', count: 1 }],
     })
     expect(ds.kpi[0]!.value).toBe('12')
@@ -21,6 +21,8 @@ describe('analytics adapter', () => {
     expect(ds.teams[0]!.confirmSec).toBe(0)
     expect(ds.teams[0]!.arriveSec).toBe(90)
     expect(ds.devices[0]!.deviceId).toBe('G-CRANE-01')
+    expect(ds.devices[0]!.ledgerMatched).toBe(true)
+    expect(ds.persons[0]!.ledgerMatched).toBe(false)
     expect(ds.events).toEqual([])
   })
 

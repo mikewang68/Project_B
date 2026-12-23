@@ -8,8 +8,8 @@ import type {
   LinkageState,
 } from '@/types/collision'
 
-function num(v: unknown, fallback = 0): number {
-  return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 const RISK_FALLBACK: CollisionRisk = '安全'
@@ -22,7 +22,7 @@ export function mapDevice(dto: unknown): CollisionEquipment {
     type: d.type ?? '转运车辆',
     area: d.area ?? '',
     status: d.status ?? '',
-    speed: num(d.speed),
+    speed: finiteNumber(d.speed) ?? 0,
     direction: d.direction ?? '',
     controlStatus: d.controlStatus ?? '',
     communication: d.communication ?? '',
@@ -53,25 +53,36 @@ function mapSteps(raw: unknown): LinkageStep[] {
 
 export function mapPair(dto: unknown): CollisionPair {
   const d = (dto ?? {}) as Partial<CollisionPair>
+  const risk = d.risk
   return {
-    distance: num(d.distance, 12.6),
-    relSpeed: num(d.relSpeed),
-    direction: d.direction ?? '接近',
-    radarQuality: num(d.radarQuality, 97),
-    risk: (d.risk ?? RISK_FALLBACK) as CollisionRisk,
-    radarDown: !!d.radarDown,
+    distance: finiteNumber(d.distance),
+    relSpeed: finiteNumber(d.relSpeed),
+    direction: typeof d.direction === 'string' && d.direction.trim() ? d.direction : undefined,
+    radarQuality: finiteNumber(d.radarQuality),
+    risk: risk === '安全' || risk === '预警' || risk === '严重' || risk === '紧急' ? risk : '待确认',
+    radarDown: d.radarDown === true,
     ts: d.ts,
     alertId: d.alertId,
+    pairId: d.pairId,
     steps: mapSteps(d.steps),
+    lateralOffset: finiteNumber(d.lateralOffset),
+    verticalClearance: finiteNumber(d.verticalClearance),
+    hookHeight: finiteNumber(d.hookHeight),
+    vehicleHeight: finiteNumber(d.vehicleHeight),
+    collinear: typeof d.collinear === 'boolean' ? d.collinear : undefined,
+    ttcSeconds: finiteNumber(d.ttcSeconds),
+    mitigationCode: typeof d.mitigationCode === 'string' && d.mitigationCode.trim() ? d.mitigationCode.trim() : undefined,
+    mitigationLabel: typeof d.mitigationLabel === 'string' && d.mitigationLabel.trim() ? d.mitigationLabel.trim() : undefined,
   }
 }
 
 export function mapTrend(dto: unknown): DistancePoint[] {
   const d = (dto ?? {}) as { points?: unknown[] }
   return Array.isArray(d.points)
-    ? d.points.map((p) => {
+    ? d.points.flatMap((p) => {
         const q = (p ?? {}) as DistancePoint
-        return { label: q.label ?? '', value: num(q.value) }
+        const value = finiteNumber(q.value)
+        return value === undefined ? [] : [{ label: q.label ?? '', value }]
       })
     : []
 }

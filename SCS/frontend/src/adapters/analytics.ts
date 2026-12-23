@@ -82,10 +82,11 @@ export function mapDataset(dto: unknown): AnalyticsDataset {
         recentRisk: dv.recentRisk ?? '',
         typeSplit: Array.isArray(dv.typeSplit) ? dv.typeSplit : [],
         recentEvents: Array.isArray(dv.recentEvents) ? dv.recentEvents : [],
+        ledgerMatched: !!dv.ledgerMatched,
       }))
     : []
   const persons: RepeatPerson[] = Array.isArray(d.persons)
-    ? d.persons.map((p) => ({ ...p, count: num(p.count) }))
+    ? d.persons.map((p) => ({ ...p, count: num(p.count), ledgerMatched: !!p.ledgerMatched }))
     : []
   const levels: LevelCount[] = Array.isArray(d.levels)
     ? d.levels.map((l) => ({ level: l.level, count: num(l.count) }))

@@ -133,20 +133,9 @@ app:
       team: ${DEMO_USER_TEAM:安全管理组}
       shift: ${DEMO_USER_SHIFT:夜班}
       online: ${DEMO_USER_ONLINE:true}
-  rocketmq:
-    enabled: ${ROCKETMQ_ENABLED:false}
-    name-server: ${ROCKETMQ_NAMESRV_ADDR:127.0.0.1:9876}
-    producer-group: ${ROCKETMQ_PRODUCER_GROUP:safety-control-demo-producer}
-    timeout-ms: ${ROCKETMQ_TIMEOUT_MS:3000}
   public-data:
-    # 公共底座设备数据接收（董博涵交接包 2026-11-11）；默认关闭。
-    # Broker 通告 127.0.0.1:39921 → 消费器所在主机需持有一条 bn5 回环隧道（38121/39887/39921）。
+    # 公共底座设备数据接收（仅保留 HTTP 历史补读与状态观测，实时消息后续统一接入 Coreflux MQTT）；默认关闭。
     enabled: ${PUBLIC_DATA_ENABLED:false}
-    nameserver: ${PUBLIC_DATA_MQ_NAMESERVER:127.0.0.1:39887}
-    access-key: ${PUBLIC_DATA_MQ_ACCESS_KEY:}
-    secret-key: ${PUBLIC_DATA_MQ_SECRET_KEY:}
-    group: ${PUBLIC_DATA_MQ_GROUP:b-device-committed-scs-v1}
-    topic: ${PUBLIC_DATA_MQ_TOPIC:b-device-committed-v1}
     http-base-url: ${PUBLIC_DATA_HTTP_BASE_URL:http://127.0.0.1:38121}
     http-token: ${PUBLIC_DATA_HTTP_TOKEN:}
     backfill-enabled: ${PUBLIC_DATA_BACKFILL_ENABLED:false}
@@ -155,6 +144,25 @@ app:
     enabled: ${OPENGEMINI_ENABLED:false}
     base-url: ${OPENGEMINI_URL:http://127.0.0.1:8086}
     timeout-ms: ${OPENGEMINI_TIMEOUT_MS:2000}
+  psms-integration:
+    # 工艺管理系统（S1 / PSMS）对接总开关，默认关闭；置为 false 即可一键关闭回滚
+    enabled: ${APP_PSMS_INTEGRATION_ENABLED:false}
+    project-id: ${PSMS_PROJECT_ID:PROJECT_B}
+    region-id: ${PSMS_REGION_ID:SHEN_TIE}
+    site-id: ${PSMS_SITE_ID:SITE-ZSB-01}
+    process-base-url: ${PSMS_PROCESS_BASE_URL:}
+    process-read-token: ${GY_SCS_READ_TOKEN:}
+    revocation-callback-url: ${PSMS_REVOCATION_CALLBACK_URL:}
+    revocation-callback-token: ${PSMS_REVOCATION_CALLBACK_TOKEN:}
+    inbound-service-token: ${SCS_PSMS_INBOUND_SERVICE_TOKEN:}
+    connect-timeout-ms: ${PSMS_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${PSMS_READ_TIMEOUT_MS:3000}
+    permit-ttl-seconds: ${PSMS_PERMIT_TTL_SECONDS:120}
+    revocation-max-attempts: ${PSMS_REVOCATION_MAX_ATTEMPTS:4}
+    revocation-retry-interval-ms: ${PSMS_REVOCATION_RETRY_INTERVAL_MS:2000}
+    revocation-ack-deadline-ms: ${PSMS_REVOCATION_ACK_DEADLINE_MS:6000}
+    sensor-max-age-ms: ${PSMS_SENSOR_MAX_AGE_MS:30000}
+    physical-control-linkage-enabled: false
 
 logging:
   level:

@@ -81,7 +81,8 @@ async function saveTenant(): Promise<void> {
     await auth.selectTenant(tenantForm.warehouseCode, tenantForm.ownerCode)
     tenantDialog.value = false
     ElMessage.success('业务范围已切换')
-    if (route.path !== '/') await router.push('/')
+    // 两个看板会随 scopeKey 重新加载，保留当前页面并清空原范围抽屉。
+    if (!['/', '/silos', '/spans'].includes(route.path)) await router.push('/')
   } catch (reason) {
     ElMessage.error(reason instanceof ApiError ? reason.message : '切换失败')
   } finally { tenantSaving.value = false }

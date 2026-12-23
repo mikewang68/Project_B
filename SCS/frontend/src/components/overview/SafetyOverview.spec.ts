@@ -14,6 +14,8 @@ vi.mock('@/api/overview', () => ({
   },
 }))
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ canPage: () => false }) }))
+vi.mock('@/api/screen', () => ({ screenApi: { getOverview: async () => ({}) } }))
 vi.mock('@/stores/live', () => ({
   useLiveStore: () => ({ onAlertEvent: () => () => undefined, onReconnected: () => () => undefined }),
 }))
@@ -54,6 +56,7 @@ function mountOverview() {
         RiskTrendChart: true,
         RiskDistributionChart: true,
         DeviceHealth: true,
+        LoadingAreaPanel: true,
         AlertDrawer: true,
       },
     },

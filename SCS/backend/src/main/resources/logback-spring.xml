@@ -11,13 +11,17 @@
         </encoder>
     </appender>
 
-    <!-- 访问日志（method/path/status/durationMs 由 TraceIdFilter 输出） -->
+    <!-- 访问日志（method/path/status/durationMs/startMs/endMs 由 TraceIdFilter 输出） -->
     <logger name="ACCESS" level="INFO" additivity="false">
         <appender-ref ref="CONSOLE"/>
     </logger>
 
-    <!-- RocketMQ/Netty 客户端自身日志降噪 -->
-    <logger name="org.apache.rocketmq" level="WARN"/>
+    <!-- 性能计时日志（告警生成/推送起止毫秒时间戳，供性能测试计时样本回溯） -->
+    <logger name="PERF" level="INFO" additivity="false">
+        <appender-ref ref="CONSOLE"/>
+    </logger>
+
+    <!-- Netty 客户端自身日志降噪 -->
     <logger name="io.netty" level="WARN"/>
 
     <root level="INFO">

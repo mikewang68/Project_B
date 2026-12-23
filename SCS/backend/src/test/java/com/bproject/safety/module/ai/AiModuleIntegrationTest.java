@@ -245,6 +245,40 @@ class AiModuleIntegrationTest {
     }
 
     @Test
+    @DisplayName("AI 事件按模型目录编号筛选：MODEL-YOLO-PPE-01 → PPE 家族，MODEL-YOLO-DANGER-02 → 入侵/护栏家族")
+    void modelFilterResolvesRuntimeModelFamily() throws Exception {
+        mvc.perform(get("/api/v1/ai-events").param("model", "MODEL-YOLO-PPE-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total", is(3)))
+                .andExpect(jsonPath("$.list[0].model", is("PPE-Detection-v2.4.1")));
+        mvc.perform(get("/api/v1/ai-events").param("model", "MODEL-YOLO-DANGER-02"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total", is(4)));
+        mvc.perform(get("/api/v1/ai-events").param("model", "PPE-Detection-v2.4.1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total", is(3)));
+    }
+
+    @Test
+    @DisplayName("告警详情可按关联告警反查 AI 原始事件；无关联返回 404")
+    void byAlertResolvesLinkedAiEvent() throws Exception {
+        MvcResult confirmed = mvc.perform(post("/api/v1/ai-events/AI-E-20260903-026/confirm")
+                        .header("Idempotency-Key", "idem-ai-by-alert-026")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.linkedAlertId", notNullValue()))
+                .andReturn();
+        String linkedId = com.jayway.jsonpath.JsonPath.read(
+                confirmed.getResponse().getContentAsString(), "$.linkedAlertId");
+        mvc.perform(get("/api/v1/ai-events/by-alert/" + linkedId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id", is("AI-E-20260903-026")))
+                .andExpect(jsonPath("$.model", is("PPE-Detection-v2.4.1")));
+        mvc.perform(get("/api/v1/ai-events/by-alert/ALM-NOT-LINKED"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     @DisplayName("摄像头台账：8 路，CAM-02/CAM-03 画面质量下降")
     void cameras() throws Exception {
         mvc.perform(get("/api/v1/cameras"))

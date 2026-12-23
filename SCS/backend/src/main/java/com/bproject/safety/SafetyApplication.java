@@ -1,17 +1,26 @@
 package com.bproject.safety;
 
+import com.bproject.safety.infrastructure.database.InterlockMigration;
+import java.io.IOException;
+import java.util.Arrays;
+import javax.sql.DataSource;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 
-/**
- * 装卸作业安全卡控系统 Backend Demo 启动类。
- *
- * <p>模块化单体：node4 / node5 运行同一份 JAR。本阶段只包含公共能力与基础设施连接，
- * 不包含告警、AI、人员、设备、规则等业务模块。</p>
- */
+/** SCS 服务和离线数据库迁移共用发布包及数据源配置。 */
 @SpringBootApplication
 public class SafetyApplication {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
+        if (Arrays.asList(args).contains("--migrate-interlock")) {
+            try (var context = new SpringApplicationBuilder(DataSourceAutoConfiguration.class)
+                    .web(WebApplicationType.NONE).run(args)) {
+                InterlockMigration.apply(context.getBean(DataSource.class));
+            }
+            return;
+        }
         SpringApplication.run(SafetyApplication.class, args);
     }
 }

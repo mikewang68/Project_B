@@ -30,7 +30,6 @@ class WebLayerTest {
         components.put("application", "UP");
         components.put("database", "UP");
         components.put("cache", "UP");
-        components.put("rocketmq", "DISABLED");
         components.put("openGemini", "DISABLED");
         return new ReadinessAggregator.ReadinessReport(status, components);
     }
@@ -50,7 +49,8 @@ class WebLayerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))
                 .andExpect(jsonPath("$.components.database").value("UP"))
-                .andExpect(jsonPath("$.components.rocketmq").value("DISABLED"));
+                .andExpect(jsonPath("$.components.rocketmq").doesNotExist())
+                .andExpect(jsonPath("$.components.openGemini").value("DISABLED"));
     }
 
     @Test

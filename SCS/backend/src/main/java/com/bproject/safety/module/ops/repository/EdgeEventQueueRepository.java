@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 离线边缘事件队列存储抽象（InMemory，不接真实 RocketMQ）。
+ * 离线边缘事件队列存储抽象（InMemory，后续消息同步统一走 Coreflux MQTT）。
  *
  * <p>Phase B：契约 persistence-neutral——不暴露 clear/findMutable；补传去重权威来自本仓储
  * （{@link #findByIdempotencyKey(String)}），补传顺序由 {@link #findPendingForReplay(String)}

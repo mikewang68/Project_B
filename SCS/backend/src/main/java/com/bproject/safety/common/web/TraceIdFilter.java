@@ -20,7 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *   <li>客户端传入 X-Trace-Id 时沿用（限制长度，防止脏值），否则生成 UUID；</li>
  *   <li>写入 SLF4J MDC（logback pattern 通过 %X{traceId} 输出）；</li>
  *   <li>响应头 X-Trace-Id 原样回传，错误体中的 traceId 与之保持一致；</li>
- *   <li>输出一行访问日志：method/path/status/durationMs。</li>
+ *   <li>输出一行访问日志：method/path/status/durationMs/startMs/endMs（毫秒时间戳用于性能计时样本）。</li>
  * </ol>
  */
 @Component
@@ -42,9 +42,10 @@ public class TraceIdFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(request, response);
         } finally {
-            long duration = System.currentTimeMillis() - start;
-            accessLog.info("method={} path={} status={} durationMs={}",
-                    request.getMethod(), request.getRequestURI(), response.getStatus(), duration);
+            long end = System.currentTimeMillis();
+            long duration = end - start;
+            accessLog.info("method={} path={} status={} durationMs={} startMs={} endMs={}",
+                    request.getMethod(), request.getRequestURI(), response.getStatus(), duration, start, end);
             MDC.remove(MDC_KEY);
         }
     }

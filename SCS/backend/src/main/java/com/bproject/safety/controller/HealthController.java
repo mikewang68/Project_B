@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 进程级健康端点（供 Easegress / systemd / 负载均衡探测，前端不依赖 Actuator）。
  * <ul>
  *   <li>/health/live：进程存活，恒定 UP；</li>
- *   <li>/health/ready：汇总 application/openGauss/Kvrocks/RocketMQ/openGemini。</li>
+ *   <li>/health/ready：汇总 application/openGauss/Kvrocks/openGemini。</li>
  * </ul>
  */
 @RestController
@@ -31,7 +31,7 @@ public class HealthController {
         return Map.of("status", "UP");
     }
 
-    @Operation(summary = "就绪检查", description = "汇总 openGauss/Kvrocks/RocketMQ/openGemini 连接状态")
+    @Operation(summary = "就绪检查", description = "汇总 openGauss/Kvrocks/openGemini 连接状态")
     @GetMapping("/health/ready")
     public ResponseEntity<ReadinessAggregator.ReadinessReport> ready() {
         ReadinessAggregator.ReadinessReport report = readinessAggregator.aggregate();

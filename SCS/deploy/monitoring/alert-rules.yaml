@@ -18,7 +18,7 @@ groups:
           channel: phone
         annotations:
           summary: "边缘断网补传队列持续增长"
-          description: "5 分钟内补传队列新增 >10 条：边缘-中心补传链路异常（RocketMQ 关闭或网络分区），断网自治事件无法回传。"
+          description: "5 分钟内补传队列新增 >10 条：边缘-中心补传链路异常（消息链路不可达或网络分区），断网自治事件无法回传。"
 
       - alert: SCSHigh5xxRate
         expr: sum(rate(http_server_requests_seconds_count{job="scs-backend",status=~"5.."}[5m])) > 0.1

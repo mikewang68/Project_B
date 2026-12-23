@@ -2,12 +2,12 @@
 import { computed } from 'vue'
 import { use } from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { GridComponent, LegendPlainComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEChart, softTooltip, CHART_COLORS } from '@/composables/useEChart'
 import type { TrendPoint } from '@/types/analytics'
 
-use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
+use([LineChart, GridComponent, TooltipComponent, LegendPlainComponent, CanvasRenderer])
 
 const props = defineProps<{ points: TrendPoint[]; active: boolean }>()
 

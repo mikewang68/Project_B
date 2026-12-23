@@ -23,6 +23,8 @@ function fit(): void {
   scale.value = Math.min(window.innerWidth / 1920, window.innerHeight / 1080)
 }
 
+const OVERVIEW_EVENT_PREFIXES = ['collision.', 'fence.', 'zone.', 'ops.', 'rule.', 'person.config.']
+
 let unsubscribeLive: (() => void) | undefined
 let unsubscribeReconnect: (() => void) | undefined
 onMounted(() => {
@@ -30,9 +32,14 @@ onMounted(() => {
   window.addEventListener('resize', fit)
   void store.loadAll()
   // 告警变更（含移动端处置、管理端操作）经 WS 自动刷新大屏。
-  // 共享 WS 同时分发人员位置等事件，告警投影不应被 1Hz person.moved 触发重拉。
+  // 共享 WS 同时分发人员位置等事件，告警投影不应被 1Hz person.moved 触发重拉；
+  // 设备健康/围栏/运维等低频领域事件只轻量刷新总览指标，地图由 BigScreenMap 自行刷新。
   unsubscribeLive = liveStore.onAlertEvent((event) => {
-    if (isAlertEvent(event)) store.scheduleRefresh()
+    if (isAlertEvent(event)) {
+      store.scheduleRefresh()
+    } else if (OVERVIEW_EVENT_PREFIXES.some((prefix) => event.type.startsWith(prefix))) {
+      store.scheduleOverviewRefresh()
+    }
   })
   unsubscribeReconnect = liveStore.onReconnected(() => store.loadAll())
 })
@@ -52,9 +59,10 @@ async function toggleDemo(): Promise<void> {
 }
 
 const locateId = ref('')
+const locateRequest = ref(0)
 function locate(incident: MobileIncident): void {
-  // 人员类紧急事件定位到赵磊（地图基础坐标仍为 Demo）
-  locateId.value = incident.source === '人员安全' ? 'P-ZHAO' : ''
+  locateId.value = incident.id
+  locateRequest.value++
 }
 </script>
 
@@ -68,15 +76,16 @@ function locate(incident: MobileIncident): void {
           <BigScreenDeviceHealth :overview="overview" />
         </div>
         <div class="bs-col bs-col--center">
-          <BigScreenMap :incidents="incidents" :breach-active="store.breachActive" :locate-id="locateId" />
+          <BigScreenMap :incidents="incidents" :breach-active="store.breachActive" :locate-id="locateId" :locate-request="locateRequest" />
           <BigScreenTrend :breach-active="store.breachActive" />
         </div>
         <div class="bs-col bs-col--right">
-          <BigScreenAlertFeed :incidents="incidents" />
+          <BigScreenAlertFeed :incidents="incidents" @locate="locate" />
         </div>
       </main>
       <CriticalAlertPopup
         :incident="store.criticalIncident"
+        :show-map="locateRequest > 0"
         @acknowledge="store.acknowledgeCritical()"
         @locate="locate"
       />

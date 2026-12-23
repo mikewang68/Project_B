@@ -8,6 +8,7 @@ const live = vi.hoisted(() => ({
   alert: undefined as undefined | ((event: { type: string }) => void),
   reconnect: undefined as undefined | (() => unknown),
 }))
+const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
 
 vi.mock('@/api/alerts', () => ({
   alertApi: {
@@ -31,7 +32,7 @@ vi.mock('@/stores/live', () => ({
 }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: {} }),
+  useRoute: () => route,
   useRouter: () => ({ push: vi.fn() }),
 }))
 
@@ -40,6 +41,8 @@ vi.mock('element-plus/es', () => ({
   ElMessageBox: { confirm: vi.fn(), prompt: vi.fn() },
   ElPagination: { name: 'ElPagination', template: '<div />' },
 }))
+vi.mock('element-plus/es/components/pagination/style/css', () => ({}))
+vi.mock('element-plus/es/components/table/style/css', () => ({}))
 
 const METRICS = { total: 1, pending: 0, active: 1, severe: 0, urgent: 0, closed: 0 }
 const ROW: AlertEvent = {
@@ -61,9 +64,20 @@ function mountView() {
 
 describe('alert center live refresh', () => {
   beforeEach(() => {
+    route.query = {}
     vi.useFakeTimers()
     vi.mocked(alertApi.getAlertMetrics).mockResolvedValue(METRICS)
     vi.mocked(alertApi.getAlerts).mockResolvedValue({ list: [ROW], total: 1, page: 1, pageSize: 10 })
+  })
+
+  it('opens the event from the DTS link even when the list does not contain it', async () => {
+    route.query = { eventId: 'ALM-DTS', source: 'dts', taskId: 'TASK-1', traceId: 'TRACE-1' }
+    vi.mocked(alertApi.getAlertDetail).mockResolvedValue({ ...ROW, id: 'ALM-DTS' })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(alertApi.getAlertDetail).toHaveBeenCalledWith('ALM-DTS')
+    expect(wrapper.findComponent({ name: 'AlertDetailDrawer' }).props('alert')?.id).toBe('ALM-DTS')
+    wrapper.unmount()
   })
   afterEach(() => {
     vi.useRealTimers()

@@ -39,7 +39,7 @@ function open(d: HotDevice): void {
       @update:model-value="drawerOpen = $event">
       <template v-if="current">
         <header class="device-mini-header">
-          <div><span>EQUIPMENT PROFILE</span><h2>{{ current.name }}</h2><p>{{ current.deviceId }} · 风险画像（Mock）</p></div>
+          <div><span>EQUIPMENT PROFILE</span><h2>{{ current.name }}</h2><p>{{ current.deviceId }} · {{ current.ledgerMatched ? '实时设备台账已匹配' : '未匹配实时设备台账' }}</p></div>
           <button type="button" aria-label="关闭" @click="drawerOpen = false"><el-icon><Close /></el-icon></button>
         </header>
         <div class="device-mini-scroll">
@@ -64,6 +64,13 @@ function open(d: HotDevice): void {
               </li>
             </ul>
           </section>
+          <RouterLink v-if="current.ledgerMatched" class="analytics-cross-link analytics-cross-link--primary"
+            :to="{ path: '/devices', query: { device: current.deviceId } }">
+            进入设备防碰撞详情 →
+          </RouterLink>
+          <RouterLink class="analytics-cross-link" :to="{ path: '/alarms', query: { keyword: current.deviceId } }">
+            查看该设备相关告警 →
+          </RouterLink>
         </div>
       </template>
     </ElDrawer>

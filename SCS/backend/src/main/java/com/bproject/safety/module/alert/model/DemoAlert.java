@@ -71,6 +71,11 @@ public class DemoAlert {
     public boolean linkageFinished;
     public boolean takeover;
 
+    public boolean isSoundLightOnly() {
+        return DecisionSources.COLLISION.equals(decisionSourceType)
+                && decisionSourceCode != null && !decisionSourceCode.isBlank();
+    }
+
     public List<TimelineEvent> timeline = new ArrayList<>();
 
     public String confirmUser;
@@ -198,7 +203,7 @@ public class DemoAlert {
                 : new TreatmentRecord(treatment.measures() == null ? null
                         : List.copyOf(treatment.measures()),
                         treatment.result(), treatment.attachment(), treatment.note(),
-                        treatment.submitTime(), treatment.handler());
+                        treatment.submitTime(), treatment.handler(), treatment.photos());
         a.reviewUser = reviewUser;
         a.reviewTime = reviewTime;
         a.reviewNote = reviewNote;

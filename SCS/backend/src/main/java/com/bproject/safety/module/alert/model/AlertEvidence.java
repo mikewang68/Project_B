@@ -59,7 +59,15 @@ public sealed interface AlertEvidence
     }
 
     /** 设备异常 / 系统异常证据（kind 为 device-metric 或 system-metric）。 */
-    record MetricEvidence(String kind, List<MetricItem> metrics, String description) implements AlertEvidence {
+    record MetricEvidence(String kind, List<MetricItem> metrics, String description, List<AlertPhoto> photos)
+            implements AlertEvidence {
+        public MetricEvidence(String kind, List<MetricItem> metrics, String description) {
+            this(kind, metrics, description, List.of());
+        }
+
+        public MetricEvidence {
+            photos = photos == null ? List.of() : List.copyOf(photos);
+        }
         public static MetricEvidence device(List<MetricItem> metrics, String description) {
             return new MetricEvidence("device-metric", metrics, description);
         }

@@ -1,4 +1,5 @@
 import type { LivePosition, PersonnelListResponse, PersonnelRecord, PersonnelStats, TrackPoint } from '@/types/personnel'
+import { isMapPoint, mapPerson as mapPersonnelPoint } from './overview'
 
 /** 后端人员 DTO（字段与 DemoPersonnel 对齐，braceletId 对应前端 bracelet） */
 export interface PersonnelDto {
@@ -10,17 +11,19 @@ export interface PersonnelDto {
   braceletId?: string
   bracelet?: string
   battery: number
-  status: string
-  braceletStatus: PersonnelRecord['braceletStatus']
-  positioningQuality: PersonnelRecord['positioningQuality']
+  status?: string
+  braceletStatus?: string
+  positioningQuality?: string
+  reportedAt?: string
+  positionSource?: PersonnelRecord['positionSource']
   risk: string
   state: string
-  x: number
-  y: number
+  x?: number | null
+  y?: number | null
   coordinate?: string
   distanceToday: number
   alertsToday: number
-  lastUpdated: string
+  lastUpdated?: string
   activeAlertIds?: string[]
 }
 
@@ -31,28 +34,16 @@ function num(v: unknown, fallback = 0): number {
 /** 后端人员 → 前端 PersonnelRecord（集中兜底，禁止组件各写一套映射） */
 export function mapPerson(dto: unknown): PersonnelRecord {
   const d = (dto ?? {}) as PersonnelDto
-  const risk = d.risk ?? '正常'
-  const state = d.state ?? 'normal'
+  const point = mapPersonnelPoint(d)
   return {
-    id: d.id,
-    jobNo: d.jobNo ?? '',
-    name: d.name ?? '',
-    team: d.team ?? '',
-    area: d.area ?? '',
-    bracelet: d.bracelet ?? d.braceletId ?? '',
-    braceletId: d.braceletId ?? d.bracelet,
+    ...point,
+    jobNo: point.jobNo ?? '',
+    bracelet: point.bracelet ?? point.braceletId ?? '',
+    braceletId: point.braceletId ?? point.bracelet,
     battery: num(d.battery),
-    status: (d.status ?? '在线') as PersonnelRecord['status'],
-    braceletStatus: (d.braceletStatus ?? '在线') as PersonnelRecord['braceletStatus'],
-    positioningQuality: (d.positioningQuality ?? '良好') as PersonnelRecord['positioningQuality'],
-    risk: risk as PersonnelRecord['risk'],
-    state: state as PersonnelRecord['state'],
-    x: num(d.x),
-    y: num(d.y),
     coordinate: d.coordinate ?? '',
     distanceToday: num(d.distanceToday),
     alertsToday: num(d.alertsToday),
-    lastUpdated: d.lastUpdated ?? '',
     activeAlertIds: Array.isArray(d.activeAlertIds) ? d.activeAlertIds : undefined,
   }
 }
@@ -69,21 +60,24 @@ export function mapPersonnelList(dto: unknown): PersonnelListResponse {
 }
 
 export function mapTrack(dto: unknown): TrackPoint[] {
-  const d = (dto ?? {}) as { points?: unknown[] }
-  return Array.isArray(d.points)
-    ? d.points.map((p) => {
-        const q = (p ?? {}) as { x: number; y: number; time: string }
-        return { x: num(q.x), y: num(q.y), time: q.time ?? '' }
-      })
-    : []
+  const d = (dto ?? {}) as { points?: TrackPoint[] }
+  const result: TrackPoint[] = []
+  let gap = false
+  for (const point of Array.isArray(d.points) ? d.points : []) {
+    if (!isMapPoint(point)) {
+      gap = result.length > 0
+      continue
+    }
+    const { x, y, time } = point
+    result.push({ x, y, time: time ?? '', ...(gap ? { breakBefore: true } : {}) })
+    gap = false
+  }
+  return result
 }
 
 export function mapLivePositions(dto: unknown): LivePosition[] {
-  const d = (dto ?? {}) as { list?: unknown[] }
+  const d = (dto ?? {}) as { list?: LivePosition[] }
   return Array.isArray(d.list)
-    ? d.list.map((p) => {
-        const q = (p ?? {}) as LivePosition
-        return { ...q, x: num(q.x), y: num(q.y), battery: num(q.battery) }
-      })
+    ? d.list.filter(isMapPoint).map((p) => ({ ...p, battery: num(p.battery) }))
     : []
 }

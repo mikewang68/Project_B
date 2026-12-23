@@ -1,0 +1,223 @@
+// 原生全屏与 Teleport 共用这张画布，主题不依赖大屏页面的祖先节点。
+.shared-map-canvas[data-theme="dark"] {
+  --risk-ink: #e4c0ff;
+  --map-base: #0c2033;
+  --map-panel: #172b41;
+  --map-edge: #688fae;
+  --map-text: #eef7ff;
+  --map-secondary: #bfd4e8;
+  --map-accent: #86d2ff;
+  --map-teal: #77e6da;
+  --map-warning: #ffca6e;
+  --map-danger: #ff9298;
+  --map-halo: 0 0 2px #061522, 0 0 4px #061522, 0 1px 2px #061522;
+
+  color-scheme: only dark;
+  color: var(--map-text);
+  background: var(--map-base);
+  accent-color: var(--map-accent);
+
+  &:fullscreen { border-radius: 0; }
+  .shared-map__viewport { background: #102438; box-shadow: 0 0 0 1px #345774; }
+
+  // 沿用 CAD 的道路宽度、虚线、标注字号与避让规则。
+  .site-plan__shell { fill: #122b40; stroke: #668ca7; }
+  .site-plan__green polygon { fill: #143e40; stroke: #548c83; }
+  .site-plan__road { stroke: #38576e; }
+  .site-plan__yard, .site-plan__canopy { stroke: #96b8ca; fill: #93c6dc; }
+  .site-plan__parking { fill: #c7dbe5; }
+  .site-plan__curb { stroke: #7394a9; }
+  .site-plan__rail { stroke: #d4bd8d; }
+  .site-plan__runway { stroke: #8fb4cd; }
+  .site-plan__gantry { stroke: #f3ad63; }
+  .site-plan__building { fill: #25455e; stroke: #82aec9; }
+  .site-plan__building:is([data-category="yard"], [data-category="parking"]) { fill: #1b3549; stroke: #7797ad; }
+  .site-plan__building:is([data-category="planned_warehouse"], .is-planned) { fill: #192f43; stroke: #7790a6; }
+  .site-plan__warehouse { fill: #254969; stroke: #90c2df; }
+  .site-plan__bay { stroke: #759fbb; }
+  .site-plan__silo-module { fill: #1c3c54; stroke: #76a4b8; }
+  .site-plan__silo { fill: #284e68; stroke: #aad0df; }
+  .site-plan__room { fill: #543f39; stroke: #e7a36c; }
+  .site-plan__tipper-rail { fill: #73523b; stroke: #f0b27e; }
+  .site-plan__weighbridge { fill: #684a37; stroke: #ffbf84; }
+  .site-plan__label, .fence-label, .map-ruler { text-shadow: var(--map-halo); }
+  .site-plan__label { color: #dbeaf8; }
+  .site-plan__label--key { color: white; }
+  .site-plan__label--minor { color: #c8dbeb; }
+  .fence-label { color: #9be1ff; }
+  .fence-label.is-selected { color: #fff0a6; text-decoration: underline; }
+
+  // 只着色围栏轮廓和隔离带，保留 mask 的黑白填充及按米计算的线宽。
+  .fence-polygon {
+    --fence-line: #75d9ff;
+    --fence-zone: rgb(72 187 224 / 14%);
+
+    &[data-tone="danger"] { --fence-line: var(--map-danger); --fence-zone: rgb(255 96 105 / 20%); }
+    &:is([data-tone="warning"], [data-tone="temporary"]) {
+      --fence-line: var(--map-warning);
+      --fence-zone: rgb(242 189 103 / 18%);
+    }
+    > polygon, > polyline, > .fence-core { fill: var(--fence-zone); stroke: var(--fence-line); }
+    .fence-vertex { fill: var(--map-base); stroke: var(--fence-line); }
+    .fence-buffer-zone { stroke: rgb(255 190 85 / 31%); }
+    &.is-selected .fence-buffer-zone { stroke: rgb(255 190 85 / 48%); }
+    &[data-kind="设备区域"]:not([data-dynamic-active="true"]) { --fence-line: #75d9ff; --fence-zone: rgb(72 187 224 / 14%); }
+    &[data-kind="设备区域"] .fence-buffer-zone { stroke: rgb(117 217 255 / 22%); }
+    &[data-kind="设备区域"].is-selected .fence-buffer-zone { stroke: rgb(117 217 255 / 38%); }
+    &[data-kind="设备区域"][data-dynamic-active="true"] { --fence-line: var(--map-danger); --fence-zone: rgb(255 96 105 / 22%); }
+    &[data-kind="设备区域"][data-dynamic-active="true"] .fence-buffer-zone { stroke: rgb(255 190 85 / 34%); }
+    &[data-kind="设备区域"][data-dynamic-active="true"].is-selected .fence-buffer-zone { stroke: rgb(255 190 85 / 50%); }
+    &[data-rail-track="true"] > :is(polygon, .fence-core) { fill: rgb(255 96 105 / 24%); stroke: var(--map-danger); stroke-dasharray: 6 3; }
+    &.is-selected :is(polygon, .fence-core) { filter: drop-shadow(0 1px 2px #061522); }
+    --curtain-color: #38bdf8;
+    --curtain-top: #7dd3fc;
+    --curtain-base-op: .36;
+    --curtain-mid-op: .18;
+    &[data-tone="danger"], &[data-kind="设备区域"][data-dynamic-active="true"] { --curtain-color: #ff5c66; --curtain-top: #ff8e95; --curtain-base-op: .44; --curtain-mid-op: .22; }
+    &:is([data-tone="warning"], [data-tone="temporary"]) { --curtain-color: #ffbd59; --curtain-top: #ffd68a; --curtain-base-op: .38; --curtain-mid-op: .18; }
+    &[data-kind="设备区域"]:not([data-dynamic-active="true"]) { --curtain-color: #38bdf8; --curtain-top: #7dd3fc; --curtain-base-op: .32; --curtain-mid-op: .14; }
+  }
+  // 深色大屏 2.5D 建筑体块与高度差标尺
+  .ext-shadow { fill: rgb(2 10 18 / 45%); }
+  .ext-wall--front { fill: #1d3c56; stroke: #4b7494; }
+  .ext-wall--side { fill: #152e44; stroke: #3d6380; }
+  .ext-roof { fill: #2c5272; stroke: #76a6ca; }
+  .ext-roof--warehouse { fill: #2b5478; stroke: #8ec1e0; }
+  .ext-bay-ridge { stroke: #6ea1c4; }
+  .ext-silo__body { fill: #2a5574; stroke: #78adc9; }
+  .ext-silo__roof { fill: #43779a; stroke: #9fd2eb; }
+  .ext-silo__hatch { fill: #b7e2f7; }
+  .ext-room__wall { fill: #694534; stroke: #c4845a; }
+  .ext-room__roof { fill: #8c5d45; stroke: #f0ae7d; }
+  .ext-room__chute { fill: #7c543e; stroke: #e6a470; }
+  .ext-gantry__leg { stroke: #c97a2d; }
+  .ext-gantry__beam { stroke: #ffad54; }
+  .ext-gantry__trolley { fill: #102438; stroke: #ffd089; }
+  .collision-elev-pole, .collision-elev-beam { stroke: #7dd3fc; }
+  .collision-elev-hook { fill: #38bdf8; stroke: #0c2033; }
+  .collision-elev-group[data-elev-state="risk"] :is(.collision-elev-pole, .collision-elev-beam) { stroke: var(--map-danger); }
+  .collision-elev-group[data-elev-state="risk"] .collision-elev-hook { fill: var(--map-danger); }
+  .collision-elev-badge { border-color: #66b1ff; background: rgb(16 42 71 / 94%); color: #a8dcff; }
+  .collision-elev-badge[data-elev-state="risk"] { border-color: var(--map-danger); background: rgb(62 20 26 / 95%); color: #ffb3b8; }
+  .fence-label.is-dynamic-active .fence-status { color: var(--map-danger); font-weight: 700; }
+  .map-distance line { stroke: var(--map-warning); }
+  .map-distance-end { background: var(--map-warning); border-color: var(--map-base); }
+  .map-annotations line { stroke: #ffe18b; }
+  .map-annotations span { color: var(--map-base); background: #ffe18b; border-color: var(--map-base); }
+  .map-edit-hint output { color: #ffe18b; }
+
+  // 人员用实心标记，设备用空心边框。台账位置保留虚线圈和空心状态点。
+  .personnel-marker, .map-people__cluster, .equipment-marker {
+    --marker: #86db96;
+    &:is([data-state="warning"], .is-warning) { --marker: var(--map-warning); }
+    &:is([data-state="danger"], .is-danger) { --marker: var(--map-danger); }
+    &:is([data-state="offline"], .is-offline) { --marker: #afbdcc; }
+    > i { background: var(--marker); border-color: var(--map-base); }
+  }
+  .personnel-marker[data-low-battery="true"]:not([data-state="offline"]):not([data-state="danger"]) > i { background: var(--map-warning); }
+  .personnel-marker .personnel-marker__core, .map-people__cluster[class] {
+    color: #071521;
+    background: var(--marker);
+    border-color: #071521;
+    box-shadow: 0 0 0 1px var(--marker);
+  }
+  .personnel-marker[data-live="false"] .personnel-marker__core { outline-color: #d3e3f2; }
+  .personnel-marker[data-live="false"] > i { background: var(--map-base); border-color: var(--marker); }
+  .personnel-marker.is-selected, .map-people__cluster[aria-expanded="true"] { outline: 2px solid white; outline-offset: 2px; }
+  .equipment-marker > span { color: var(--map-accent); background: var(--map-base); border-color: var(--map-accent); }
+  .equipment-marker:not([data-state="normal"]) > span { color: var(--marker); border-color: var(--marker); }
+  .equipment-marker__tag { color: var(--map-text); background: rgb(11 25 40 / 92%); border-color: var(--map-edge); }
+  .collision-distance-pill { color: var(--map-text); background: rgb(11 25 40 / 92%); border-color: var(--map-edge); }
+  .collision-distance-pill[data-state="mitigated"] { color: #8ec5ff; border-color: #66b1ff; border-style: dashed; background: rgb(16 42 71 / 92%); }
+  .collision-distance-pill[data-state="warning"], .collision-distance-pill[data-state="uncertain"] { color: var(--map-warning); border-color: var(--map-warning); }
+  .collision-distance-pill[data-state="danger"] { color: var(--map-danger); border-color: var(--map-danger); }
+  .map-people__list-heading { border-color: var(--map-edge); }
+  .map-people__person-option { color: var(--map-text); }
+  .map-people__list-heading span, .map-people__person-option small, .marker-tooltip small { color: var(--map-secondary); }
+
+  // 定位范围和事件轨迹分开着色，折线不闭合填充。
+  .map-alert-context__person, .map-alert-context__equipment {
+    border-color: var(--map-teal);
+    box-shadow: 0 0 0 1px var(--map-base), inset 0 0 0 1px var(--map-base);
+  }
+  .map-alert-context__person--nearby { border-color: var(--map-warning); }
+  .map-alert-context__equipment { border-color: #99bfff; }
+  .map-alert-context__fence, .map-search-highlight :is(polygon, polyline) { fill: rgb(73 218 213 / 16%); stroke: var(--map-teal); }
+  .map-search-pin { border-color: var(--map-teal); box-shadow: 0 0 0 2px var(--map-base), 0 0 0 7px #37dbc236; }
+  .map-annotations :is(polyline, polygon) { stroke: var(--map-danger); }
+  .map-annotations polygon { fill: rgb(255 93 102 / 22%); }
+  .map-location-pin { border-color: var(--map-danger); box-shadow: 0 0 0 2px var(--map-base), 0 0 0 7px #ff646e52; }
+  .map-location-pin::after { border-top-color: var(--map-danger); }
+
+  // 浮层使用不透明背景，缩放后也能遮住下方线条。
+  .map-controls, .map-navigator, .map-find, .map-tools, .layer-list, .map-people__list,
+  .map-safety summary, .map-safety-panel, .map-edit-hint, .map-gesture-hint, .map-meta,
+  .map-cad-status, .marker-tooltip {
+    color: var(--map-text);
+    background: var(--map-panel);
+    border-color: var(--map-edge);
+    box-shadow: 0 4px 14px rgb(0 0 0 / 38%);
+  }
+  // 覆盖共享标注布局中优先级更高的短名背景。
+  &[data-map-layout] :is(.personnel-marker, .equipment-marker) .marker-tooltip { background: var(--map-panel); }
+  .map-cad-status b, .map-ruler, .map-find .direct-follow { color: var(--map-accent); }
+  .map-cad-status span::before { background: var(--map-warning); }
+  .map-meta span:not(:has(i)) { color: var(--map-warning); }
+  .map-controls button:disabled { color: #8ca2bb; }
+  .layer-list input { accent-color: var(--map-accent); }
+  .search-switch { box-shadow: -1px 0 var(--map-edge); }
+  .map-query { background: var(--map-base); outline: 1px solid var(--map-edge); }
+  .map-query input { color: var(--map-text); }
+  .map-query input::placeholder, .map-find-status, .area-summary, .map-find :is(small, em),
+  .map-safety-panel :is(p, dt) { color: var(--map-secondary); }
+  .area-count { color: var(--map-teal); }
+  .map-safety { --accent: var(--map-teal); }
+  .map-safety:is(.is-caution, [data-relation="buffer"]) { --accent: var(--map-warning); }
+  .map-safety:is(.is-alert, [data-relation="inside"], [data-relation="boundary"]) { --accent: var(--map-danger); }
+  .map-safety-panel button, .map-edit-hint button { color: #c9eaff; background: #234968; }
+  .map-alert-hint button:first-child { color: #ffb4b5; background: #542b36; }
+  .map-search-hint button:first-child { color: #9ef5ec; background: #14454d; }
+
+  .map-controls button:hover:enabled, .map-controls button:focus-visible,
+  .map-tools > button:hover, .map-tools summary:hover, .layer-list label:hover,
+  .map-navigator button:is(:hover, :focus-visible), .map-people__person-option:is(:hover, :focus-visible),
+  .map-safety-panel button:hover, .map-edit-hint button:hover, .map-safety summary:hover {
+    color: white;
+    background: #234966;
+  }
+  .map-tools > button[aria-pressed="true"], .map-tools details[open] summary {
+    color: var(--map-base);
+    background: var(--map-accent);
+  }
+  .map-find .active, .map-safety[open] summary {
+    color: var(--map-text);
+    background: #1b3852;
+    box-shadow: inset 3px 0 var(--map-accent);
+  }
+  :is(.map-tools, .map-controls, .map-navigator, .map-safety, .map-edit-hint, .map-people-layer) :is(button, summary, input):focus-visible,
+  .shared-map__surface:focus-visible, .map-inset:focus-visible {
+    outline: 2px solid #ffe18b;
+    outline-offset: -2px;
+  }
+  .map-tools :is(button[aria-pressed="true"], details[open] summary):focus-visible { outline-color: var(--map-base); }
+
+  .map-inset {
+    background: var(--map-base);
+    box-shadow: 0 0 0 4px var(--map-base), 0 0 0 5px var(--map-edge), 0 3px 12px #0007;
+    polygon { fill: #1c4056; stroke: #84b1c4; }
+    rect, circle { fill: #86a8bb; }
+    polyline { stroke: #d4bd8d; }
+    span { border-color: #9ae7ff; background: rgb(49 183 231 / 22%); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .personnel-marker[data-state="danger"]::before { animation: none; }
+  }
+  @media (forced-colors: active) {
+    .map-find .active, .map-tools > button[aria-pressed="true"], .map-tools details[open] summary,
+    .map-safety[open] summary, .map-inset span { outline: 2px solid Highlight; outline-offset: -2px; }
+    .site-plan__shell, .site-plan__building, .site-plan__warehouse, .site-plan__silo { fill: Canvas; stroke: CanvasText; }
+    .site-plan__rail, .site-plan__runway { stroke: CanvasText; }
+    .fence-polygon > polygon, .map-annotations polygon { fill: none; stroke: Highlight; }
+  }
+}

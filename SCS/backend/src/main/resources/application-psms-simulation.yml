@@ -1,0 +1,34 @@
+server:
+  address: 127.0.0.1
+  port: ${SCS_PSMS_SIM_PORT:18080}
+  forward-headers-strategy: none
+
+spring:
+  config:
+    activate:
+      on-profile: "psms-simulation & !server"
+  datasource:
+    url: ${SCS_PSMS_SIM_DB_URL:jdbc:postgresql://127.0.0.1:15432/scs_psms_sim}
+    username: ${SCS_PSMS_SIM_DB_USER:gaussdb}
+    password: ${SCS_PSMS_SIM_DB_PASSWORD:}
+
+app:
+  # 仿真联锁接口独立校验两种服务身份，服务仅绑定本机地址。
+  security:
+    enabled: false
+  demo:
+    seed-enabled: false
+    simulator-enabled: false
+  public-data:
+    enabled: false
+    backfill-enabled: false
+  interlock:
+    psms-simulation:
+      jwt-secret: ${SCS_PSMS_SIM_JWT_SECRET:}
+      callback-base-url: ${SCS_PSMS_SIM_CALLBACK_BASE_URL:http://127.0.0.1:18081}
+      callback-token: ${SCS_PSMS_SIM_CALLBACK_TOKEN:}
+      wms-base-url: ${SCS_PSMS_SIM_WMS_BASE_URL:}
+      wms-token: ${SCS_PSMS_SIM_WMS_TOKEN:}
+      chain-runner: ${SCS_PSMS_SIM_CHAIN_RUNNER:}
+      python: ${SCS_PSMS_SIM_PYTHON:python}
+      alarm-light-port: ${SCS_PSMS_SIM_ALARM_LIGHT_PORT:0}

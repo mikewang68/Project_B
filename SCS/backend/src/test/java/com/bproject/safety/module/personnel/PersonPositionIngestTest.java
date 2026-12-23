@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.bproject.safety.module.personnel.repository.PersonnelTrackRepository;
 import com.bproject.safety.module.personnel.service.PersonnelPositionService;
+import com.bproject.safety.support.siteplan.SitePlan;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -76,12 +77,19 @@ class PersonPositionIngestTest {
                 .andExpect(status().isOk());
     }
 
+    /** 站场窗口里的锚点（百分比），按位置服务的口径保留一位小数。 */
+    private static double[] spot(String anchor) {
+        double[] point = SitePlan.get().anchorXY(anchor);
+        return new double[]{Math.round(point[0] * 10.0) / 10.0, Math.round(point[1] * 10.0) / 10.0};
+    }
+
     @Test
-    @DisplayName("上报坐标落入装卸区 A：位置生效并按底图矩形推导区域")
+    @DisplayName("上报坐标落在钢筋仓库：位置生效，并按 CAD 分区推导出旧版区域名“装卸区 A”")
     void appliesPositionAndDerivesArea() throws Exception {
+        double[] bay = spot("warehouse-bay-03");
         mvc.perform(post(PATH).header("X-API-Key", KEY)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("{\"id\":\"P-ZHAO\",\"x\":20,\"y\":22,\"battery\":66,"
+                        .content(body("{\"id\":\"P-ZHAO\",\"x\":" + bay[0] + ",\"y\":" + bay[1] + ",\"battery\":66,"
                                 + "\"accuracy\":0.2}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.applied").value(1))
@@ -90,13 +98,23 @@ class PersonPositionIngestTest {
 
         PersonnelPositionService.LivePosition live = service.get("P-ZHAO");
         assertThat(live).isNotNull();
-        assertThat(live.x()).isEqualTo(20.0);
-        assertThat(live.y()).isEqualTo(22.0);
+        assertThat(live.x()).isEqualTo(bay[0]);
+        assertThat(live.y()).isEqualTo(bay[1]);
         assertThat(live.area()).isEqualTo("装卸区 A");
         assertThat(live.battery()).isEqualTo(66);
         // 精度 0.2m 落在优秀档；阈值是按 UWB 引擎标称精度构造的，现场可调
         assertThat(live.quality()).isEqualTo("优秀");
         assertThat(live.updatedAt()).isNotBlank();
+        var ledger = new com.bproject.safety.module.personnel.model.DemoPersonnel();
+        ledger.id = "P-ZHAO";
+        ledger.missingPosition = true;
+        var projected = service.overlay(ledger);
+        assertThat(projected.positionSource).isEqualTo("live");
+        assertThat(projected.positioningQuality).isEqualTo("优秀");
+        assertThat(projected.getX()).isEqualTo(bay[0]);
+        assertThat(projected.reportedAt).isEqualTo(live.updatedAt());
+        assertThat(ledger.reportedAt).isNull();
+        assertThat(ledger.getX()).isNull();
     }
 
     @Test
@@ -119,6 +137,13 @@ class PersonPositionIngestTest {
         PersonnelPositionService.LivePosition live = service.get("P-002");
         assertThat(live.x()).isEqualTo(0.0);
         assertThat(live.y()).isEqualTo(100.0);
+        var ledger = new com.bproject.safety.module.personnel.model.DemoPersonnel();
+        ledger.id = "P-002";
+        var projected = service.overlay(ledger);
+        assertThat(projected.positionSource).isEqualTo("unknown");
+        assertThat(projected.getX()).isNull();
+        assertThat(projected.coordinate).isNull();
+        assertThat(projected.lastUpdated).isNull();
         // 钳制后落在作业区之外，归入底图剩余可通行区域
         assertThat(live.area()).isEqualTo("车辆通道");
     }
@@ -143,7 +168,8 @@ class PersonPositionIngestTest {
     @Test
     @DisplayName("上报后首页地图与人员实时位置接口都返回新坐标（不是只写进内存没人看）")
     void ingestDrivesMapAndLiveEndpoints() throws Exception {
-        push("{\"id\":\"P-004\",\"x\":60,\"y\":20,\"battery\":88}");
+        double[] apron = spot("apron-bay-05");
+        push("{\"id\":\"P-004\",\"x\":" + apron[0] + ",\"y\":" + apron[1] + ",\"battery\":88}");
 
         String token = jwt("admin_01", new String[]{"ADMIN"}, "safety", now() + 3600);
 
@@ -154,8 +180,23 @@ class PersonPositionIngestTest {
         JsonNode chen = StreamSupport.stream(people.spliterator(), false)
                 .filter(p -> "P-004".equals(p.path("id").asText()))
                 .findFirst().orElseThrow();
-        assertThat(chen.path("x").asDouble()).isEqualTo(60.0);
-        assertThat(chen.path("y").asDouble()).isEqualTo(20.0);
+        assertThat(chen.path("x").asDouble()).isEqualTo(apron[0]);
+        assertThat(chen.path("y").asDouble()).isEqualTo(apron[1]);
+        String received = service.get("P-004").updatedAt();
+        java.time.OffsetDateTime.parse(received);
+        assertThat(chen.path("reportedAt").asText()).isEqualTo(received);
+        assertThat(chen.path("positionSource").asText()).isEqualTo("live");
+        assertThat(chen.path("braceletStatus").asText()).isEqualTo("在线");
+        assertThat(chen.path("lastUpdated").asText()).isEqualTo("实时");
+        assertThat(chen.hasNonNull("positioningQuality")).isFalse();
+        assertThat(chen.has("braceletId")).isFalse();
+        assertThat(chen.has("jobNo")).isFalse();
+
+        mvc.perform(get("/api/v1/personnel").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list[?(@.id=='P-004')].reportedAt").value(org.hamcrest.Matchers.contains(received)))
+                .andExpect(jsonPath("$.list[?(@.id=='P-004')].positionSource").value(org.hamcrest.Matchers.contains("live")))
+                .andExpect(jsonPath("$.list[?(@.id=='P-004')].positioningQuality").isEmpty());
 
         String liveJson = mvc.perform(get("/api/v1/personnel/live").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
@@ -164,7 +205,7 @@ class PersonPositionIngestTest {
         JsonNode chenLive = StreamSupport.stream(list.spliterator(), false)
                 .filter(p -> "P-004".equals(p.path("id").asText()))
                 .findFirst().orElseThrow();
-        assertThat(chenLive.path("x").asDouble()).isEqualTo(60.0);
+        assertThat(chenLive.path("x").asDouble()).isEqualTo(apron[0]);
         assertThat(chenLive.path("area").asText()).isEqualTo("龙门吊作业区");
     }
 

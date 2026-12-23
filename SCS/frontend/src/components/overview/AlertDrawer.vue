@@ -3,8 +3,8 @@ import { ElDrawer } from 'element-plus/es'
 import { Clock, Location, User } from '@element-plus/icons-vue'
 import type { OverviewAlert } from '@/types/overview'
 
-defineProps<{ modelValue: boolean; alert: OverviewAlert | undefined }>()
-defineEmits<{ 'update:modelValue': [value: boolean] }>()
+defineProps<{ modelValue: boolean; alert: OverviewAlert | undefined; locationLabel?: string; locationMessage?: string }>()
+defineEmits<{ 'update:modelValue': [value: boolean]; locate: [] }>()
 </script>
 
 <template>
@@ -37,6 +37,9 @@ defineEmits<{ 'update:modelValue': [value: boolean] }>()
         <div><i class="drawer-status-dot"></i><span><small>当前状态</small><b>{{ alert.status }}</b></span></div>
       </div>
 
+      <p role="status">{{ locationMessage || locationLabel }}</p>
+      <button v-if="locationLabel" class="el-button" type="button" @click="$emit('locate')">查看地图位置</button>
+
       <section class="drawer-timeline">
         <header><span>EVENT TIMELINE</span><h3>事件时间线</h3></header>
         <div v-for="(item, index) in alert.timeline" :key="`${item.time}-${item.title}`" class="timeline-item" :class="{ current: index === alert.timeline.length - 1 }">
@@ -46,7 +49,8 @@ defineEmits<{ 'update:modelValue': [value: boolean] }>()
         </div>
       </section>
 
-      <div class="drawer-notice">本阶段仅展示事件概览，完整处置闭环将在告警中心模块中实现。</div>
+      <RouterLink class="drawer-notice drawer-link" :to="{ path: '/alarms', query: { keyword: alert.id } }"
+        @click="$emit('update:modelValue', false)">前往告警中心查看处置详情 →</RouterLink>
     </template>
   </ElDrawer>
 </template>

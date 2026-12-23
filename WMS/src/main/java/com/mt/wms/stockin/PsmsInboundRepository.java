@@ -16,7 +16,7 @@ class PsmsInboundRepository {
             long companyId,long ownerId,String companyCode,String ownerCode,String projectId,String regionId,String planId,String workOrderId,
             OffsetDateTime expectedArrivalAt,String status,Long warehouseId,String warehouseCode,
             Long wmsOrderId,String wmsOrderCode,int lastSequence){}
-    record TaskLine(long id,String lineId,long goodId,String goodCode,String unit,BigDecimal plannedQty,
+    record TaskLine(long id,String lineId,long goodId,String goodCode,String goodName,String specification,String unit,BigDecimal plannedQty,
             BigDecimal receivedQty,BigDecimal remainingQty,String batchCode,String supplierCode,Long orderLineId){}
     record Delivery(String state,String lastError){}
     record Outbox(long id,String eventId,String taskId,String payload,int attempts,String leaseToken){}
@@ -59,6 +59,58 @@ class PsmsInboundRepository {
                 .param("w",warehouse).param("c",company).param("p",project).param("r",region).query(Long.class).optional().isEmpty())
             throw new PsmsInboundException(403,"PSMS_WAREHOUSE_SCOPE_MISMATCH","所选仓库不属于该调度任务的项目与区域");
     }
+    List<String> arrangementLocations(long company, long warehouse) {
+        return jdbc.sql("""
+                SELECT code FROM wms_location
+                WHERE company_id=:company AND warehouse_id=:warehouse AND status='ENABLED' ORDER BY code
+                """).param("company",company).param("warehouse",warehouse).query(String.class).list();
+    }
+    private static final String ASSIGNABLE_STAFF = """
+            SELECT u.id,u.display_name AS name,u.username FROM auth_user u
+            JOIN auth_user_warehouse uw ON uw.user_id=u.id AND uw.warehouse_id=:warehouse AND uw.revoked_at IS NULL
+            JOIN auth_user_owner uo ON uo.user_id=u.id AND uo.owner_id=:owner AND uo.revoked_at IS NULL
+            WHERE u.company_id=:company AND u.status='ENABLED' AND u.login_enabled=true
+            """;
+    List<PsmsInboundModels.StaffOption> arrangementStaff(long company, long warehouse, long owner) {
+        return jdbc.sql(ASSIGNABLE_STAFF+" ORDER BY u.display_name,u.id").param("company",company)
+                .param("warehouse",warehouse).param("owner",owner).query(PsmsInboundModels.StaffOption.class).list();
+    }
+    boolean lockArrangementStaff(long company, long warehouse, long owner, java.util.Set<Long> ids) {
+        return jdbc.sql(ASSIGNABLE_STAFF+" AND u.id IN (:ids) ORDER BY u.id FOR SHARE").param("company",company)
+                .param("warehouse",warehouse).param("owner",owner).param("ids",ids)
+                .query(PsmsInboundModels.StaffOption.class).list().size()==ids.size();
+    }
+    void saveArrangement(long task, PsmsInboundModels.ArrangementRequest request, long operator) {
+        jdbc.sql("""
+                INSERT INTO wms_psms_arrangement(task_id,leader_id,note,arranged_by)
+                VALUES(:task,:leader,:note,:operator)
+                """).param("task",task).param("leader",request.leaderId())
+                .param("note",request.note()).param("operator",operator).update();
+        for (long member : request.memberIds()) {
+            jdbc.sql("INSERT INTO wms_psms_arrangement_member(task_id,user_id) VALUES(:task,:user)")
+                    .param("task",task).param("user",member).update();
+        }
+    }
+    Optional<PsmsInboundModels.ArrangementView> arrangement(long task) {
+        record Header(String leaderName, String note, String arrangedBy, OffsetDateTime arrangedAt) {}
+        return jdbc.sql("""
+                SELECT leader.display_name AS leader_name,a.note,operator.display_name AS arranged_by,a.arranged_at
+                FROM wms_psms_arrangement a JOIN auth_user leader ON leader.id=a.leader_id
+                JOIN auth_user operator ON operator.id=a.arranged_by WHERE a.task_id=:task
+                """).param("task",task).query(Header.class).optional().map(header->{
+            var members=jdbc.sql("""
+                    SELECT u.display_name FROM wms_psms_arrangement_member m JOIN auth_user u ON u.id=m.user_id
+                    WHERE m.task_id=:task ORDER BY u.display_name,u.id
+                    """).param("task",task).query(String.class).list();
+            var locations=jdbc.sql("""
+                    SELECT l.line_id,p.code AS location_code FROM wms_psms_task_line l
+                    JOIN stockin_order_line s ON s.id=l.order_line_id
+                    JOIN wms_location p ON p.id=s.preferred_location_id WHERE l.task_id=:task ORDER BY l.id
+                    """).param("task",task).query(PsmsInboundModels.PlannedLocation.class).list();
+            return new PsmsInboundModels.ArrangementView(header.leaderName(),members,header.note(),
+                    header.arrangedBy(),header.arrangedAt(),locations);
+        });
+    }
     long insert(PsmsInboundModels.TaskRequest r,Scope s,String hash,String body,String project,String region){return jdbc.sql("""
             INSERT INTO wms_psms_task(source_system,task_id,version,event_id,request_hash,request_body,company_id,owner_id,
               company_code,owner_code,project_id,region_id,subsystem_code,plan_id,work_order_id,expected_arrival_at,status)
@@ -68,9 +120,10 @@ class PsmsInboundRepository {
     void insertLine(long task,PsmsInboundModels.TaskLineRequest l,long good){jdbc.sql("INSERT INTO wms_psms_task_line(task_id,line_id,good_id,good_code,unit,planned_qty,batch_code,supplier_code) VALUES(:t,:l,:g,:code,:u,:q,:b,:s)")
             .param("t",task).param("l",l.lineId()).param("g",good).param("code",l.goodCode()).param("u",l.unit()).param("q",l.plannedQty()).param("b",l.batchCode()).param("s",l.supplierCode()).update();}
     List<TaskLine> lines(long task){return jdbc.sql("""
-            SELECT l.id,l.line_id,l.good_id,l.good_code,l.unit,l.planned_qty,
+            SELECT l.id,l.line_id,l.good_id,l.good_code,g.name AS good_name,g.specification,l.unit,l.planned_qty,
               COALESCE(s.received_qty,0) AS received_qty,l.planned_qty-COALESCE(s.received_qty,0) AS remaining_qty,
               l.batch_code,l.supplier_code,l.order_line_id FROM wms_psms_task_line l
+              JOIN wms_good g ON g.id=l.good_id
               LEFT JOIN stockin_order_line s ON s.id=l.order_line_id WHERE l.task_id=:t ORDER BY l.id
             """).param("t",task).query(TaskLine.class).list();}
     void linkLine(long id,long orderLine){jdbc.sql("UPDATE wms_psms_task_line SET order_line_id=:o WHERE id=:id AND order_line_id IS NULL").param("id",id).param("o",orderLine).update();}
@@ -78,6 +131,46 @@ class PsmsInboundRepository {
         int changed=jdbc.sql("UPDATE wms_psms_task SET warehouse_id=:w,warehouse_code=:wc,wms_order_id=:o,wms_order_code=:oc,status='WAREHOUSE_CONFIRMED',updated_at=CURRENT_TIMESTAMP WHERE id=:id AND wms_order_id IS NULL")
                 .param("w",warehouse).param("wc",warehouseCode).param("o",order.id()).param("oc",order.orderCode()).param("id",id).update();
         if(changed!=1)throw PsmsInboundException.conflict("该任务已经确认，请刷新查看");
+    }
+    /** An inbound reservation belongs to a single original line. It cannot be repurposed by a later task. */
+    void bindPlacement(TaskRow task,long warehouse,TaskLine line,long orderLine,String location){
+        record Binding(long id,long warehouseId,long goodId,BigDecimal quantity,String batchCode,String code,String state,boolean overdue){}
+        var pending=jdbc.sql("""
+            SELECT r.id,r.warehouse_id,r.good_id,r.quantity,r.batch_code,p.code,r.state,r.expires_at<=clock_timestamp() AS overdue
+              FROM wms_psms_reservation r JOIN wms_location p ON p.id=r.location_id
+             WHERE r.company_id=? AND r.owner_id=? AND r.project_id=? AND r.region_id=? AND r.work_order_id=?
+               AND r.plan_id=? AND r.line_id=? AND r.purpose='IN' AND r.state IN ('HELD','BOUND') FOR UPDATE OF r
+            """).params(task.companyId,task.ownerId,task.projectId,task.regionId,task.workOrderId,task.planId,line.lineId)
+                .query(Binding.class).list();
+        if(pending.isEmpty())return;
+        var b=pending.get(0);
+        if(pending.size()!=1||b.warehouseId!=warehouse||b.goodId!=line.goodId||!b.code.equals(location)||
+           !b.batchCode.equals(line.batchCode)||line.plannedQty.compareTo(b.quantity)!=0||b.overdue||!"HELD".equals(b.state))
+            throw PsmsInboundException.conflict("目的仓位或明细与原预留不符、已过期或已绑定，请复核");
+        jdbc.sql("UPDATE wms_psms_reservation SET state='BOUND',inbound_line_id=?,updated_at=now() WHERE id=?")
+            .params(orderLine,b.id).update();
+    }
+    void checkPlacement(TaskRow task,long orderLine,String location){
+        record Site(long id,String kind,boolean blocked,String scenario){}
+        var p=jdbc.sql("""
+            SELECT p.id,p.location_kind AS kind,(p.status<>'ENABLED' OR a.status<>'ENABLED' OR p.lab_locked OR a.lab_isolated) AS blocked,
+              CASE WHEN t.scenario='NORMAL' AND t.level_m>=b.high_level_m THEN 'HIGH' ELSE t.scenario END AS scenario
+            FROM wms_location p JOIN wms_work_area a ON a.id=p.work_area_id LEFT JOIN wms_silo b ON b.location_id=p.id
+              LEFT JOIN wms_silo_state t ON t.silo_id=p.id
+            WHERE p.company_id=? AND p.warehouse_id=? AND p.code=? AND p.deleted_at IS NULL FOR UPDATE OF p
+            """).params(task.companyId,task.warehouseId,location).query(Site.class).optional()
+                .orElseThrow(()->PsmsInboundException.conflict("目的仓位不可用"));
+        if(p.blocked||!java.util.Set.of("STEEL_STORAGE","SILO").contains(p.kind)||
+            ("SILO".equals(p.kind)&&!"NORMAL".equals(p.scenario)))
+            throw PsmsInboundException.conflict("目的仓位未开放、处于隔离或仓况不允许收货");
+        int bad=jdbc.sql("""
+            SELECT count(*) FROM wms_psms_reservation r LEFT JOIN stockin_order_line sl ON sl.id=r.inbound_line_id
+            WHERE r.company_id=? AND r.warehouse_id=? AND r.purpose='IN' AND
+             ((r.inbound_line_id=? AND r.location_id<>?) OR
+              (r.location_id=? AND (r.state='HELD' AND r.expires_at>clock_timestamp()
+              OR r.state='BOUND' AND r.inbound_line_id<>? AND sl.received_qty<sl.planned_qty)))
+            """).params(task.companyId,task.warehouseId,orderLine,p.id,p.id,orderLine).query(Integer.class).single();
+        if(bad>0)throw PsmsInboundException.conflict("实收位置与原预留冲突，请核对");
     }
     void appendEvent(TaskRow task,PsmsInboundModels.InboundEvent event,String payload){
         int changed=jdbc.sql("UPDATE wms_psms_task SET status=:s,last_sequence=:seq,updated_at=CURRENT_TIMESTAMP WHERE id=:id AND last_sequence=:prev")

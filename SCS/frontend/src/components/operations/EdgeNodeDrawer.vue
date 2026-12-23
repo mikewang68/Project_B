@@ -128,6 +128,16 @@ async function runDiagnose(): Promise<void> {
         </dl>
 
         <div class="ops-section">
+          <h4>关联模块</h4>
+          <div class="ops-cross-links">
+            <RouterLink :to="{ path: '/rules' }">规则配置</RouterLink>
+            <RouterLink :to="{ path: '/fences' }">电子围栏</RouterLink>
+            <RouterLink :to="{ path: '/alarms', query: { keyword: node.id } }">节点相关告警</RouterLink>
+            <RouterLink :to="{ path: '/overview' }">安全态势地图</RouterLink>
+          </div>
+        </div>
+
+        <div class="ops-section">
           <h4>缓存分区</h4>
           <div v-for="p in node.cacheParts" :key="p.label" class="cache-part">
             <span>{{ p.label }}</span>

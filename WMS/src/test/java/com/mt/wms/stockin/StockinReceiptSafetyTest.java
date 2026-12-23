@@ -16,7 +16,7 @@ class StockinReceiptSafetyTest {
     private final BusinessSequenceService sequence=mock(BusinessSequenceService.class);
     private final PsmsReceiptRecorder psms=mock(PsmsReceiptRecorder.class);
     private final StockinReceiptIdempotency idempotency=mock(StockinReceiptIdempotency.class);
-    private final StockinService service=new StockinService(repository,tenants,sequence,psms,idempotency);
+    private final StockinService service=new StockinService(repository,tenants,sequence,psms,idempotency,mock(com.mt.wms.weighing.BulkWeighingService.class));
     private final WmsPrincipal user=new WmsPrincipal(1L,2L,"C","Company","u","User",List.of("ADMIN"),Set.of("stockin:write"),false);
     private final MockHttpSession session=new MockHttpSession();
     private final StockinModels.ReceiveRequest receipt=new StockinModels.ReceiveRequest("REQ",false,List.of(new StockinModels.ReceiveLineRequest(5L,BigDecimal.TEN,"L",null,List.of(),null)));

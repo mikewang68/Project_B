@@ -106,12 +106,14 @@ const rows = computed<Row[]>(() => zones.value.map((z) => {
     </header>
     <ul class="loading-area-list">
       <li v-for="area in fixedAreas" :key="area.code" :data-tone="area.personCount > 0 ? 'on' : 'off'">
-        <span class="loading-area-icon"><el-icon><UserFilled /></el-icon></span>
-        <div class="loading-area-main">
-          <b>{{ area.name }}</b>
-          <small>{{ area.personCount > 0 ? '人员在场' : '当前无人' }}</small>
-        </div>
-        <em>{{ area.personCount > 0 ? `${area.personCount} 人` : '无人' }}</em>
+        <RouterLink class="loading-area-link" :to="{ path: '/people', query: { area: area.name } }" :title="`查看 ${area.name} 人员定位`">
+          <span class="loading-area-icon"><el-icon><UserFilled /></el-icon></span>
+          <div class="loading-area-main">
+            <b>{{ area.name }}</b>
+            <small>{{ area.personCount > 0 ? '人员在场' : '当前无人' }}</small>
+          </div>
+          <em>{{ area.personCount > 0 ? `${area.personCount} 人` : '无人' }}</em>
+        </RouterLink>
       </li>
       <li v-if="empty" class="loading-area-empty">暂无区域数据</li>
     </ul>
@@ -122,14 +124,16 @@ const rows = computed<Row[]>(() => zones.value.map((z) => {
       </div>
       <ul class="loading-area-list loading-area-list--fence">
         <li v-for="fence in tempFences" :key="fence.code" data-tone="on">
-          <span class="loading-area-icon"><el-icon><Flag /></el-icon></span>
-          <div class="loading-area-main">
-            <b>{{ fence.name }}</b>
-            <small>
-              {{ fence.bufferCount > 0 ? `隔离带 ${fence.bufferCount} 人` : '核心区内' }}
-            </small>
-          </div>
-          <em>{{ fence.personCount > 0 ? `${fence.personCount} 人` : '无人' }}</em>
+          <RouterLink class="loading-area-link" :to="fence.fenceId ? { path: '/fences', query: { fence: fence.fenceId } } : '/fences'">
+            <span class="loading-area-icon"><el-icon><Flag /></el-icon></span>
+            <div class="loading-area-main">
+              <b>{{ fence.name }}</b>
+              <small>
+                {{ fence.bufferCount > 0 ? `隔离带 ${fence.bufferCount} 人` : '核心区内' }}
+              </small>
+            </div>
+            <em>{{ fence.personCount > 0 ? `${fence.personCount} 人` : '无人' }}</em>
+          </RouterLink>
         </li>
       </ul>
     </div>
@@ -152,6 +156,8 @@ const rows = computed<Row[]>(() => zones.value.map((z) => {
 .loading-area-list { list-style: none; margin: 0; padding: 0 16px 10px; display: grid; gap: 8px; }
 .loading-area-list li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
   background: rgba(148, 163, 184, 0.08); }
+.loading-area-link { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.loading-area-link:hover b { color: var(--color-primary); }
 .loading-area-icon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
   border-radius: 9px; background: rgba(148, 163, 184, 0.16); font-size: 18px; }
 .loading-area-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }

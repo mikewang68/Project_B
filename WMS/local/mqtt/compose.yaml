@@ -1,0 +1,23 @@
+name: wms-mqtt-local
+services:
+  broker:
+    environment:
+      COREFLUX_TELEMETRY: "off"
+    image: coreflux/coreflux-mqtt-broker@sha256:69d4aac02e76f8269a4313d8945bfa0992a81152bb0cabb06e9ef112cb12ded2
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - project-data:/etc/project
+    restart: "no"
+  hub:
+    image: coreflux/coreflux-hub@sha256:5b189bef6ccb6152f9f12ac6ea203dadbe2e216f888e17be3f25c57978e09e90
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - hub-data:/opt/coreflux-hub/data
+    depends_on:
+      - broker
+    restart: "no"
+volumes:
+  project-data:
+  hub-data:

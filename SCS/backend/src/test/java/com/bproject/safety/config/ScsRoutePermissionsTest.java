@@ -89,6 +89,11 @@ class ScsRoutePermissionsTest {
 
     assertEquals("safety:module:collision:execute", ScsRoutePermissions.required("POST", "/api/v1/collision/takeover"));
     assertEquals("safety:module:ops:execute", ScsRoutePermissions.required("POST", "/api/v1/ops/simulate"));
+    assertEquals("safety:person:detail:execute", ScsRoutePermissions.required("POST", "/api/v1/personnel/P-ZHAO/zone-review"));
+    assertEquals("safety:home:map:view", ScsRoutePermissions.required("GET", "/api/v1/psms/active-orders"));
+    assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/psms/work-orders/TL-GY000101/timeline"));
+    assertEquals("safety:module:ops:view", ScsRoutePermissions.required("GET", "/api/v1/psms/permits/P-101"));
+    assertEquals("safety:module:ops:execute", ScsRoutePermissions.required("POST", "/api/v1/psms/permits/requests"));
   }
 
   @Test

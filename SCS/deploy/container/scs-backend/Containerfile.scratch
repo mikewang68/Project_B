@@ -1,0 +1,31 @@
+# Optional offline scratch build for scs backend using an extracted Java 17 JRE rootfs layer.
+FROM scratch
+
+ARG GIT_COMMIT=unknown
+ARG BUILD_DATE=unknown
+ARG JAR_SHA256=unknown
+ARG RUNTIME_LAYER_SHA256=unknown
+
+LABEL org.opencontainers.image.title="scs-api" \
+      org.opencontainers.image.source="Project_B/SCS/backend" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      bpoc.scs.jar.sha256="${JAR_SHA256}" \
+      bpoc.runtime.layer.sha256="${RUNTIME_LAYER_SHA256}" \
+      bpoc.scs.rocketmq.removed="true"
+
+ENV HOME=/tmp \
+    PATH="/opt/java17/bin:/opt/java/openjdk/bin:/usr/lib/jvm/java-17/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    SERVER_ADDRESS=0.0.0.0 \
+    SERVER_PORT=18082 \
+    SPRING_PROFILES_ACTIVE=server \
+    TZ=Asia/Shanghai \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai -Djava.io.tmpdir=/tmp"
+
+WORKDIR /app
+COPY rootfs/ /
+COPY safety-gate-service.jar /app/safety-gate-service.jar
+
+EXPOSE 18082
+USER 65532:65532
+ENTRYPOINT ["/usr/bin/java", "-jar", "/app/safety-gate-service.jar"]

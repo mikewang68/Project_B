@@ -16,11 +16,19 @@ describe('collision adapter', () => {
   })
 
   it('maps pair risk, radar flag and steps', () => {
-    const pair = mapPair({ distance: 2.8, risk: '紧急', radarDown: false, steps: [{ id: 'plc', label: 'PLC', state: 'failed', detail: '超时' }] })
-    expect(pair.distance).toBe(2.8)
-    expect(pair.risk).toBe('紧急')
+    const pair = mapPair({ distance: 2.8, relSpeed: 1.2, radarQuality: 97, risk: '紧急', radarDown: false, steps: [{ id: 'plc', label: 'PLC', state: 'failed', detail: '超时' }] })
+    expect(pair).toMatchObject({ distance: 2.8, relSpeed: 1.2, radarQuality: 97, risk: '紧急' })
     expect(pair.steps[0]!.state).toBe('failed')
-    expect(mapPair(undefined).distance).toBe(12.6)
+  })
+
+  it('keeps missing readings distinct from zero', () => {
+    expect(mapPair({ distance: null, relSpeed: NaN })).toMatchObject({
+      distance: undefined, relSpeed: undefined, radarQuality: undefined, risk: '待确认',
+    })
+    expect(mapPair({ distance: 0, relSpeed: 0, radarQuality: 0 })).toMatchObject({
+      distance: 0, relSpeed: 0, radarQuality: 0,
+    })
+    expect(mapTrend({ points: [{ value: null }, { label: '现在', value: 0 }] })).toEqual([{ label: '现在', value: 0 }])
   })
 
   it('maps simulate result with nested device pair', () => {

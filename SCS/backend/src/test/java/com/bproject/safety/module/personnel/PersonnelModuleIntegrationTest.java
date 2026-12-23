@@ -54,6 +54,8 @@ class PersonnelModuleIntegrationTest {
     @Autowired
     private com.bproject.safety.module.personnel.service.PersonnelService personnelService;
     @Autowired
+    private com.bproject.safety.module.personnel.service.PersonnelZoneRiskService zoneRiskService;
+    @Autowired
     private PersonnelTrackRepository trackRepository;
 
     @BeforeEach
@@ -65,6 +67,7 @@ class PersonnelModuleIntegrationTest {
         ((InMemoryFenceRepository) fenceRepository).resetDemoData();
         ((InMemoryCollisionRepository) collisionRepository).resetDemoData();
         collisionService.resetAllPairs();
+        zoneRiskService.resetAll();
         trackRepository.clear();
     }
 
@@ -77,6 +80,100 @@ class PersonnelModuleIntegrationTest {
                 .andExpect(jsonPath("$.stats.online", is(6)))
                 .andExpect(jsonPath("$.stats.bandOffline", is(1)))
                 .andExpect(jsonPath("$.stats.lowBattery", greaterThanOrEqualTo(1)));
+    }
+
+    @Test
+    @DisplayName("人员列表：未关闭告警归集到 activeAlertIds，但不改变位置风险颜色")
+    void listOverlaysActiveAlertRiskByDedupKey() throws Exception {
+        InMemoryAlertRepository alerts = (InMemoryAlertRepository) alertRepository;
+        alerts.clearDemoData();
+        com.bproject.safety.module.alert.model.DemoAlert alert =
+                new com.bproject.safety.module.alert.model.DemoAlert();
+        alert.id = "ALM-TEST-PERSON";
+        alert.title = "测试人员越界";
+        alert.target = "测试对象（T-0001）";
+        alert.dedupKey = "PERSON_INTRUSION:P-ZHAO:SIM-DEMO-SCS-20261113-RULE-03";
+        alert.riskCode = com.bproject.safety.module.alert.model.RiskLevels.WARNING;
+        alert.statusCode = com.bproject.safety.module.alert.model.AlertStatuses.PENDING_CONFIRM;
+        alertRepository.save(alert);
+
+        mvc.perform(get("/api/v1/personnel").param("keyword", "赵磊"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list", hasSize(1)))
+                .andExpect(jsonPath("$.list[0].risk", is("正常")))
+                .andExpect(jsonPath("$.list[0].state", is("normal")))
+                .andExpect(jsonPath("$.list[0].activeAlertIds[0]", is("ALM-TEST-PERSON")));
+        // 陈晨初始不再硬编码高风险
+        mvc.perform(get("/api/v1/personnel").param("keyword", "陈晨"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list[0].risk", is("正常")))
+                .andExpect(jsonPath("$.list[0].state", is("normal")));
+    }
+
+    @Test
+    @DisplayName("人员空间风险：进入围栏标红，离开后变黄待复核，复核解除恢复正常并关闭关联告警")
+    void spatialAlertOverlayClearsAfterLeavingFence() throws Exception {
+        InMemoryAlertRepository alerts = (InMemoryAlertRepository) alertRepository;
+        alerts.clearDemoData();
+        var fence = fenceRepository.findAll().stream()
+                .filter(f -> !f.isDeleted && "危险区域".equals(f.kind) && f.polygon != null && f.polygon.size() >= 3)
+                .findFirst().orElseThrow();
+        double insideX = fence.polygon.stream().mapToDouble(p -> p.x()).average().orElseThrow();
+        double insideY = fence.polygon.stream().mapToDouble(p -> p.y()).average().orElseThrow();
+
+        com.bproject.safety.module.alert.model.DemoAlert alert =
+                new com.bproject.safety.module.alert.model.DemoAlert();
+        alert.id = "ALM-TEST-SPATIAL";
+        alert.title = "测试人员进入围栏";
+        alert.target = "测试对象（T-0002）";
+        alert.dedupKey = "PERSON_INTRUSION:P-ZHAO:" + fence.id;
+        alert.riskCode = com.bproject.safety.module.alert.model.RiskLevels.SEVERE;
+        alert.statusCode = com.bproject.safety.module.alert.model.AlertStatuses.PENDING_CONFIRM;
+        alertRepository.save(alert);
+
+        var person = personnelRepository.findById("P-ZHAO").orElseThrow();
+        person.x = insideX;
+        person.y = insideY;
+        person.riskCode = "NORMAL";
+        person.state = "normal";
+        personnelRepository.save(person);
+        mvc.perform(get("/api/v1/personnel").param("keyword", "赵磊"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list[0].risk", is("高风险")))
+                .andExpect(jsonPath("$.list[0].state", is("danger")))
+                .andExpect(jsonPath("$.list[0].zoneStatus", is("IN_DANGER")))
+                .andExpect(jsonPath("$.list[0].activeAlertIds[0]", is("ALM-TEST-SPATIAL")));
+
+        // 仍在危险区内：拒绝复核解除
+        mvc.perform(post("/api/v1/personnel/P-ZHAO/zone-review")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"尝试解除\"}"))
+                .andExpect(status().isUnprocessableEntity());
+
+        person.x = 95.0;
+        person.y = 5.0;
+        personnelRepository.save(person);
+        mvc.perform(get("/api/v1/personnel").param("keyword", "赵磊"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list[0].risk", is("关注")))
+                .andExpect(jsonPath("$.list[0].state", is("warning")))
+                .andExpect(jsonPath("$.list[0].zoneStatus", is("PENDING_REVIEW")))
+                .andExpect(jsonPath("$.list[0].activeAlertIds[0]", is("ALM-TEST-SPATIAL")));
+
+        // 离开后复核解除：恢复正常并同步关闭关联告警
+        mvc.perform(post("/api/v1/personnel/P-ZHAO/zone-review")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"operator\":\"张明\",\"note\":\"核查无误\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("NORMAL")))
+                .andExpect(jsonPath("$.reviewedBy", is("张明")))
+                .andExpect(jsonPath("$.closedAlertIds[0]", is("ALM-TEST-SPATIAL")));
+
+        mvc.perform(get("/api/v1/personnel").param("keyword", "赵磊"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list[0].risk", is("正常")))
+                .andExpect(jsonPath("$.list[0].state", is("normal")))
+                .andExpect(jsonPath("$.list[0].zoneStatus", is("NORMAL")));
+        org.assertj.core.api.Assertions.assertThat(alertRepository.findById("ALM-TEST-SPATIAL").orElseThrow().statusCode)
+                .isEqualTo(com.bproject.safety.module.alert.model.AlertStatuses.CLOSED);
     }
 
     @Test
@@ -108,11 +205,12 @@ class PersonnelModuleIntegrationTest {
     }
 
     @Test
-    @DisplayName("低电量模拟：赵磊电量降到 8、手环低电量（服务层，端点已随首页按钮移除）")
+    @DisplayName("低电量模拟：赵磊电量降到 8、手环低电量，且不改变位置风险颜色")
     void lowBattery() {
         var p = personnelService.simulateAbnormal("P-ZHAO", "lowBattery");
         org.assertj.core.api.Assertions.assertThat(p.battery).isEqualTo(8);
         org.assertj.core.api.Assertions.assertThat(p.getBraceletStatus()).isEqualTo("低电量");
+        org.assertj.core.api.Assertions.assertThat(p.state).isEqualTo("normal");
     }
 
     @Test

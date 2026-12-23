@@ -1,5 +1,6 @@
 package com.bproject.safety.module.alert.repository;
 
+import com.bproject.safety.module.alert.model.AlertEvidence;
 import com.bproject.safety.module.alert.model.AlertPageResult;
 import com.bproject.safety.module.alert.model.AlertStatuses;
 import com.bproject.safety.module.alert.model.DemoAlert;
@@ -77,5 +78,37 @@ class AlertRepositoryContractTest {
         assertThat(page.list()).allMatch(a -> RiskLevels.URGENT.equals(a.riskCode));
         assertThat(page.page()).isEqualTo(1);
         assertThat(page.pageSize()).isEqualTo(10);
+    }
+
+    @Test
+    @DisplayName("摄像头编号精确匹配 AI 证据，保留人员作为告警对象")
+    void matchesAiEvidenceCamera() {
+        DemoAlert alert = repository.findById("ALM-20260904-001").orElseThrow();
+        alert.target = "作业人员 P-1042";
+        alert.evidence = AlertEvidence.AiEvidence.of("helmet", List.of(), 95, "PPE", "CAM-099", "12:00");
+        repository.save(alert);
+        AlertQuery camera = AlertQuery.of("cam-099", null, null, null, null, null, null, null, null, null, null, null, null, 1, 10);
+        AlertQuery other = AlertQuery.of("CAM-09", null, null, null, null, null, null, null, null, null, null, null, null, 1, 10);
+        assertThat(repository.page(camera).list()).extracting(a -> a.target).containsExactly("作业人员 P-1042");
+        assertThat(repository.page(other).list()).extracting(a -> a.id).doesNotContain(alert.id);
+    }
+
+    @Test
+    @DisplayName("keyword 契约：设备/人员历史告警可按去重键中的主键检索")
+    void testKeywordMatchesDedupKeyParticipant() {
+        DemoAlert alert = new DemoAlert();
+        alert.id = "ALM-DEDUP-002";
+        alert.title = "转运车辆 07距离翻箱机 02过近";
+        alert.target = "转运车辆 07 / 翻箱机 02";
+        alert.dedupKey = "COLLISION:VEH-07:TIP-02";
+        alert.statusCode = AlertStatuses.PENDING_CONFIRM;
+        repository.save(alert);
+
+        AlertQuery byVehicle = AlertQuery.of("VEH-07", null, null, null, null, null, null, null, null, null, null, null, null, 1, 10);
+        AlertQuery byTipper = AlertQuery.of("TIP-02", null, null, null, null, null, null, null, null, null, null, null, null, 1, 10);
+        AlertQuery unrelated = AlertQuery.of("VEH-08", null, null, null, null, null, null, null, null, null, null, null, null, 1, 10);
+        assertThat(repository.page(byVehicle).list()).extracting(a -> a.id).contains("ALM-DEDUP-002");
+        assertThat(repository.page(byTipper).list()).extracting(a -> a.id).contains("ALM-DEDUP-002");
+        assertThat(repository.page(unrelated).list()).extracting(a -> a.id).doesNotContain("ALM-DEDUP-002");
     }
 }

@@ -31,6 +31,7 @@ class PsmsReceiptRecorder {
         for(var input:request.lines()){
             var line=lines.get(input.lineId());
             if(line==null)throw PsmsInboundException.conflict("收货行不属于该调度任务");
+            if(settings.exchange())repository.checkPlacement(task.get(),input.lineId(),input.locationCode());
             if(input.quantity().stripTrailingZeros().scale()>0||input.quantity().compareTo(line.remainingQty())>0)
                 throw PsmsInboundException.invalid("PSMS_QUANTITY_INVALID","调度收货必须为整数且不能超过剩余数量");
             long current=repository.validateGood(task.get().companyId(),task.get().ownerId(),new PsmsInboundModels.TaskLineRequest(line.lineId(),line.goodCode(),line.plannedQty(),line.unit(),line.batchCode(),line.supplierCode()));

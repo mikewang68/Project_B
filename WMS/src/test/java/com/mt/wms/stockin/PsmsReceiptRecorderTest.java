@@ -17,7 +17,7 @@ class PsmsReceiptRecorderTest {
     private PsmsInboundSettings settings(boolean enabled,String company,String owner,String project,String region){return new PsmsInboundSettings(enabled,"I".repeat(40),"O".repeat(40),company,owner,project,region);}
     private final PsmsReceiptRecorder recorder=new PsmsReceiptRecorder(repository,json,settings(true,"C","O","PROJECT","REGION"));
     private PsmsInboundRepository.TaskRow task(int sequence){return new PsmsInboundRepository.TaskRow(1,"T",1,"E","h","{}",10,20,"C","O","PROJECT","REGION","P","W",OffsetDateTime.now(),"WAREHOUSE_CONFIRMED",30L,"WH",40L,"R",sequence);}
-    private PsmsInboundRepository.TaskLine line(long id,String line,BigDecimal received){return new PsmsInboundRepository.TaskLine(id,line,id,"STEEL"+id,"捆",new BigDecimal("100"),received,new BigDecimal("100").subtract(received),null,null,id);}
+    private PsmsInboundRepository.TaskLine line(long id,String line,BigDecimal received){return new PsmsInboundRepository.TaskLine(id,line,id,"STEEL"+id,"螺纹钢","12 mm","捆",new BigDecimal("100"),received,new BigDecimal("100").subtract(received),null,null,id);}
     private StockinModels.ReceiveRequest request(BigDecimal qty,boolean over){return new StockinModels.ReceiveRequest("KEY",over,List.of(new StockinModels.ReceiveLineRequest(1L,qty,"L",null,null,null)));}
     @Test void warehouseAndSixtyFortyEventsHaveScopeStableLinesAndIncreasingSequence(){
         recorder.confirmed(task(0));

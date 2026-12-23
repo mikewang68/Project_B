@@ -52,6 +52,7 @@ public class InMemoryAiEventRepository implements AiEventRepository, DemoClearab
         return activeEvents()
                 .map(DemoAiEvent::copy)
                 .filter(e -> matchKeyword(q.keyword(), e))
+                .filter(e -> com.bproject.safety.module.ai.model.AiModelMapping.matches(q.model(), e.model))
                 .filter(e -> q.type() == null || q.type().equals(e.type))
                 .filter(e -> q.area() == null || q.area().equals(e.area))
                 .filter(e -> q.camera() == null || q.camera().equals(e.camera))

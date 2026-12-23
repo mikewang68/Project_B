@@ -2,12 +2,12 @@
 import { computed, onMounted } from 'vue'
 import { use } from 'echarts/core'
 import { PieChart } from 'echarts/charts'
-import { TooltipComponent } from 'echarts/components'
+import { GraphicComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEChart, softTooltip } from '@/composables/useEChart'
 import type { LevelCount } from '@/types/analytics'
 
-use([PieChart, TooltipComponent, CanvasRenderer])
+use([PieChart, TooltipComponent, GraphicComponent, CanvasRenderer])
 
 const props = defineProps<{ items: LevelCount[]; activeLevel: string | undefined }>()
 const emit = defineEmits<{ drill: [value: string] }>()

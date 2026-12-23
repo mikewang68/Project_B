@@ -34,6 +34,16 @@ class InventoryController {
     ApiResponse<List<InventoryModels.SerialView>> serials(Authentication auth, HttpSession session, HttpServletRequest request) {
         return ApiResponse.ok(service.serials(principal(auth), session), id(request));
     }
+    @GetMapping("/steel-locator/batches") @PreAuthorize("hasAuthority('inventory:read')")
+    ApiResponse<List<InventoryModels.BatchLocation>> batchLocations(@RequestParam String batchCode,
+            Authentication auth, HttpSession session, HttpServletRequest request) {
+        return ApiResponse.ok(service.batchLocations(batchCode, principal(auth), session), id(request));
+    }
+    @GetMapping("/steel-locator/labels") @PreAuthorize("hasAuthority('inventory:read')")
+    ApiResponse<List<InventoryModels.LabelLocation>> labelLocation(@RequestParam String serialCode,
+            Authentication auth, HttpSession session, HttpServletRequest request) {
+        return ApiResponse.ok(service.labelLocation(serialCode, principal(auth), session), id(request));
+    }
     @GetMapping("/replenishment-rules") @PreAuthorize("hasAuthority('inventory:read')")
     ApiResponse<List<InventoryModels.ReplenishmentRuleView>> replenishmentRules(Authentication auth, HttpSession session, HttpServletRequest request) {
         return ApiResponse.ok(service.replenishmentRules(principal(auth), session), id(request));

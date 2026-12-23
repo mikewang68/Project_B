@@ -1,5 +1,6 @@
 package com.bproject.safety.module.alert.repository;
 
+import com.bproject.safety.module.alert.model.AlertEvidence;
 import com.bproject.safety.module.alert.model.AlertPageResult;
 import com.bproject.safety.module.alert.model.AlertStatuses;
 import com.bproject.safety.module.alert.model.DemoAlert;
@@ -61,6 +62,7 @@ public class InMemoryAlertRepository implements AlertRepository, DemoClearableSt
                 .filter(a -> noMatchIfInvalid(q.status(), AlertStatuses.normalize(q.status()), a.statusCode))
                 .filter(a -> q.area() == null || q.area().equals(a.area))
                 .filter(a -> q.eventType() == null || q.eventType().equals(a.eventType))
+                .filter(a -> q.deviceCode() == null || q.deviceCode().equals(a.target))
                 .filter(a -> q.source() == null || q.source().equals(a.source))
                 // Phase A：责任人筛选同时支持 userCode（USR-*）、姓名快照（可能含角色前缀）
                 .filter(a -> q.assignee() == null
@@ -285,7 +287,8 @@ public class InMemoryAlertRepository implements AlertRepository, DemoClearableSt
             return true;
         }
         return contains(a.id, kw) || contains(a.title, kw) || contains(a.target, kw)
-                || contains(a.ruleId, kw) || contains(a.assignee, kw);
+                || contains(a.dedupKey, kw) || contains(a.ruleId, kw) || contains(a.assignee, kw)
+                || (a.evidence instanceof AlertEvidence.AiEvidence ai && kw.trim().equalsIgnoreCase(ai.camera()));
     }
 
     private boolean contains(String v, String kw) {

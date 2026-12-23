@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import { Close, WarningFilled } from '@element-plus/icons-vue'
 import { ElDrawer } from 'element-plus/es'
 import RiskBadge from '@/components/shared/RiskBadge.vue'
@@ -7,9 +8,17 @@ import AlertEvidence from './AlertEvidence.vue'
 import AlertLinkageStatus from './AlertLinkageStatus.vue'
 import AlertTimeline from './AlertTimeline.vue'
 import AlertActionBar from './AlertActionBar.vue'
-import type { AlertEvent } from '@/types/alert'
+import AlertLocationMiniMap from './AlertLocationMiniMap.vue'
+import AlertReviewPack from './AlertReviewPack.vue'
+import SLAIndicator from './SLAIndicator.vue'
+import type { AlertEvent, AlertStatus } from '@/types/alert'
+import type { AiEvent } from '@/types/ai'
+import { alertPhotoUrl } from '@/api/http'
+import { aiEventApi } from '@/api/aiEvents'
+import { canonicalModelIdForRuntime } from '@/adapters/aiModelLink'
+import { useAuthStore } from '@/stores/auth'
 
-defineProps<{ modelValue: boolean; alert: AlertEvent | undefined; detailLoading?: boolean; actionPending?: boolean }>()
+const props = defineProps<{ modelValue: boolean; alert: AlertEvent | undefined; detailLoading?: boolean; actionPending?: boolean }>()
 const emit = defineEmits<{
   'update:modelValue': [v: boolean]
   confirm: []
@@ -23,55 +32,165 @@ const emit = defineEmits<{
   'simulate-fail': []
   takeover: []
   'open-rule': [ruleId: string]
+  locate: []
 }>()
+
+const progressText: Record<AlertStatus, string> = {
+  待确认: '等待确认告警', 已确认: '等待派单', 待派单: '等待派单', 待处理: '等待现场处理',
+  处理中: '现场处置进行中', 已升级: '升级后继续处置', 待复核: '处置结果已提交，等待复核', 已关闭: '处置已办结',
+}
+
+const progress = computed(() => {
+  const alert = props.alert
+  if (!alert) return ''
+  if (alert.status === '待处理') {
+    if (alert.mobileStage === 'ACCEPTED') return '已接单，等待到场'
+    if (alert.mobileStage === 'ARRIVED') return '已到场，等待开始处理'
+  }
+  return progressText[alert.status]
+})
+
+const deadline = computed(() => {
+  const value = props.alert?.slaDeadline
+  if (!value) return undefined
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? undefined : date.toLocaleString('zh-CN', { hour12: false })
+})
 
 function duration(sec: number): string {
   if (!sec) return '瞬时'
   return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`
 }
+
+// 告警 → AI 原始事件反向查找：AI 复核确认生成的告警可回到原始 AI 识别事件
+const auth = useAuthStore()
+const canViewAi = computed(() => auth.canPage('/ai'))
+const linkedAiEvent = ref<AiEvent>()
+let linkedAiRequest = 0
+watch(
+  [() => props.modelValue, () => props.alert?.id, () => props.alert?.source, () => props.alert?.evidence?.kind, canViewAi],
+  ([open, id, source, evidenceKind, allowed]) => {
+    const token = ++linkedAiRequest
+    if (!allowed || !open || !id || (source !== 'AI违规' && evidenceKind !== 'ai')) {
+      linkedAiEvent.value = undefined
+      return
+    }
+    linkedAiEvent.value = undefined
+    void aiEventApi.getAiEventByAlert(id)
+      .then((event) => { if (token === linkedAiRequest) linkedAiEvent.value = event })
+      .catch(() => {
+        // 无关联原始事件或当前账号无 AI 模块权限时保留普通入口
+      })
+  },
+  { immediate: true },
+)
+
+/** 告警 → 业务模块深链：与地图定位互补，直接把用户带到人员定位 / 设备防碰撞 / 电子围栏 / AI 原始事件与摄像头诊断。 */
+const relatedLinks = computed(() => {
+  const alert = props.alert
+  if (!alert) return [] as Array<{ label: string; to: { path: string; query: Record<string, string> } }>
+  const links: Array<{ label: string; to: { path: string; query: Record<string, string> } }> = []
+  const key = (alert.dedupKey ?? '').trim()
+  const collision = /^COLLISION:([^:]+):([^:]+)$/.exec(key)
+  if (collision) {
+    links.push({ label: `设备防碰撞 · ${collision[1]}`, to: { path: '/devices', query: { device: collision[1]! } } })
+  }
+  const person = /^PERSON_(?:INTRUSION|BUFFER_WARNING):([^:]+)(?::([^:]+))?$/.exec(key)
+  if (person) {
+    links.push({ label: `人员定位 · ${person[1]}`, to: { path: '/people', query: { person: person[1]! } } })
+    if (person[2]) links.push({ label: `电子围栏 · ${person[2]}`, to: { path: '/fences', query: { fence: person[2]! } } })
+  }
+  if (linkedAiEvent.value) {
+    links.push({ label: `AI 原始事件 · ${linkedAiEvent.value.id}`, to: { path: '/ai', query: { eventId: linkedAiEvent.value.id } } })
+    const modelId = canonicalModelIdForRuntime(linkedAiEvent.value.model)
+    if (modelId) links.push({ label: `AI 模型 · ${modelId}`, to: { path: '/ai/models', query: { model: modelId } } })
+  } else if (alert.source === 'AI违规') {
+    links.push({ label: 'AI违规识别', to: { path: '/ai', query: {} } })
+  }
+  const rawCamera = linkedAiEvent.value?.camera
+    ?? (alert.evidence?.kind === 'ai' ? alert.evidence.camera : '')
+  const cameraId = (rawCamera ?? '').trim().toUpperCase()
+  if (/^CAM-\d{2}$/.test(cameraId)) {
+    links.push({ label: `摄像头诊断 · ${cameraId}`, to: { path: '/operations', query: { device: cameraId } } })
+  }
+  return links.filter(link => auth.canPage(link.to.path))
+})
 </script>
 
 <template>
-  <ElDrawer :model-value="modelValue" size="680px" :with-header="false" class="alert-detail-drawer"
+  <ElDrawer :model-value="modelValue" size="min(680px, 100%)" title="告警详情" :with-header="false" class="alert-detail-drawer"
     @update:model-value="emit('update:modelValue', $event)">
     <template v-if="alert">
       <header class="alert-drawer-header">
         <div class="alert-drawer-header__main">
-          <span>ALERT DETAIL</span>
           <h2>{{ alert.title }}</h2>
           <p>{{ alert.id }}<em v-if="alert.upgradedFrom"> · 由{{ alert.upgradedFrom }}升级</em></p>
         </div>
         <div class="alert-drawer-header__badges">
           <RiskBadge :risk="alert.risk" />
-          <AlertStatusBadge :status="alert.status" />
           <button type="button" aria-label="关闭" @click="emit('update:modelValue', false)"><el-icon><Close /></el-icon></button>
         </div>
       </header>
 
       <div v-loading="detailLoading" class="alert-drawer-scroll">
+        <dl class="alert-drawer-overview" aria-label="处置概况">
+          <div><dt>状态</dt><dd><AlertStatusBadge :status="alert.status" /></dd></div>
+          <div><dt>责任人</dt><dd>{{ alert.assignee }}</dd></div>
+          <div>
+            <dt>处置时限</dt>
+            <dd>
+              <SLAIndicator :closed="alert.status === '已关闭'" :remaining-sec="alert.slaRemainingSec" :deadline="alert.slaDeadline" />
+              <time v-if="deadline" :datetime="alert.slaDeadline ?? undefined">{{ deadline }}</time>
+            </dd>
+          </div>
+          <div><dt>处置进度</dt><dd>{{ progress }}</dd></div>
+        </dl>
+
+        <AlertReviewPack :key="alert.id" :event-id="alert.id" />
+
+        <AlertLocationMiniMap :alert="alert" @locate="emit('locate')" />
+
         <dl class="alert-base-grid">
           <div><dt>发生时间</dt><dd>{{ alert.time }}</dd></div>
           <div><dt>区域</dt><dd>{{ alert.area }}</dd></div>
           <div><dt>对象</dt><dd>{{ alert.target }}</dd></div>
           <div><dt>来源</dt><dd>{{ alert.source }}</dd></div>
-          <div><dt>责任人</dt><dd :class="{ unassigned: alert.assignee === '待分配' }">{{ alert.assignee }}</dd></div>
           <div><dt>持续时间</dt><dd>{{ duration(alert.durationSec) }}</dd></div>
-          <div><dt>规则编号</dt><dd><button type="button" class="rule-link" @click="emit('open-rule', alert.ruleId)">{{ alert.ruleId }} ↗</button></dd></div>
-          <div><dt>规则版本</dt><dd>{{ alert.ruleVersion }}</dd></div>
+          <div><dt>规则编号</dt><dd>
+            <button v-if="alert.ruleId" type="button" class="rule-link" @click="emit('open-rule', alert.ruleId)">{{ alert.ruleId }} ↗</button>
+            <span v-else class="alert-muted">未关联规则</span>
+          </dd></div>
+          <div><dt>规则版本</dt><dd>{{ alert.ruleVersion || '—' }}</dd></div>
+          <div class="wide"><dt>地图定位</dt><dd><button type="button" class="rule-link" @click="emit('locate')">在安全态势地图中查看 ↗</button></dd></div>
+          <div v-if="relatedLinks.length" class="wide"><dt>关联业务</dt><dd class="alert-related-links">
+            <RouterLink v-for="link in relatedLinks" :key="link.label" :to="link.to">{{ link.label }} ↗</RouterLink>
+          </dd></div>
           <div v-if="alert.confirmUser" class="wide"><dt>确认人 / 时间</dt><dd>{{ alert.confirmUser }} · {{ alert.confirmTime }}</dd></div>
-          <div v-if="alert.acceptTime" class="wide"><dt>接单时间</dt><dd>{{ alert.acceptTime }}</dd></div>
+          <div v-if="alert.acceptedAt"><dt>接单时间</dt><dd>{{ alert.acceptedAt.slice(11, 19) }}</dd></div>
+          <div v-if="alert.arrivedAt"><dt>到场时间</dt><dd>{{ alert.arrivedAt.slice(11, 19) }}</dd></div>
+          <div v-if="alert.acceptTime"><dt>{{ alert.acceptedAt ? '开始处理时间' : '接单时间' }}</dt><dd>{{ alert.acceptTime }}</dd></div>
         </dl>
 
         <AlertEvidence :evidence="alert.evidence" />
+        <section v-if="alert.evidence?.kind === 'system-metric' && alert.evidence.photos?.length" class="alert-treatment-record">
+          <h4>填报照片</h4>
+          <div v-for="photo in alert.evidence.photos" :key="photo.id" class="alert-treatment-record__row">
+            <a :href="alertPhotoUrl(alert.id, photo.id)" target="_blank" rel="noopener">
+              <img :src="alertPhotoUrl(alert.id, photo.id)" :alt="photo.name" width="96" height="72" loading="lazy" />
+            </a>
+            <span>{{ photo.name }} · {{ photo.uploadedBy }} · {{ photo.uploadedAt }}</span>
+          </div>
+        </section>
 
         <template v-if="alert.linkageAvailable">
-          <div v-if="!alert.linkageFinished && !alert.linkageFailed && alert.risk === '紧急'" class="linkage-demo-bar">
+          <div v-if="!alert.soundLightOnly && !alert.linkageFinished && !alert.linkageFailed && alert.risk === '紧急'"
+            v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:alarms', action: 'CONFIRM' }" class="linkage-demo-bar">
             <el-icon><WarningFilled /></el-icon>
             <span>联动演示：可走正常联动，或模拟 PLC 回执失败场景</span>
             <button type="button" @click="emit('simulate-fail')">模拟联动失败</button>
           </div>
           <AlertLinkageStatus :steps="alert.linkage" :failed="!!alert.linkageFailed"
-            :finished="!!alert.linkageFinished" :takeover="!!alert.takeover" @takeover="emit('takeover')" />
+            :finished="!!alert.linkageFinished" :takeover="!!alert.takeover" :sound-light-only="alert.soundLightOnly" @takeover="emit('takeover')" />
         </template>
 
         <section v-if="alert.treatment" class="alert-treatment-record">
@@ -80,7 +199,13 @@ function duration(sec: number): string {
             <span v-for="m in alert.treatment.measures" :key="m">{{ m }}</span>
           </div>
           <div class="alert-treatment-record__row"><small>结果</small><b>{{ alert.treatment.result }}</b></div>
-          <div class="alert-treatment-record__row"><small>附件</small><b>{{ alert.treatment.attachment }}</b></div>
+          <div v-if="alert.treatment.attachment" class="alert-treatment-record__row"><small>附件</small><b>{{ alert.treatment.attachment }}</b></div>
+          <div v-for="photo in alert.treatment.photos" :key="photo.id" class="alert-treatment-record__row">
+            <a :href="alertPhotoUrl(alert.id, photo.id)" target="_blank" rel="noopener">
+              <img :src="alertPhotoUrl(alert.id, photo.id)" :alt="photo.name" width="96" height="72" loading="lazy" />
+            </a>
+            <span>{{ photo.name }} · {{ photo.uploadedBy }} · {{ photo.uploadedAt }}</span>
+          </div>
           <div class="alert-treatment-record__row"><small>处置人 / 时间</small><b>{{ alert.treatment.handler }} · {{ alert.treatment.submitTime }}</b></div>
           <div v-if="alert.treatment.note" class="alert-treatment-record__row"><small>备注</small><b>{{ alert.treatment.note }}</b></div>
         </section>

@@ -34,16 +34,43 @@ public class DemoPersonnel {
     /** 相对安全地图百分比坐标。 */
     public double x;
     public double y;
+    /** JDBC getDouble 会把 NULL 读成零。仅对外投影时省略不完整的坐标对。 */
+    public transient boolean missingPosition;
+
+    public Double getX() {
+        return missingPosition ? null : x;
+    }
+
+    public Double getY() {
+        return missingPosition ? null : y;
+    }
+
     /** 展示用坐标文案。 */
     public String coordinate;
     public double distanceToday;
     public int alertsToday;
     public String lastUpdated;
+    /** 实时定位上报实际接收时间（ISO），只读投影字段，不参与人员台账持久化。 */
+    public String reportedAt;
+    /** 定位来源：live / snapshot / expired / unknown，只读投影字段。 */
+    public String positionSource;
     public OffsetDateTime updatedAt;
     /** 逻辑删除标记（true 为已删除，查询统一过滤）。 */
     public boolean isDeleted = false;
     /** 关联的未关闭告警编号摘要（不复制完整 Alert）。 */
     public List<String> activeAlertIds;
+
+    /** 位置风险（只读投影，见 PersonnelZoneRiskService）：NORMAL/IN_DANGER/IN_BUFFER/PENDING_REVIEW/BUFFER_RECOVERING。 */
+    public String zoneStatus;
+    public String zoneStatusLabel;
+    /** 触发当前位置风险的围栏名称。 */
+    public String zoneFence;
+    /** 离开缓冲区后距自动恢复的剩余秒数。 */
+    public Integer zoneRecoverInSeconds;
+    /** 是否需要值班员复核解除。 */
+    public Boolean zoneReviewRequired;
+    public String zoneLastReviewBy;
+    public String zoneLastReviewAt;
 
     /** 种子基线（用于异常模拟后恢复，均为机器 code）。 */
     public transient int baseBattery;
@@ -108,13 +135,23 @@ public class DemoPersonnel {
         p.state = state;
         p.x = x;
         p.y = y;
+        p.missingPosition = missingPosition;
         p.coordinate = coordinate;
         p.distanceToday = distanceToday;
         p.alertsToday = alertsToday;
         p.lastUpdated = lastUpdated;
+        p.reportedAt = reportedAt;
+        p.positionSource = positionSource;
         p.updatedAt = updatedAt;
         p.isDeleted = isDeleted;
         p.activeAlertIds = activeAlertIds == null ? null : new java.util.ArrayList<>(activeAlertIds);
+        p.zoneStatus = zoneStatus;
+        p.zoneStatusLabel = zoneStatusLabel;
+        p.zoneFence = zoneFence;
+        p.zoneRecoverInSeconds = zoneRecoverInSeconds;
+        p.zoneReviewRequired = zoneReviewRequired;
+        p.zoneLastReviewBy = zoneLastReviewBy;
+        p.zoneLastReviewAt = zoneLastReviewAt;
         p.baseBattery = baseBattery;
         p.baseBraceletStatusCode = baseBraceletStatusCode;
         p.basePositioningQuality = basePositioningQuality;

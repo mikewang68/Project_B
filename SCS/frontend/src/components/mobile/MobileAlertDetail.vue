@@ -1,53 +1,91 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es'
-import { ArrowLeft, Location, Promotion } from '@element-plus/icons-vue'
+import { ArrowLeft, Promotion } from '@element-plus/icons-vue'
+import { useMapPositions } from '@/composables/useMapPositions'
 import SafetyMapCanvas from '@/components/shared/SafetyMapCanvas.vue'
 import AlertEvidence from '@/components/alerts/AlertEvidence.vue'
 import AlertTimeline from '@/components/alerts/AlertTimeline.vue'
 import MobileTreatmentForm from './MobileTreatmentForm.vue'
 import MobileEscalateDialog from './MobileEscalateDialog.vue'
 import { useIncidentStore } from '@/stores/incident'
-import type { EquipmentPoint, PersonnelPoint } from '@/types/overview'
-import type { FenceRecord } from '@/types/fence'
+import { useAuthStore } from '@/stores/auth'
+import type { OverviewMapDto } from '@/types/overview'
 import type { AlertRisk } from '@/types/alert'
+import type { IncidentStatus } from '@/types/incident'
+import { mobileApi } from '@/api/mobile'
+import { overviewApi } from '@/api/overview'
+import { mapFences } from '@/adapters/overview'
+import { missingAlertLocation, resolveAlertLocation } from '@/adapters/alertLocation'
 
 const route = useRoute()
 const router = useRouter()
 const store = useIncidentStore()
-const detailId = String(route.params.id)
+const auth = useAuthStore()
+const detailId = computed(() => String(route.params.id))
 const acting = ref(false)
 
-// 列表已有投影，打开详情时再拉一次权威详情（证据/时间线/联动以后端为准）
-onMounted(() => {
-  void store.loadDetail(detailId).catch((cause: unknown) => {
-    ElMessage.error(cause instanceof Error ? cause.message : '详情加载失败')
-  })
-})
-
-const incident = computed(() => store.byId(detailId))
+const incident = computed(() => store.byId(detailId.value))
+const waitingForDispatch = computed(() => incident.value && ['待确认', '待派单', '已确认'].includes(incident.value.alertStatus))
 const showForm = ref(false)
 const escalateOpen = ref(false)
 
-const miniFences: FenceRecord[] = [
-  { id: 'F-MINI', name: '风险区域', kind: '危险区域', tone: 'danger', area: '', version: 'v3.3', status: '已生效', effectiveAt: '', expiresAt: '', teams: '', approver: '', edgeSynced: 4, edgeTotal: 4, polygon: [{ x: 38, y: 5 }, { x: 69, y: 5 }, { x: 69, y: 40 }, { x: 38, y: 40 }], nodes: [] },
-]
+const stepText: Record<IncidentStatus, string> = {
+  待接单: '等待班组接单', 已接单: '等待确认到场', 已到场: '等待开始现场处理',
+  处理中: '现场处置与填报结果', 待复核: '等待安监复核', 已关闭: '处置已办结',
+}
+const currentStep = computed(() => {
+  const current = incident.value
+  if (!current) return ''
+  if (current.alertStatus === '待确认') return '等待确认告警'
+  if (waitingForDispatch.value) return '等待调度派单'
+  return stepText[current.status]
+})
 
-const mapPeople = computed<PersonnelPoint[]>(() => {
-  if (!incident.value) return []
-  return [{
-    id: 'target', name: incident.value.target.split('（')[0] ?? incident.value.target, team: incident.value.area,
-    status: '在线', battery: 80, area: incident.value.area,
-    risk: incident.value.risk === '一般' || incident.value.risk === '预警' ? '关注' : '高风险',
-    state: incident.value.risk === '一般' || incident.value.risk === '预警' ? 'warning' : 'danger',
-    x: incident.value.pos.x, y: incident.value.pos.y,
-  }]
+const mapOpen = ref(true)
+const map = shallowRef<OverviewMapDto>()
+const mapLoading = ref(false)
+const locateRequest = ref(0)
+const fences = computed(() => mapFences(map.value))
+const mapPeople = useMapPositions(() => map.value?.people ?? [])
+const location = computed(() => incident.value && resolveAlertLocation(incident.value, {
+  people: mapPeople.value, equipment: map.value?.equipment ?? [], fences: fences.value,
+}, locateRequest.value))
+const locationMessage = computed(() => {
+  if (location.value || mapLoading.value) return ''
+  return map.value ? missingAlertLocation : '地图数据暂不可用，无法定位该告警。'
 })
-const mapEquipment = computed<EquipmentPoint[]>(() => {
-  if (!incident.value || incident.value.evidence.kind !== 'collision') return []
-  return [{ id: 'eq', name: '风险设备', type: 'vehicle', state: 'warning', x: Math.min(92, incident.value.pos.x + 8), y: incident.value.pos.y }]
-})
+
+watch(detailId, id => {
+  showForm.value = false
+  escalateOpen.value = false
+  mapOpen.value = true
+  void store.loadDetail(id).catch((cause: unknown) => {
+    if (id === detailId.value) ElMessage.error(cause instanceof Error ? cause.message : '详情加载失败')
+  })
+}, { immediate: true })
+
+watch([detailId, mapOpen], async ([, open], _, onCleanup) => {
+  map.value = undefined
+  if (!open) return
+  locateRequest.value++
+  let active = true
+  onCleanup(() => { active = false })
+  mapLoading.value = true
+  try {
+    const data = await overviewApi.getMap()
+    if (active) map.value = data
+  } catch {
+    // 获取当前地图失败时，仍可单独显示告警记录点。
+  } finally {
+    if (active) mapLoading.value = false
+  }
+}, { immediate: true })
+
+function toggleMap(event: Event) {
+  mapOpen.value = (event.currentTarget as HTMLDetailsElement).open
+}
 
 async function runAction(work: () => Promise<void>, success: string): Promise<void> {
   acting.value = true
@@ -89,6 +127,13 @@ function reviewClose(): void {
   if (!incident.value) return
   void runAction(() => store.reviewClose(incident.value!.id), '复核通过，事件已关闭')
 }
+function confirm(): void {
+  void runAction(async () => {
+    const id = detailId.value
+    await mobileApi.confirm(id)
+    await store.loadDetail(id)
+  }, '告警已确认，等待派单')
+}
 async function onSubmitted(): Promise<void> {
   showForm.value = false
   if (incident.value) await store.loadDetail(incident.value.id).catch(() => undefined)
@@ -98,35 +143,71 @@ async function onSubmitted(): Promise<void> {
 <template>
   <div v-if="incident" class="m-detail">
     <header class="m-detail__head">
-      <button type="button" class="m-back" @click="router.back()"><el-icon><ArrowLeft /></el-icon></button>
+      <button type="button" class="m-back" aria-label="返回" @click="router.back()"><el-icon><ArrowLeft /></el-icon></button>
       <div>
         <h2>{{ incident.title }}</h2>
         <p>
           <span class="m-risk-tag">{{ incident.risk }}</span>
-          <span class="m-status-tag" :data-tone="incident.status">{{ incident.status }}</span>
+          <span class="m-status-tag" :data-tone="incident.status">{{ waitingForDispatch ? incident.alertStatus : incident.status }}</span>
           <span class="m-source">{{ incident.source }}</span>
         </p>
       </div>
     </header>
 
-    <section class="m-info-card">
+    <section class="m-info-card m-current-stage">
+      <h3>当前步骤</h3>
+      <p>{{ currentStep }}</p>
       <dl>
-        <div><dt>事件编号</dt><dd class="mono">{{ incident.id }}</dd></div>
-        <div><dt>发生时间</dt><dd>{{ incident.time }}</dd></div>
-        <div><dt>区域</dt><dd>{{ incident.area }}</dd></div>
-        <div><dt>对象</dt><dd>{{ incident.target }}</dd></div>
         <div><dt>责任人</dt><dd>{{ incident.assignee }}</dd></div>
-        <div><dt>距当前位置</dt><dd>{{ incident.distanceM }}m（Demo 估算）</dd></div>
-        <div v-if="incident.acceptTime"><dt>接单时间</dt><dd>{{ incident.acceptTime }}</dd></div>
-        <div v-if="incident.arriveTime"><dt>到场时间</dt><dd>{{ incident.arriveTime }}</dd></div>
+        <div><dt>区域</dt><dd>{{ incident.area }}</dd></div>
       </dl>
     </section>
 
-    <section class="m-info-card">
-      <h4><el-icon><Location /></el-icon>事件位置</h4>
-      <div class="m-mini-map">
-        <SafetyMapCanvas :people="mapPeople" :equipment="mapEquipment" :fences="miniFences" :show-equipment="true" />
+    <section v-if="incident.photos.length" class="m-info-card m-result-card">
+      <h4>现场照片</h4>
+      <div class="m-upload__list">
+        <div v-for="photo in incident.photos" :key="photo.id" class="m-upload__item">
+          <a v-if="photo.thumb !== 'mock'" :href="photo.thumb" target="_blank" rel="noopener" :aria-label="'查看原图 ' + photo.name">
+            <img :src="photo.thumb" :alt="photo.name" width="96" height="72" loading="lazy" />
+          </a>
+          <div><b>{{ photo.name }}</b><small v-if="photo.uploadedBy">{{ photo.uploadedBy }} · {{ photo.time }}</small></div>
+        </div>
       </div>
+    </section>
+
+    <!-- 处置中：处置表单 -->
+    <MobileTreatmentForm
+      v-if="incident.status === '处理中' && showForm"
+      :incident-id="incident.id"
+      @submitted="onSubmitted"
+    />
+
+    <section v-if="incident.status === '待复核' || (incident.status === '已关闭' && incident.submitTime)" class="m-info-card m-result-card">
+      <h4>已提交处置结果</h4>
+      <p><b>处置措施：</b>{{ incident.measures.length ? incident.measures.join('、') : '—' }}</p>
+      <p><b>处置结果：</b>{{ incident.siteNote || '—' }}</p>
+      <p v-if="incident.note"><b>备注：</b>{{ incident.note }}</p>
+      <button
+        v-if="incident.status === '待复核'"
+        v-permission="{ permission: 'safety:module:alert:approve', menu: 'SCS:mobile-alerts', action: 'CONFIRM' }"
+        type="button"
+        class="m-btn m-btn--primary m-btn--block"
+        :disabled="acting"
+        @click="reviewClose"
+      >复核通过并关闭</button>
+    </section>
+
+    <section class="m-info-card">
+      <h4>事件信息</h4>
+      <dl>
+        <div><dt>事件编号</dt><dd class="mono">{{ incident.id }}</dd></div>
+        <div><dt>发生时间</dt><dd>{{ incident.time }}</dd></div>
+        <div><dt>对象</dt><dd>{{ incident.target }}</dd></div>
+        <div v-if="incident.acceptTime"><dt>接单时间</dt><dd>{{ incident.acceptTime }}</dd></div>
+        <div v-if="incident.arriveTime"><dt>到场时间</dt><dd>{{ incident.arriveTime }}</dd></div>
+      </dl>
+      <RouterLink v-if="auth.canPage('/alarms')" class="m-console-link"
+        :to="{ path: '/alarms', query: { eventId: incident.id } }">在管理后台查看该告警 →</RouterLink>
     </section>
 
     <section class="m-info-card">
@@ -134,7 +215,16 @@ async function onSubmitted(): Promise<void> {
       <AlertEvidence :evidence="incident.evidence" />
     </section>
 
-    <section v-if="incident.risk === '紧急'" class="m-info-card m-linkage-card">
+    <section v-if="incident.linkage?.soundLightOnly" class="m-info-card m-linkage-card">
+      <h4>现场声光示警</h4>
+      <ul>
+        <li :data-state="incident.linkage.soundLight === 'done' ? 'done' : incident.linkage.soundLight === 'failed' ? 'fail' : 'wait'">
+          {{ incident.linkage.soundLightDetail || '等待设备回读' }}
+        </li>
+        <li v-if="incident.linkage.takeover" data-state="done">已记录人工现场确认</li>
+      </ul>
+    </section>
+    <section v-else-if="incident.risk === '紧急'" class="m-info-card m-linkage-card">
       <h4>紧急联动状态（只读）</h4>
       <ul>
         <li :data-state="incident.linkage?.soundLight === 'done' ? 'done' : incident.linkage?.soundLight === 'failed' ? 'fail' : 'wait'">现场声光提醒</li>
@@ -144,6 +234,7 @@ async function onSubmitted(): Promise<void> {
         </li>
       </ul>
       <button
+        v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:mobile-alerts', action: 'CONFIRM' }"
         type="button"
         class="m-btn m-btn--danger m-btn--block"
         :disabled="acting || incident.linkage?.requested"
@@ -154,48 +245,40 @@ async function onSubmitted(): Promise<void> {
       <p class="m-linkage-note">移动端不直接控制设备，仅发起联动请求，由边缘与管理端执行。</p>
     </section>
 
-    <section class="m-info-card">
+    <details class="m-info-card m-disclosure">
+      <summary>事件时间线</summary>
       <AlertTimeline :nodes="incident.timeline" />
-    </section>
+    </details>
 
-    <!-- 处置中：处置表单 -->
-    <MobileTreatmentForm
-      v-if="incident.status === '处理中' && showForm"
-      :incident-id="incident.id"
-      @submitted="onSubmitted"
-    />
-
-    <!-- 待复核：提交摘要 -->
-    <section v-if="incident.status === '待复核'" class="m-info-card m-result-card">
-      <h4>已提交处置结果</h4>
-      <p><b>处置措施：</b>{{ incident.measures.length ? incident.measures.join('、') : '—' }}</p>
-      <p><b>现场情况：</b>{{ incident.siteNote || '—' }}</p>
-      <p><b>风险状态：</b>{{ incident.riskCleared ? '风险已解除' : '仍需观察' }}</p>
-      <p v-if="incident.note"><b>备注：</b>{{ incident.note }}</p>
-      <p v-if="incident.photos.length"><b>现场照片：</b>{{ incident.photos.length }} 张（Mock）</p>
-      <button type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="reviewClose">复核通过并关闭</button>
-    </section>
-
-    <section v-if="incident.status === '已关闭'" class="m-info-card m-closed-card">
-      事件已关闭，处置闭环完成
-    </section>
+    <details class="m-info-card m-disclosure" :open="mapOpen" @toggle="toggleMap">
+      <summary>事件位置</summary>
+      <p role="status">{{ locationMessage || location?.label }}</p>
+      <div v-if="mapOpen && location" class="m-mini-map">
+        <SafetyMapCanvas :location="location" :fences="fences" />
+      </div>
+    </details>
 
     <!-- 底部固定操作栏 -->
-    <footer class="m-action-bar" v-if="['待接单','已接单','已到场'].includes(incident.status)">
+    <footer v-if="incident.alertStatus === '待确认'" class="m-action-bar">
+      <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:mobile-alerts',action:'CONFIRM'}"
+        type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="confirm">确认告警</button>
+    </footer>
+    <footer class="m-action-bar" v-else-if="!waitingForDispatch && ['待接单','已接单','已到场'].includes(incident.status)">
       <button
         v-if="incident.status !== '待接单'"
+        v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:mobile-alerts', action: 'FAULT_ALARM' }"
         type="button"
         class="m-btn m-btn--ghost"
         @click="escalateOpen = true"
       >升级事件</button>
-      <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:mobile-alerts',action:'CONFIRM'}" v-if="incident.status === '待接单'" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="accept">接单</button>
-      <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:mobile-alerts',action:'CONFIRM'}" v-if="incident.status === '已接单'" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="arrive">确认到场</button>
-      <button v-if="incident.status === '已到场'" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="startHandle">开始处理</button>
+      <button v-if="incident.status === '待接单'" v-permission="{ permission: 'safety:mobile:execute', menu: 'SCS:mobile-alerts', action: 'CONFIRM' }" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="accept">接单</button>
+      <button v-if="incident.status === '已接单'" v-permission="{ permission: 'safety:mobile:execute', menu: 'SCS:mobile-alerts', action: 'CONFIRM' }" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="arrive">确认到场</button>
+      <button v-if="incident.status === '已到场'" v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:mobile-alerts', action: 'EDIT' }" type="button" class="m-btn m-btn--primary m-btn--block" :disabled="acting" @click="startHandle">开始处理</button>
     </footer>
 
     <footer class="m-action-bar" v-else-if="incident.status === '处理中' && !showForm">
-      <button type="button" class="m-btn m-btn--ghost" @click="escalateOpen = true">升级事件</button>
-      <button type="button" class="m-btn m-btn--primary m-btn--block" @click="showForm = true">继续现场处置</button>
+      <button v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:mobile-alerts', action: 'FAULT_ALARM' }" type="button" class="m-btn m-btn--ghost" @click="escalateOpen = true">升级事件</button>
+      <button v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:mobile-alerts', action: 'EDIT' }" type="button" class="m-btn m-btn--primary m-btn--block" @click="showForm = true">继续现场处置</button>
     </footer>
 
     <MobileEscalateDialog v-model="escalateOpen" :current-risk="incident.risk" @confirm="onEscalate" />

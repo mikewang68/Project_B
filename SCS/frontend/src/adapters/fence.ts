@@ -17,9 +17,17 @@ export interface FenceDto {
   edgeSynced: number
   edgeTotal: number
   polygon: Array<{ x: number; y: number }>
+  holes?: Array<Array<{ x: number; y: number }>>
   bufferDistance?: number
-  bufferPolygon?: Array<{ x: number; y: number }>
   nodes: Array<{ id: string; state: EdgeNodeStatus['state'] }>
+  linkedDeviceIds?: string[]
+  dynamicActive?: boolean
+  activeReason?: string
+}
+
+function readBufferDistance(value: unknown): number | undefined {
+  const metres = typeof value === 'string' && value.trim() ? Number(value) : value
+  return typeof metres === 'number' && Number.isFinite(metres) && metres >= 0 ? metres : undefined
 }
 
 export function mapFence(dto: unknown): FenceRecord {
@@ -40,11 +48,22 @@ export function mapFence(dto: unknown): FenceRecord {
     edgeSynced: d.edgeSynced ?? 0,
     edgeTotal: d.edgeTotal ?? 4,
     polygon: Array.isArray(d.polygon) ? d.polygon.map((p) => ({ x: p.x, y: p.y })) : [],
-    bufferDistance: typeof d.bufferDistance === 'number' ? d.bufferDistance : (d.bufferDistance ? Number(d.bufferDistance) : 5.0),
-    bufferPolygon: Array.isArray(d.bufferPolygon) ? d.bufferPolygon.map((p) => ({ x: p.x, y: p.y })) : undefined,
+    ...(Array.isArray(d.holes) && d.holes.length
+      ? {
+          holes: d.holes
+            .filter((ring): ring is Array<{ x: number; y: number }> => Array.isArray(ring) && ring.length >= 3)
+            .map((ring) => ring.map((p) => ({ x: p.x, y: p.y }))),
+        }
+      : {}),
+    bufferDistance: readBufferDistance(d.bufferDistance),
     nodes: Array.isArray(d.nodes)
       ? d.nodes.map((n) => ({ id: n.id, state: n.state }))
       : [],
+    linkedDeviceIds: Array.isArray(d.linkedDeviceIds)
+      ? d.linkedDeviceIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : [],
+    ...(typeof d.dynamicActive === 'boolean' ? { dynamicActive: d.dynamicActive } : {}),
+    ...(typeof d.activeReason === 'string' && d.activeReason.trim() ? { activeReason: d.activeReason.trim() } : {}),
   }
 }
 

@@ -599,7 +599,7 @@ public class EdgeOpsService {
 
     private static final List<LocalTemplate> LOCAL_TEMPLATES = List.of(
             new LocalTemplate("person-intrusion", "紧急", "人员进入危险围栏", "赵磊（P-1003）",
-                    "FENCE-001 龙门吊动态禁区", null, "人员进入危险围栏，边缘本地判定命中",
+                    "FENCE-REBAR-HANDOVER 钢筋库 07 跨交接区防撞电子围栏", null, "人员进入危险围栏，边缘本地判定命中",
                     List.of("现场声光报警", "边缘大屏弹窗", "本地语音提醒", "警示灯点亮")),
             new LocalTemplate("collision-risk", "严重", "车辆交汇碰撞风险", null, null,
                     "集卡 VEH-07 / 场桥 TIP-02", "最近距离 3.6m，边缘防碰撞判定命中",
@@ -712,7 +712,7 @@ public class EdgeOpsService {
 
     /**
      * 复用 ReadinessAggregator / InfrastructureProbe，不重写第二套探针。
-     * 本地 openGauss / Kvrocks DOWN、RocketMQ / openGemini DISABLED 都是合法状态，
+     * 本地 openGauss / Kvrocks DOWN、openGemini DISABLED 都是合法状态，
      * capabilityState 区分 UP / DEGRADED / UNAVAILABLE / DISABLED，页面不白屏、不全标红。
      */
     public List<Map<String, Object>> healthComponents() {
@@ -730,8 +730,6 @@ public class EdgeOpsService {
                 detail(probed.get("database"), "本地未连接 openGauss（Demo 合法状态）")));
         list.add(component("Cache", "Kvrocks 缓存", mapProbe(probed.get("cache")), null,
                 detail(probed.get("cache"), "本地未连接 Kvrocks（Demo 合法状态）")));
-        list.add(component("MQ", "RocketMQ 消息队列", mapProbe(probed.get("rocketmq")), null,
-                detail(probed.get("rocketmq"), "本地未启用 RocketMQ，离线队列使用进程内缓存")));
         list.add(component("Timeseries", "openGemini 时序库", mapProbe(probed.get("openGemini")), null,
                 detail(probed.get("openGemini"), "本地未启用 openGemini，趋势使用内存样本")));
         list.add(component("Realtime", "WebSocket 实时通道", "UP", "normal", "/ws/live 正常"));

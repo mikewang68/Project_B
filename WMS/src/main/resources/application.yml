@@ -42,7 +42,17 @@ logging:
       console: logstash
 
 wms:
+  device-inbox:
+    mqtt:
+      enabled: ${WMS_MQTT_ENABLED:false}
+      uri: ${WMS_MQTT_URI:}
+      client-id: ${WMS_MQTT_CLIENT_ID:}
+      topic: ${WMS_MQTT_TOPIC:}
+      username: ${WMS_MQTT_USERNAME:}
+      password: ${WMS_MQTT_PASSWORD:}
   timezone: Asia/Shanghai
+  bulk-weighing:
+    authorized-sources: ${WMS_BULK_WEIGHING_SOURCES:}
   agent:
     enabled: ${WMS_AGENT_ENABLED:true}
     mail-enabled: ${WMS_MAIL_ENABLED:false}

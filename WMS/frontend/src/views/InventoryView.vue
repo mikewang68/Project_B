@@ -5,7 +5,9 @@ import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import InventoryCounts from '@/components/InventoryCounts.vue'
+import SteelLocator from '@/components/SteelLocator.vue'
 import { useRoute } from 'vue-router'
+const showPanels = import.meta.env.VITE_WMS_SHARED !== '1'
 const auth = useAuthStore()
 import { listMasterData, type MasterItem } from '@/api/masterData'
 import {
@@ -16,7 +18,7 @@ import {
 
 type OperationType='MOVE'|'FREEZE'|'UNFREEZE'|'SERIAL'
 const route=useRoute()
-const active=ref(route.query.tab==='counts'?'counts':'balances'),loading=ref(false),saving=ref(false)
+const active=ref(route.query.tab==='counts'?'counts':route.query.tab==='steel'?'steel':'balances'),loading=ref(false),saving=ref(false)
 const countBalance=ref<InventoryBalance|null>(null)
 useLiveRead(load, () => !loading.value && !saving.value)
 const balances=ref<InventoryBalance[]>([]),transactions=ref<InventoryTransaction[]>([]),warnings=ref<InventoryWarning[]>([]),serials=ref<InventorySerial[]>([])
@@ -25,7 +27,7 @@ const goods=ref<MasterItem[]>([]),locations=ref<MasterItem[]>([])
 const adjustDialog=ref(false),operationDialog=ref(false),operationType=ref<OperationType>('MOVE'),selected=ref<InventoryBalance|null>(null)
 const ruleDialog=ref(false),editingRuleId=ref<number|null>(null)
 const adjustForm=reactive({goodCode:'',locationCode:'',quantityAfter:0,batchCode:'',qualityType:'ZP',supplierCode:'',productDate:'',expireDate:'',lpn:'',remark:''})
-const operationForm=reactive({quantity:1,destinationLocationCode:'',serialCode:'',weightKg:0,source:'SYSTEM',remark:''})
+const operationForm=reactive({quantity:1,destinationLocationCode:'',serialCode:'',moveSerialCodes:'',weightKg:0,source:'SYSTEM',remark:''})
 const ruleForm=reactive({goodCode:'',locationCode:'',minQty:0,maxQty:0,status:'ENABLED',remark:''})
 const operationTitle=computed(()=>({MOVE:'移库',FREEZE:'冻结',UNFREEZE:'解冻',SERIAL:'生成 RFID/唯一标签'}[operationType.value]))
 const typeText:Record<string,string>={ADJUST:'库存调整',MOVE_OUT:'移库出',MOVE_IN:'移库入',FREEZE:'冻结',UNFREEZE:'解冻',COUNT:'盘点'}
@@ -41,7 +43,7 @@ async function load(){loading.value=true;try{
   ])
 }catch(e){message(e,'库存数据加载失败')}finally{loading.value=false}}
 function openAdjust(){Object.assign(adjustForm,{goodCode:goods.value[0]?.code??'',locationCode:locations.value[0]?.code??'',quantityAfter:0,batchCode:'',qualityType:'ZP',supplierCode:'',productDate:'',expireDate:'',lpn:'',remark:''});adjustDialog.value=true}
-function openOperation(type:OperationType,row:InventoryBalance){selected.value=row;operationType.value=type;Object.assign(operationForm,{quantity:1,destinationLocationCode:locations.value.find(x=>x.code!==row.locationCode)?.code??'',serialCode:'',weightKg:0,source:'SYSTEM',remark:''});operationDialog.value=true}
+function openOperation(type:OperationType,row:InventoryBalance){selected.value=row;operationType.value=type;Object.assign(operationForm,{quantity:1,destinationLocationCode:locations.value.find(x=>x.code!==row.locationCode)?.code??'',serialCode:'',moveSerialCodes:'',weightKg:0,source:'SYSTEM',remark:''});operationDialog.value=true}
 function openRule(row?:ReplenishmentRule){editingRuleId.value=row?.id??null;Object.assign(ruleForm,{goodCode:row?.goodCode??goods.value[0]?.code??'',locationCode:row?.locationCode??locations.value[0]?.code??'',minQty:Number(row?.minQty??0),maxQty:Number(row?.maxQty??0),status:row?.status??'ENABLED',remark:row?.remark??''});ruleDialog.value=true}
 async function submitAdjust(){if(!adjustForm.goodCode||!adjustForm.locationCode)return void ElMessage.warning('请选择货品和库位');saving.value=true;try{
   const result=await adjustInventory({...adjustForm,productDate:adjustForm.productDate||null,expireDate:adjustForm.expireDate||null,idempotencyKey:key()})
@@ -49,7 +51,8 @@ async function submitAdjust(){if(!adjustForm.goodCode||!adjustForm.locationCode)
 }catch(e){message(e,'库存调整失败')}finally{saving.value=false}}
 async function submitOperation(){const row=selected.value;if(!row)return;saving.value=true;try{
   let code=''
-  if(operationType.value==='MOVE'){const result=await moveInventory({balanceId:row.id,destinationLocationCode:operationForm.destinationLocationCode,quantity:operationForm.quantity,idempotencyKey:key(),remark:operationForm.remark});code=result.operationCode}
+  if(operationType.value==='MOVE'){const result=await moveInventory({balanceId:row.id,destinationLocationCode:operationForm.destinationLocationCode,quantity:operationForm.quantity,idempotencyKey:key(),remark:operationForm.remark,
+    serialCodes:operationForm.moveSerialCodes.split(/\r?\n/).map(value=>value.trim()).filter(Boolean)});code=result.operationCode}
   if(operationType.value==='FREEZE'){const result=await freezeInventory({balanceId:row.id,quantity:operationForm.quantity,idempotencyKey:key(),remark:operationForm.remark});code=result.operationCode}
   if(operationType.value==='UNFREEZE'){const result=await unfreezeInventory({balanceId:row.id,quantity:operationForm.quantity,idempotencyKey:key(),remark:operationForm.remark});code=result.operationCode}
   if(operationType.value==='SERIAL'){const result=await createInventorySerial({balanceId:row.id,serialCode:operationForm.serialCode,quantity:operationForm.quantity,weightKg:operationForm.weightKg,source:operationForm.source});code=result.serialCode}
@@ -64,15 +67,16 @@ onMounted(load)
 
 <template>
   <div class="page-stack">
-    <header class="page-heading"><div><p class="eyebrow">INVENTORY LEDGER</p><h1>库存中心</h1><p>库存余额与业务流水同步入账，所有操作按当前公司、仓库和货主隔离。</p></div><div class="heading-actions"><el-button @click="load">刷新</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" v-if="active==='replenishment'" @click="openRule()">新建补货规则</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" v-if="active==='replenishment'" type="success" :loading="saving" @click="runReplenishment">生成补货移库</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" type="primary" @click="openAdjust">库存调整</el-button></div></header>
+    <header class="page-heading"><div><p class="eyebrow">INVENTORY LEDGER</p><h1>库存中心</h1><p>库存余额与业务流水同步入账，所有操作按当前公司、仓库和货主隔离。</p></div><div class="heading-actions"><RouterLink v-if="showPanels" to="/silos" class="el-button">筒仓管理</RouterLink><RouterLink v-if="showPanels" to="/spans" class="el-button">钢材跨位</RouterLink><el-button @click="load">刷新</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" v-if="active==='replenishment'" @click="openRule()">新建补货规则</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" v-if="active==='replenishment'" type="success" :loading="saving" @click="runReplenishment">生成补货移库</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" type="primary" @click="openAdjust">库存调整</el-button></div></header>
     <section class="inventory-stats">
       <div><span>库存记录</span><strong>{{ balances.length }}</strong></div><div><span>库存总量</span><strong>{{ qty(balances.reduce((sum,x)=>sum+Number(x.totalQty),0)) }}</strong></div><div><span>冻结数量</span><strong>{{ qty(balances.reduce((sum,x)=>sum+Number(x.frozenQty),0)) }}</strong></div><div :class="{danger:warnings.length}"><span>库存预警</span><strong>{{ warnings.length }}</strong></div>
     </section>
     <section class="panel inventory-panel">
       <el-tabs v-model="active">
-        <el-tab-pane label="库存余额" name="balances" /><el-tab-pane label="库存盘点" name="counts" /><el-tab-pane :label="`操作流水 ${transactions.length}`" name="transactions" /><el-tab-pane :label="`库存预警 ${warnings.length}`" name="warnings" /><el-tab-pane :label="`补货规则 ${replenishmentRules.length}`" name="replenishment" /><el-tab-pane :label="`唯一标签 ${serials.length}`" name="serials" />
+        <el-tab-pane label="库存余额" name="balances" /><el-tab-pane label="钢材定位" name="steel" /><el-tab-pane label="库存盘点" name="counts" /><el-tab-pane :label="`操作流水 ${transactions.length}`" name="transactions" /><el-tab-pane :label="`库存预警 ${warnings.length}`" name="warnings" /><el-tab-pane :label="`补货规则 ${replenishmentRules.length}`" name="replenishment" /><el-tab-pane :label="`唯一标签 ${serials.length}`" name="serials" />
       </el-tabs>
-      <el-table v-if="active==='balances'" v-loading="loading" :data="balances" stripe>
+      <SteelLocator v-if="active==='steel'" />
+      <el-table v-else-if="active==='balances'" v-loading="loading" :data="balances" stripe>
         <el-table-column prop="goodCode" label="货品编码" min-width="115" /><el-table-column prop="goodName" label="货品名称" min-width="150" /><el-table-column prop="locationCode" label="库位" min-width="105" /><el-table-column prop="batchCode" label="批次" min-width="100"><template #default="s">{{ s.row.batchCode||'-' }}</template></el-table-column>
         <el-table-column label="质量" width="82"><template #default="s">{{ qualityText[s.row.qualityType]||s.row.qualityType }}</template></el-table-column><el-table-column label="可用" width="95" align="right"><template #default="s"><strong>{{ qty(s.row.availableQty) }}</strong></template></el-table-column><el-table-column label="已分配" width="90" align="right"><template #default="s">{{ qty(s.row.allocatedQty) }}</template></el-table-column><el-table-column label="冻结" width="90" align="right"><template #default="s"><span class="frozen-qty">{{ qty(s.row.frozenQty) }}</span></template></el-table-column><el-table-column label="总量" width="95" align="right"><template #default="s"><strong>{{ qty(s.row.totalQty) }}</strong></template></el-table-column>
         <el-table-column label="操作" width="255" fixed="right"><template #default="s"><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" link type="primary" @click="openOperation('MOVE',s.row)">移库</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" link type="warning" @click="openOperation('FREEZE',s.row)">冻结</el-button><el-button link :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write') || (Number(s.row.frozenQty)<=0)" @click="openOperation('UNFREEZE',s.row)">解冻</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" link @click="countBalance=s.row">盘点</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" link @click="openOperation('SERIAL',s.row)">标签</el-button></template></el-table-column>
@@ -94,6 +98,9 @@ onMounted(load)
       <p v-if="selected" class="operation-context">{{ selected.goodCode }} · {{ selected.goodName }} / 库位 {{ selected.locationCode }} / 当前总量 {{ qty(selected.totalQty) }}</p>
       <el-form label-position="top">
         <el-form-item v-if="operationType==='MOVE'" label="目标库位"><el-select v-model="operationForm.destinationLocationCode" filterable style="width:100%"><el-option v-for="x in locations.filter(x=>x.code!==selected?.locationCode)" :key="x.id" :label="`${x.code} · ${x.name}`" :value="x.code" /></el-select></el-form-item>
+        <el-form-item v-if="operationType==='MOVE'" label="本次移库标签">
+          <el-input v-model="operationForm.moveSerialCodes" type="textarea" :rows="3" placeholder="部分移库涉及贴签库存时，每行扫描或输入一个标签。整行移库可留空。" />
+        </el-form-item>
         <el-form-item v-if="['MOVE','FREEZE','UNFREEZE','SERIAL'].includes(operationType)" :label="operationType==='SERIAL'?'标签代表数量':'操作数量'"><el-input-number v-model="operationForm.quantity" :min="0.001" :precision="3" style="width:100%" /></el-form-item>
         <template v-if="operationType==='SERIAL'"><el-form-item label="标签编码"><el-input v-model="operationForm.serialCode" placeholder="留空由系统生成" /></el-form-item><el-form-item label="重量（kg）"><el-input-number v-model="operationForm.weightKg" :min="0" :precision="4" style="width:100%" /></el-form-item></template>
         <el-form-item v-else label="备注"><el-input v-model="operationForm.remark" /></el-form-item>

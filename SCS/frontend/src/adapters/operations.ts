@@ -126,6 +126,7 @@ export function toDeviceCategories(list: BackendOpsDevice[]): DeviceCategory[] {
     state: d.status === 'online' ? 'normal' : d.status === 'fault' ? 'fault' : 'offline',
     issue: d.issue ?? '',
     edgeId: d.edgeNodeId,
+    area: d.area ?? '',
   }))
   return KIND_ORDER.map((kind) => {
     const devices = mapped.filter((d) => d.kind === kind)
@@ -177,6 +178,7 @@ export function toLocalEvents(list: BackendPendingEvent[]): LocalEvent[] {
     risk: e.risk as LocalEvent['risk'],
     status: QUEUE_STATUS_LABEL[e.status] ?? '待补传',
     dedupKey: e.idempotencyKey,
+    ...(e.linkedAlertId ? { alertId: e.linkedAlertId } : {}),
     localActions: e.localLinkage?.actions ?? [],
   }))
 }

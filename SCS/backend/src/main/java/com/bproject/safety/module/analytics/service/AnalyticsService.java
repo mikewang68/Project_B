@@ -12,6 +12,8 @@ import com.bproject.safety.module.alert.repository.AlertQuery;
 import com.bproject.safety.module.alert.repository.AlertScopeSummary;
 import com.bproject.safety.module.alert.repository.AlertRepository;
 import com.bproject.safety.module.analytics.dto.AnalyticsDtos.AreaRisk;
+import com.bproject.safety.module.collision.repository.CollisionRepository;
+import com.bproject.safety.module.personnel.repository.PersonnelRepository;
 import com.bproject.safety.module.analytics.dto.AnalyticsDtos.Dataset;
 import com.bproject.safety.module.analytics.dto.AnalyticsDtos.EventItem;
 import com.bproject.safety.module.analytics.dto.AnalyticsDtos.EventPage;
@@ -60,6 +62,8 @@ public class AnalyticsService {
     private static final int[] WEEK_BASELINE = {15, 18, 14, 20, 17, 22};
 
     private final AlertRepository alerts;
+    private final PersonnelRepository personnelRepository;
+    private final CollisionRepository collisionRepository;
     private final DomainLivePublisher publisher;
     private final Clock clock;
     /**
@@ -67,10 +71,21 @@ public class AnalyticsService {
      * 仅 simulateSurge 使用，Controller 层已由 DemoFeatureGuard 门控。
      */
 
-    public AnalyticsService(AlertRepository alerts, DomainLivePublisher publisher, Clock clock) {
+    public AnalyticsService(AlertRepository alerts, PersonnelRepository personnelRepository,
+                            CollisionRepository collisionRepository,
+                            DomainLivePublisher publisher, Clock clock) {
         this.alerts = alerts;
+        this.personnelRepository = personnelRepository;
+        this.collisionRepository = collisionRepository;
         this.publisher = publisher;
         this.clock = clock;
+    }
+
+    /** 一次请求内复用的人员/设备实时台账快照，用于统一解析事件对象编号。 */
+    private AnalyticsLedger ledger() {
+        return new AnalyticsLedger(
+                personnelRepository == null ? List.of() : personnelRepository.findAll(),
+                collisionRepository == null ? List.of() : collisionRepository.findAll());
     }
 
     // ---------- 聚合数据集 ----------
@@ -80,9 +95,11 @@ public class AnalyticsService {
 
     public Dataset dataset(String period, String from, String to, String area, String team,
                            String type, String level) {
+        AnalyticsLedger ledger = ledger();
         // 班组/统计类型为 Java 派生维度、无法 SQL 聚合：设了这些过滤时回退全量行路径（语义与旧版一致）
         if (isFilterValue(team) || isFilterValue(type)) {
-            return datasetFromRows(filter(period, from, to, area, team, type, level, null, null), period);
+            return datasetFromRows(filter(period, from, to, area, team, type, level, null, null, ledger),
+                    period, ledger);
         }
         // 压测打磨：KPI/等级/区域/类型分布走 summarize（SQL 聚合，任何规模毫秒级且全量精确）；
         // 班组/设备/人员/趋势为 Java 派生维度，基于有界最近样本（现实窗口内 = 全量精确）。
@@ -106,9 +123,9 @@ public class AnalyticsService {
                 })
                 .sorted(Comparator.comparingLong(AreaRisk::score).reversed())
                 .toList();
-        List<TeamEfficiency> teams = buildTeams(scope);
-        List<HotDevice> devices = buildDevices(scope);
-        List<RepeatPerson> persons = buildPersons(scope);
+        List<TeamEfficiency> teams = buildTeams(scope, ledger);
+        List<HotDevice> devices = buildDevices(scope, ledger);
+        List<RepeatPerson> persons = buildPersons(scope, ledger);
         List<LevelCount> levels = LEVEL_CODES.stream()
                 .map(code -> new LevelCount(RiskLevels.label(code),
                         summary.byRisk().getOrDefault(code, 0L)))
@@ -117,7 +134,7 @@ public class AnalyticsService {
     }
 
     /** 全量行路径（班组/类型过滤启用时）：语义与 summarize 路径严格一致，仅数据来源不同。 */
-    private Dataset datasetFromRows(List<DemoAlert> scope, String period) {
+    private Dataset datasetFromRows(List<DemoAlert> scope, String period, AnalyticsLedger ledger) {
         List<Kpi> kpi = buildKpiFromRows(scope);
         List<TrendPoint> trend = buildTrend(scope, period);
         List<RiskTypeCount> riskTypes = countMap(scope).entrySet().stream()
@@ -133,9 +150,9 @@ public class AnalyticsService {
                 })
                 .sorted(Comparator.comparingLong(AreaRisk::score).reversed())
                 .toList();
-        List<TeamEfficiency> teams = buildTeams(scope);
-        List<HotDevice> devices = buildDevices(scope);
-        List<RepeatPerson> persons = buildPersons(scope);
+        List<TeamEfficiency> teams = buildTeams(scope, ledger);
+        List<HotDevice> devices = buildDevices(scope, ledger);
+        List<RepeatPerson> persons = buildPersons(scope, ledger);
         List<LevelCount> levels = LEVEL_CODES.stream()
                 .map(code -> new LevelCount(RiskLevels.label(code),
                         scope.stream().filter(a -> code.equals(a.riskCode)).count()))
@@ -225,9 +242,9 @@ public class AnalyticsService {
         return points;
     }
 
-    private List<TeamEfficiency> buildTeams(List<DemoAlert> scope) {
+    private List<TeamEfficiency> buildTeams(List<DemoAlert> scope, AnalyticsLedger ledger) {
         Map<String, List<DemoAlert>> byTeam = scope.stream()
-                .collect(Collectors.groupingBy(RiskClassifier::teamOf, LinkedHashMap::new, Collectors.toList()));
+                .collect(Collectors.groupingBy(a -> teamOf(a, ledger), LinkedHashMap::new, Collectors.toList()));
         List<TeamEfficiency> out = new ArrayList<>();
         byTeam.forEach((team, list) -> {
             Long confirm = average(list, AnalyticsService::confirmSeconds);
@@ -241,17 +258,20 @@ public class AnalyticsService {
         return out;
     }
 
-    private List<HotDevice> buildDevices(List<DemoAlert> scope) {
+    private List<HotDevice> buildDevices(List<DemoAlert> scope, AnalyticsLedger ledger) {
         Map<String, List<DemoAlert>> byDevice = new LinkedHashMap<>();
+        Map<String, AnalyticsLedger.DeviceRef> refs = new LinkedHashMap<>();
         for (DemoAlert a : scope) {
-            String id = RiskClassifier.deviceIdOf(a.target);
-            if (id == null) {
+            AnalyticsLedger.DeviceRef ref = ledger.resolveDevice(a);
+            if (ref == null) {
                 continue;
             }
-            byDevice.computeIfAbsent(id, k -> new ArrayList<>()).add(a);
+            byDevice.computeIfAbsent(ref.id(), k -> new ArrayList<>()).add(a);
+            refs.putIfAbsent(ref.id(), ref);
         }
         List<HotDevice> out = new ArrayList<>();
         byDevice.forEach((id, list) -> {
+            AnalyticsLedger.DeviceRef ref = refs.get(id);
             Map<String, Long> split = list.stream().collect(Collectors.groupingBy(
                     RiskClassifier::analyticsType, LinkedHashMap::new, Collectors.counting()));
             Map.Entry<String, Long> primary = split.entrySet().stream()
@@ -265,37 +285,44 @@ public class AnalyticsService {
             List<TypeSplit> typeSplit = split.entrySet().stream()
                     .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
                     .map(e -> new TypeSplit(e.getKey(), e.getValue())).toList();
-            out.add(new HotDevice(id, RiskClassifier.deviceNameOf(id), list.size(),
+            String name = ref != null ? ref.name() : RiskClassifier.deviceNameOf(id);
+            out.add(new HotDevice(id, name, list.size(),
                     primary == null ? "其他" : primary.getKey(), primary == null ? 0 : primary.getValue(),
                     "flat", last == null ? "" : fmtMdHm(last) + " " + RiskClassifier.analyticsType(last),
-                    typeSplit, recent));
+                    typeSplit, recent, ref != null && ref.linked()));
         });
         out.sort(Comparator.comparingLong(HotDevice::count).reversed());
         return out.size() <= 6 ? out : out.subList(0, 6);
     }
 
-    private List<RepeatPerson> buildPersons(List<DemoAlert> scope) {
+    private List<RepeatPerson> buildPersons(List<DemoAlert> scope, AnalyticsLedger ledger) {
         Map<String, List<DemoAlert>> byPerson = new LinkedHashMap<>();
+        Map<String, AnalyticsLedger.PersonRef> refs = new LinkedHashMap<>();
         for (DemoAlert a : scope) {
-            String pid = RiskClassifier.personIdOf(a.target);
-            if (pid == null) {
+            AnalyticsLedger.PersonRef ref = ledger.resolvePerson(a);
+            if (ref == null) {
                 continue;
             }
-            byPerson.computeIfAbsent(pid, k -> new ArrayList<>()).add(a);
+            byPerson.computeIfAbsent(ref.id(), k -> new ArrayList<>()).add(a);
+            refs.putIfAbsent(ref.id(), ref);
         }
         List<RepeatPerson> out = new ArrayList<>();
         byPerson.forEach((pid, list) -> {
+            AnalyticsLedger.PersonRef ref = refs.get(pid);
             Map<String, Long> byType = list.stream().collect(Collectors.groupingBy(
                     RiskClassifier::analyticsType, Collectors.counting()));
             String mainType = byType.entrySet().stream().max(Map.Entry.comparingByValue())
                     .map(Map.Entry::getKey).orElse("其他");
-            String name = RiskClassifier.personNameOf(list.get(0).target, pid);
+            String name = ref != null && ref.linked()
+                    ? ref.name() : RiskClassifier.personNameOf(list.get(0).target, pid);
             List<String> recent = list.stream()
                     .sorted(Comparator.comparing((DemoAlert a) -> a.occurredAt,
                             Comparator.nullsLast(Comparator.reverseOrder())))
                     .limit(3).map(a -> fmtMdHm(a) + " " + brief(a)).toList();
-            out.add(new RepeatPerson(pid, name, RiskClassifier.teamOf(list.get(0)), list.size(),
-                    mainType, recent));
+            out.add(new RepeatPerson(pid, name,
+                    ref != null && ref.linked() && ref.team() != null && !ref.team().isBlank()
+                            ? ref.team() : teamOf(list.get(0), ledger),
+                    list.size(), mainType, recent, ref != null && ref.linked()));
         });
         out.sort(Comparator.comparingLong(RepeatPerson::count).reversed());
         return out.size() <= 6 ? out : out.subList(0, 6);
@@ -308,12 +335,13 @@ public class AnalyticsService {
         int p = Math.max(1, page);
         // 复查修正：直连构造绕过了 AlertQuery.of 的 200 上限，这里显式钳制防 LIMIT 被撑爆
         int size = pageSize <= 0 ? 10 : Math.min(pageSize, 200);
+        AnalyticsLedger ledger = ledger();
         // 设了 Java 派生过滤（班组/类型/设备/人员）时回退全量行内存分页（语义与旧版一致）
         boolean hasDerivedFilters = isFilterValue(team) || isFilterValue(type)
                 || isFilterValue(deviceId) || isFilterValue(person);
         if (hasDerivedFilters) {
-            List<DemoAlert> scope = filter(period, from, to, area, team, type, level, deviceId, person);
-            List<EventItem> items = scope.stream().map(this::toEventItem).toList();
+            List<DemoAlert> scope = filter(period, from, to, area, team, type, level, deviceId, person, ledger);
+            List<EventItem> items = scope.stream().map(a -> toEventItem(a, ledger)).toList();
             int start = Math.min((p - 1) * size, items.size());
             int end = Math.min(start + size, items.size());
             return new EventPage(p, size, items.size(), items.subList(start, end));
@@ -323,37 +351,48 @@ public class AnalyticsService {
         AlertQuery pageQuery = new AlertQuery(base.keyword(), base.risk(), null, base.area(),
                 null, null, null, null, base.from(), base.to(), p, size);
         AlertPageResult result = alerts.page(pageQuery);
-        List<EventItem> items = result.list().stream().map(this::toEventItem).toList();
+        List<EventItem> items = result.list().stream().map(a -> toEventItem(a, ledger)).toList();
         return new EventPage(result.page(), result.pageSize(), result.total(), items);
     }
 
     public Map<String, Object> deviceDetail(String id) {
-        // keyword 预过滤（跨列 ILIKE，含 target 快照）收敛扫描范围，再按 target 精确匹配；
-        // 上限 1000 条防失控，覆盖明细页展示规模
-        List<DemoAlert> scope = alerts.filter(new AlertQuery(id, null, null, null, null, null, null,
-                        null, null, null, 1, 1000)).stream()
-                .filter(a -> a.target != null && a.target.contains(id)).toList();
-        HotDevice device = buildDevices(scope).stream().filter(d -> d.deviceId().equals(id)).findFirst()
-                .orElse(null);
+        AnalyticsLedger ledger = ledger();
+        String canonical = AnalyticsLedger.normalizeDeviceId(id);
+        // 最近事件窗口内按统一设备编号解析匹配（兼容旧编号别名），避免仅靠 target 文本遗漏规范化后的对象
+        List<DemoAlert> scope = alerts.filter(new AlertQuery(null, null, null, null, null, null, null,
+                        null, null, null, 1, 2000)).stream()
+                .filter(a -> matchesDevice(a, id, ledger) || matchesDevice(a, canonical, ledger))
+                .toList();
+        HotDevice device = buildDevices(scope, ledger).stream()
+                .filter(d -> d.deviceId().equals(canonical) || d.deviceId().equals(id))
+                .findFirst().orElse(null);
+        String resolvedId = device != null ? device.deviceId() : canonical;
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("deviceId", id);
+        out.put("deviceId", resolvedId);
         out.put("detail", device);
-        out.put("events", scope.stream().map(this::toEventItem).toList());
+        out.put("events", scope.stream().map(a -> toEventItem(a, ledger)).toList());
         return out;
     }
 
     public Map<String, Object> personDetail(String id) {
-        // 同 deviceDetail：keyword 超集预过滤 + personIdOf 精确过滤
-        List<DemoAlert> scope = alerts.filter(new AlertQuery(id, null, null, null, null, null, null,
-                        null, null, null, 1, 1000)).stream()
-                .filter(a -> RiskClassifier.personIdOf(a.target) != null
-                        && id.equals(RiskClassifier.personIdOf(a.target))).toList();
-        RepeatPerson person = buildPersons(scope).stream().filter(p -> p.personId().equals(id)).findFirst()
-                .orElse(null);
+        AnalyticsLedger ledger = ledger();
+        // 同 deviceDetail：按统一人员台账编号解析，兼容旧编号/姓名匹配
+        List<DemoAlert> scope = alerts.filter(new AlertQuery(null, null, null, null, null, null, null,
+                        null, null, null, 1, 2000)).stream()
+                .filter(a -> matchesPerson(a, id, ledger)
+                        || (a.target != null && a.target.contains(id)))
+                .toList();
+        RepeatPerson person = buildPersons(scope, ledger).stream()
+                .filter(p -> p.personId().equals(id))
+                .findFirst().orElse(null);
+        if (person == null) {
+            person = buildPersons(scope, ledger).stream().findFirst().orElse(null);
+        }
+        String resolvedId = person != null ? person.personId() : id;
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("personId", id);
+        out.put("personId", resolvedId);
         out.put("detail", person);
-        out.put("events", scope.stream().map(this::toEventItem).toList());
+        out.put("events", scope.stream().map(a -> toEventItem(a, ledger)).toList());
         return out;
     }
 
@@ -480,22 +519,41 @@ public class AnalyticsService {
     }
 
     private List<DemoAlert> filter(String period, String from, String to, String area, String team,
-                                  String type, String level, String deviceId, String person) {
-        // 班组 / 统计类型 / 设备 / 人员为 Java 派生维度（RiskClassifier 解析 target 快照），
+                                  String type, String level, String deviceId, String person,
+                                  AnalyticsLedger ledger) {
+        // 班组 / 统计类型 / 设备 / 人员为 Java 派生维度（统一解析到实时台账编号后过滤），
         // 保留在列条件收敛后的结果集上内存过滤。
         AlertQuery scopeQuery = scopeQuery(period, from, to, area, level);
         return alerts.filter(scopeQuery).stream()
                 .filter(a -> team == null || team.isBlank() || AlertQuery.ALL.equals(team)
-                        || team.equals(RiskClassifier.teamOf(a)))
+                        || team.equals(teamOf(a, ledger)))
                 .filter(a -> type == null || type.isBlank() || AlertQuery.ALL.equals(type)
                         || type.equals(RiskClassifier.analyticsType(a)))
                 .filter(a -> deviceId == null || deviceId.isBlank()
-                        || deviceId.equals(RiskClassifier.deviceIdOf(a.target)))
+                        || matchesDevice(a, deviceId, ledger))
                 .filter(a -> person == null || person.isBlank()
-                        || person.equals(RiskClassifier.personIdOf(a.target)))
+                        || matchesPerson(a, person, ledger))
                 .sorted(Comparator.comparing((DemoAlert a) -> a.occurredAt,
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
+    }
+
+    private boolean matchesDevice(DemoAlert alert, String filterId, AnalyticsLedger ledger) {
+        String canonical = AnalyticsLedger.normalizeDeviceId(filterId);
+        AnalyticsLedger.DeviceRef ref = ledger.resolveDevice(alert);
+        if (ref != null && (canonical.equals(ref.id()) || filterId.equals(ref.id()))) {
+            return true;
+        }
+        String legacy = RiskClassifier.deviceIdOf(alert.target);
+        return filterId.equals(legacy) || canonical.equals(legacy);
+    }
+
+    private boolean matchesPerson(DemoAlert alert, String filterId, AnalyticsLedger ledger) {
+        AnalyticsLedger.PersonRef ref = ledger.resolvePerson(alert);
+        if (ref != null && filterId.equals(ref.id())) {
+            return true;
+        }
+        return filterId.equals(RiskClassifier.personIdOf(alert.target));
     }
 
     private Map<String, long[]> countMap(List<DemoAlert> scope) {
@@ -511,11 +569,26 @@ public class AnalyticsService {
         return map;
     }
 
-    private EventItem toEventItem(DemoAlert a) {
+    private EventItem toEventItem(DemoAlert a, AnalyticsLedger ledger) {
         Integer duration = a.durationSec > 0 ? a.durationSec : null;
+        AnalyticsLedger.DeviceRef device = ledger.resolveDevice(a);
+        AnalyticsLedger.PersonRef person = ledger.resolvePerson(a);
         return new EventItem(a.id, a.occurredAt == null ? a.time : a.occurredAt.atZoneSameInstant(ZONE)
                 .format(MD_HM), RiskClassifier.analyticsType(a), a.area, a.target, a.getRisk(), a.getStatus(),
-                duration, RiskClassifier.teamOf(a), RiskClassifier.deviceIdOf(a.target));
+                duration, teamOf(a, ledger),
+                device == null ? null : device.id(),
+                person == null ? null : person.id(),
+                device != null && device.linked(),
+                person != null && person.linked());
+    }
+
+    /** 班组归属优先取已匹配的人员台账班组，避免旧 target 快照把人员工号误当设备归到设备维保班。 */
+    private String teamOf(DemoAlert a, AnalyticsLedger ledger) {
+        AnalyticsLedger.PersonRef person = ledger.resolvePerson(a);
+        if (person != null && person.linked() && person.team() != null && !person.team().isBlank()) {
+            return person.team();
+        }
+        return RiskClassifier.teamOf(a);
     }
 
     private boolean sameDay(DemoAlert a, LocalDate day) {

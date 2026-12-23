@@ -1,6 +1,5 @@
 package com.mt.wms.stockin;
 
-import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
 import java.util.Optional;
@@ -17,17 +16,17 @@ class PsmsOutboxWorker {
     private final PsmsJson json;
     private final HttpClient client;
     @org.springframework.beans.factory.annotation.Autowired
-    PsmsOutboxWorker(PsmsInboundSettings settings,PsmsInboundRepository repository,TransactionTemplate transaction,PsmsJson json){this(settings,repository,transaction,json,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NEVER).build());}
+    PsmsOutboxWorker(PsmsInboundSettings settings,PsmsInboundRepository repository,TransactionTemplate transaction,PsmsJson json){this(settings,repository,transaction,json,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(settings.connectTimeout())).followRedirects(HttpClient.Redirect.NEVER).build());}
     PsmsOutboxWorker(PsmsInboundSettings settings,PsmsInboundRepository repository,TransactionTemplate transaction,PsmsJson json,HttpClient client){this.settings=settings;this.repository=repository;this.transaction=transaction;this.json=json;this.client=client;}
-    @Scheduled(fixedDelay=5000,initialDelay=15000)
+    @Scheduled(fixedDelayString="${WMS_PSMS_POLL_MS:5000}",initialDelayString="${WMS_PSMS_INITIAL_MS:15000}")
     void sendPending(){
-        if(!settings.enabled())return;
+        if(!settings.canSendCallbacks())return;
         for(int i=0;i<5;i++){
             Optional<PsmsInboundRepository.Outbox> found=transaction.execute(tx->repository.claim(UUID.randomUUID().toString(),settings.companyCode(),settings.ownerCode(),settings.projectId(),settings.regionId()));
             if(found==null||found.isEmpty())return;
             var row=found.get();
             try{
-                var request=HttpRequest.newBuilder(URI.create(PsmsInboundSettings.CALLBACK_URL)).timeout(Duration.ofSeconds(5))
+                var request=HttpRequest.newBuilder(settings.callback()).timeout(Duration.ofSeconds(settings.timeout()))
                         .header("Authorization","Bearer "+settings.outboundToken()).header("Content-Type","application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(row.payload())).build();
                 var response=client.send(request,HttpResponse.BodyHandlers.ofString());

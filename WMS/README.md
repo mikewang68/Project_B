@@ -105,3 +105,23 @@ node6 公共源码对应 `/home/bpoc-data/projects/Project_B/WMS`。
 扫码持久队列、称重、工艺测点以及EE600/VEGA只读协议参考；包含源码、电脑端参考采集工具、
 单元测试及可下载的Android安装包。它不等同于WMS业务客户端，也不表示已完成真实网关、
 公共底座或线上业务联合验收；扫码不会直接写入服务器库存。签名私钥与运行数据不在仓库中。
+
+## Coreflux MQTT 设备扫码收货
+
+设备事件通过 Eclipse Paho MQTT 3.1.1 订阅，使用固定客户端 ID、持久会话和 QoS 1。消息体沿用 `b.device-committed.v1`，顶层和嵌套事件的 `event_id` 必须一致。当前只接收模拟设备的已提交事件，原有扫码与称重规则继续生效。
+
+1. 应用 V019 和 V020 迁移，核对应用账号对设备接收、冲突留档及收货关联表的权限。设置 `WMS_MQTT_ENABLED=true`、`WMS_MQTT_URI`、`WMS_MQTT_CLIENT_ID`、`WMS_MQTT_TOPIC`、`WMS_MQTT_USERNAME` 和 `WMS_MQTT_PASSWORD`。默认关闭，非本机地址使用 `ssl://主机:端口`，证书由 JVM 信任库验证。每个并发实例使用独立、稳定的客户端 ID，避免互相挤下线。订阅单一主题，发布端使用 QoS 1、retain=false。
+2. 设置 `WMS_DEVICE_SCANNER_ID` 和 `WMS_DEVICE_SCANNER_SCOPE`。首期支持一个模拟扫码设备，范围格式为 `公司ID:仓库ID:货主ID`。由维护人员核验 `wms_device_label_binding` 中的设备、唯一捆标签、货品和批次绑定。设置 `WMS_DEVICE_SCAN_MAX_AGE_SECONDS` 可调整扫码有效期，默认 900 秒。过期、重放、坏质量和无匹配数据保留在接收表。
+3. 用当前仓储会话请求 `GET /api/v1/stockin/{orderId}/device-scan?eventId=...`，核对候选明细和批次。操作员确认后，对同一路径发出带 CSRF 的 POST，提交 `eventId`、`lineId`、`locationCode`。服务端按标签和批次再校验一次，通过既有收货事务收一捆。关联记录与库存流水同事务提交，重复确认返回原流水。
+
+连接状态见 `GET /health/mqtt`。正常为 UP，已启用但未连通或订阅失败为 DOWN，未启用为 DISABLED。消息写入或冲突留档成功后才确认。相同编号和内容重投保持一条，相同编号不同内容另存 `wms_device_inbox_conflict`。错误格式会记录摘要后跳过。存储失败时不确认，能否重投取决于发送 QoS、Broker 会话保留和持久化设置。收到事件不会自动过账。
+
+首期范围是 API 和业务数据库。现场验证需要协调一条新扫码事件、已绑定的测试物料及批次，并核对重投和重启续收。旧 HTTP 历史样例用于核对事件契约。
+
+### 共享环境和本机实验
+
+共享前端构建时设 `VITE_WMS_SHARED=1`，不注入演示口令和本机实验参数。后端使用 `prod`，保持 `WMS_MQTT_ENABLED=false`、`WMS_PSMS_ENABLED=false`、`WMS_PSMS_CALLBACK_ENABLED=false`，不导入 LAB 数据。未配置实验表时不显示筒仓和跨位试算入口。
+
+本机使用 PowerShell 7 和 Docker Desktop，在 WMS 目录运行 `./local/mqtt/manage.ps1 init` 一次，再用 `start`、`status`、`stop` 管理本机 Broker 和 HUB。在同一 PowerShell 会话执行 `. ./local/mqtt/environment.ps1` 加载本机订阅参数。凭据使用当前 Windows 用户保护，保留在忽略目录 .run 内。
+
+四类模拟事件需已有独立 LAB 面板库、本机登录环境和 dev、panel 配置，另启用 `wms.panel.local` 和 `VITE_PANEL_LAB=1`。浏览器回归脚本 `local/mqtt/panel-test.cjs` 依赖 Playwright 和已启动的本机实验环境，仅向本机写入模拟事件。共享部署不启用模拟发布。

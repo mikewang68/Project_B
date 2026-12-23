@@ -21,9 +21,10 @@ def station(station_id="BS-01", **changes):
             "tagCount": 1, **changes}
 
 
-def tag():
+def tag(**changes):
+    # 默认落在站场窗口的正中（CAD-ZSB 局部坐标 x 3300~4630、y 1470~1890）
     return {"type": "tag", "tagId": "WB-01", "personId": "P-01",
-            "x_m": 10, "y_m": 20, "battery_pct": 80, "accuracy_m": 0.18}
+            "x_m": 3965, "y_m": 1680, "battery_pct": 80, "accuracy_m": 0.18, **changes}
 
 
 class FakeDatagramSocket:
@@ -55,7 +56,7 @@ class FakeDatagramSocket:
 
 class CollectorFreshnessTest(unittest.TestCase):
     def setUp(self):
-        self.collector = bridge.Collector({}, 100, 100, 10)
+        self.collector = bridge.Collector({}, 10)
 
     def test_successfully_forwarded_station_is_not_replayed_while_tags_continue(self):
         self.collector.feed(station(), 1)
@@ -87,12 +88,16 @@ class CollectorFreshnessTest(unittest.TestCase):
         reports = self.collector.station_snapshot(12)
         self.assertEqual(["BS-02"], [report["stationId"] for report in reports])
 
-    def test_person_coordinate_conversion_is_preserved(self):
-        collector = bridge.Collector({"WB-01": "P-MAPPED"}, 200, 50, 10)
-        collector.feed(tag(), 1)
-        self.assertEqual([{"id": "P-MAPPED", "x": 5.0, "y": 40.0,
+    def test_person_coordinate_conversion_uses_site_window_with_north_up(self):
+        collector = bridge.Collector({"WB-01": "P-MAPPED"}, 10)
+        collector.feed(tag(), 1)                     # 窗口正中 → (50, 50)
+        self.assertEqual([{"id": "P-MAPPED", "x": 50.0, "y": 50.0,
                            "battery": 80, "accuracy": 0.18}], collector.snapshot(1))
         self.assertEqual([], collector.snapshot(12))
+        collector.feed(tag(y_m=1701), 13)            # 往北 21 米：屏幕上方为北，y 百分比应变小
+        self.assertEqual(45.0, collector.snapshot(13)[0]["y"])
+        collector.feed(tag(x_m=4630, y_m=1890), 14)   # 窗口东北角 → (100, 0)
+        self.assertEqual([100.0, 0.0], [collector.snapshot(14)[0][key] for key in ("x", "y")])
 
 
 class BridgeSchedulingTest(unittest.TestCase):

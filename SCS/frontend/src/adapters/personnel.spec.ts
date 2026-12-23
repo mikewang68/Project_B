@@ -22,6 +22,33 @@ describe('personnel adapter', () => {
     expect(p.risk).toBe('正常')
     expect(p.state).toBe('normal')
     expect(p.activeAlertIds).toBeUndefined()
+    expect(p.status).toBe('未知')
+    expect(p.braceletStatus).toBeUndefined()
+    expect(p.positioningQuality).toBeUndefined()
+    expect(p.positionSource).toBe('unknown')
+    expect(p.reportedAt).toBeUndefined()
+    expect(p.x).toBeNaN()
+    expect(p.y).toBeNaN()
+  })
+
+  it('keeps rows without coordinates and excludes invalid track and live points', () => {
+    const missing = { id: 'a', positionSource: 'snapshot', x: null, y: 2 }
+    const origin = { id: 'b', x: 0, y: 0, positionSource: 'snapshot', lastUpdated: '刚刚' }
+    const list = [missing, origin, { id: 'c', x: 101, y: 2 }, null]
+    const rows = mapPersonnelList({ list }).list
+    expect(rows[0]?.x).toBeNaN()
+    expect(rows[0]?.positionSource).toBe('unknown')
+    expect(rows[1]).toMatchObject(origin)
+    expect(rows[1]?.reportedAt).toBeUndefined()
+    expect(mapTrack({ points: list })).toEqual([{ x: 0, y: 0, time: '' }])
+    expect(mapLivePositions({ list })).toEqual([{ ...origin, battery: 0 }])
+  })
+
+  it('preserves the actual receipt time and quality on the personnel list', () => {
+    const row = { id: 'a', positionSource: 'live', reportedAt: '2026-12-14T12:01:15.123456789+08:00',
+      status: '在线', braceletStatus: '低电量', positioningQuality: '较低', x: 0, y: 100 }
+    expect(mapPersonnelList({ list: [row] }).list[0]).toMatchObject(row)
+    expect(mapPerson({ ...row, reportedAt: '刚刚' }).positionSource).toBe('unknown')
   })
 
   it('maps list stats and track / live positions', () => {

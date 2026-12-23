@@ -62,11 +62,11 @@ class FenceModuleIntegrationTest {
     }
 
     @Test
-    @DisplayName("围栏列表：4 条种子，FENCE-001 已生效 4/4")
+    @DisplayName("围栏列表：25 条种子（全量基线围栏含镂空区与 4 条股道侵限带），首条已生效 4/4")
     void list() throws Exception {
         mvc.perform(get("/api/v1/fences"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.list", hasSize(4)))
+                .andExpect(jsonPath("$.list", hasSize(25)))
                 .andExpect(jsonPath("$.list[0].status", is("已生效")))
                 .andExpect(jsonPath("$.list[0].edgeSynced", is(4)));
     }
@@ -104,7 +104,7 @@ class FenceModuleIntegrationTest {
     @Test
     @DisplayName("已生效围栏重复提交评审返回 409")
     void conflictReview() throws Exception {
-        mvc.perform(post("/api/v1/fences/FENCE-001/submit-review"))
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/submit-review"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is("STATE_CONFLICT")));
     }
@@ -112,11 +112,11 @@ class FenceModuleIntegrationTest {
     @Test
     @DisplayName("版本异常：EDGE-03 failed、状态版本不一致；重新下发后 4/4 已生效")
     void mismatchAndRedeliver() throws Exception {
-        mvc.perform(post("/api/v1/fences/FENCE-001/simulate-mismatch"))
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/simulate-mismatch"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("版本不一致")))
                 .andExpect(jsonPath("$.edgeSynced", is(3)));
-        mvc.perform(post("/api/v1/fences/FENCE-001/redeliver")
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/redeliver")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"nodeId\":\"EDGE-03\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("已生效")))
@@ -126,7 +126,7 @@ class FenceModuleIntegrationTest {
     @Test
     @DisplayName("停用围栏：已生效 → 已停用，节点回到 pending")
     void disable() throws Exception {
-        mvc.perform(post("/api/v1/fences/FENCE-001/disable"))
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/disable"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("已停用")))
                 .andExpect(jsonPath("$.edgeSynced", is(0)));
@@ -135,16 +135,16 @@ class FenceModuleIntegrationTest {
     @Test
     @DisplayName("重新启用：已停用 → 待发布，节点回到 pending，再发布恢复已生效")
     void enableAfterDisable() throws Exception {
-        mvc.perform(post("/api/v1/fences/FENCE-001/disable"))
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/disable"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("已停用")));
 
-        mvc.perform(post("/api/v1/fences/FENCE-001/enable"))
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/enable"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("待发布")))
                 .andExpect(jsonPath("$.edgeSynced", is(0)));
 
-        mvc.perform(post("/api/v1/fences/FENCE-001/publish")
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/publish")
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("已生效")))
@@ -154,7 +154,7 @@ class FenceModuleIntegrationTest {
     @Test
     @DisplayName("未停用围栏不可重新启用，返回 409")
     void conflictEnable() throws Exception {
-        mvc.perform(post("/api/v1/fences/FENCE-001/enable"))
+        mvc.perform(post("/api/v1/fences/FENCE-REBAR-HANDOVER/enable"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is("STATE_CONFLICT")));
     }
@@ -164,7 +164,7 @@ class FenceModuleIntegrationTest {
     void update() throws Exception {
         String body = "{\"name\":\"改名后的禁区\",\"kind\":\"危险区域\",\"teams\":\"装卸一班\","
                 + "\"polygon\":[{\"x\":38,\"y\":5},{\"x\":69,\"y\":5},{\"x\":69,\"y\":40},{\"x\":38,\"y\":40}]}";
-        mvc.perform(put("/api/v1/fences/FENCE-002").contentType(MediaType.APPLICATION_JSON).content(body))
+        mvc.perform(put("/api/v1/fences/FENCE-TIPPER-ZONE").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name", is("改名后的禁区")));
     }

@@ -1,5 +1,6 @@
 import { useAuthStore } from '@/stores/auth'
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { dtsAlertQuery, takeDtsAlertReturn } from './dtsAlertReturn'
 
 const OverviewView = () => import('@/views/OverviewView.vue')
 const PersonnelLocationView = () => import('@/views/PersonnelLocationView.vue')
@@ -11,11 +12,13 @@ const AlertCenterView = () => import('@/views/AlertCenterView.vue')
 const AnalyticsView = () => import('@/views/AnalyticsView.vue')
 const RuleConfigView = () => import('@/views/RuleConfigView.vue')
 const OperationsView = () => import('@/views/OperationsView.vue')
+const InterlockWorkbenchView = () => import('@/views/InterlockWorkbenchView.vue')
 const SafetyScreenView = () => import('@/views/SafetyScreenView.vue')
 const MobileLayout = () => import('@/components/mobile/MobileLayout.vue')
 const MobileHomeView = () => import('@/views/mobile/MobileHomeView.vue')
 const MobileAlertsView = () => import('@/views/mobile/MobileAlertsView.vue')
 const MobileAlertDetailView = () => import('@/views/mobile/MobileAlertDetailView.vue')
+const MobileHazardReportView = () => import('@/views/mobile/MobileHazardReportView.vue')
 
 const routes: RouteRecordRaw[] = [
   {path:'/forbidden',component:()=>import('@/views/ForbiddenView.vue')},
@@ -50,6 +53,7 @@ const routes: RouteRecordRaw[] = [
     path: '/alarms', name: 'alert-center', component: AlertCenterView,
     meta: { title: '告警中心', subtitle: '统一管理人员、设备、AI与系统安全事件' },
   },
+  { path: '/safety/alerts', redirect: '/alarms' },
   {
     path: '/analytics', name: 'analytics', component: AnalyticsView,
     meta: { title: '统计分析', subtitle: '分析安全风险趋势、重点区域与告警处置效率' },
@@ -62,6 +66,8 @@ const routes: RouteRecordRaw[] = [
     path: '/operations', name: 'operations', component: OperationsView,
     meta: { title: '运维监控', subtitle: '实时监控平台服务、边缘节点、感知设备与关键接口运行状态' },
   },
+  { path: '/operations/interlocks', name: 'interlock-workbench', component: InterlockWorkbenchView,
+    meta: { title: '工单联锁工作台' } },
   {
     // 安全大屏：独立全屏页面，不套管理端外壳
     path: '/safety-screen', name: 'safety-screen', component: SafetyScreenView,
@@ -77,6 +83,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'home', name: 'mobile-home', component: MobileHomeView },
       { path: 'alerts', name: 'mobile-alerts', component: MobileAlertsView },
       { path: 'alert/:id', name: 'mobile-alert-detail', component: MobileAlertDetailView },
+      { path: 'hazards', name: 'mobile-hazards', component: MobileHazardReportView },
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: '/overview' },
@@ -86,12 +93,19 @@ export function createAppRouter(){
 const router=createRouter({ history: createWebHistory(), routes })
 router.beforeEach(async to=>{
   const auth=useAuthStore()
+  const path=to.path.replace(/\/+$/,'')||'/'
+  const originalAlert = path === '/alarms' ? dtsAlertQuery(to.query) : undefined
+  const forbidden = (query?: Record<string, string>) => ({ path: '/forbidden', query: query ?? {} })
   // 常规导航使用缓存会话；会话失效由 401 事件与 App.vue 的定时刷新负责感知，
   // 避免每次路由切换都阻塞在 /auth/me 上。
-  if(!await auth.ensureLoaded())return to.path==='/forbidden'?true:'/forbidden'
-  // 尾斜杠深链（如 /overview/）与权限表精确匹配不一致，先归一化再鉴权
-  const path=to.path.replace(/\/+$/,'')||'/'
-  if(path!=='/forbidden' && !auth.canPage(path))return '/forbidden'
+  if (!await auth.ensureLoaded()) return path === '/forbidden' ? true : forbidden(originalAlert)
+  if (path === '/forbidden') return true
+
+  // IAM returns to the registered page. Restore only the alert query in this tab.
+  const pending = path === '/alarms' ? takeDtsAlertReturn() : undefined
+  const restored = to.query.eventId == null ? pending : undefined
+  if (!auth.canPage(path)) return forbidden(originalAlert ?? restored)
+  if (restored) return { path: '/alarms', query: { ...to.query, ...restored }, replace: true }
   return true
 })
 return router

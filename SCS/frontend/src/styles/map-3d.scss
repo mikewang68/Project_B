@@ -1,0 +1,406 @@
+/* =====================================================================
+ * 2.5D WebGL 白模立体地图与悬浮 HUD（高德浅灰白模 + 深色大屏科技白模）
+ * ===================================================================== */
+.map3d-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  background: #e8eef6;
+}
+
+.map3d-layer[data-theme="dark"] {
+  background: #071222;
+}
+
+.map3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.map3d-canvas:active {
+  cursor: grabbing;
+}
+
+.map3d-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 悬浮立式标注与业务标记层 */
+.map3d-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.map3d-overlay > :is(button, .person-popup, .equipment-popup) {
+  pointer-events: auto;
+}
+
+/* 站场地名标注（高德风格：清晰白边光晕，正对镜头不压扁） */
+.map3d-site-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  color: #36475e;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .01em;
+  text-shadow:
+    0 0 3px #fff,
+    0 0 5px #fff,
+    0 1px 2px rgb(255 255 255 / 95%);
+}
+
+.map3d-site-label--key {
+  color: #1f2e42;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.map3d-site-label--minor {
+  color: #5b6d84;
+  font-size: 10px;
+  font-weight: 550;
+}
+
+/* 围栏悬浮标签 */
+.map3d-fence-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgb(59 130 246 / 32%);
+  background: rgb(255 255 255 / 88%);
+  color: #1e5aa8;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 10%);
+  backdrop-filter: blur(4px);
+}
+
+.map3d-fence-label.is-selected {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+
+.map3d-fence-label.is-dynamic-active {
+  border-color: rgb(239 68 68 / 55%);
+  background: rgb(254 242 242 / 94%);
+  color: #c53030;
+}
+
+.map3d-fence-label small {
+  font-weight: 600;
+  opacity: .92;
+}
+
+/* 人员悬浮立式头像（禁用 left/top 过渡，确保拖拽旋转时与 3D 地面锚点 1:1 紧贴不漂移） */
+.map3d-person-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  transition: transform .14s ease !important;
+  will-change: left, top;
+  z-index: 10;
+}
+
+.map3d-person-pin:hover,
+.map3d-person-pin.is-selected {
+  z-index: 18;
+  transform: translate(-50%, -50%) scale(1.1);
+}
+
+.map3d-pin-name {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid rgb(203 213 225 / 85%);
+  color: #1f2e42;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgb(15 23 42 / 12%);
+  pointer-events: none;
+}
+
+/* 设备悬浮立式徽标 */
+.map3d-equip-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 9;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: transform .14s ease;
+  will-change: left, top;
+}
+
+.map3d-equip-pin:hover,
+.map3d-equip-pin.is-selected,
+.map3d-equip-pin.is-highlighted {
+  z-index: 17;
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.map3d-equip-pin__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd8e8;
+  background: rgb(255 255 255 / 95%);
+  color: #1d4ed8;
+  font-size: 11.5px;
+  font-weight: 750;
+  white-space: nowrap;
+  box-shadow: 0 5px 14px rgb(15 23 42 / 16%);
+}
+
+.map3d-equip-pin__badge > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex: none;
+}
+
+.map3d-equip-pin__badge > small {
+  padding-left: 5px;
+  border-left: 1px solid rgb(148 163 184 / 40%);
+  color: #b45309;
+  font-weight: 700;
+}
+
+.map3d-equip-pin[data-state="warning"] .map3d-equip-pin__badge {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.map3d-equip-pin[data-state="warning"] .map3d-equip-pin__badge > i {
+  background: #f59e0b;
+}
+
+.map3d-equip-pin[data-state="danger"] .map3d-equip-pin__badge {
+  border-color: #ef4444;
+  background: #fef2f2;
+  color: #b91c1c;
+  box-shadow: 0 5px 16px rgb(239 68 68 / 28%);
+}
+
+.map3d-equip-pin[data-state="danger"] .map3d-equip-pin__badge > i {
+  background: #ef4444;
+}
+
+.map3d-equip-pin.is-selected .map3d-equip-pin__badge {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 22%), 0 6px 16px rgb(15 23 42 / 20%);
+}
+
+/* 碰撞距离悬浮胶囊（禁用位置过渡，跟随 3D 镜头零延迟） */
+.map3d-pair-pill {
+  transform: translate(-50%, -50%) !important;
+  transition: box-shadow .14s ease, opacity .14s ease !important;
+  will-change: left, top;
+  z-index: 14;
+}
+
+/* 高德同款左上指北针 + 3D 视角微调条（位于 MapNavigator 下方不重叠） */
+.map3d-hud {
+  position: absolute;
+  left: 12px;
+  top: 60px;
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map3d-compass {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid rgb(203 213 225 / 90%);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 5px 14px rgb(15 23 42 / 14%);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform .16s ease, box-shadow .16s ease;
+}
+
+.map3d-compass:hover {
+  transform: scale(1.06);
+  box-shadow: 0 7px 18px rgb(15 23 42 / 18%);
+}
+
+.map3d-compass__dial {
+  width: 30px;
+  height: 30px;
+  transition: transform .12s linear;
+}
+
+.map3d-compass__ring {
+  fill: #f1f5f9;
+  stroke: #cbd5e1;
+  stroke-width: 1.2;
+}
+
+.map3d-compass__north {
+  fill: #ef4444;
+}
+
+.map3d-compass__south {
+  fill: #94a3b8;
+}
+
+.map3d-compass__dot {
+  fill: #fff;
+  stroke: #475569;
+  stroke-width: 1;
+}
+
+.map3d-orbit-bar {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid rgb(203 213 225 / 90%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 5px 14px rgb(15 23 42 / 12%);
+  backdrop-filter: blur(6px);
+}
+
+.map3d-orbit-bar button {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+
+.map3d-orbit-bar button:hover {
+  background: #eef4fc;
+  color: #2563eb;
+}
+
+.map3d-orbit-bar button.is-active {
+  background: #2563eb;
+  color: #fff;
+}
+
+/* ==================== 深色安全大屏 2.5D 科技白模适配 ==================== */
+.map3d-layer[data-theme="dark"] .map3d-site-label {
+  color: #b7d3f5;
+  text-shadow: 0 1px 3px rgb(4 12 24 / 95%), 0 0 6px rgb(4 12 24 / 90%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-site-label--key {
+  color: #e6f2ff;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-site-label--minor {
+  color: #82a4cc;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-fence-label {
+  border-color: rgb(92 174 255 / 45%);
+  background: rgb(10 26 48 / 86%);
+  color: #93c5fd;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-fence-label.is-dynamic-active {
+  border-color: rgb(248 113 113 / 65%);
+  background: rgb(69 10 10 / 88%);
+  color: #fecaca;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-pin-name {
+  background: rgb(10 25 46 / 90%);
+  border-color: rgb(92 174 255 / 40%);
+  color: #e6f2ff;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-equip-pin__badge {
+  border-color: rgb(92 174 255 / 50%);
+  background: rgb(11 28 50 / 92%);
+  color: #7dd3fc;
+  box-shadow: 0 5px 16px rgb(0 0 0 / 38%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-equip-pin__badge > small {
+  color: #fcd34d;
+  border-left-color: rgb(148 163 184 / 35%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-equip-pin[data-state="danger"] .map3d-equip-pin__badge {
+  border-color: #f87171;
+  background: rgb(69 10 10 / 92%);
+  color: #fecaca;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-compass {
+  border-color: rgb(92 174 255 / 38%);
+  background: rgb(10 26 48 / 90%);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 40%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-compass__ring {
+  fill: #102644;
+  stroke: #355d8c;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-orbit-bar {
+  border-color: rgb(92 174 255 / 38%);
+  background: rgb(10 26 48 / 90%);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 40%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-orbit-bar button {
+  color: #c6def8;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-orbit-bar button:hover {
+  background: rgb(56 189 248 / 18%);
+  color: #7dd3fc;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-orbit-bar button.is-active {
+  background: #2563eb;
+  color: #fff;
+}
+
+/* 当安全大屏隐藏了 MapNavigator 时，指北针自动上移到左上角 */
+.shared-map-canvas.no-navigator .map3d-hud {
+  top: 14px;
+}

@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, ElPagination } from 'element-plus/es'
+import 'element-plus/es/components/pagination/style/css'
 import AlertOverview from '@/components/alerts/AlertOverview.vue'
 import AlertFilters, { type AlertFilterState } from '@/components/alerts/AlertFilters.vue'
 import AlertTable from '@/components/alerts/AlertTable.vue'
@@ -10,6 +11,8 @@ import AlertAssignDialog from '@/components/alerts/AlertAssignDialog.vue'
 import TreatmentDialog from '@/components/alerts/TreatmentDialog.vue'
 import AlertReviewDialog from '@/components/alerts/AlertReviewDialog.vue'
 import { alertApi, type AssignPayload, type TreatmentPayload } from '@/api/alerts'
+import { ApiError } from '@/api/http'
+import { downloadFile } from '@/api/download'
 import { isAlertEvent } from '@/api/live'
 import { createLatestGuard } from '@/composables/useLatestGuard'
 import { mapAlertMetricsDto, mapAlertPage, mapAlertEvent, nextRiskLevel } from '@/adapters/alert'
@@ -27,6 +30,7 @@ const EMPTY_METRICS: AlertMetrics = { total: 0, pending: 0, active: 0, severe: 0
 const filters = reactive<AlertFilterState>({
   keyword: '', timeRange: '全部', area: '全部', eventType: '全部',
   risk: '全部', status: '全部', assignee: '全部', source: '全部',
+  deviceCode: '', from: '', to: '',
 })
 
 // ---- 服务端状态 ----
@@ -39,12 +43,14 @@ const pageSize = ref(10)
 const listLoading = ref(false)
 const metricsLoading = ref(false)
 const listError = ref('')
+const exporting = ref(false)
 
 // ---- 详情抽屉 ----
 const drawerVisible = ref(false)
 const current = ref<AlertEvent>()
 const detailLoading = ref(false)
 const actionPending = ref(false)
+const deepLinkError = ref('')
 
 // ---- Dialog ----
 const assignVisible = ref(false)
@@ -69,8 +75,24 @@ function buildListParams() {
     assignee: filters.assignee !== '全部' ? filters.assignee : undefined,
     source: filters.source !== '全部' ? filters.source : undefined,
     timeRange: filters.timeRange !== '全部' ? filters.timeRange : undefined,
+    deviceCode: filters.deviceCode.trim() || undefined,
+    from: filters.from ? new Date(filters.from).toISOString() : undefined,
+    to: filters.to ? new Date(filters.to).toISOString() : undefined,
     page: page.value,
     pageSize: pageSize.value,
+  }
+}
+
+async function exportLedger(): Promise<void> {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const csv = await alertApi.exportLedger(buildListParams())
+    downloadFile(csv, '安全事件台账.csv')
+  } catch (cause) {
+    ElMessage.error(errorMessage(cause, '台账导出失败'))
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -131,25 +153,43 @@ async function loadOptions(): Promise<void> {
   }
 }
 
-async function openDetail(row: AlertEvent): Promise<void> {
+function openDetail(row: AlertEvent): Promise<void> {
+  return loadDetail(row.id, row)
+}
+
+async function loadDetail(id: string, row?: AlertEvent, fromLink = false): Promise<void> {
   // 详情竞态守卫：快速连点两行时，先发后到的响应不得覆盖当前选中项，
   // 否则后续「复核通过 / 驳回 / 升级」会作用在错误的事件上。
   const token = detailGuard.next()
+  deepLinkError.value = ''
   drawerVisible.value = true
   detailLoading.value = true
   current.value = row
   try {
-    const detail = mapAlertEvent(await alertApi.getAlertDetail(row.id))
+    const detail = mapAlertEvent(await alertApi.getAlertDetail(id))
     if (!detailGuard.isLatest(token)) return
     current.value = detail
   } catch (cause) {
     if (!detailGuard.isLatest(token)) return
     current.value = undefined
-    ElMessage.error(errorMessage(cause, '告警详情加载失败'))
+    drawerVisible.value = false
+    if (fromLink) {
+      const message = cause instanceof ApiError && cause.status === 404 ? '事件不存在'
+        : cause instanceof ApiError && cause.status === 403 ? '当前账号无权查看此事件'
+        : errorMessage(cause, '详情加载失败')
+      deepLinkError.value = `来源事件 ${id}，${message}`
+    } else {
+      ElMessage.error(`告警 ${id}：${errorMessage(cause, '详情加载失败')}`)
+    }
   } finally {
     if (detailGuard.isLatest(token)) detailLoading.value = false
   }
 }
+
+watch(() => route.query.eventId, (id) => {
+  if (typeof id === 'string' && id.trim()) void loadDetail(id.trim(), undefined, true)
+  else deepLinkError.value = ''
+}, { immediate: true })
 
 /** 统一刷新：写操作成功后只通过重新请求同步状态，绝不本地改状态 / 本地 push 时间线 */
 async function refreshAlertContext(flags: { metrics?: boolean; list?: boolean; detail?: boolean; silent?: boolean } = {}): Promise<void> {
@@ -270,7 +310,8 @@ async function onReviewReject(reason: string): Promise<void> {
 async function onLinkage(): Promise<void> {
   if (!current.value) return
   const id = current.value.id
-  await runAction(() => alertApi.triggerLinkage(id, 'success'), '安全联动执行完成')
+  const message = current.value.soundLightOnly ? '已记录声光示警回执' : '安全联动执行完成'
+  await runAction(() => alertApi.triggerLinkage(id, 'success'), message)
 }
 
 async function onSimulateFail(): Promise<void> {
@@ -282,8 +323,9 @@ async function onSimulateFail(): Promise<void> {
 async function onTakeover(): Promise<void> {
   if (!current.value) return
   const id = current.value.id
+  const reason = current.value.soundLightOnly ? '声光示警异常，人工现场确认' : 'PLC 回执超时，人工现场确认设备状态'
   await runAction(
-    () => alertApi.takeoverAlert(id, { reason: 'PLC 回执超时，人工现场确认设备状态' }),
+    () => alertApi.takeoverAlert(id, { reason }),
     '人工接管已记录',
   )
 }
@@ -337,6 +379,7 @@ function resetFilters(): void {
   Object.assign(filters, {
     keyword: '', timeRange: '全部', area: '全部', eventType: '全部',
     risk: '全部', status: '全部', assignee: '全部', source: '全部',
+    deviceCode: '', from: '', to: '',
   })
 }
 function retryList(): void {
@@ -345,6 +388,13 @@ function retryList(): void {
 
 function openRule(ruleId: string): void {
   void router.push({ name: 'rules', query: { rule: ruleId } })
+}
+
+function locateOnMap(): void {
+  const id = current.value?.id
+  if (!id) return
+  drawerVisible.value = false
+  void router.push({ path: '/overview', query: { alert: id } })
 }
 
 onMounted(() => {
@@ -384,13 +434,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page-view">
-    <header class="page-head">
-      <div>
-        <h1>告警中心</h1>
-        <p>统一管理人员、设备、AI 与系统安全事件</p>
-      </div>
-    </header>
+  <section class="page-content alert-center-page">
+    <div class="alert-page-toolbar">
+      <el-button v-permission="{permission:'safety:module:alert:export',menu:'SCS:alarms',action:'EXPORT'}"
+        :loading="exporting" @click="exportLedger">导出台账</el-button>
+    </div>
+
+    <div v-if="deepLinkError" class="dashboard-card alert-list-error" role="alert">
+      <p>{{ deepLinkError }}</p>
+    </div>
 
     <div v-loading="metricsLoading">
       <AlertOverview v-bind="metrics" />
@@ -434,10 +486,11 @@ onBeforeUnmount(() => {
       @simulate-fail="onSimulateFail"
       @takeover="onTakeover"
       @open-rule="openRule"
+      @locate="locateOnMap"
     />
 
     <AlertAssignDialog v-model="assignVisible" :mode="assignMode" :current="current?.assignee" @confirm="onAssignConfirm" />
     <TreatmentDialog v-model="treatmentVisible" @confirm="onTreatmentConfirm" />
     <AlertReviewDialog v-model="reviewVisible" :alert="current" @approve="onReviewApprove" @reject="onReviewReject" />
-  </div>
+  </section>
 </template>

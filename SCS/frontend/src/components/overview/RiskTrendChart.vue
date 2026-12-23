@@ -27,7 +27,10 @@ const area = computed(() => (points.value.length ? `${line.value} L 620 168 L 20
       <div><span>7-DAY TREND</span><h2>近7日告警趋势</h2>
         <p>{{ demo ? 'Demo 历史样本，告警接入后替换为真实聚合' : '按安全事件发生时间聚合' }}</p>
       </div>
-      <div class="chart-summary"><b>{{ total }}</b><small>累计告警</small></div>
+      <div class="chart-header-links">
+        <RouterLink class="chart-more-link" to="/analytics">趋势分析 →</RouterLink>
+        <div class="chart-summary"><b>{{ total }}</b><small>累计告警</small></div>
+      </div>
     </header>
     <div class="risk-trend-chart">
       <div class="trend-y-axis"><span>20</span><span>15</span><span>10</span><span>5</span><span>0</span></div>

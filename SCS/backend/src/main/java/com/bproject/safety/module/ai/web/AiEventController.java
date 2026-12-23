@@ -53,6 +53,7 @@ public class AiEventController {
     @GetMapping("/ai-events")
     @Operation(summary = "AI 事件列表（后端筛选+分页，响应同时带指标与筛选项）")
     public AiEventPage list(@RequestParam(required = false) String keyword,
+                            @RequestParam(required = false) String model,
                             @RequestParam(required = false) String type,
                             @RequestParam(required = false) String area,
                             @RequestParam(required = false) String camera,
@@ -62,9 +63,15 @@ public class AiEventController {
                             @RequestParam(required = false, name = "timeBucket") String timeBucket,
                             @RequestParam(required = false) Integer page,
                             @RequestParam(required = false) Integer pageSize) {
-        AiEventQuery query = AiEventQuery.of(keyword, type, area, camera, status, risk,
+        AiEventQuery query = AiEventQuery.of(keyword, model, type, area, camera, status, risk,
                 confidence, timeBucket, page, pageSize);
         return service.page(query);
+    }
+
+    @GetMapping("/ai-events/by-alert/{alertId}")
+    @Operation(summary = "按关联告警反查 AI 原始事件（告警详情回跳 AI 复核用）")
+    public DemoAiEvent byAlert(@PathVariable String alertId) {
+        return service.findByLinkedAlert(alertId);
     }
 
     @GetMapping("/ai-events/{id}")

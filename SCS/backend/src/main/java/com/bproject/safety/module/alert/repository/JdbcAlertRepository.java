@@ -9,6 +9,7 @@ import com.bproject.safety.module.alert.model.LinkageStep;
 import com.bproject.safety.module.alert.model.RiskLevels;
 import com.bproject.safety.module.alert.model.TimelineEvent;
 import com.bproject.safety.module.alert.model.TreatmentRecord;
+import com.bproject.safety.module.alert.model.AlertPhoto;
 import com.bproject.safety.support.masterdata.DemoMasterData;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -246,10 +247,20 @@ public class JdbcAlertRepository implements AlertRepository {
 
     @Override
     public Optional<DemoAlert> findOpenByDedupKey(String dedupKey) {
+        return findByDedupKey(dedupKey, true);
+    }
+
+    @Override
+    public Optional<DemoAlert> findByDedupKey(String dedupKey) {
+        return findByDedupKey(dedupKey, false);
+    }
+
+    private Optional<DemoAlert> findByDedupKey(String dedupKey, boolean openOnly) {
         if (dedupKey == null || dedupKey.isBlank()) {
             return Optional.empty();
         }
-        String sql = BASE_SELECT_ROOT + " WHERE dedup_key = :dedupKey AND status_code <> 'CLOSED' "
+        String sql = BASE_SELECT_ROOT + " WHERE dedup_key = :dedupKey "
+                + (openOnly ? "AND status_code <> 'CLOSED' " : "")
                 + "ORDER BY occurred_at DESC, id DESC LIMIT 1";
         MapSqlParameterSource params = new MapSqlParameterSource().addValue("dedupKey", dedupKey.trim());
 
@@ -787,7 +798,10 @@ public class JdbcAlertRepository implements AlertRepository {
         }
         TreatmentRecord tr = a.treatment;
         PGobject measuresPg = tr.measures() != null ? toPgJsonb(toJson(tr.measures())) : null;
-        PGobject attachmentsPg = tr.attachment() != null ? toPgJsonb(toJson(List.of(tr.attachment()))) : null;
+        var attachments = objectMapper.createArrayNode();
+        if (tr.attachment() != null) attachments.add(tr.attachment());
+        tr.photos().forEach(photo -> attachments.add(objectMapper.valueToTree(photo)));
+        PGobject attachmentsPg = attachments.isEmpty() ? null : toPgJsonb(attachments.toString());
         Timestamp submittedAtTs = Timestamp.from(OffsetDateTime.now(clock).toInstant());
         if (tr.submitTime() != null && !tr.submitTime().isBlank()) {
             try {
@@ -986,10 +1000,11 @@ public class JdbcAlertRepository implements AlertRepository {
                 List<String> measures = deserializeMeasures(rs.getString("measures"));
                 String summary = rs.getString("summary");
                 String handler = rs.getString("operator_name_snapshot");
-                String attachment = deserializeAttachment(rs.getString("attachments"));
+                TreatmentAttachments attachments = deserializeAttachments(rs.getString("attachments"));
                 Timestamp subTs = rs.getTimestamp("submitted_at");
                 String submitTime = subTs != null ? subTs.toInstant().atZone(ZONE).format(HMS) : null;
-                a.treatment = new TreatmentRecord(measures, summary, attachment, null, submitTime, handler);
+                a.treatment = new TreatmentRecord(measures, summary, attachments.legacy(), null, submitTime, handler,
+                        attachments.photos());
             }
         });
 
@@ -1062,10 +1077,15 @@ public class JdbcAlertRepository implements AlertRepository {
                          OR title ILIKE :kwPattern
                          OR target_object_name_snapshot ILIKE :kwPattern
                          OR target_object_id ILIKE :kwPattern
+                         OR dedup_key ILIKE :kwPattern
                          OR rule_code ILIKE :kwPattern
-                         OR assignee_name_snapshot ILIKE :kwPattern)
+                         OR assignee_name_snapshot ILIKE :kwPattern
+                         OR id IN (SELECT alert_id FROM safety.safety_alert_evidence
+                                   WHERE evidence_type = 'AI'
+                                     AND lower(coalesce(nullif(source_code, ''), payload ->> 'camera')) = lower(:cameraId)))
                     """);
             params.addValue("kwPattern", pattern);
+            params.addValue("cameraId", q.keyword().trim());
         }
         if (q.risk() != null && !q.risk().isBlank()) {
             sql.append(" AND risk_level_code = :risk ");
@@ -1087,6 +1107,10 @@ public class JdbcAlertRepository implements AlertRepository {
         if (q.eventType() != null && !q.eventType().isBlank()) {
             sql.append(" AND event_type = :eventType ");
             params.addValue("eventType", q.eventType().trim());
+        }
+        if (q.deviceCode() != null) {
+            sql.append(" AND target_object_id = :deviceCode ");
+            params.addValue("deviceCode", q.deviceCode());
         }
         if (q.source() != null && !q.source().isBlank()) {
             sql.append(" AND source = :source ");
@@ -1283,16 +1307,21 @@ public class JdbcAlertRepository implements AlertRepository {
         }
     }
 
-    private String deserializeAttachment(String attachmentsJson) {
-        if (attachmentsJson == null || attachmentsJson.isBlank()) {
-            return null;
-        }
+    private record TreatmentAttachments(String legacy, List<AlertPhoto> photos) {}
+
+    private TreatmentAttachments deserializeAttachments(String attachmentsJson) {
+        if (attachmentsJson == null || attachmentsJson.isBlank()) return new TreatmentAttachments(null, List.of());
+        String legacy = null;
+        List<AlertPhoto> photos = new ArrayList<>();
         try {
-            List<String> list = objectMapper.readValue(attachmentsJson, new TypeReference<List<String>>() {});
-            return list != null && !list.isEmpty() ? list.get(0) : null;
-        } catch (Exception e) {
-            return null;
+            for (JsonNode entry : objectMapper.readTree(attachmentsJson)) {
+                if (entry.isTextual() && legacy == null) legacy = entry.asText();
+                if (entry.isObject() && entry.hasNonNull("id")) photos.add(objectMapper.treeToValue(entry, AlertPhoto.class));
+            }
+        } catch (JsonProcessingException e) {
+            log.warn("Unable to read saved treatment attachments", e);
         }
+        return new TreatmentAttachments(legacy, photos);
     }
 
     private String toJson(Object obj) {

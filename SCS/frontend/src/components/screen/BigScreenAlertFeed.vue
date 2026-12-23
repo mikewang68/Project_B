@@ -2,6 +2,7 @@
 import type { MobileIncident } from '@/types/incident'
 
 defineProps<{ incidents: MobileIncident[] }>()
+defineEmits<{ locate: [incident: MobileIncident] }>()
 
 function riskSummary(i: MobileIncident): string {
   // 联动失败（如 PLC 回执超时）优先提示，三端可见
@@ -10,7 +11,7 @@ function riskSummary(i: MobileIncident): string {
   }
   if (i.evidence.kind === 'collision') return `距离：${i.evidence.distance}m · 相对速度 ${i.evidence.relSpeed}m/s`
   if (i.evidence.kind === 'ai') return `AI 置信度 ${i.evidence.confidence}% · ${i.evidence.camera}`
-  if (i.evidence.kind === 'personnel') return `${i.target.split('（')[0]} · 手环${i.evidence.bandState.replace('在线 · ', '')}`
+  if (i.evidence.kind === 'personnel') return `${i.target.split('（')[0]} · 手环${i.evidence.bandState?.replace('在线 · ', '') || '状态未知'}`
   return i.evidence.description
 }
 
@@ -35,7 +36,8 @@ const statusTone: Record<string, string> = {
         >
           <div class="bs-feed-item__risk">{{ incident.risk }}</div>
           <div class="bs-feed-item__body">
-            <b>{{ incident.title }}</b>
+            <b><button type="button" class="bs-locate" :aria-label="`查看位置，${incident.title}，${incident.time}`"
+              @click="$emit('locate', incident)">{{ incident.title }}</button></b>
             <p>{{ riskSummary(incident) }}</p>
             <footer>
               <span>{{ incident.area }}</span>
@@ -48,3 +50,10 @@ const statusTone: Record<string, string> = {
     </div>
   </section>
 </template>
+
+<style scoped>
+.bs-feed-item { position: relative; }
+.bs-locate { border: 0; padding: 0; color: inherit; font: inherit; text-align: left; background: none; cursor: pointer; }
+.bs-locate::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+.bs-locate:hover::after, .bs-locate:focus-visible::after { outline: 2px solid #79bbff; outline-offset: -2px; }
+</style>

@@ -1,0 +1,31 @@
+# Reference K8s snippet: mount bpoc-truststore.p12 read-only into Deployment/scs
+# Compatible with readOnlyRootFilesystem: true.
+# Create secret first (never commit .p12 or password to Git):
+#   kubectl -n bpoc-cloud create secret generic scs-ca-truststore \
+#     --from-file=bpoc-truststore.p12=./bpoc-truststore.p12
+# Then apply strategic-merge patch / merge into scs-api-deployment.yaml:
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: >-
+                -XX:MaxRAMPercentage=70.0
+                -XX:+ExitOnOutOfMemoryError
+                -Dfile.encoding=UTF-8
+                -Duser.timezone=Asia/Shanghai
+                -Djava.io.tmpdir=/tmp
+                -Djavax.net.ssl.trustStore=/etc/scs-certs/bpoc-truststore.p12
+                -Djavax.net.ssl.trustStoreType=PKCS12
+                -Djavax.net.ssl.trustStorePassword=$(TRUSTSTORE_PASSWORD)
+          volumeMounts:
+            - name: bpoc-ca-truststore
+              mountPath: /etc/scs-certs
+              readOnly: true
+      volumes:
+        - name: bpoc-ca-truststore
+          secret:
+            secretName: scs-ca-truststore
+            defaultMode: 0444

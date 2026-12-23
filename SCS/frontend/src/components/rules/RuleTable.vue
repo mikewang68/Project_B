@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { VideoPlay, View } from '@element-plus/icons-vue'
+import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index'
+import 'element-plus/es/components/table/style/css'
 import RiskBadge from '@/components/shared/RiskBadge.vue'
 import RuleStatusBadge from './RuleStatusBadge.vue'
 import type { SafetyRule } from '@/types/rule'
@@ -55,10 +57,10 @@ function rowClass({ row }: { row: SafetyRule }): string {
       <el-table-column prop="owner" label="负责人" width="132" />
       <el-table-column label="操作" width="132" fixed="right">
         <template #default="{ row }">
-          <button type="button" class="rule-table__op" @click.stop="emit('detail', row)">
+          <button type="button" class="rule-table__op" @click.stop="onRowClick(row)">
             <el-icon><View /></el-icon>详情
           </button>
-          <button v-permission="{permission:'safety:module:rule:execute',menu:'SCS:rules',action:'CONFIRM',adapted:false}" type="button" class="rule-table__op" @click.stop="emit('simulate', row)">
+          <button v-permission="{permission:'safety:module:rule:execute',menu:'SCS:rules',action:'CONFIRM',adapted:false}" type="button" class="rule-table__op" @click.stop="emit('simulate', row as SafetyRule)">
             <el-icon><VideoPlay /></el-icon>仿真
           </button>
         </template>

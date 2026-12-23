@@ -19,12 +19,14 @@ import org.springframework.web.socket.TextMessage;
 
 /**
  * 告警变更 → LiveEvent 广播：AlertService → 本发布器 → WebSocketSessionRegistry。
- * 广播代码不散落在 Controller；未来替换为 RocketMQ 时只需更换本实现。
+ * 广播代码不散落在 Controller；未来接入 Coreflux (MQTT) 跨实例广播时只需更换本实现。
  */
 @Component
 public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
 
     private static final Logger log = LoggerFactory.getLogger(WebSocketAlertChangeNotifier.class);
+    /** 性能计时日志（P03 告警推送）：记录起止毫秒时间戳，供计时样本回溯。 */
+    private static final Logger perfLog = LoggerFactory.getLogger("PERF");
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private final WebSocketSessionRegistry registry;
@@ -46,6 +48,8 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
             return;
         }
         // Phase B：跨聚合 workflow 缓冲期间延迟到所有 save 成功后发送。
+        final String traceId = org.slf4j.MDC.get("traceId");
+        final long occurredMs = after.occurredAt == null ? 0L : after.occurredAt.toInstant().toEpochMilli();
         gate.emit(() -> {
             try {
                 String type = mapType(op);
@@ -66,7 +70,12 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
                     data.put("mobileStage", after.mobileStage);
                 }
                 LiveEvent event = LiveEvent.of(type, OffsetDateTime.now(clock.withZone(ZONE)).toString(), null, data);
+                long pushStartMs = System.currentTimeMillis();
                 registry.broadcast(new TextMessage(objectMapper.writeValueAsString(event)));
+                long pushEndMs = System.currentTimeMillis();
+                perfLog.info("op=alert.push traceId={} alertId={} eventType={} occurredMs={} startMs={} endMs={} durationMs={} fromOccurredMs={} online={}",
+                        traceId, after.id, type, occurredMs, pushStartMs, pushEndMs,
+                        pushEndMs - pushStartMs, occurredMs > 0 ? pushEndMs - occurredMs : -1, registry.onlineCount());
             } catch (RuntimeException ex) {
                 // 广播失败只记录，不影响业务写操作
                 log.warn("publish alert live event failed op={} id={}: {}", op, after.id, ex.getMessage());

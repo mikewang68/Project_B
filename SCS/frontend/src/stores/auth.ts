@@ -4,7 +4,26 @@ import { getCurrentUser } from '@/api/auth'
 import { ApiError } from '@/api/http'
 import type { CurrentUser } from '@/types/auth'
 import { sharedLiveSocket } from '@/api/live'
-import { pageMenu, pagePermission } from '@/permissions'
+import { localDevPermissions, pageMenu, pagePermission } from '@/permissions'
+
+// 本地开发（vite dev）没有 IAM：/auth/me 不可用时直接用本地开发身份，不再拦到登录页 / /forbidden。
+// 生产构建 MODE 为 production，单元测试为 test，都不会命中。
+const localDevAuthBypass = import.meta.env.MODE === 'development'
+const localDevUser: CurrentUser = {
+  id: 'USR-001',
+  name: '李娜',
+  role: '安全员',
+  team: '安全管理组',
+  shift: '夜班',
+  online: true,
+  permissions: localDevPermissions,
+  readOnly: false,
+  csrfToken: '',
+  authorizationVersion: '',
+  menuOperations: null,
+  centralAdminLevel: null,
+  scopedRealtime: false,
+}
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<CurrentUser | null>(null)
@@ -102,6 +121,10 @@ export const useAuthStore = defineStore('auth', () => {
       })
       .catch((err: unknown) => {
         if (currentGeneration !== generation) return null
+        if (localDevAuthBypass) {
+          setCurrentUser(localDevUser)
+          return user.value
+        }
         // 仅认证失效（401）才清会话；网络中断/超时/5xx 等瞬时故障保留已有会话，避免误登出
         if (err instanceof ApiError && err.status === 401) {
           sharedLiveSocket.setEnabled(false)

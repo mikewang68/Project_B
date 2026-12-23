@@ -29,8 +29,8 @@ COLOR_BITS = {1: 0b100, 2: 0b010, 3: 0b001}  # 黄/橙/红 -> bit2/bit1/bit0
 
 
 class AlarmLightSim:
-    def __init__(self, port: int, unit_id: int):
-        self.slave = mb.ModbusTcpSlave("0.0.0.0", port, unit_id)
+    def __init__(self, port: int, unit_id: int, host: str = "0.0.0.0"):
+        self.slave = mb.ModbusTcpSlave(host, port, unit_id)
         self.slave.set_holding(REG_DEBOUNCE, [500])
         self.last_trigger_ms = 0.0
         self.expire_at: float | None = None
@@ -97,7 +97,7 @@ class AlarmLightSim:
 
     def run(self):
         mb.serve(self.slave)
-        print(f"alarm-light sim: modbus tcp 0.0.0.0:{self.slave.port} unit={self.slave.unit_id} "
+        print(f"alarm-light sim: modbus tcp {self.slave.host}:{self.slave.port} unit={self.slave.unit_id} "
               f"(0x0000 灯位/0x0001 蜂鸣/0x0002 时长/0x0003 防抖; 回执 0x1000~0x1003)")
         while True:
             self.tick()
@@ -106,10 +106,11 @@ class AlarmLightSim:
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=15040)
     ap.add_argument("--unit", type=int, default=1)
     a = ap.parse_args()
-    AlarmLightSim(a.port, a.unit).run()
+    AlarmLightSim(a.port, a.unit, a.host).run()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es'
 import {
   Check,
@@ -15,7 +16,9 @@ import AiSubNav from '@/components/ai/AiSubNav.vue'
 import AiCaseRecognitionPanel from '@/components/ai/AiCaseRecognitionPanel.vue'
 import type { AiModelInfo, UpdateModelConfigRequest } from '@/types/aiModel'
 import { aiModelApi } from '@/api/aiModels'
+import { modelHasRuntimeEvents, resolveAiModelId } from '@/adapters/aiModelLink'
 
+const route = useRoute()
 const models = ref<AiModelInfo[]>([])
 const loading = ref(false)
 const selectedModelId = ref('')
@@ -54,8 +57,12 @@ async function loadModels(): Promise<void> {
   try {
     const list = await aiModelApi.list()
     models.value = list
+    const queryModelId = resolveAiModelId(typeof route?.query?.model === 'string' ? route.query.model : undefined)
+    const requested = queryModelId ? list.find((m) => m.id === queryModelId) : undefined
     const currentActive = list.find((m) => m.isSelected)
-    if (currentActive) {
+    if (requested) {
+      selectedModelId.value = requested.id
+    } else if (currentActive) {
       selectedModelId.value = currentActive.id
     } else if (list.length > 0 && !selectedModelId.value) {
       selectedModelId.value = list[0]!.id
@@ -238,6 +245,12 @@ onMounted(() => {
             </div>
           </div>
 
+          <div class="model-event-links">
+            <RouterLink v-if="modelHasRuntimeEvents(item.id)" class="model-events-link"
+              :to="{ path: '/ai', query: { model: item.id } }" @click.stop>查看关联 AI 事件 →</RouterLink>
+            <span v-else class="model-events-empty">模型目录暂无关联识别事件</span>
+          </div>
+
           <!-- 底部操作按钮 -->
           <div class="card-footer">
             <span class="weight-note">{{ item.weightSize }} · {{ item.version }}</span>
@@ -410,7 +423,7 @@ onMounted(() => {
   color: #909399;
 }
 .stat-sub {
-  font-size: 11px;
+  font-size: 13px;
   color: #a8abb2;
 }
 
@@ -440,7 +453,7 @@ onMounted(() => {
 .badge-count {
   padding: 2px 8px;
   border-radius: 10px;
-  font-size: 11px;
+  font-size: 13px;
   background: #f4f4f5;
   color: #909399;
 }
@@ -503,7 +516,7 @@ onMounted(() => {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 12px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   background: #f0f9eb;
   color: #67c23a;
@@ -522,7 +535,7 @@ onMounted(() => {
 .task-badge {
   padding: 2px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
   background: #ecf5ff;
   color: #409eff;
@@ -530,7 +543,7 @@ onMounted(() => {
 .engine-badge {
   padding: 2px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 13px;
   background: #f4f4f5;
   color: #909399;
 }
@@ -541,7 +554,7 @@ onMounted(() => {
   margin: 0 0 6px 0;
 }
 .model-desc {
-  font-size: 11px;
+  font-size: 13px;
   color: #606266;
   line-height: 1.4;
   margin: 0;
@@ -563,7 +576,7 @@ onMounted(() => {
   flex-direction: column;
 }
 .metric-item small {
-  font-size: 10px;
+  font-size: 13px;
   color: #909399;
 }
 .metric-item b {
@@ -575,7 +588,7 @@ onMounted(() => {
   color: #409eff !important;
 }
 .fps-note {
-  font-size: 10px;
+  font-size: 13px;
   color: #a8abb2;
 }
 .mini-bar {
@@ -596,7 +609,7 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   margin-bottom: 12px;
-  font-size: 11px;
+  font-size: 13px;
 }
 .classes-label {
   color: #909399;
@@ -611,7 +624,7 @@ onMounted(() => {
 .cls-tag {
   padding: 1px 5px;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: 13px;
   background: #f0f2f5;
   color: #606266;
 }
@@ -624,8 +637,12 @@ onMounted(() => {
   padding-top: 10px;
   border-top: 1px dashed #ebeef5;
 }
+.model-event-links { margin: 8px 0 2px; }
+.model-events-link { color: var(--color-primary, #409eff); font-size: 11.5px; font-weight: 600; text-decoration: none; }
+.model-events-link:hover { text-decoration: underline; }
+.model-events-empty { color: var(--color-text-tertiary, #a8abb2); font-size: 13px; }
 .weight-note {
-  font-size: 11px;
+  font-size: 13px;
   color: #a8abb2;
 }
 .footer-buttons {
@@ -642,7 +659,7 @@ onMounted(() => {
   border: 1px solid #dcdfe6;
   background: #ffffff;
   color: #606266;
-  font-size: 11px;
+  font-size: 13px;
   cursor: pointer;
 }
 .btn-config:hover {
@@ -655,7 +672,7 @@ onMounted(() => {
   border: none;
   background: #409eff;
   color: #ffffff;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -667,7 +684,7 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   color: #67c23a;
 }
@@ -698,13 +715,13 @@ onMounted(() => {
 .live-tag {
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 13px;
   background: #10b981;
   color: #ffffff;
   font-weight: 700;
 }
 .banner-subtitle {
-  font-size: 11px;
+  font-size: 13px;
   color: #9ca3af;
   margin: 0;
 }
@@ -729,7 +746,7 @@ onMounted(() => {
   color: #409eff;
 }
 .form-group small {
-  font-size: 11px;
+  font-size: 13px;
   color: #909399;
 }
 </style>

@@ -27,6 +27,15 @@ export interface InventorySerial {
   id:number; serialCode:string; goodCode:string; goodName:string; locationCode:string; quantity:number
   weightKg:number; source:string; state:string; printed:boolean; createdAt:string
 }
+export interface BatchLocation {
+  batchCode: string; goodCode: string; goodName: string; specification?: string; unit: string
+  locationCode: string; quantity: number
+}
+export interface LabelLocation {
+  serialCode: string; batchCode?: string; goodCode: string; goodName: string; specification?: string; unit: string
+  quantity: number; status: 'IN_STOCK' | 'PICKED' | 'SHIPPED' | 'VOID' | 'REVIEW'
+  locationCode?: string; lastLocationCode: string
+}
 export interface ReplenishmentRule {
   id:number; goodCode:string; goodName:string; locationCode:string; minQty:number; maxQty:number
   currentQty:number; suggestedQty:number; status:string; remark?:string
@@ -44,6 +53,10 @@ export const listBalances=():Promise<InventoryBalance[]>=>apiFetch('/api/v1/inve
 export const listTransactions=():Promise<InventoryTransaction[]>=>apiFetch('/api/v1/inventory/transactions')
 export const listWarnings=():Promise<InventoryWarning[]>=>apiFetch('/api/v1/inventory/warnings')
 export const listSerials=():Promise<InventorySerial[]>=>apiFetch('/api/v1/inventory/serials')
+export const findBatchLocations=(batchCode:string, signal:AbortSignal):Promise<BatchLocation[]> =>
+  apiFetch('/api/v1/inventory/steel-locator/batches',{params:{batchCode},signal})
+export const findLabelLocation=(serialCode:string, signal:AbortSignal):Promise<LabelLocation[]> =>
+  apiFetch('/api/v1/inventory/steel-locator/labels',{params:{serialCode},signal})
 export const listReplenishmentRules=():Promise<ReplenishmentRule[]>=>apiFetch('/api/v1/inventory/replenishment-rules')
 export const adjustInventory=(data:unknown):Promise<OperationResult>=>mutate('/api/v1/inventory/adjustments',data)
 export const moveInventory=(data:unknown):Promise<MoveResult>=>mutate('/api/v1/inventory/moves',data)

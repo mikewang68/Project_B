@@ -53,7 +53,7 @@ class PsmsMachineSecurityTest {
         verify(inbound).accept(any());verifyNoInteractions(authRepository,sso);
     }
     @Test void remotePeerAndForwardedProxiesAreDeniedEvenWithCorrectBearer()throws Exception{
-        mvc.perform(post(MACHINE).with(req->{req.setRemoteAddr("198.51.100.74");return req;})
+        mvc.perform(post(MACHINE).with(req->{req.setRemoteAddr("192.168.101.74");return req;})
                 .header("Authorization","Bearer "+TOKEN).contentType("application/json").content(BODY)).andExpect(status().isForbidden());
         for(String header:List.of("Forwarded","X-Forwarded-For","X-Forwarded-Host","X-Real-IP"))
             mvc.perform(post(MACHINE).header(header,"127.0.0.1").header("Authorization","Bearer "+TOKEN)

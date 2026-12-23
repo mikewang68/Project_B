@@ -12,6 +12,7 @@ public class PairState {
 
     public final String currentId;
     public final String relatedId;
+    public final String pairId;
     public double distance;
     public double relSpeed;
     public String direction;
@@ -29,10 +30,24 @@ public class PairState {
     public List<CollisionStep> steps = new ArrayList<>();
     public String activeAlertId;
     public OffsetDateTime updatedAt;
+    /** 多维防碰撞判定因子（横向偏距、垂直净空、吊具/车高、是否共线、预计碰撞时间、缓解原因）。 */
+    public Double lateralOffset;
+    public Double verticalClearance;
+    public Double hookHeight;
+    public Double vehicleHeight;
+    public Boolean collinear;
+    public Double ttcSeconds;
+    public String mitigationCode;
+    public String mitigationLabel;
 
     public PairState(String currentId, String relatedId, double initDistance, List<DistancePoint> initTrend) {
+        this(currentId, relatedId, null, initDistance, initTrend);
+    }
+
+    public PairState(String currentId, String relatedId, String pairId, double initDistance, List<DistancePoint> initTrend) {
         this.currentId = currentId;
         this.relatedId = relatedId;
+        this.pairId = pairId;
         this.distance = initDistance;
         this.relSpeed = 1.2;
         this.direction = "接近";
@@ -40,7 +55,12 @@ public class PairState {
         this.riskCode = CollisionRiskLevels.SAFE;
         this.healthCode = SensorHealth.NORMAL;
         this.trend = new ArrayList<>(initTrend);
-        this.steps = baseSteps();
+        this.steps = initialSteps();
+    }
+
+    public List<CollisionStep> initialSteps() {
+        List<CollisionStep> steps = baseSteps();
+        return pairId == null ? steps : new ArrayList<>(steps.subList(0, 2));
     }
 
     public static List<CollisionStep> baseSteps() {

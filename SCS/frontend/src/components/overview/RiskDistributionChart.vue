@@ -21,6 +21,7 @@ const top = computed(() => rows.value[0])
       <div><span>RISK PROFILE</span><h2>风险类型分布</h2>
         <p>{{ top ? `${top.type}是当前主要风险来源` : '暂无风险事件' }}</p>
       </div>
+      <RouterLink class="chart-more-link" to="/analytics">风险分析 →</RouterLink>
     </header>
     <div class="risk-bars">
       <div v-for="risk in rows" :key="risk.type" class="risk-bar-row">

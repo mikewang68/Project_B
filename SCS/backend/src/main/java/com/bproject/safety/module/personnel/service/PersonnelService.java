@@ -54,6 +54,9 @@ public class PersonnelService {
     private final LiveEventGate gate;
     private final PersonnelPositionService positions;
     private final PersonnelTrackRepository trackRepository;
+    private final PersonnelZoneRiskService zoneRisk;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.support.demo.DemoUserProperties demoUser;
 
     private volatile int refreshIntervalMs = 1000;
     private volatile double defaultBufferDistance = 5.0;
@@ -64,7 +67,17 @@ public class PersonnelService {
                             DomainLivePublisher publisher, Clock clock, LiveEventGate gate,
                             PersonnelPositionService positions) {
         this(repository, fenceRepository, alertRepository, alertService, publisher, clock, gate,
-                positions, null);
+                positions, null, new PersonnelZoneRiskService(fenceRepository, clock, 20));
+    }
+
+    /** 测试/旧调用方兼容构造：使用默认位置风险状态机。 */
+    public PersonnelService(PersonnelRepository repository, FenceRepository fenceRepository,
+                            AlertRepository alertRepository, AlertService alertService,
+                            DomainLivePublisher publisher, Clock clock, LiveEventGate gate,
+                            PersonnelPositionService positions,
+                            PersonnelTrackRepository trackRepository) {
+        this(repository, fenceRepository, alertRepository, alertService, publisher, clock, gate,
+                positions, trackRepository, new PersonnelZoneRiskService(fenceRepository, clock, 20));
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -72,7 +85,8 @@ public class PersonnelService {
                             AlertRepository alertRepository, AlertService alertService,
                             DomainLivePublisher publisher, Clock clock, LiveEventGate gate,
                             PersonnelPositionService positions,
-                            PersonnelTrackRepository trackRepository) {
+                            PersonnelTrackRepository trackRepository,
+                            PersonnelZoneRiskService zoneRisk) {
         this.repository = repository;
         this.fenceRepository = fenceRepository;
         this.alertRepository = alertRepository;
@@ -82,6 +96,7 @@ public class PersonnelService {
         this.gate = gate;
         this.positions = positions;
         this.trackRepository = trackRepository;
+        this.zoneRisk = zoneRisk;
     }
 
     public PersonnelConfig getConfig() {
@@ -121,11 +136,18 @@ public class PersonnelService {
 
     public PersonnelList list(String keyword, String team, String area, String state,
                               String bracelet, Boolean onlyAbnormal) {
-        PersonnelRepository.PersonnelStats stats = repository.getStats();
         String kw = keyword == null ? "" : keyword.trim().toLowerCase();
-        // 坐标/区域优先取 UWB 实时位置；筛选也在覆盖后的数据上做，避免"列表显示 A 区却筛不出来"
-        List<DemoPersonnel> filtered = repository.findAll().stream()
+        List<DemoAlert> openAlerts = alertRepository.findAll().stream()
+                .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode)
+                        && !AlertStatuses.CANCELLED.equals(a.statusCode))
+                .toList();
+        // 坐标/区域优先取 UWB 实时位置；风险叠加未关闭且在当前围栏范围内的告警，筛选与统计都基于同一份投影。
+        List<DemoFence> fences = fenceRepository.findAll();
+        List<DemoPersonnel> all = repository.findAll().stream()
                 .map(positions::overlay)
+                .map(p -> withActiveAlertRisk(p, openAlerts, fences))
+                .toList();
+        List<DemoPersonnel> filtered = all.stream()
                 .filter(p -> {
                     boolean kwOk = kw.isEmpty() || (p.name + p.jobNo).toLowerCase().contains(kw);
                     boolean teamOk = team == null || team.isBlank() || team.equals(p.team);
@@ -140,20 +162,47 @@ public class PersonnelService {
                             || !PersonRiskLevels.NORMAL.equals(p.riskCode);
                     return kwOk && teamOk && areaOk && stateOk && bandOk && abnormalOk;
                 }).toList();
-        return new PersonnelList(
-                new Stats(stats.online(), stats.abnormal(), stats.bandOffline(), stats.lowBattery()),
-                filtered);
+        return new PersonnelList(statsOf(all), filtered);
     }
 
     public DemoPersonnel get(String id) {
-        DemoPersonnel p = positions.overlay(require(id));
-        // 关联未关闭告警只回传编号摘要，不复制完整 Alert
-        List<String> active = alertRepository.findAll().stream()
-                .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode))
-                .filter(a -> a.target != null && (a.target.contains(p.name) || a.target.contains(p.id)))
-                .map(a -> a.id).toList();
-        p.activeAlertIds = active;
+        List<DemoAlert> openAlerts = alertRepository.findAll().stream()
+                .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode)
+                        && !AlertStatuses.CANCELLED.equals(a.statusCode))
+                .toList();
+        DemoPersonnel p = withActiveAlertRisk(positions.overlay(require(id)), openAlerts, fenceRepository.findAll());
+        if (p.activeAlertIds == null) {
+            p.activeAlertIds = List.of();
+        }
         return p;
+    }
+
+    /**
+     * 人员风险与未关闭告警统一口径：关联的未关闭告警仍归集到 activeAlertIds 供查看，
+     * 但人员风险颜色/等级只由 {@link PersonnelZoneRiskService} 的位置风险状态决定。
+     */
+    private DemoPersonnel withActiveAlertRisk(DemoPersonnel p, List<DemoAlert> openAlerts, List<DemoFence> fences) {
+        List<DemoAlert> hits = openAlerts.stream()
+                .filter(a -> matchesPersonAlert(a, p))
+                .toList();
+        if (!hits.isEmpty()) {
+            p.activeAlertIds = hits.stream().map(a -> a.id).toList();
+        }
+        return zoneRisk.apply(p, fences);
+    }
+
+    private static boolean matchesPersonAlert(DemoAlert a, DemoPersonnel p) {
+        return PersonnelAlertScope.matchesPerson(a, p.id, p.name);
+    }
+
+    private static Stats statsOf(List<DemoPersonnel> all) {
+        long online = all.stream().filter(p -> PersonStatuses.ONLINE.equals(p.statusCode)).count();
+        long abnormal = all.stream().filter(p -> !PersonRiskLevels.NORMAL.equals(p.riskCode)).count();
+        long bandOffline = all.stream()
+                .filter(p -> BraceletStatuses.OFFLINE.equals(p.braceletStatusCode)).count();
+        long lowBattery = all.stream()
+                .filter(p -> BraceletStatuses.LOW_BATTERY.equals(p.braceletStatusCode) || p.battery < 20).count();
+        return new Stats((int) online, (int) abnormal, (int) bandOffline, (int) lowBattery);
     }
 
     public List<TrackPoint> track(String id) {
@@ -174,10 +223,12 @@ public class PersonnelService {
     }
 
     public List<LivePosition> live(String area) {
+        List<DemoFence> fences = fenceRepository.findAll();
         return repository.findAll().stream()
                 .map(positions::overlay)
-                .filter(p -> PersonStatuses.ONLINE.equals(p.statusCode))
+                .filter(p -> PersonStatuses.ONLINE.equals(p.statusCode) && !p.missingPosition)
                 .filter(p -> area == null || area.isBlank() || area.equals(p.area))
+                .map(p -> zoneRisk.apply(p, fences))
                 .map(p -> new LivePosition(p.id, p.x, p.y, p.area, p.battery, p.getRisk(), p.state,
                         OffsetDateTime.now(clock).toString()))
                 .toList();
@@ -188,7 +239,7 @@ public class PersonnelService {
         int size = limit == null || limit <= 0 ? 10 : Math.min(limit, 50);
         return alertRepository.findAll().stream()
                 .filter(a -> !AlertStatuses.CANCELLED.equals(a.statusCode))
-                .filter(a -> a.target != null && (a.target.contains(p.name) || a.target.contains(p.id)))
+                .filter(a -> matchesPersonAlert(a, p))
                 .limit(size).toList();
     }
 
@@ -197,6 +248,56 @@ public class PersonnelService {
         return new RemindResult(true, OffsetDateTime.now(clock).toString(),
                 "【模拟回执，未下发现场设备】向 " + p.name + " 的手环 " + p.braceletId + " 发送震动提醒"
                         + (message == null || message.isBlank() ? "" : "：" + message));
+    }
+
+    /**
+     * 值班员复核解除人员位置风险：仍在危险区或缓冲区内时拒绝（422）；
+     * 解除后同步关闭该人员未关闭的越界/靠近告警，避免两处重复确认。
+     */
+    public ZoneReviewResult reviewZoneRisk(String id, String operator, String note) {
+        DemoPersonnel p = positions.overlay(require(id));
+        String resolvedOperator = firstNonBlank(
+                operator,
+                com.bproject.safety.config.ScsRequestActor.displayName().orElse(null),
+                demoUser != null ? demoUser.name() : null,
+                "值班员");
+        String trimmedNote = note == null || note.isBlank() ? null : note.trim();
+        PersonnelZoneRiskService.ReviewResult result = zoneRisk.review(
+                p.id, p.x, p.y, p.missingPosition, resolvedOperator, trimmedNote);
+        List<String> closedAlertIds = new ArrayList<>();
+        if (alertService != null) {
+            String intrusionPrefix = "PERSON_INTRUSION:" + p.id + ":";
+            String bufferPrefix = "PERSON_BUFFER_WARNING:" + p.id + ":";
+            List<DemoAlert> openAlerts = alertRepository.findAll().stream()
+                    .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode)
+                            && !AlertStatuses.CANCELLED.equals(a.statusCode))
+                    .filter(a -> {
+                        String key = a.dedupKey == null ? "" : a.dedupKey.trim();
+                        return key.startsWith(intrusionPrefix) || key.startsWith(bufferPrefix);
+                    })
+                    .toList();
+            for (DemoAlert alert : openAlerts) {
+                try {
+                    alertService.closeByPersonnelZoneReview(alert.id, resolvedOperator, trimmedNote);
+                    closedAlertIds.add(alert.id);
+                } catch (ApiException ignored) {
+                    // 并发已被关闭或取消时跳过，保持幂等
+                }
+            }
+        }
+        zoneRisk.apply(p, fenceRepository.findAll());
+        publishMoved(p);
+        return new ZoneReviewResult(result.personnelId(), result.status(), result.reviewedBy(),
+                result.reviewedAt(), result.note(), closedAlertIds);
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v.trim();
+            }
+        }
+        return null;
     }
 
     // ---------- 异常模拟（SIMULATED） ----------
@@ -213,7 +314,7 @@ public class PersonnelService {
                     p.statusCode = PersonStatuses.OFFLINE;
                     p.braceletStatusCode = BraceletStatuses.OFFLINE;
                     p.positioningQuality = "无信号";
-                    p.riskCode = PersonRiskLevels.ATTENTION;
+                    p.riskCode = PersonRiskLevels.NORMAL;
                     p.state = "offline";
                     p.battery = 0;
                     p.lastUpdated = "刚刚";
@@ -221,8 +322,6 @@ public class PersonnelService {
                 case "lowBattery" -> {
                     p.battery = 8;
                     p.braceletStatusCode = BraceletStatuses.LOW_BATTERY;
-                    p.riskCode = PersonRiskLevels.ATTENTION;
-                    p.state = "warning";
                     p.lastUpdated = "刚刚";
                 }
                 case "approach", "buffer" -> approach(p);
@@ -230,6 +329,7 @@ public class PersonnelService {
                 default -> throw ApiException.unprocessable("不支持的模拟类型: " + k);
             }
             p.updatedAt = OffsetDateTime.now(clock);
+            zoneRisk.apply(p, fenceRepository.findAll());
             repository.save(p);
             publishMoved(p);
             return p;
@@ -240,8 +340,12 @@ public class PersonnelService {
     private void intrude(DemoPersonnel p) {
         DemoFence fence = fenceRepository.findAll().stream()
                 .filter(f -> FenceStatuses.EFFECTIVE.equals(f.statusCode))
-                .filter(f -> "危险区域".equals(f.kind) || "预警区域".equals(f.kind))
+                .filter(f -> "危险区域".equals(f.kind))
                 .findFirst()
+                .or(() -> fenceRepository.findAll().stream()
+                        .filter(f -> FenceStatuses.EFFECTIVE.equals(f.statusCode))
+                        .filter(f -> "预警区域".equals(f.kind))
+                        .findFirst())
                 .orElseThrow(() -> ApiException.unprocessable("当前没有已生效的危险围栏可供越界演示"));
         double[] inside = interiorPoint(fence.polygon);
         p.x = inside[0];
@@ -271,8 +375,12 @@ public class PersonnelService {
     private void approach(DemoPersonnel p) {
         DemoFence fence = fenceRepository.findAll().stream()
                 .filter(f -> FenceStatuses.EFFECTIVE.equals(f.statusCode))
-                .filter(f -> "危险区域".equals(f.kind) || "预警区域".equals(f.kind))
+                .filter(f -> "危险区域".equals(f.kind))
                 .findFirst()
+                .or(() -> fenceRepository.findAll().stream()
+                        .filter(f -> FenceStatuses.EFFECTIVE.equals(f.statusCode))
+                        .filter(f -> "预警区域".equals(f.kind))
+                        .findFirst())
                 .orElseThrow(() -> ApiException.unprocessable("当前没有已生效的危险围栏可供隔离带演示"));
         FencePoint bufferPoint = com.bproject.safety.common.geo.Polygon2D.bufferApproachPoint(fence.polygon, fence.bufferDistance);
         p.x = bufferPoint.x();
@@ -306,6 +414,7 @@ public class PersonnelService {
         p.x = p.baseX;
         p.y = p.baseY;
         p.lastUpdated = "刚刚";
+        zoneRisk.reset(p.id);
     }
 
     private void publishMoved(DemoPersonnel p) {
@@ -365,6 +474,10 @@ public class PersonnelService {
     }
 
     public record RemindResult(boolean sent, String time, String message) {
+    }
+
+    public record ZoneReviewResult(String personnelId, String status, String reviewedBy,
+                                   String reviewedAt, String note, List<String> closedAlertIds) {
     }
 
     public record PersonnelConfig(int refreshIntervalMs, double frequencyHz,

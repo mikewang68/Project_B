@@ -1,5 +1,7 @@
 package com.bproject.safety.module.alert.repository;
 
+import java.util.Map;
+
 /**
  * 告警列表查询条件（Backend Demo 版）。
  *
@@ -8,9 +10,24 @@ package com.bproject.safety.module.alert.repository;
  */
 public record AlertQuery(String keyword, String risk, String status, String area, String eventType,
                          String source, String assignee, String timeRange, String from, String to,
-                         int page, int pageSize) {
+                         int page, int pageSize, String deviceCode) {
 
     public static final String ALL = "全部";
+
+    public AlertQuery(String keyword, String risk, String status, String area, String eventType, String source,
+                      String assignee, String timeRange, String from, String to, int page, int pageSize) {
+        this(keyword, risk, status, area, eventType, source, assignee, timeRange, from, to, page, pageSize, null);
+    }
+
+    public static AlertQuery fromParameters(Map<String, String> params, Integer page, Integer pageSize) {
+        AlertQuery query = of(params.get("keyword"), params.get("risk"), params.get("status"), params.get("area"),
+                params.get("eventType"), params.get("source"), params.get("assignee"), params.get("timeRange"),
+                params.get("from"), params.get("to"), params.get("level"), params.get("type"), params.get("owner"),
+                page, pageSize);
+        return new AlertQuery(query.keyword, query.risk, query.status, query.area, query.eventType, query.source,
+                query.assignee, query.timeRange, query.from, query.to, query.page, query.pageSize,
+                firstNonAll(params.get("deviceCode"), params.get("device")));
+    }
 
     public static AlertQuery of(String keyword, String risk, String status, String area, String eventType,
                                 String source, String assignee, String timeRange, String from, String to,

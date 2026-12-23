@@ -161,7 +161,9 @@ async function escalateToAlert(): Promise<void> {
 }
 
 function goToAlerts(): void {
-  void router.push('/alarms')
+  void router.push(escalatedAlertId.value
+    ? { path: '/alarms', query: { eventId: escalatedAlertId.value } }
+    : '/alarms')
 }
 
 // 查看模型页面和切换案例均不自动执行；执行需要显式操作和当前权限。
@@ -551,9 +553,9 @@ function goToAlerts(): void {
 .chip-tag {
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 12px;
   background: #ebeef5;
-  color: #909399;
+  color: #6b7280;
 }
 .scenario-chip.is-active .chip-tag {
   background: #409eff;
@@ -870,7 +872,7 @@ function goToAlerts(): void {
 .latency-pill {
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 12px;
   background: #f0f9eb;
   color: #67c23a;
   font-weight: 600;
@@ -947,7 +949,7 @@ function goToAlerts(): void {
 .obj-badge {
   padding: 2px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -960,8 +962,8 @@ function goToAlerts(): void {
   display: flex;
   flex-direction: column;
 }
-.obj-meta b { font-size: 12px; color: #303133; }
-.obj-meta small { font-size: 10px; color: #909399; }
+.obj-meta b { font-size: 13px; color: #303133; }
+.obj-meta small { font-size: 12px; color: #6b7280; }
 
 .obj-score {
   display: flex;

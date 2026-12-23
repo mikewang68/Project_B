@@ -40,6 +40,7 @@ export interface OpsDevice {
   state: HealthState
   issue: string
   edgeId: string
+  area?: string | undefined
 }
 
 export type DeviceKind = '摄像头' | '雷达' | '定位基站' | 'PLC接口' | '声光设备'
@@ -82,6 +83,8 @@ export interface LocalEvent {
   status: '待补传' | '补传中' | '已补传' | '重复'
   /** 唯一编号，用于恢复后去重 */
   dedupKey: string
+  /** 补传成功或判重后关联的统一告警编号 */
+  alertId?: string
   /** 边缘本地处置链路结果 */
   localActions: string[]
 }

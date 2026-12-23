@@ -1,0 +1,33 @@
+# 工艺管理系统（S1 / PSMS）隔离联调配置样例
+# 启用方式：--spring.profiles.active=dev,psms-integration（所有凭据与跨机地址均通过环境变量注入，严禁硬编码）
+# 一键关闭：设置 APP_PSMS_INTEGRATION_ENABLED=false 或移除 psms-integration profile
+
+spring:
+  config:
+    activate:
+      on-profile: psms-integration
+
+app:
+  psms-integration:
+    enabled: ${APP_PSMS_INTEGRATION_ENABLED:true}
+    project-id: ${PSMS_PROJECT_ID:PROJECT_B}
+    region-id: ${PSMS_REGION_ID:SHEN_TIE}
+    site-id: ${PSMS_SITE_ID:SITE-ZSB-01}
+    # 跨机联调必须配置双方批准的工艺 HTTPS 源（不含 /api 和末尾斜杠；禁止用本机 5182/5193/20910 或旧调度域名）
+    process-base-url: ${PSMS_PROCESS_BASE_URL:}
+    # 由运维/联调负责人通过环境变量注入，对应工艺侧 GY_SCS_READ_TOKEN（严禁写入前端、代码或日志）
+    process-read-token: ${GY_SCS_READ_TOKEN:}
+    # S1 许可撤销回调完整地址（同源 + /api/integrations/scs/permit-revocations）
+    revocation-callback-url: ${PSMS_REVOCATION_CALLBACK_URL:}
+    revocation-callback-token: ${PSMS_REVOCATION_CALLBACK_TOKEN:}
+    # S1 调用 SCS 联锁业务接口的服务凭据（Authorization: Bearer <token>）
+    inbound-service-token: ${SCS_PSMS_INBOUND_SERVICE_TOKEN:}
+    connect-timeout-ms: ${PSMS_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${PSMS_READ_TIMEOUT_MS:3000}
+    permit-ttl-seconds: ${PSMS_PERMIT_TTL_SECONDS:120}
+    revocation-max-attempts: ${PSMS_REVOCATION_MAX_ATTEMPTS:4}
+    revocation-retry-interval-ms: ${PSMS_REVOCATION_RETRY_INTERVAL_MS:2000}
+    revocation-ack-deadline-ms: ${PSMS_REVOCATION_ACK_DEADLINE_MS:6000}
+    sensor-max-age-ms: ${PSMS_SENSOR_MAX_AGE_MS:30000}
+    # 隔离联调期禁止直接联动现场真实控制回路
+    physical-control-linkage-enabled: false
