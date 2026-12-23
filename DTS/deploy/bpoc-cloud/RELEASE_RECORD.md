@@ -12,6 +12,10 @@
 | `Deployment/dts-web` | `web` / `8080` | `harbor.bpoc.internal/bpoc/dts-web@sha256:69d42c34fa0dfd0a04ea0533a5348e0b2eea24f86f94542a28bde33f7e06d37f` | `harbor.bpoc.internal/bpoc/dts-web@sha256:9012ceab1696d5e5e1a427b3d0e2a4a0346113cddc02fd8eecd3bb084c4c3a4a`（标签 `release-9012ceab1696d5e5`） | 修复顶栏与详情面板全部跨站快捷链接（门户/S1/S2/S3/S4）由历史 `bproject.de5.net` 切换至 `*.bpoc.internal`；**PASS**：`verify_dts_v4.py` **19/19** + UID `65534` 只读根文件系统自测全通（`/`→`302 /dts/`、`/dts/` & `/dts/bigscreen` & `/dts/calibration` & GLB & Cesium 200、`/api/` 503、`.map`=0、`bproject.de5.net`=0） |
 | `StatefulSet/dts-api` | `api` (`20989`) + `init:await-inbox` | `dts-api-status@sha256:fecd0fb1a057fd04fd7a87782f6a47df5e5678220149ecc68a2764e42dd497ff` / `dts-api@sha256:f18d4edabf720c4bf173bb1cefa5df23b6b5c95abdf0629ebdde21bc218c50b4` | **本批保持存量不动** | 现网使用云侧定制 `/inbox/inbox.sqlite` 镜像且入口暂未开放 DTS API；源码侧 `dts_readonly_server.py` 已同步迁移至 `*.bpoc.internal` 并通过 `verify_dts_v4.py` 19/19 |
 
+> **实测上线状态（2026-12-23 13:33 CST）**：**已完成 Harbor 入库核对与 `bpoc-cloud` 正式滚动上线**。
+> - `Deployment/dts-web` **2/2 Ready**（`bpoc-node4` / `bpoc-node5`，0 重启），实测集群 Service 与外网入口 `https://dts.bpoc.internal/dts/` 均返回 `200`，`/`→`302 /dts/`、`/dts/bigscreen`=`200`、`/dts/calibration`=`200`、GLB 模型=`200`，线上 JS 产物 `bproject.de5.net = 0` 且已全部指向 `*.bpoc.internal`；
+> - `StatefulSet/dts-api`（`2/2`）保持存量未改动。
+
 ## 2. 上线与回退指令（仅操作 `bpoc-cloud` 下 `Deployment/dts-web`）
 
 ```bash

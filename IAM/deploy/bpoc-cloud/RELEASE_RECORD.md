@@ -12,7 +12,10 @@
 | `Deployment/iam`（新建，对接既有 `Service/iam:28184`） | `api` / `28184` | 无存量（回退即缩容 `replicas=0`） | `harbor.bpoc.internal/bpoc/iam@sha256:e7291cf63e35ed004737d2b53ea4f3e8f9b9451054735c018fc4714cea1b5b5c`（标签 `release-e7291cf63e35ed00`） | **PASS**（UID `65532` + 只读根文件系统 + `bpoc-dev-ca` 信任库） |
 | `Deployment/iam-web` | `web` / `8080` | `harbor.bpoc.internal/bpoc/iam-web@sha256:142a63f39e8b38760d599cfb7f1890410c63f405c45d78f8b7a48003e6abc3ea` | `harbor.bpoc.internal/bpoc/iam-web@sha256:30574a88837e4bc5ff9c27124eb50550f6070da0758d7420cbbbb3570ed922e6`（标签 `release-30574a88837e4bc5`） | **PASS**（UID `65534` + 只读根文件系统 + `/api/` 503 守卫 + `bproject.de5.net=0`） |
 
-> 注：以 Harbor 实际推送完成并读回核对的完整 64 位 SHA-256 摘要为准；如推送阶段因入口限制暂停，保留此基线待推送后复核回填。
+> **实测上线状态（2026-12-23 13:33 CST）**：**已完成 Harbor 入库核对与 `bpoc-cloud` 正式上线**。
+> - Harbor 推送读回 100% 匹配（`exact_oci_match=True`），存量回退标签完整保留；
+> - `bn4` PG17 `iam_identity_dev`（`oid=16399`）已完成全量备份（`/var/lib/pgsql/backups/iam_identity_dev_pre_v22_20261223.dump`）、3 份 V2.2 幂等迁移、`iam_identity_dev_app` 低权角色授权、SELinux `postgresql_port_t` 注册及内网原生监听 `192.168.101.57:15434`（避开 `bpoc-opengauss:5432` DNAT，firewalld 仅放行 `10.244.0.0/16` 与集群节点），经 `Service/Endpoints iam-db-primary:5432 → 192.168.101.57:15434` 接入；
+> - 线上验证：`Deployment/iam` **2/2 Ready**（`bpoc-node5` / `bpoc-node6`，0 重启），`GET /api/v1/iam/health/ready`=`{"status":"UP"}`、`/health/live`=`{"status":"UP"}`、`/auth/me`=`401`、`/auth/login` 实查 PG17 无 500 报错；`Deployment/iam-web` **2/2 Ready**（`bpoc-node4` / `bpoc-node5`，0 重启），`/`=`200`、`/healthz`=`ok`、`/api/`=`503`。
 
 ## 2. 配套幂等增量数据库迁移（目标库 `bn4` PG17 `iam_identity_dev`，实测 `oid=16399`）
 

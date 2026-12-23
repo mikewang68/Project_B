@@ -54,6 +54,18 @@ spec:
               value: "0.0.0.0"
             - name: IAM_SERVER_PORT
               value: "28184"
+            - name: IAM_DB_URL
+              value: "jdbc:postgresql://iam-db-primary.bpoc-cloud.svc.cluster.local:5432/iam_identity_dev?currentSchema=iam"
+            - name: IAM_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: db-username
+            - name: IAM_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: iam-runtime-secret
+                  key: db-password
             - name: SPRING_DATASOURCE_URL
               value: "jdbc:postgresql://iam-db-primary.bpoc-cloud.svc.cluster.local:5432/iam_identity_dev?currentSchema=iam"
             - name: SPRING_DATASOURCE_USERNAME

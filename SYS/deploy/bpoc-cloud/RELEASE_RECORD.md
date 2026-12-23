@@ -12,6 +12,11 @@
 | `Deployment/sys` | `api` / `20982` | `harbor.bpoc.internal/bpoc/sys@sha256:5ddb3599a964aa5932b0e84afacdfa7592388be20a0d29aa5c0af89a88b042d2` | `harbor.bpoc.internal/bpoc/sys@sha256:77948b9db96beffc07a8f0d3da9eb6cbd1cf200e7a43d1ed4a53673505ed6635`（标签 `release-77948b9db96beffc`） | **PASS**（UID `65532` + 只读根文件系统 + `opengauss-jdbc-6.0.0` + `bpoc-dev-ca` 信任库） |
 | `Deployment/sys-web` | `web` / `8080` | `harbor.bpoc.internal/bpoc/sys-web@sha256:ecd3913b7d27d03ecee0d8ace0bcd53424ef1148bdd7e26810f7d33e62e497c4` | `harbor.bpoc.internal/bpoc/sys-web@sha256:a8a0e1d652ded75ad55bfddc41ef3e1aab052ad5faa0ce83829ba824e814c4af`（标签 `release-a8a0e1d652ded75a`） | **PASS**（UID `65534` + 只读根文件系统 + `/api/` 503 守卫 + `bproject.de5.net=0`） |
 
+> **实测上线状态（2026-12-23 13:33 CST）**：**已完成 Harbor 入库核对与 `bpoc-cloud` 正式滚动上线**。
+> - `Deployment/sys` **2/2 Ready**（`bpoc-node4` / `bpoc-node5`，0 重启），Tomcat `20982` 正常启动（3.73s），`/api/v1/sys/auth/me`=`401`；
+> - `Deployment/sys-web` **2/2 Ready**（`bpoc-node4` / `bpoc-node5`，0 重启），`/`=`200`、`/healthz`=`ok`、`/api/`=`503`；
+> - `Deployment/portal-bff`（`1/1`）完整保留原镜像未改动。
+
 ## 2. 配套幂等增量迁移 SQL（`bpoc-db-drill` openGauss `sys` schema）
 
 - `SYS/backend/db/v22/001-scoped-config-dict.sql`（SHA-256：`025452354C3EC614A092808FF0191203C25E77CCD0664DB60D5971C56EFBD060`）
