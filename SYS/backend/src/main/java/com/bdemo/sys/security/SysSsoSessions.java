@@ -18,6 +18,7 @@ import org.springframework.http.HttpStatus;
 public class SysSsoSessions {
   public record Binding(String subject,String sid,String local)implements java.io.Serializable{}
   private final String base,credential,file;private final boolean enabled;private final LoginUserLoader users;
+  private final List<byte[]> inboundCredentials=new ArrayList<>();
   private final ObjectMapper json=new ObjectMapper();
   private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
   private final Map<String,HttpSession> sessions=new ConcurrentHashMap<>();
@@ -26,15 +27,30 @@ public class SysSsoSessions {
   public SysSsoSessions(LoginUserLoader users,@Value("${sys.sso.iam-base-url:}")String base,
       @Value("${sys.sso.service-token:}")String credential,@Value("${sys.sso.enabled:false}")boolean enabled,
       @Value("${sys.sso.bindings-file:}")String file){
-    this.users=users;this.base=base.replaceAll("/$","");this.credential=credential;this.enabled=enabled;this.file=file;
+    this(users,base,credential,enabled,file,"");
   }
+  @org.springframework.beans.factory.annotation.Autowired
+  public SysSsoSessions(LoginUserLoader users,@Value("${sys.sso.iam-base-url:}")String base,
+      @Value("${sys.sso.service-token:}")String credential,@Value("${sys.sso.enabled:false}")boolean enabled,
+      @Value("${sys.sso.bindings-file:}")String file,
+      @Value("${sys.sso.inbound-service-tokens:}")String extraInboundTokens){
+    this.users=users;this.base=base.replaceAll("/$","");this.credential=credential;this.enabled=enabled;this.file=file;
+    Set<String> raw=new LinkedHashSet<>();
+    if(credential!=null&&!credential.isBlank())raw.add(credential.trim());
+    if(extraInboundTokens!=null)for(String t:extraInboundTokens.split(",")){if(t!=null&&!t.isBlank())raw.add(t.trim());}
+    for(String t:raw)if(t.length()>=32)inboundCredentials.add(t.getBytes(StandardCharsets.UTF_8));
+  }
+  /** 校验内部服务调用方令牌（用于读取 /configs/effective、/configs/security-policy）：独立于本系统回 IAM 验票身份，无需登录绑定文件。 */
   public void authorizeService(String actual){
-    if(!enabled||base.isBlank()||credential.length()<32||!scopeV2&&file.isBlank())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-    if(actual==null||!MessageDigest.isEqual(credential.getBytes(StandardCharsets.UTF_8),actual.getBytes(StandardCharsets.UTF_8)))
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    if(!enabled||inboundCredentials.isEmpty())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+    if(actual==null)throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    byte[] presented=actual.getBytes(StandardCharsets.UTF_8);
+    boolean ok=false;
+    for(byte[] expected:inboundCredentials){if(MessageDigest.isEqual(expected,presented))ok=true;}
+    if(!ok)throw new ResponseStatusException(HttpStatus.FORBIDDEN);
   }
   private JsonNode call(String path,Object body){
-    if(!enabled||base.isBlank()||credential.length()<32||!scopeV2&&file.isBlank())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+    if(!enabled||base.isBlank()||credential==null||credential.length()<32||!scopeV2&&file.isBlank())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
     try{
       var request=HttpRequest.newBuilder(URI.create(base+"/auth/sso/"+path)).timeout(Duration.ofSeconds(5))
           .header("Content-Type","application/json").header("X-SSO-Service-Token",credential)

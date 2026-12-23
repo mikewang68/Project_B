@@ -7,7 +7,27 @@ BEGIN;
 
 SET LOCAL search_path TO sys, public;
 
--- 1. 放宽 sys_config / sys_dict_type / sys_dict_item 的 global_only 约束，允许 PROJECT / REGION_SYSTEM 分层覆盖
+-- 0. 前置列自举（幂等，兼容尚未执行 004-resource-ownership.sql / v21/001-region-scope.sql 的实例；字典沿用 GLOBAL 共享模式）
+ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
+ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
+ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS owner_app_code VARCHAR(16) NOT NULL DEFAULT 'GLOBAL';
+
+ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS project_id VARCHAR(64);
+ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS region_id VARCHAR(64);
+ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS subsystem_code VARCHAR(32);
+ALTER TABLE sys.sys_config ADD COLUMN IF NOT EXISTS scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+
+ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS project_id VARCHAR(64);
+ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS region_id VARCHAR(64);
+ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS subsystem_code VARCHAR(32);
+ALTER TABLE sys.sys_dict_type ADD COLUMN IF NOT EXISTS scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+
+ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS project_id VARCHAR(64);
+ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS region_id VARCHAR(64);
+ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS subsystem_code VARCHAR(32);
+ALTER TABLE sys.sys_dict_item ADD COLUMN IF NOT EXISTS scope_kind VARCHAR(24) NOT NULL DEFAULT 'LEGACY';
+
+-- 1. 放宽 sys_config / sys_dict_type / sys_dict_item 的 global_only 约束（同时清理早期草稿或列级约束命名变体，保证幂等）
 ALTER TABLE sys.sys_config DROP CONSTRAINT IF EXISTS ck_v21_sys_config_global_only;
 ALTER TABLE sys.sys_config DROP CONSTRAINT IF EXISTS ck_v22_sys_config_scope_shape;
 ALTER TABLE sys.sys_config ADD CONSTRAINT ck_v22_sys_config_scope_shape CHECK (

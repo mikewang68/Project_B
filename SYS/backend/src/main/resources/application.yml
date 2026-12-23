@@ -39,6 +39,14 @@ app:
     provider: ${AI_PROVIDER:disabled}
 
 sys:
+  sso:
+    enabled: ${SYS_SSO_ENABLED:false}
+    iam-base-url: ${SYS_SSO_IAM_BASE_URL:}
+    service-token: ${SYS_SSO_SERVICE_TOKEN:}
+    inbound-service-tokens: ${SYS_SSO_INBOUND_SERVICE_TOKENS:}
+    bindings-file: ${SYS_SSO_BINDINGS_FILE:}
+  scope-v2:
+    enabled: ${SYS_SCOPE_V2_ENABLED:false}
   audit:
     public:
       enabled: ${SYS_PUBLIC_AUDIT_ENABLED:false}
