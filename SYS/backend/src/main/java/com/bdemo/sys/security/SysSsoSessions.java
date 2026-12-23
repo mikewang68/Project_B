@@ -40,9 +40,13 @@ public class SysSsoSessions {
     if(extraInboundTokens!=null)for(String t:extraInboundTokens.split(",")){if(t!=null&&!t.isBlank())raw.add(t.trim());}
     for(String t:raw)if(t.length()>=32)inboundCredentials.add(t.getBytes(StandardCharsets.UTF_8));
   }
-  /** 校验内部服务调用方令牌（用于读取 /configs/effective、/configs/security-policy）：独立于本系统回 IAM 验票身份，无需登录绑定文件。 */
+  /**
+   * 校验内部服务调用方令牌（用于读取 /configs/effective、/configs/security-policy）：
+   * 独立于本系统回 IAM 验票身份与交互式 SSO 开关（仅授予只读配置端点，不影响 /auth/sso/exchange 的 enabled 开关），
+   * 无需登录绑定文件。未配置任何 ≥32 位入站令牌时返回 503 Fail-Closed。
+   */
   public void authorizeService(String actual){
-    if(!enabled||inboundCredentials.isEmpty())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+    if(inboundCredentials.isEmpty())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
     if(actual==null)throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     byte[] presented=actual.getBytes(StandardCharsets.UTF_8);
     boolean ok=false;

@@ -93,11 +93,13 @@ public class SecurityPolicyService {
   }
 
   private Policy loadFresh() {
-    Map<String, String> raw = loadFromSysHttp();
-    String source = "SYS_HTTP";
-    if (raw == null) {
-      raw = loadFromSharedDb();
-      source = "SYS_DB";
+    // 合库场景优先走共享数据库 sys.sys_config（bpoc_iam_app 已授权 SELECT sys.sys_config），
+    // 避免跨服务访问 NetworkPolicy 拦截导致每次缓存过期等待 HTTP 超时；HTTP 通道仅作无同库权限时的回退。
+    Map<String, String> raw = loadFromSharedDb();
+    String source = "SYS_DB";
+    if (raw == null || raw.isEmpty()) {
+      raw = loadFromSysHttp();
+      source = "SYS_HTTP";
     }
     if (raw == null || raw.isEmpty()) {
       return new Policy(defaultMinLen, defaultComplex, defaultFailLock,

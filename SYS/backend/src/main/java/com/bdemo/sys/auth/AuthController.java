@@ -23,6 +23,8 @@ public class AuthController {
     private final IdentityService identityService;
     @Autowired(required = false)
     private JdbcTemplate db;
+    @org.springframework.beans.factory.annotation.Value("${sys.iam-direct-schema-access:true}")
+    private boolean iamDirectSchemaAccess = true;
 
     public AuthController(IdentityService identityService) {
         this.identityService = identityService;
@@ -62,7 +64,7 @@ public class AuthController {
         }
         List<Map<String, Object>> items = new ArrayList<>();
         String source = "ROUTE_FALLBACK";
-        if (db != null) {
+        if (db != null && iamDirectSchemaAccess) {
             try {
                 var rows = db.queryForList(
                     "SELECT stable_menu_key AS \"stableMenuKey\", menu_name AS \"menuName\","

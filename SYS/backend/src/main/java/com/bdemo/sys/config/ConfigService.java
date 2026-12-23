@@ -92,8 +92,15 @@ public class ConfigService {
 
     /** 提取安全策略与会话策略配置，供 IAM 登录与密码校验实时联动。 */
     public Map<String, String> securityPolicy() {
-        List<SysConfigItem> items = list();
         Map<String, String> policy = new LinkedHashMap<>();
+        List<SysConfigItem> items;
+        if (db != null) {
+            // 安全策略与会话策略属于全局公共策略：不受业务 owner_app_code='SYS' 过滤限制，
+            // 合库后这些键的 owner_app_code 常为 'GLOBAL'（如整合库 bpoc_integrated_v10 中的 7 项安全/会话参数）。
+            items = queryByScope("GLOBAL", null, null, null);
+        } else {
+            items = list();
+        }
         for (SysConfigItem c : items) {
             if (c.getKey() != null && (c.getKey().startsWith("security.") || c.getKey().startsWith("session."))) {
                 policy.put(c.getKey(), c.getValue());

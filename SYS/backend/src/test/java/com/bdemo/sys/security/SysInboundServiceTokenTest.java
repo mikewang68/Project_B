@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
 /**
  * 验证内部入站服务令牌（SCS/WMS/IAM 后端拉取配置）与 SYS 回 IAM 验票的出站服务身份解耦：
  * 1. 多个下游调用方各自携带自身 audience 令牌时均可访问 /configs/effective 与 /configs/security-policy；
- * 2. 纯服务调用不依赖 bindings-file 或 scope-v2 开关（未开启 SSO 时仍严格 Fail-Closed 503）；
+ * 2. 纯服务调用不依赖 bindings-file、scope-v2 或交互式 SSO 开关（只要显式配置了 ≥32 位入站令牌即可访问只读配置；未配置入站令牌时 Fail-Closed 503）；
  * 3. SYS 回 IAM verify-and-consume 始终使用自身 sys audience 令牌，不受入站令牌影响。
  */
 class SysInboundServiceTokenTest {
@@ -56,10 +56,19 @@ class SysInboundServiceTokenTest {
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode().value())
                 .isEqualTo(403);
 
-        // SSO 未开启时，即使带合法入站令牌也必须 Fail-Closed 503（与既有线上红线一致）
-        SysSsoSessions disabled = new SysSsoSessions(
+        // 交互式 SSO 开关与入站只读配置令牌解耦：SSO 未开启但已配置入站令牌时允许只读配置鉴权（供整合库合库后 IAM/SCS 拉配置）
+        SysSsoSessions ssoOffInboundReady = new SysSsoSessions(
                 loader, "http://iam.local/api/v1/iam", SYS_OUTBOUND_TOKEN, false, "",
                 SCS_INBOUND_TOKEN);
+        ssoOffInboundReady.authorizeService(SCS_INBOUND_TOKEN);
+        assertThatThrownBy(() -> ssoOffInboundReady.authorizeService("wrong-inbound"))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode().value())
+                .isEqualTo(403);
+
+        // 未配置任何合法入站令牌时仍 Fail-Closed 503
+        SysSsoSessions disabled = new SysSsoSessions(
+                loader, "http://iam.local/api/v1/iam", null, false, "", "");
         assertThatThrownBy(() -> disabled.authorizeService(SCS_INBOUND_TOKEN))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode().value())
