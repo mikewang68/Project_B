@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import router from './index'
 
-// Sidebar 十个业务菜单 → 路由（与 AppSidebar.vue 的 menuItems 一一对应）
+// 9 个侧栏业务菜单 + /devices（防碰撞已并入首页，保留深链下钻路由） → 路由
 const BUSINESS_ROUTES: Record<string, string> = {
   '/overview': 'overview',
   '/people': 'people',
@@ -16,7 +16,7 @@ const BUSINESS_ROUTES: Record<string, string> = {
 }
 
 describe('router 路由表', () => {
-  it('十个业务路径都能解析到唯一命名路由', () => {
+  it('9 个侧栏业务路径及 /devices 下钻深链路径都能解析到唯一命名路由', () => {
     for (const [path, name] of Object.entries(BUSINESS_ROUTES)) {
       const resolved = router.resolve(path)
       expect(resolved.name).toBe(name)

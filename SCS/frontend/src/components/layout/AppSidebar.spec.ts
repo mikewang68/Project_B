@@ -15,7 +15,6 @@ const EXPECTED_PATHS = [
   '/overview',
   '/people',
   '/fences',
-  '/devices',
   '/ai',
   '/ai/models',
   '/alarms',
@@ -47,14 +46,28 @@ afterEach(() => {
 })
 
 describe('AppSidebar 导航', { timeout: 20000 }, () => {
-  it('渲染全部 10 个业务菜单，且每个都是指向真实路由的链接', async () => {
+  it('渲染精简后的 9 个侧栏业务菜单，且每个都是指向真实路由的链接', async () => {
     const wrapper = await mountSidebar()
     const links = wrapper.findAll('.nav-link:not(.nav-link--external)')
-    expect(links).toHaveLength(10)
+    expect(links).toHaveLength(9)
     const hrefs = links.map((l) => l.attributes('href'))
     for (const path of EXPECTED_PATHS) {
       expect(hrefs).toContain(path)
     }
+  })
+
+  it('侧栏不再单列「设备防碰撞」，但 /devices 下钻深链路由与查看权限保持可用', async () => {
+    const wrapper = await mountSidebar()
+    const hrefs = wrapper.findAll('.nav-link:not(.nav-link--external)').map((l) => l.attributes('href'))
+    expect(hrefs).not.toContain('/devices')
+    expect(wrapper.text()).not.toContain('设备防碰撞')
+
+    const auth = useAuthStore()
+    expect(auth.canPage('/devices')).toBe(true)
+    const resolved = router.resolve({ path: '/devices', query: { device: 'VEH-07' } })
+    expect(resolved.name).toBe('devices')
+    expect(resolved.matched[0]?.name).toBe('devices')
+    expect(resolved.query.device).toBe('VEH-07')
   })
 
   it('不存在没有目标的占位菜单（无 href 的可点击项）', async () => {

@@ -8,7 +8,6 @@ type NavGroup={label:string;groupPermission?:string;items:{path:string;label:str
 const visibleGroup=(group:NavGroup):boolean =>
   group.items.some(i=>visible(i.path)) && (!group.groupPermission || auth.can(group.groupPermission))
 import {
-  Aim,
   Bell,
   Camera,
   Cellphone,
@@ -34,10 +33,11 @@ const navigation = [
   {
     label: '作业安全',
     groupPermission: 'safety:work:view',
+    // 设备防碰撞已并入首页「安全态势」地图联动展示（第26次组会要求精简侧栏）；
+    // /devices 路由与权限保留，供首页连线、告警详情、统计与 AI 事件深链下钻使用。
     items: [
       { path: '/people', label: '人员定位', icon: markRaw(User) },
       { path: '/fences', label: '电子围栏', icon: markRaw(Location) },
-      { path: '/devices', label: '设备防碰撞', icon: markRaw(Aim) },
       { path: '/ai', label: 'AI违规识别', icon: markRaw(Camera) },
       { path: '/ai/models', label: 'AI模型管理', icon: markRaw(Cpu) },
     ],
