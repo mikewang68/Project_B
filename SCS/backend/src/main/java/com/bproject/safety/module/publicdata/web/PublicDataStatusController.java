@@ -1,5 +1,6 @@
 package com.bproject.safety.module.publicdata.web;
 
+import com.bproject.safety.infrastructure.mqtt.CorefluxMqttGateway;
 import com.bproject.safety.module.publicdata.PublicDataProperties;
 import com.bproject.safety.module.publicdata.repository.PublicDeviceBindings;
 import com.bproject.safety.module.publicdata.repository.PublicInboxRepository;
@@ -26,14 +27,17 @@ public class PublicDataStatusController {
     private final PublicInboxRepository inbox;
     private final PublicDeviceBindings bindings;
     private final PublicBackfillInvoker backfillInvoker;
+    private final CorefluxMqttGateway mqttGateway;
 
     public PublicDataStatusController(PublicDataProperties properties, PublicInboxRepository inbox,
                                       PublicDeviceBindings bindings,
-                                      @Autowired(required = false) PublicBackfillInvoker backfillInvoker) {
+                                      @Autowired(required = false) PublicBackfillInvoker backfillInvoker,
+                                      @Autowired(required = false) CorefluxMqttGateway mqttGateway) {
         this.properties = properties;
         this.inbox = inbox;
         this.bindings = bindings;
         this.backfillInvoker = backfillInvoker;
+        this.mqttGateway = mqttGateway;
     }
 
     @GetMapping("/events/{eventId}")
@@ -51,8 +55,14 @@ public class PublicDataStatusController {
     @Operation(summary = "公共数据接收链路状态（收件箱计数与设备绑定覆盖）")
     public Map<String, Object> status(@RequestParam(required = false) String action) {
         Map<String, Object> out = new LinkedHashMap<>();
+        boolean mqttPublicActive = mqttGateway != null
+                && mqttGateway.isEnabled()
+                && !mqttGateway.properties().publicDataTopic().isBlank();
         out.put("enabled", properties.enabled());
-        out.put("transport", "http-backfill-only");
+        out.put("transport", mqttPublicActive ? "coreflux-mqtt" : "http-backfill-only");
+        if (mqttGateway != null) {
+            out.put("mqtt", mqttGateway.statusSnapshot());
+        }
         out.put("backfillEnabled", properties.backfillEnabled());
         out.put("cursor", inbox.backfillCursor());
         out.put("received", inbox.countByStatus("RECEIVED"));

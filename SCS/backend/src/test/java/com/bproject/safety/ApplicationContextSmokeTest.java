@@ -60,7 +60,8 @@ class ApplicationContextSmokeTest {
                 .andExpect(jsonPath("$.components.database").value("DOWN"))
                 .andExpect(jsonPath("$.components.cache").value("DOWN"))
                 .andExpect(jsonPath("$.components.rocketmq").doesNotExist())
-                .andExpect(jsonPath("$.components.openGemini").value("DISABLED"));
+                .andExpect(jsonPath("$.components.openGemini").value("DISABLED"))
+                .andExpect(jsonPath("$.components.mqtt").value("DISABLED"));
     }
 
     @Test

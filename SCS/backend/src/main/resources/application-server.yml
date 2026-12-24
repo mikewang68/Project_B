@@ -43,6 +43,19 @@ app:
   opengemini:
     enabled: ${OPENGEMINI_ENABLED:true}
     base-url: ${OPENGEMINI_URL}
+  coreflux:
+    enabled: ${COREFLUX_ENABLED:false}
+    broker-url: ${COREFLUX_BROKER_URL:tcp://coreflux.bpoc-cloud.svc.cluster.local:1883}
+    client-id: ${COREFLUX_CLIENT_ID:}
+    username: ${COREFLUX_USERNAME:}
+    password: ${COREFLUX_PASSWORD:}
+    keep-alive-seconds: ${COREFLUX_KEEP_ALIVE_SECONDS:20}
+    connection-timeout-seconds: ${COREFLUX_CONNECTION_TIMEOUT_SECONDS:5}
+    reconnect-interval-seconds: ${COREFLUX_RECONNECT_INTERVAL_SECONDS:5}
+    qos: ${COREFLUX_QOS:1}
+    live-broadcast-enabled: ${COREFLUX_LIVE_BROADCAST_ENABLED:true}
+    live-broadcast-topic: ${COREFLUX_LIVE_BROADCAST_TOPIC:scs/live/events}
+    public-data-topic: ${COREFLUX_PUBLIC_DATA_TOPIC:}
   dts-integration:
     enabled: ${APP_DTS_INTEGRATION_ENABLED:true}
     inbound-service-token: ${SCS_DTS_INBOUND_SERVICE_TOKEN:}

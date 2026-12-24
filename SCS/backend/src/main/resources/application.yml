@@ -155,6 +155,20 @@ app:
     enabled: ${OPENGEMINI_ENABLED:false}
     base-url: ${OPENGEMINI_URL:http://127.0.0.1:8086}
     timeout-ms: ${OPENGEMINI_TIMEOUT_MS:2000}
+  coreflux:
+    # Coreflux MQTT 实时总线（bpoc-cloud: tcp://coreflux.bpoc-cloud.svc.cluster.local:1883，匿名无密、无 TLS、每副本唯一 clientId）
+    enabled: ${COREFLUX_ENABLED:false}
+    broker-url: ${COREFLUX_BROKER_URL:tcp://coreflux.bpoc-cloud.svc.cluster.local:1883}
+    client-id: ${COREFLUX_CLIENT_ID:}
+    username: ${COREFLUX_USERNAME:}
+    password: ${COREFLUX_PASSWORD:}
+    keep-alive-seconds: ${COREFLUX_KEEP_ALIVE_SECONDS:20}
+    connection-timeout-seconds: ${COREFLUX_CONNECTION_TIMEOUT_SECONDS:5}
+    reconnect-interval-seconds: ${COREFLUX_RECONNECT_INTERVAL_SECONDS:5}
+    qos: ${COREFLUX_QOS:1}
+    live-broadcast-enabled: ${COREFLUX_LIVE_BROADCAST_ENABLED:true}
+    live-broadcast-topic: ${COREFLUX_LIVE_BROADCAST_TOPIC:scs/live/events}
+    public-data-topic: ${COREFLUX_PUBLIC_DATA_TOPIC:}
   psms-integration:
     # 工艺管理系统（S1 / PSMS）对接总开关，默认关闭；置为 false 即可一键关闭回滚
     enabled: ${APP_PSMS_INTEGRATION_ENABLED:false}

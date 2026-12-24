@@ -18,6 +18,7 @@
     <maven.version>3.9.0</maven.version>
     <!-- 与服务器现有基础设施版本对齐 -->
     <opengauss-jdbc.version>6.0.0</opengauss-jdbc.version>
+    <paho-mqtt.version>1.2.5</paho-mqtt.version>
     <springdoc.version>2.7.0</springdoc.version>
     <maven-compiler-plugin.version>3.10.1</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.1.2</maven-surefire-plugin.version>
@@ -55,6 +56,12 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-websocket</artifactId>
+    </dependency>
+    <!-- Coreflux MQTT 客户端（轻量、无 RocketMQ 传递依赖，与同仓 WMS 保持同一版本） -->
+    <dependency>
+      <groupId>org.eclipse.paho</groupId>
+      <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+      <version>${paho-mqtt.version}</version>
     </dependency>
 
     <!-- openGauss 6.0.5 官方 JDBC 驱动（不使用 PostgreSQL/MySQL 驱动替代） -->
