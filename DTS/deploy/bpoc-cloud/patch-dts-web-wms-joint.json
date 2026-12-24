@@ -1,0 +1,7 @@
+[
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/dts-web@sha256:d80ccf6ff0c7eac81d9d8297a51b5257ca313a07de7d9b6a3ebc425ca1e9e72f"
+  }
+]

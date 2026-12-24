@@ -1,0 +1,39 @@
+[
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/dts-api-status@sha256:a77d709594dd4438484dd8cc3b4c7c6f0761f10fb48201f2d6a0664bec3decf8"
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "WMS_DTS_READONLY_TOKEN",
+      "valueFrom": {
+        "secretKeyRef": {
+          "name": "wms-dts-integration-token",
+          "key": "WMS_DTS_READONLY_TOKEN"
+        }
+      }
+    }
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "DTS_UPSTREAM_WMS",
+      "value": "http://wms:18081"
+    }
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/ports",
+    "value": [
+      {
+        "name": "http",
+        "containerPort": 20989,
+        "protocol": "TCP"
+      }
+    ]
+  }
+]
