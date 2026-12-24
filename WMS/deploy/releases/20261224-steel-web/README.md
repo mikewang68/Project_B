@@ -20,3 +20,9 @@ kubectl -n bpoc-cloud rollout status deployment/wms-web --timeout=180s
 kubectl -n bpoc-cloud patch deployment wms-web --type=json --patch-file rollback.json
 kubectl -n bpoc-cloud rollout status deployment/wms-web --timeout=180s
 ```
+
+## 共享侧栏菜单补充
+
+共享站从 `wms.auth_menu` 加载导航。若库存查询可用但缺少筒仓管理和钢材跨位，在整合库中核对 `inventory` 的读取权限及现有菜单备份后执行 [menus.sql](menus.sql)。此脚本仅补齐缺失的两条导航配置，与库存查询共用 `inventory:read`。已存在的同编码或同路径菜单不会覆盖。核对结果应包括 `/silos`、`/spans`、`/inventory` 且均已启用。登录后刷新会话即可看到新入口。
+
+原始共享版也支持这两条路由，回退到该版网页可保留菜单。如需撤回导航，只对本次实际新增且尚未更改的记录按备份核对后停用。共享环境不得运行本机模拟库初始化脚本。
