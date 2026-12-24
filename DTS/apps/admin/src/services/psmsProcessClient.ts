@@ -692,7 +692,12 @@ export function buildWmsExceptionJumpUrl(
   if (loc) base.searchParams.set('locationCode', loc)
   if (tid) base.searchParams.set('taskId', tid)
   base.searchParams.set('from', 'dts')
-  return stripForbiddenCredentialParams(base).href
+  const cleaned = stripForbiddenCredentialParams(base)
+  const nextPath = '/inventory' + cleaned.search
+  const ssoParams = new URLSearchParams()
+  ssoParams.set('page', 'WMS:inventory')
+  ssoParams.set('next', nextPath)
+  return `${base.origin}/sso/start?${ssoParams.toString()}`
 }
 
 export interface PsmsPollerOptions {

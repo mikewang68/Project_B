@@ -14,6 +14,7 @@ import { buildDefaultDeviceSnapshot, type DeviceStatusCode, type DeviceTelemetry
 import { API_BASE_URL, WS_URL } from '@/config/runtime'
 import { MOCK_EQUIPMENT } from '@/twin3d/mock/mockData'
 import { buildPsmsExceptionJumpUrl, buildPsmsRecordJumpUrl } from './psmsProcessClient'
+import { buildSsoStartUrl } from './ssoJumpUrl'
 import { restClient } from './restClient'
 import { wsClient } from './wsClient'
 import {
@@ -479,6 +480,8 @@ export function getPortalUrl(): string {
 
 export function getCrossSystemLinks(): CrossSystemLink[] {
   const env = import.meta.env
+  const wmsBase = String(env.VITE_URL_S2 || 'https://wms.bpoc.internal/')
+  const scsBase = String(env.VITE_URL_S4 || 'https://scs.bpoc.internal/')
   return [
     {
       key: 'S1',
@@ -489,7 +492,7 @@ export function getCrossSystemLinks(): CrossSystemLink[] {
     {
       key: 'S2',
       name: 'S2 装卸区仓储管理系统 (WMS)',
-      url: String(env.VITE_URL_S2 || 'https://wms.bpoc.internal/'),
+      url: buildSsoStartUrl(wmsBase, 'WMS:dashboard'),
       badge: '仓位台账',
     },
     {
@@ -501,7 +504,7 @@ export function getCrossSystemLinks(): CrossSystemLink[] {
     {
       key: 'S4',
       name: 'S4 安全监控与联锁系统 (SCS)',
-      url: String(env.VITE_URL_S4 || 'https://scs.bpoc.internal/'),
+      url: buildSsoStartUrl(scsBase, 'SCS:overview'),
       badge: '防撞联锁',
     },
   ]
@@ -630,9 +633,9 @@ export function formatEhmsScoreText(
 
 /**
  * EXT_SCS_LNK <-> API_SCS_EX_EVENT_LNK（SYS-I-14，2026-12-01 冻结契约）
- * 主域：https://scs.bpoc.internal，路由：/safety/alerts
- * 优先级：
- *   1. 若 SYS-I-13 报文已下发 detail_deep_link，直接基于 SCS 主域解析并补齐 source=dts（剔除任何误拼凭据参数）
+ * 主域：https://scs.bpoc.internal，统一经 SSO 免登入口 https://scs.bpoc.internal/sso/start（page=SCS:overview）
+ * 深链放在 next 参数中，由 EdgeBridge 完成换票后直接落到目标告警页：
+ *   1. 若 SYS-I-13 报文已下发 detail_deep_link，基于 SCS 主域解析同源路径并补齐 source=dts
  *   2. 否则按标准模板拼接 /safety/alerts?eventId={eventId}&source=dts[&taskId=...][&traceId=...]
  *   3. 无 eventId 时回退携带 deviceId / zoneId 与 source=dts
  */
@@ -682,9 +685,10 @@ export function buildScsAlertUrl(
     for (const key of FORBIDDEN_CREDENTIAL_PARAMS) {
       u.searchParams.delete(key)
     }
-    return u.href
+    const nextPath = u.pathname + (u.search ? u.search : '')
+    return buildSsoStartUrl(scsBase.origin, 'SCS:overview', nextPath, 'https://scs.bpoc.internal')
   } catch {
-    return baseUrl
+    return 'https://scs.bpoc.internal/sso/start?page=SCS%3Aoverview'
   }
 }
 

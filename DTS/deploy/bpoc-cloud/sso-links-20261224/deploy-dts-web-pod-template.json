@@ -1,0 +1,142 @@
+{
+  "spec_template": {
+    "metadata": {
+      "annotations": {
+        "dts-ops/ssoLinks": "1798125032",
+        "kubectl.kubernetes.io/restartedAt": "2026-12-24T23:14:52+08:00"
+      },
+      "labels": {
+        "app": "dts-web"
+      }
+    },
+    "spec": {
+      "affinity": {
+        "nodeAffinity": {
+          "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+              {
+                "matchExpressions": [
+                  {
+                    "key": "kubernetes.io/hostname",
+                    "operator": "In",
+                    "values": [
+                      "bpoc-node4",
+                      "bpoc-node5"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "podAntiAffinity": {
+          "requiredDuringSchedulingIgnoredDuringExecution": [
+            {
+              "labelSelector": {
+                "matchLabels": {
+                  "app": "dts-web"
+                }
+              },
+              "topologyKey": "kubernetes.io/hostname"
+            }
+          ]
+        }
+      },
+      "automountServiceAccountToken": false,
+      "containers": [
+        {
+          "image": "harbor.bpoc.internal/bpoc/dts-web@sha256:d80ccf6ff0c7eac81d9d8297a51b5257ca313a07de7d9b6a3ebc425ca1e9e72f",
+          "imagePullPolicy": "IfNotPresent",
+          "name": "web",
+          "ports": [
+            {
+              "containerPort": 8080,
+              "name": "http",
+              "protocol": "TCP"
+            }
+          ],
+          "readinessProbe": {
+            "failureThreshold": 3,
+            "httpGet": {
+              "path": "/healthz",
+              "port": 8080,
+              "scheme": "HTTP"
+            },
+            "initialDelaySeconds": 3,
+            "periodSeconds": 10,
+            "successThreshold": 1,
+            "timeoutSeconds": 1
+          },
+          "resources": {},
+          "securityContext": {
+            "allowPrivilegeEscalation": false,
+            "capabilities": {
+              "drop": [
+                "ALL"
+              ]
+            },
+            "readOnlyRootFilesystem": true
+          },
+          "terminationMessagePath": "/dev/termination-log",
+          "terminationMessagePolicy": "File",
+          "volumeMounts": [
+            {
+              "mountPath": "/tmp",
+              "name": "tmp"
+            },
+            {
+              "mountPath": "/etc/dts-web-assets",
+              "name": "web-assets",
+              "readOnly": true
+            },
+            {
+              "mountPath": "/etc/nginx/conf.d/default.conf",
+              "name": "web-assets",
+              "readOnly": true,
+              "subPath": "default.conf"
+            }
+          ]
+        }
+      ],
+      "dnsPolicy": "ClusterFirst",
+      "imagePullSecrets": [
+        {
+          "name": "bpoc-harbor-pull-20261217"
+        }
+      ],
+      "restartPolicy": "Always",
+      "schedulerName": "default-scheduler",
+      "securityContext": {
+        "fsGroup": 65534,
+        "runAsGroup": 65534,
+        "runAsUser": 65534,
+        "seccompProfile": {
+          "type": "RuntimeDefault"
+        }
+      },
+      "terminationGracePeriodSeconds": 30,
+      "tolerations": [
+        {
+          "effect": "NoSchedule",
+          "key": "node-role.kubernetes.io/control-plane",
+          "operator": "Exists"
+        }
+      ],
+      "volumes": [
+        {
+          "emptyDir": {
+            "sizeLimit": "32Mi"
+          },
+          "name": "tmp"
+        },
+        {
+          "configMap": {
+            "defaultMode": 420,
+            "name": "dts-web-sso-assets-20261224"
+          },
+          "name": "web-assets"
+        }
+      ]
+    }
+  }
+}

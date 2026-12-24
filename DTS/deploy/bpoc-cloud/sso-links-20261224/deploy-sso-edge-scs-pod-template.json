@@ -1,0 +1,118 @@
+{
+  "spec_template": {
+    "metadata": {
+      "annotations": {
+        "dts-ops/restartedAt": "1798124356",
+        "kubectl.kubernetes.io/restartedAt": "2026-12-24T03:30:07+08:00"
+      },
+      "labels": {
+        "app": "sso-edge-scs",
+        "app.kubernetes.io/part-of": "unified-sso"
+      }
+    },
+    "spec": {
+      "containers": [
+        {
+          "command": [
+            "python3",
+            "/etc/sso-launcher/start_edge.py"
+          ],
+          "env": [
+            {
+              "name": "SSO_EDGE_CONFIG",
+              "value": "/etc/edge/edge.json"
+            },
+            {
+              "name": "PYTHONPATH",
+              "value": "/app"
+            }
+          ],
+          "image": "harbor.bpoc.internal/bpoc/portal-bff@sha256:2889b3032e593adda036f8473658a2d266e3ee04c26fd032eb7667df8d3aff61",
+          "imagePullPolicy": "IfNotPresent",
+          "name": "edge",
+          "ports": [
+            {
+              "containerPort": 8009,
+              "name": "http",
+              "protocol": "TCP"
+            }
+          ],
+          "resources": {},
+          "terminationMessagePath": "/dev/termination-log",
+          "terminationMessagePolicy": "File",
+          "volumeMounts": [
+            {
+              "mountPath": "/etc/edge",
+              "name": "edgecfg",
+              "readOnly": true
+            },
+            {
+              "mountPath": "/etc/sso-launcher",
+              "name": "launcher",
+              "readOnly": true
+            },
+            {
+              "mountPath": "/tmp",
+              "name": "tmp"
+            },
+            {
+              "mountPath": "/app/cross_domain_sso.py",
+              "name": "sso-deep-link-code",
+              "readOnly": true,
+              "subPath": "cross_domain_sso.py"
+            }
+          ]
+        }
+      ],
+      "dnsPolicy": "ClusterFirst",
+      "imagePullSecrets": [
+        {
+          "name": "bpoc-harbor-pull-20261217"
+        }
+      ],
+      "nodeSelector": {
+        "kubernetes.io/hostname": "bpoc-node4"
+      },
+      "restartPolicy": "Always",
+      "schedulerName": "default-scheduler",
+      "securityContext": {},
+      "terminationGracePeriodSeconds": 30,
+      "tolerations": [
+        {
+          "effect": "NoSchedule",
+          "key": "node-role.kubernetes.io/control-plane",
+          "operator": "Exists"
+        }
+      ],
+      "volumes": [
+        {
+          "name": "edgecfg",
+          "secret": {
+            "defaultMode": 420,
+            "secretName": "sso-edge-scs-runtime"
+          }
+        },
+        {
+          "configMap": {
+            "defaultMode": 420,
+            "name": "sso-portal-launcher"
+          },
+          "name": "launcher"
+        },
+        {
+          "emptyDir": {
+            "sizeLimit": "16Mi"
+          },
+          "name": "tmp"
+        },
+        {
+          "configMap": {
+            "defaultMode": 420,
+            "name": "sso-cross-domain-deep-link"
+          },
+          "name": "sso-deep-link-code"
+        }
+      ]
+    }
+  }
+}

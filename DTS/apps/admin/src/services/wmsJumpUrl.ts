@@ -1,12 +1,16 @@
 /**
  * WMS-EX13（SYS-I-14）三维点击跳 WMS 深链构造（纯函数、零运行时依赖）。
  *
- * 2026-12-24 与 WMS 负责人周绪敬最终书面定稿口径（HAProxy 已放行 /inventory、/silos、/spans）：
- * - 筒仓：/silos?locationCode=SILO-xx&from=dts
- * - 钢材跨：/spans?locationCode=REBAR-BAY-xx&from=dts
- * - 无目标编码回退：/inventory?from=dts
+ * 2026-12-24 升级：统一走 WMS SSO 免登入口（/sso/start），避免未登录 WMS 时跳到密码登录页。
+ * - SSO 入口：https://wms.bpoc.internal/sso/start?page=WMS:inventory&next=<同源深链>
+ * - next 深链契约（与周绪敬定稿一致，由 WMS 前端 nativeEntryUrl 转换为 hash 路由）：
+ *   - 筒仓：/silos?locationCode=SILO-xx&from=dts
+ *   - 钢材跨：/spans?locationCode=REBAR-BAY-xx&from=dts
+ *   - 无目标编码回退：/inventory?from=dts
  * - 参数规则：locationCode（有值时）、from=dts，可选 batchNo、exceptionId、taskId；绝不携带任何 token/凭据。
  */
+import { buildSsoStartUrl } from './ssoJumpUrl.ts'
+
 export function buildWmsLocationUrl(
   baseUrl: string,
   targetId?: string,
@@ -19,10 +23,6 @@ export function buildWmsLocationUrl(
         ? window.location.origin
         : 'https://wms.bpoc.internal'
     const u = new URL(baseUrl || 'https://wms.bpoc.internal/', origin)
-    const basePath = u.pathname.replace(/\/+$/, '')
-    u.pathname = ''
-    u.search = ''
-    u.hash = ''
 
     let locCode = (targetId || '').trim()
     if (locCode.startsWith('BC-')) locCode = locCode.replace('BC-', 'REBAR-BAY-')
@@ -56,10 +56,9 @@ export function buildWmsLocationUrl(
     if (exId) params.set('exceptionId', exId)
     if (tid) params.set('taskId', tid)
 
-    u.pathname = targetPath
-    u.search = params.toString()
-    return u.href
+    const nextPath = `${targetPath}?${params.toString()}`
+    return buildSsoStartUrl(u.origin, 'WMS:inventory', nextPath)
   } catch {
-    return baseUrl
+    return 'https://wms.bpoc.internal/sso/start?page=WMS%3Ainventory'
   }
 }

@@ -158,7 +158,7 @@ test('3. 精准跳转链接：任务走 /process/records，工艺异常走 /proc
   assert.equal(buildPsmsExceptionJumpUrl('https://psms.bpoc.internal', 'WMS-EX-09', 'WMS'), null)
   assert.equal(
     buildWmsExceptionJumpUrl('https://wms.bpoc.internal/', { exceptionId: 'WMS-EX-09', storage: 'REBAR-BAY-07', taskId: 'TL-GY000101' }),
-    'https://wms.bpoc.internal/?exceptionId=WMS-EX-09&locationCode=REBAR-BAY-07&taskId=TL-GY000101&from=dts',
+    'https://wms.bpoc.internal/sso/start?page=WMS%3Ainventory&next=' + encodeURIComponent('/inventory?exceptionId=WMS-EX-09&locationCode=REBAR-BAY-07&taskId=TL-GY000101&from=dts'),
   )
   // 剔除误传入的凭据参数
   const cleaned = buildPsmsRecordJumpUrl('https://psms.bpoc.internal/?token=SECRET123', 'TL-GY000101')
