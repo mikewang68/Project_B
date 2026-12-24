@@ -2,7 +2,8 @@
   "spec_template": {
     "metadata": {
       "annotations": {
-        "dts-ops/ssoLinks": "1798125032",
+        "dts-ops/defaultMode": "realtime_readonly",
+        "dts-ops/ssoLinks": "1798129862",
         "kubectl.kubernetes.io/restartedAt": "2026-12-24T23:14:52+08:00"
       },
       "labels": {

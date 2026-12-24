@@ -17,6 +17,7 @@ import { buildPsmsExceptionJumpUrl, buildPsmsRecordJumpUrl } from './psmsProcess
 import { buildSsoStartUrl } from './ssoJumpUrl'
 import { restClient } from './restClient'
 import { wsClient } from './wsClient'
+import { resolveDefaultDataMode } from './dataSourceMode'
 import {
   buildDefaultSafetySnapshotV6,
   buildDefaultStorageSnapshotV6,
@@ -40,8 +41,8 @@ export const REGION_OPTIONS: Array<{ id: RegionCode; label: string; station: str
   { id: 'WUHAN_TIE', label: 'B项目三区（隔离演示）', station: 'B项目三号中转站' },
 ]
 
-export const DEFAULT_DATA_MODE: DataSourceMode =
-  import.meta.env.VITE_DEFAULT_DATA_MODE === 'realtime_readonly' ? 'realtime_readonly' : 'offline_sim'
+// 默认固定为只读真实数据（即使构建时漏传 VITE_DEFAULT_DATA_MODE 也不会退回离线仿真）
+export const DEFAULT_DATA_MODE: DataSourceMode = resolveDefaultDataMode(import.meta.env.VITE_DEFAULT_DATA_MODE)
 
 export interface LiveTaskNodeItem {
   taskId: string
