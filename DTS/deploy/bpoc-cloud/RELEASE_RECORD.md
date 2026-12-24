@@ -54,3 +54,15 @@ $K rollout status deployment/dts-web --timeout=120s
   - `?mode=realtime_readonly&panel=stock` 打开时新 PSMS 进度面板在线上真实渲染，因 DTS API 入口未转发（503），面板严格显示“HTTP 503 上游暂不可达，暂无数据（禁止自动切回模拟值）”，**零假数据**。
 - **边界**：`StatefulSet/dts-api` **保持存量未动**；DTS API 外网路由未通前，`dts-web` 内 `/api/` 守卫保持 Fail-Closed `503`，`DTS_PSMS_ENABLED` 在后端默认 `0`。
 - **回退**：`kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud patch deployment dts-web --type=json --patch-file=DTS/deploy/bpoc-cloud/rollback-dts-web.json`
+
+
+## 4. StatefulSet/dts-api 对接 SCS 统一安全数据上线（2026-12-24 15:50 CST，已上线）
+
+- **代码提交**：rebase 后 `origin/main` 提交 `2f15a864`（含 `abd2beaf` 网关 Token 优先 + SYS-I-13 优先与回退、7 项单测 7/7 PASS）。
+- **线上 `StatefulSet/dts-api` 新镜像**：`harbor.bpoc.internal/bpoc/dts-api-status@sha256:f2bf161ddd4aafc0b261ceda87563a6d11dd7343a4ceba4a571f5c299f31766d`（原存量 `fecd0fb1...` 保留在 Harbor 可回退）。
+- **关联改动（未改他人资源）**：
+  - 新增我方 `Service/scs-dts-local`（`internalTrafficPolicy: Local` → selector `app=scs` 端口 18082），规避 `node4` 与 `node5` 跨节点 Pod 网络丢包；未改敬昌龙的 `Service/scs` 与 `Deployment/scs`。
+  - Token 存于独立 `Secret/dts-scs-integration-token`（key `DTS_SCS_INBOUND_SERVICE_TOKEN`），通过 `secretKeyRef` 注入 env，与 `Secret/scs-runtime` 中 `SCS_DTS_INBOUND_SERVICE_TOKEN` 一致；未改 `Secret/scs-runtime`。
+  - 补回容器端口名映射 `ports: [{name: http, containerPort: 20989}]`（`Service/dts-test-entry` 的 targetPort 为命名端口 `http`）。
+- **升级方式与 RWO 卷纪律（必读）**：`inbox-dts-api-0` / `inbox-dts-api-1` 为独立 `RWO` Ceph RBD 卷，原 `podManagementPolicy=Parallel` 且不可在线 patch。升级时**切勿同时删除两个 Pod**（调度器可能把序号调度到对方原卷所在节点造成跨节点 RWO 挂载死锁）；必须 `scale` 到 0 待 `VolumeAttachment` 全部释放后，再 `scale=1` 等 `dts-api-0` Ready 后 `scale=2` 等 `dts-api-1` Ready。
+- **验收**：`dts-api-0`（node5）与 `dts-api-1`（node4）2/2 Running，原 `inbox.sqlite`（579 条事件）完好；经 `https://dts.bpoc.internal` 连续多次实测 `/api/v1/dts/safety`、`/overview`、`/alerts` 均 200，命中 `STANDARD_SYS_I_13`（`std=OK_TOKEN/OK_TOKEN`），POST 返回 405。真实 Edge 浏览器大屏切到只读数据库 (/api/v1) 后状态 GOOD，左栏实时显示 SCS 告警。

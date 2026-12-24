@@ -1,0 +1,23 @@
+# DTS -> SCS 同节点本地优先 Service（internalTrafficPolicy: Local）
+# 背景：集群 node4 与 node5 之间跨节点 Pod 网络（10.244.121.x <-> 10.244.108.x）存在丢包，
+#       原 Service/scs（ClusterIP 默认 Cluster 策略）会在两个跨节点副本间轮询导致约半数超时。
+#       本 Service 不修改原 Service/scs，仅为 DTS 拉取提供“本节点 SCS 副本优先”入口，
+#       保证 node4 的 dts-api 只连 node4 的 SCS、node5 的 dts-api 只连 node5 的 SCS。
+apiVersion: v1
+kind: Service
+metadata:
+  name: scs-dts-local
+  namespace: bpoc-cloud
+  labels:
+    app: scs-dts-local
+    managed-by: dts-integration
+spec:
+  type: ClusterIP
+  internalTrafficPolicy: Local
+  selector:
+    app: scs
+  ports:
+    - name: http
+      port: 18082
+      protocol: TCP
+      targetPort: 18082

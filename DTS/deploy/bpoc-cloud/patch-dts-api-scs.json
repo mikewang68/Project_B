@@ -1,0 +1,48 @@
+[
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/dts-api-status@sha256:fecd0fb1a057fd04fd7a87782f6a47df5e5678220149ecc68a2764e42dd497ff"
+  },
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/dts-api-status@sha256:f2bf161ddd4aafc0b261ceda87563a6d11dd7343a4ceba4a571f5c299f31766d"
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/ports",
+    "value": [
+      { "name": "http", "containerPort": 20989, "protocol": "TCP" }
+    ]
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "DTS_UPSTREAM_SCS",
+      "value": "http://scs-dts-local.bpoc-cloud.svc.cluster.local:18082"
+    }
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "DTS_COORDINATE_VERSION",
+      "value": "CAD-ZSB-V1.1"
+    }
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "DTS_SCS_INBOUND_SERVICE_TOKEN",
+      "valueFrom": {
+        "secretKeyRef": {
+          "name": "dts-scs-integration-token",
+          "key": "DTS_SCS_INBOUND_SERVICE_TOKEN"
+        }
+      }
+    }
+  }
+]
