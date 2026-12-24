@@ -81,6 +81,24 @@ class DtsSsoExchangeTest(unittest.TestCase):
         self.assertEqual(st2, 200)
         self.assertEqual(me['data']['username'], 'leiwen_platform_admin')
 
+    def test_signed_session_verifies_across_processes_with_empty_memory(self):
+        st, hdrs, _ = self.req('POST', '/api/v1/auth/sso/exchange', {'ticket': 'valid-ticket-1'}, {'X-SSO-Service-Token': SVC_TOKEN})
+        self.assertEqual(st, 200)
+        cookie_val = (hdrs.get('Set-Cookie') or '').split(';')[0].split('=', 1)[1]
+        # Simulate another pod's process whose local _DTS_SESSIONS memory dict is empty
+        orig = dict(self.dts._DTS_SESSIONS)
+        try:
+            self.dts._DTS_SESSIONS.clear()
+            st2, _, me = self.req('GET', '/api/v1/auth/me', headers={'Cookie': 'DTS_SESSION=' + cookie_val})
+            self.assertEqual(st2, 200)
+            self.assertEqual(me['data']['username'], 'leiwen_platform_admin')
+            # Tampered signature must fail
+            bad = cookie_val[:-3] + ('abc' if not cookie_val.endswith('abc') else 'xyz')
+            st3, _, _ = self.req('GET', '/api/v1/auth/me', headers={'Cookie': 'DTS_SESSION=' + bad})
+            self.assertEqual(st3, 401)
+        finally:
+            self.dts._DTS_SESSIONS.update(orig)
+
     def test_business_write_endpoints_still_405(self):
         st, _, b = self.req('POST', '/api/v1/dts/alerts', {'x': 1})
         self.assertEqual(st, 405)

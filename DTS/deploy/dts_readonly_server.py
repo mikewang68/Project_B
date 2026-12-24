@@ -1703,6 +1703,9 @@ OG_BRIDGE = OpenGaussReadOnlyBridge()
 
 
 # --- DTS SSO 会话与票据消费（仅用于从统一门户点击“进入功能”免登进入 DTS，不改变任何业务只读边界）---
+import base64 as _base64
+import hashlib as _hashlib
+import hmac as _hmac
 import http.cookies
 import secrets as _secrets
 
@@ -1712,6 +1715,52 @@ if not DTS_SSO_IAM_BASE_URL.endswith("/api/v1/iam"):
     DTS_SSO_IAM_BASE_URL = DTS_SSO_IAM_BASE_URL + "/api/v1/iam"
 _DTS_SESSIONS = {}
 _DTS_SESSIONS_LOCK = threading.Lock()
+_DTS_SESSION_TTL = 8 * 3600
+
+
+def _b64u_encode(raw: bytes) -> str:
+    return _base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64u_decode(text: str) -> bytes:
+    return _base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _sign_dts_session(user_info: dict) -> str:
+    """自包含 HMAC-SHA256 签名会话令牌：跨 Pod / 边缘桥与后端无共享内存也可验签。"""
+    payload = {
+        "u": str(user_info.get("username") or ""),
+        "s": str(user_info.get("subject") or ""),
+        "l": str(user_info.get("localSubject") or ""),
+        "exp": int(time.time()) + _DTS_SESSION_TTL,
+        "n": _secrets.token_hex(8),
+    }
+    body = _b64u_encode(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    sig = _hmac.new(DTS_SSO_SERVICE_TOKEN.encode("utf-8"), body.encode("ascii"), _hashlib.sha256).digest()
+    return body + "." + _b64u_encode(sig)
+
+
+def _verify_dts_session(token: str):
+    """优先本地内存校验（兼容撤销语义），未命中再校验 HMAC 签名与有效期。"""
+    if not token:
+        return None
+    with _DTS_SESSIONS_LOCK:
+        sess = _DTS_SESSIONS.get(token)
+        if sess:
+            return sess["user"]
+    if not DTS_SSO_SERVICE_TOKEN or "." not in token or len(token) > 2048:
+        return None
+    try:
+        body_b64, sig_b64 = token.split(".", 1)
+        expected = _hmac.new(DTS_SSO_SERVICE_TOKEN.encode("utf-8"), body_b64.encode("ascii"), _hashlib.sha256).digest()
+        if not _hmac.compare_digest(expected, _b64u_decode(sig_b64)):
+            return None
+        payload = json.loads(_b64u_decode(body_b64).decode("utf-8"))
+        if int(payload.get("exp", 0)) < int(time.time()) or not payload.get("u"):
+            return None
+        return {"username": payload.get("u"), "subject": payload.get("s"), "localSubject": payload.get("l")}
+    except Exception:
+        return None
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -1815,13 +1864,8 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             if not ok:
                 self._reply_json(401, {"code": 40101, "message": info})
                 return
-            sid = _secrets.token_urlsafe(32)
-            with _DTS_SESSIONS_LOCK:
-                _DTS_SESSIONS[sid] = {"user": info, "ts": time.time()}
-                if len(_DTS_SESSIONS) > 1000:
-                    oldest = sorted(_DTS_SESSIONS.items(), key=lambda kv: kv[1]["ts"])[:200]
-                    for k, _ in oldest: _DTS_SESSIONS.pop(k, None)
-            cookie = f"DTS_SESSION={sid}; Path=/; HttpOnly; Secure; SameSite=Lax"
+            sid = _sign_dts_session(info)
+            cookie = f"DTS_SESSION={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={_DTS_SESSION_TTL}"
             self._reply_json(200, {"code": 0, "ok": True, "data": {"username": info.get("username"), "subject": info.get("subject")}}, {"Set-Cookie": cookie})
             return
         if path == "/api/v1/auth/sso/revoke":
@@ -1910,8 +1954,9 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             except Exception: pass
             sess = None
             if "DTS_SESSION" in ck:
-                with _DTS_SESSIONS_LOCK:
-                    sess = _DTS_SESSIONS.get(ck["DTS_SESSION"].value)
+                u = _verify_dts_session(ck["DTS_SESSION"].value)
+                if u:
+                    sess = {"user": u}
             if not sess:
                 self._reply_json(401, {"code": 40101, "message": "未登录或登录已过期"})
             else:
