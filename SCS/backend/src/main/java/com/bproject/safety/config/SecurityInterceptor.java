@@ -1,5 +1,8 @@
 package com.bproject.safety.config;
 
+import com.bproject.iam.context.ScopeSql;
+import com.bproject.iam.context.ScopeTriple;
+import com.bproject.iam.context.UserContext;
 import com.bproject.safety.common.error.ApiError;
 import com.bproject.safety.common.error.ErrorCodes;
 import com.bproject.safety.common.web.TraceIdFilter;
@@ -13,6 +16,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -66,7 +70,22 @@ public class SecurityInterceptor implements HandlerInterceptor {
     @Value("${app.security.browser-sso-only:${app.security.enabled:true}}") private boolean browserSsoOnly;
     @Value("${app.psms-integration.enabled:false}") private boolean psmsIntegrationEnabled;
     @Value("${app.psms-integration.inbound-service-token:}") private String psmsInboundServiceToken;
+    @Value("${app.dts-integration.enabled:true}") private boolean dtsIntegrationEnabled = true;
+    @Value("${app.dts-integration.inbound-service-token:}") private String dtsInboundServiceToken = "";
+    @Value("${app.dts-integration.default-project-id:PROJECT_B}") private String dtsDefaultProjectId = "PROJECT_B";
+    @Value("${app.dts-integration.default-region-id:SHEN_TIE}") private String dtsDefaultRegionId = "SHEN_TIE";
     public boolean isUnifiedSessionRequired(){return browserSsoOnly;}
+
+    /** 单元测试辅助：配置 DTS 只读服务凭据通道。 */
+    void configureDtsIntegration(boolean enabled, String token) {
+        this.dtsIntegrationEnabled = enabled;
+        this.dtsInboundServiceToken = token == null ? "" : token;
+    }
+
+    /** 单元测试辅助：切换浏览器统一入口模式。 */
+    void setBrowserSsoOnly(boolean browserSsoOnly) {
+        this.browserSsoOnly = browserSsoOnly;
+    }
     @org.springframework.beans.factory.annotation.Autowired private ScsLocalPolicy localPolicy;
     @org.springframework.beans.factory.annotation.Autowired private ScsMachineRegistry machineRegistry;
 
@@ -262,6 +281,52 @@ public class SecurityInterceptor implements HandlerInterceptor {
             return false;
         }
 
+        // 3c. S5（数字孪生系统 DTS）只读服务间凭据通道（置于 browserSsoOnly 之前，仅放行 GET/HEAD 白名单并绑定只读区域范围）
+        String expectedDts = dtsInboundServiceToken == null ? "" : dtsInboundServiceToken.trim();
+        if (dtsIntegrationEnabled && !expectedDts.isBlank()) {
+            String dtsAuth = request.getHeader("Authorization");
+            if (dtsAuth != null && dtsAuth.startsWith("Bearer ")) {
+                String supplied = dtsAuth.substring(7).trim();
+                if (!supplied.isBlank() && MessageDigest.isEqual(
+                        supplied.getBytes(StandardCharsets.UTF_8),
+                        expectedDts.getBytes(StandardCharsets.UTF_8))) {
+                    if (!isDtsReadOnlyRoute(request.getMethod(), path)) {
+                        log.warn("拒绝 DTS 只读服务凭据越界访问: method={}, path={}", request.getMethod(), path);
+                        sendForbidden(request, response, ErrorCodes.FORBIDDEN_READONLY_ROLE,
+                                "DTS 只读服务凭据仅允许访问白名单只读查询接口",
+                                Map.of("method", request.getMethod(), "path", path));
+                        return false;
+                    }
+                    String projectId = resolveScopeParam(request, "project_id", "projectId", dtsDefaultProjectId, "PROJECT_B");
+                    String regionId = resolveScopeParam(request, "region_id", "regionId", dtsDefaultRegionId, "SHEN_TIE");
+                    if (!isValidScopeIdentifier(projectId) || !isValidScopeIdentifier(regionId)) {
+                        sendForbidden(request, response, ErrorCodes.FORBIDDEN_SCOPE_MISMATCH,
+                                "DTS 请求的项目或区域范围标识非法",
+                                Map.of("projectId", projectId, "regionId", regionId));
+                        return false;
+                    }
+                    ScopeTriple scope = new ScopeTriple(projectId, regionId, "SCS");
+                    var scopeFilter = ScopeSql.build(ScopeSql.Mode.SCOPED, List.of(scope));
+                    UserContext dtsContext = new UserContext(
+                            2, "svc-dts", "svc-dts", "svc-dts", "svc-dts",
+                            "L4_OPERATOR", true, "SCS",
+                            scope.projectId(), scope.regionId(), scope.subsystemCode(),
+                            ScopeSql.Mode.SCOPED, List.of(scope), List.of(scope),
+                            Set.of(ROLE_PLATFORM_AUDITOR_READONLY), Set.of(), Map.of(), Set.of(),
+                            "svc-dts-readonly",
+                            scopeFilter.my_info(), scopeFilter.my_project_zone_info(),
+                            scopeFilter.my_info_template(), scopeFilter.my_project_zone_info_template(),
+                            scopeFilter.scope_params());
+                    ScsCentralScope.bind(request, dtsContext);
+                    request.setAttribute(ATTR_USER_SUB, "svc-dts");
+                    request.setAttribute(ATTR_USER_ROLES, Set.of(ROLE_PLATFORM_AUDITOR_READONLY));
+                    request.setAttribute(ATTR_USER_PERMISSIONS, Set.of());
+                    ScsRequestActor.set("svc-dts", "svc-dts");
+                    return true;
+                }
+            }
+        }
+
         if(browserSsoOnly){sendUnauthorized(request,response,"请通过统一入口建立业务会话");return false;}
         // 5. 用户 / 网关 Bearer Token 凭证检查
         String authHeader = request.getHeader("Authorization");
@@ -435,6 +500,49 @@ public class SecurityInterceptor implements HandlerInterceptor {
                 }
             }
         }
+    }
+
+    private static final Set<String> DTS_READONLY_PATHS = Set.of(
+            "/api/v1/safety/dts/alerts",
+            "/api/v1/safety/dts/overlay",
+            "/api/v1/fences",
+            "/api/v1/ai-events",
+            "/api/v1/cameras",
+            "/api/v1/alerts",
+            "/api/v1/collision/devices",
+            "/api/v1/collision/pair"
+    );
+
+    private boolean isDtsReadOnlyRoute(String method, String path) {
+        if (path == null || !("GET".equals(method) || "HEAD".equals(method))) {
+            return false;
+        }
+        String normalized = path.length() > 1 && path.endsWith("/")
+                ? path.substring(0, path.length() - 1)
+                : path;
+        return DTS_READONLY_PATHS.contains(normalized);
+    }
+
+    private static String resolveScopeParam(HttpServletRequest request, String snakeKey, String camelKey,
+                                            String configuredDefault, String fallback) {
+        String value = request.getParameter(snakeKey);
+        if (value == null || value.isBlank()) {
+            value = request.getParameter(camelKey);
+        }
+        if (value == null || value.isBlank()) {
+            value = configuredDefault;
+        }
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        return value.trim();
+    }
+
+    private static boolean isValidScopeIdentifier(String value) {
+        return value != null
+                && value.matches("[A-Za-z0-9_-]{1,64}")
+                && !"LEGACY".equalsIgnoreCase(value)
+                && !"UNASSIGNED".equalsIgnoreCase(value);
     }
 
     private boolean isPsmsServiceRoute(String method, String path) {

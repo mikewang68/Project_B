@@ -501,4 +501,43 @@ class SecurityInterceptorTest {
             java.nio.file.Files.deleteIfExists(file);
         }
     }
+
+    @Test
+    @DisplayName("DTS 只读服务凭据：browserSsoOnly 下仅放行白名单 GET/HEAD 并绑定只读区域范围")
+    void dtsReadOnlyBearerBindsScopedContextAndBlocksWrites() throws Exception {
+        String dtsToken = "unit-dts-readonly-token-0123456789abcdef";
+        SecurityInterceptor interceptor = enabledInterceptor();
+        interceptor.setBrowserSsoOnly(true);
+        interceptor.configureDtsIntegration(true, dtsToken);
+
+        MockHttpServletRequest ok = new MockHttpServletRequest("GET", "/api/v1/fences");
+        ok.addHeader("Authorization", "Bearer " + dtsToken);
+        ok.setParameter("regionId", "XIZANG_TIE");
+        MockHttpServletResponse okResp = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(ok, okResp, new Object())).isTrue();
+        assertThat(ok.getAttribute(SecurityInterceptor.ATTR_USER_SUB)).isEqualTo("svc-dts");
+        var ctx = (com.bproject.iam.context.UserContext) ok.getAttribute(ScsCentralScope.class.getName());
+        assertThat(ctx).isNotNull();
+        assertThat(ctx.readOnly()).isTrue();
+        assertThat(ctx.activeScope()).hasSize(1);
+        assertThat(ctx.activeScope().get(0).projectId()).isEqualTo("PROJECT_B");
+        assertThat(ctx.activeScope().get(0).regionId()).isEqualTo("XIZANG_TIE");
+        assertThat(ctx.activeScope().get(0).subsystemCode()).isEqualTo("SCS");
+
+        for (String method : new String[]{"POST", "PUT", "DELETE", "PATCH"}) {
+            MockHttpServletRequest writeReq = new MockHttpServletRequest(method, "/api/v1/fences");
+            writeReq.addHeader("Authorization", "Bearer " + dtsToken);
+            MockHttpServletResponse writeResp = new MockHttpServletResponse();
+            assertThat(interceptor.preHandle(writeReq, writeResp, new Object())).as(method).isFalse();
+            assertThat(writeResp.getStatus()).as(method).isEqualTo(403);
+        }
+
+        // 关闭开关时 fail-closed（401）
+        interceptor.configureDtsIntegration(false, dtsToken);
+        MockHttpServletRequest disabledReq = new MockHttpServletRequest("GET", "/api/v1/fences");
+        disabledReq.addHeader("Authorization", "Bearer " + dtsToken);
+        MockHttpServletResponse disabledResp = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(disabledReq, disabledResp, new Object())).isFalse();
+        assertThat(disabledResp.getStatus()).isEqualTo(401);
+    }
 }

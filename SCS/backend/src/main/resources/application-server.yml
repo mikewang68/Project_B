@@ -43,6 +43,13 @@ app:
   opengemini:
     enabled: ${OPENGEMINI_ENABLED:true}
     base-url: ${OPENGEMINI_URL}
+  dts-integration:
+    enabled: ${APP_DTS_INTEGRATION_ENABLED:true}
+    inbound-service-token: ${SCS_DTS_INBOUND_SERVICE_TOKEN:}
+    web-origin: ${SCS_DTS_WEB_ORIGIN:https://scs.bpoc.internal}
+    coordinate-version: ${SCS_DTS_COORDINATE_VERSION:CAD-ZSB-V1.1}
+    default-project-id: ${SCS_DTS_DEFAULT_PROJECT_ID:PROJECT_B}
+    default-region-id: ${SCS_DTS_DEFAULT_REGION_ID:SHEN_TIE}
 
 # review-#8：生产关闭 API 文档端点（/v3/api-docs 与 /swagger-ui 匿名可枚举全部接口契约）
 springdoc:

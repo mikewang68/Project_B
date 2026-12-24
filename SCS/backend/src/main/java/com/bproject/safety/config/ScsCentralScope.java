@@ -91,6 +91,7 @@ public final class ScsCentralScope {
     if(read&&p.matches("overview/(summary|map|alerts/feed|risk-trend|risk-distribution|alerts/[^/]+)"))return action(c,"VIEW","SCS:overview");
     if(read&&p.matches("screen/(overview|alerts/feed|critical)"))return action(c,"VIEW","SCS:safety-screen");
     if(read&&p.equals("mobile/home"))return action(c,"VIEW","SCS:mobile-home");
+    if(read&&p.matches("safety/dts/(alerts|overlay)"))return action(c,"VIEW","SCS:overview","SCS:alarms");
     if(read&&p.matches("interlocks/(overview|lines/[GTBC])"))return action(c,"VIEW","SCS:operations");
     if(read&&p.matches("psms/(active-orders|site-mappings)"))return action(c,"VIEW","SCS:overview","SCS:operations");
     if(read&&p.matches("psms/work-orders(?:/[^/]+)?/timeline"))return action(c,"VIEW","SCS:alarms","SCS:operations","SCS:overview");
