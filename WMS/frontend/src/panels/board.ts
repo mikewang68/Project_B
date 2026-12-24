@@ -12,6 +12,7 @@ export interface Board {
   revision:number; places:Place[]; goods:Good[]
   events:{location:string;doc:string;kind:string;delta:number;unit:string;time:string;note:string}[]
   history:{id:number;mode:string;who:string;time:string;input:string;result:string}[]
+  liveMode?:boolean
 }
 export type Result = {options:{code:string;ok:boolean;reason:string}[];source?:string;target?:string;kg:number;cross:boolean}
 export const names:Record<string,string> = {
@@ -20,7 +21,7 @@ export const names:Record<string,string> = {
   STEEL_STORAGE:'存放位',TRANSFER:'转接区',TRAFFIC:'汽车通道',NO_STORAGE:'禁放区'
 }
 export const states:Record<string,string> = {
-  NORMAL:'正常',IN:'进料中',OUT:'发料中',FULL:'满仓',HIGH:'高料位',FAULT:'设备故障',
+  NORMAL:'正常',UNBOUND:'未接测点',IN:'进料中',OUT:'发料中',FULL:'满仓',HIGH:'高料位',FAULT:'设备故障',
   CONFLICT:'进出冲突',OCCUPIED:'任务占用',STALE:'已过期',MISSING:'缺测',STOP:'停用'
 }
 export const fmt=(n:number)=>n.toLocaleString('zh-CN',{maximumFractionDigits:3})
@@ -40,10 +41,11 @@ export const bulk=(p:Place)=>p.kind==='SILO'
 export const storage=(p:Place)=>p.kind==='STEEL_STORAGE'
 export const openSilo=(p:Place)=>p.phase===1 && p.enabled && p.scenario!=='STOP'
 export const high=(p:Place)=>readable(p) && p.level! >= (p.threshold??Infinity)
-export const alarm=(p:Place)=>openSilo(p) && (high(p)||!readable(p)||['FAULT','CONFLICT','FULL','HIGH'].includes(p.scenario??''))
+export const alarm=(p:Place)=>openSilo(p) && p.scenario!=='UNBOUND' && (high(p)||!readable(p)||['FAULT','CONFLICT','FULL','HIGH'].includes(p.scenario??''))
 export function siloStatus(p:Place) {
   if(p.phase===2)return '二期预留'
   if(!openSilo(p))return '停用'
+  if(p.scenario==='UNBOUND')return qty(p)*1000>=p.limitKg&&p.limitKg>0?'满仓':qty(p)?'正常':'空仓'
   if(p.scenario!=='NORMAL')return states[p.scenario??'MISSING']??'缺测'
   return !readable(p)?'缺测':qty(p)*1000>=p.limitKg?'满仓':high(p)?'高料位':qty(p)?'正常':'空仓'
 }

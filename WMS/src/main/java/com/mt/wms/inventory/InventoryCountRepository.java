@@ -18,9 +18,9 @@ class InventoryCountRepository {
                c.difference_qty,c.loss_qty,c.missing_qty,c.reason,c.state,
                author.display_name AS created_by,c.created_at,reviewer.display_name AS reviewed_by,
                c.reviewed_at,c.review_note,o.operation_code
-        FROM public.inv_count c JOIN public.auth_user author ON author.id=c.created_by
-        LEFT JOIN public.auth_user reviewer ON reviewer.id=c.reviewed_by
-        LEFT JOIN public.inv_operation o ON o.id=c.operation_id
+        FROM inv_count c JOIN auth_user author ON author.id=c.created_by
+        LEFT JOIN auth_user reviewer ON reviewer.id=c.reviewed_by
+        LEFT JOIN inv_operation o ON o.id=c.operation_id
         WHERE """ + " " + FILTER;
 
     private final JdbcClient jdbc;
@@ -40,7 +40,7 @@ class InventoryCountRepository {
     }
 
     boolean pending(Scope scope, long balanceId) {
-        return scoped("SELECT c.id FROM public.inv_count c WHERE "+FILTER+" AND c.balance_id=:id AND c.state='PENDING'",scope)
+        return scoped("SELECT c.id FROM inv_count c WHERE "+FILTER+" AND c.balance_id=:id AND c.state='PENDING'",scope)
                 .param("id",balanceId).query(Long.class).optional().isPresent();
     }
 
@@ -50,19 +50,19 @@ class InventoryCountRepository {
     }
 
     void lock(Scope scope, long id) {
-        scoped("SELECT c.id FROM public.inv_count c WHERE "+FILTER+" AND c.id=:id FOR UPDATE",scope)
+        scoped("SELECT c.id FROM inv_count c WHERE "+FILTER+" AND c.id=:id FOR UPDATE",scope)
                 .param("id",id).query(Long.class).optional()
                 .orElseThrow(()->new IllegalArgumentException("当前仓库和货主下没有这张盘点单"));
     }
 
     long insert(Scope scope, InventoryRepository.BalanceRow balance, Submit input, String reason, long actor) {
         return scoped("""
-            INSERT INTO public.inv_count(company_id,warehouse_id,owner_id,balance_id,balance_version,
+            INSERT INTO inv_count(company_id,warehouse_id,owner_id,balance_id,balance_version,
                 good_code,good_name,location_code,batch_code,quality_type,supplier_code,lpn,unit,
                 book_qty,actual_qty,difference_qty,loss_qty,missing_qty,reason,request_key,created_by)
             SELECT :company,:warehouse,:owner,:balance,:version,g.code,g.name,l.code,:batch,:quality,:supplier,
                    :lpn,g.unit,:book,:actual,:difference,:loss,:missing,:reason,:key,:actor
-            FROM public.wms_good g JOIN public.wms_location l ON l.id=:location
+            FROM wms_good g JOIN wms_location l ON l.id=:location
             WHERE g.id=:good
             RETURNING id
             """,scope).param("balance",balance.id()).param("version",balance.version())
@@ -76,13 +76,13 @@ class InventoryCountRepository {
     }
 
     String currentUnit(long goodId) {
-        return jdbc.sql("SELECT unit FROM public.wms_good WHERE id=:id FOR SHARE")
+        return jdbc.sql("SELECT unit FROM wms_good WHERE id=:id FOR SHARE")
                 .param("id",goodId).query(String.class).optional().orElse(null);
     }
 
     void finish(Scope scope, long id, State state, long actor, String note, Long operationId) {
         int changed=scoped("""
-            UPDATE public.inv_count c SET state=:state,reviewed_by=:actor,reviewed_at=CURRENT_TIMESTAMP,
+            UPDATE inv_count c SET state=:state,reviewed_by=:actor,reviewed_at=CURRENT_TIMESTAMP,
                 review_note=:note,operation_id=:operation WHERE """+" "+FILTER+" AND c.id=:id AND c.state='PENDING'",scope)
                 .param("state",state.name()).param("actor",actor).param("note",note)
                 .param("operation",operationId).param("id",id).update();

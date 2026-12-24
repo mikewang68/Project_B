@@ -89,16 +89,17 @@ public class AuthRepository {
         var central = com.mt.wms.auth.sso.WmsCentralScope.warehouseFilter();
         String scope = central == null ? "" : " AND EXISTS (SELECT 1 FROM wms_warehouse o WHERE o.id=w.id"
                 + central.my_info_template() + ")";
+        String orderBy = " ORDER BY CASE WHEN w.code = 'default' THEN 0 WHEN w.code LIKE 'SIM_%' THEN 2 ELSE 1 END, w.code";
         String sql = all
                 ? """
                   SELECT w.id, w.code, w.name FROM wms_warehouse w
                    WHERE w.company_id = :companyId AND w.status = 'ENABLED'
-                  """ + scope + " ORDER BY w.code"
+                  """ + scope + orderBy
                 : """
                   SELECT w.id, w.code, w.name FROM wms_warehouse w
                    JOIN auth_user_warehouse uw ON uw.warehouse_id = w.id
                    WHERE uw.user_id = :userId AND uw.revoked_at IS NULL AND w.company_id = :companyId AND w.status = 'ENABLED'
-                  """ + scope + " ORDER BY w.code";
+                  """ + scope + orderBy;
         JdbcClient.StatementSpec statement = jdbc.sql(sql).param("companyId", companyId);
         if (central != null) statement = statement.params(central.scope_params());
         if (!all) {

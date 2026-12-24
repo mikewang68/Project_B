@@ -18,4 +18,23 @@ describe('registered entry routing', () => {
     const value = nativeEntryUrl('//untrusted.example/stockin', '', '', paths)
     expect(value).toBe('/untrusted.example/#/stockin')
   })
+  it('routes DTS root or unavailable panel deep links cleanly into hash /inventory without dropping query', () => {
+    expect(nativeEntryUrl('/', '?locationCode=SILO-01&batchNo=B1&from=dts', '', paths))
+      .toBe('/#/inventory?locationCode=SILO-01&batchNo=B1&from=dts')
+    expect(nativeEntryUrl('/warehouse/', '?locationCode=REBAR-BAY-03&from=dts', '', paths))
+      .toBe('/warehouse/#/inventory?locationCode=REBAR-BAY-03&from=dts')
+    expect(nativeEntryUrl('/silos', '?locationCode=SILO-01&from=dts', '', paths))
+      .toBe('/#/inventory?locationCode=SILO-01&from=dts')
+    expect(nativeEntryUrl('/inventory', '?tab=balances&locationCode=SILO-01&from=dts', '', paths))
+      .toBe('/#/inventory?tab=balances&locationCode=SILO-01&from=dts')
+  })
+  it('routes DTS /silos and /spans deep links directly to panel routes when registered', () => {
+    const sharedPaths = ['/', '/inventory', '/silos', '/spans', '/stockin', '/:pathMatch(.*)*']
+    expect(nativeEntryUrl('/silos', '?locationCode=SILO-01&from=dts', '', sharedPaths))
+      .toBe('/#/silos?locationCode=SILO-01&from=dts')
+    expect(nativeEntryUrl('/spans', '?locationCode=REBAR-BAY-03&from=dts', '', sharedPaths))
+      .toBe('/#/spans?locationCode=REBAR-BAY-03&from=dts')
+    expect(nativeEntryUrl('/warehouse/silos', '?locationCode=SILO-21&from=dts', '', sharedPaths))
+      .toBe('/warehouse/#/silos?locationCode=SILO-21&from=dts')
+  })
 })

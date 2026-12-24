@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { type Board, type Place, total, qty, known, unknown, frozen, storage, usable, slotStatus, tone, fmt, bulk, names } from './board'
-const props=defineProps<{board:Board}>()
+import { locationMatchTokens } from '@/utils/dtsDeepLink'
+const props=defineProps<{board:Board;initialSpan?:string;initialQuery?:string}>()
 defineEmits<{show:[p:Place,keyword:string]}>()
-const selected=ref(''), product=ref(''), spec=ref(''), search=ref('')
+const selected=ref(''), product=ref(''), spec=ref(''), search=ref(props.initialQuery??'')
 const locations=computed(()=>props.board.places.filter(p=>!bulk(p)))
 const slots=computed(()=>locations.value.filter(storage))
 const types=computed(()=>props.board.goods.filter(g=>!['ASH','CEM'].includes(g.code)&&(!product.value||g.name===product.value)))
@@ -23,6 +24,19 @@ const spans=computed(()=>[...new Set(locations.value.map(p=>p.area))].map(code=>
     warning:head.isolated?'隔离':check?check+' 待核':list.some(p=>p.locked)?'有锁定':list.some(p=>!p.enabled)?'有停用':list.some(p=>frozen(p))?'有冻结':'正常'}
 }))
 const current=computed(()=>spans.value.find(x=>x.code===selected.value)??spans.value[0])
+watch([()=>props.initialSpan,()=>props.initialQuery,spans],([spanCode,q])=>{
+  if(q!==undefined) search.value=q.trim()
+  const target=(spanCode??'').trim()
+  if(target){
+    const tokens=locationMatchTokens(target)
+    const hitSpan=spans.value.find(s=>{
+      const up=s.code.toUpperCase()
+      return tokens.some(t=>up===t||up.includes(t))
+        || s.all.some(p=>tokens.some(t=>p.code.toUpperCase()===t))
+    })
+    if(hitSpan) selected.value=hitSpan.code
+  }
+},{immediate:true})
 watch([search,product,spec],()=>{
   const match=spans.value.find(x=>x.hits)
   if(filtering.value && match) selected.value=match.code
@@ -92,9 +106,9 @@ const summary=computed<[string,string|number,string,string][]>(()=>[
                 <small>{{ slotStatus(p) }}</small>
               </button>
             </div>
-            <button v-if="row===0" class="road" @click="$emit('show',current.all.find(p=>p.kind==='TRAFFIC')!,'')">←　汽车通道　→</button>
+            <button v-if="row===0 && current.all.some(p=>p.kind==='TRAFFIC')" class="road" @click="$emit('show',current.all.find(p=>p.kind==='TRAFFIC')!,'')">←　汽车通道　→</button>
           </template>
-          <div class="zones"><button v-for="p in current.all.filter(p=>['TRANSFER','NO_STORAGE'].includes(p.kind))" :key="p.code" :class="p.kind" @click="$emit('show',p,'')">{{ p.code }}　{{ p.kind==='TRANSFER'?'门吊 / 桥吊转接区':names[p.kind] }}</button></div>
+          <div v-if="current.all.some(p=>['TRANSFER','NO_STORAGE'].includes(p.kind))" class="zones"><button v-for="p in current.all.filter(p=>['TRANSFER','NO_STORAGE'].includes(p.kind))" :key="p.code" :class="p.kind" @click="$emit('show',p,'')">{{ p.code }}　{{ p.kind==='TRANSFER'?'门吊 / 桥吊转接区':names[p.kind] }}</button></div>
         </div>
         <div class="lab-hint">点击货位查看单捆标签。可用位已排除隔离、锁定、冻结、待核重及满载位置。</div>
       </section>

@@ -29,7 +29,7 @@ class DeviceScanReceiptService {
             FROM stockin_order_line l
             JOIN stockin_order o ON o.id=l.order_id
             JOIN wms_good g ON g.id=l.good_id
-            JOIN public.wms_device_label_binding b ON b.good_id=g.id AND b.batch_code=l.batch_code
+            JOIN wms_device_label_binding b ON b.good_id=g.id AND b.batch_code=l.batch_code
             LEFT JOIN wms_location loc ON loc.id=l.preferred_location_id
             WHERE o.company_id=:company AND o.warehouse_id=:warehouse AND o.owner_id=:owner
               AND o.state IN ('DRAFT','RECEIVING') AND g.company_id=:company AND g.owner_id=:owner
@@ -80,13 +80,13 @@ class DeviceScanReceiptService {
 
         var fetched = jdbc.sql("""
                 SELECT i.event_id,i.label,i.observed_ms,i.source_ms,i.review_reason,
-                  EXISTS (SELECT 1 FROM public.wms_device_inbox_conflict c WHERE c.event_id=i.event_id) AS conflicted,
-                  EXISTS (SELECT 1 FROM public.inv_serial s WHERE s.company_id=:company AND s.serial_code=i.label) AS registered,
+                  EXISTS (SELECT 1 FROM wms_device_inbox_conflict c WHERE c.event_id=i.event_id) AS conflicted,
+                  EXISTS (SELECT 1 FROM inv_serial s WHERE s.company_id=:company AND s.serial_code=i.label) AS registered,
                   (r.event_id IS NOT NULL) AS posted,o.id AS order_id,o.order_code,
                   CASE WHEN o.id IS NOT NULL THEN r.operation_code END AS operation_code
-                FROM public.wms_device_inbox i
-                LEFT JOIN public.wms_device_receipt r ON r.event_id=i.event_id
-                LEFT JOIN public.stockin_order o ON o.id=r.order_id AND o.company_id=:company
+                FROM wms_device_inbox i
+                LEFT JOIN wms_device_receipt r ON r.event_id=i.event_id
+                LEFT JOIN stockin_order o ON o.id=r.order_id AND o.company_id=:company
                   AND o.warehouse_id=:warehouse AND o.owner_id=:owner
                 WHERE i.device_id=:device
                 ORDER BY i.observed_ms DESC,i.event_id DESC
@@ -139,14 +139,14 @@ class DeviceScanReceiptService {
         var order=stockin.detail(orderId,user,session);
         long cutoff=Instant.now().toEpochMilli()-maxAgeMs;
         var ids=jdbc.sql("""
-                SELECT i.event_id FROM public.wms_device_inbox i
-                JOIN public.wms_device_label_binding b ON b.device_id=i.device_id AND b.label=i.label
-                JOIN public.wms_good g ON g.id=b.good_id
-                LEFT JOIN public.wms_device_receipt r ON r.event_id=i.event_id
+                SELECT i.event_id FROM wms_device_inbox i
+                JOIN wms_device_label_binding b ON b.device_id=i.device_id AND b.label=i.label
+                JOIN wms_good g ON g.id=b.good_id
+                LEFT JOIN wms_device_receipt r ON r.event_id=i.event_id
                 WHERE i.device_id=:device AND i.observed_ms>=:cutoff
                   AND g.company_id=:company AND g.owner_id=:owner
                   AND (r.order_id=:order OR (r.event_id IS NULL AND EXISTS (
-                    SELECT 1 FROM public.stockin_order_line l
+                    SELECT 1 FROM stockin_order_line l
                     WHERE l.order_id=:order AND l.good_id=b.good_id AND l.batch_code=b.batch_code)))
                 ORDER BY i.observed_ms DESC,i.event_id LIMIT 30
                 """).param("device",deviceId).param("cutoff",cutoff).param("company",user.companyId())
@@ -222,7 +222,7 @@ class DeviceScanReceiptService {
             operation=stockin.receive(orderId,new StockinModels.ReceiveRequest(key,false,List.of(line)),user,session).operationCode();
         }
         jdbc.sql("""
-                INSERT INTO public.wms_device_receipt(event_id,order_id,line_id,location_code,operation_code,confirmed_by,scale_event_id)
+                INSERT INTO wms_device_receipt(event_id,order_id,line_id,location_code,operation_code,confirmed_by,scale_event_id)
                 VALUES (:event,:order,:line,:location,:operation,:user,:scale)
                 """).param("event",eventId).param("order",orderId).param("line",lineId).param("location",code)
                 .param("operation",operation).param("user",user.userId())
@@ -259,12 +259,12 @@ class DeviceScanReceiptService {
     private Posting posting(String eventId) {
         return jdbc.sql("""
                 SELECT event_id, order_id, line_id, location_code, operation_code, scale_event_id
-                FROM public.wms_device_receipt WHERE event_id=:event
+                FROM wms_device_receipt WHERE event_id=:event
                 """).param("event", eventId).query(Posting.class).optional().orElse(null);
     }
 
     private boolean receivedLabel(long company, String label) {
-        return jdbc.sql("SELECT id FROM public.inv_serial WHERE company_id=:company AND serial_code=:label")
+        return jdbc.sql("SELECT id FROM inv_serial WHERE company_id=:company AND serial_code=:label")
                 .param("company", company).param("label", label).query(Long.class).optional().isPresent();
     }
 

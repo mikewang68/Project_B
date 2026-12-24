@@ -84,6 +84,8 @@ public final class WmsCentralScope {
         ||method.equals("PUT")&&path.equals("/api/v1/auth/tenant"))return true;
     if(path.equals("/api/v1/dashboard/summary")&&Set.of("GET","HEAD").contains(method))
       return allowed(c,"WMS:dashboard","VIEW");
+    if(path.equals("/api/v1/panels")&&Set.of("GET","HEAD").contains(method))
+      return allowed(c,"WMS:inventory","VIEW");
     if(path.startsWith("/api/v1/agent/")) {
       String suffix=path.substring("/api/v1/agent".length());
       if(!allowed(c,"WMS:warehouse-agent","VIEW")||!allowed(c,"WMS:inventory","VIEW"))return false;

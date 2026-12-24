@@ -30,7 +30,7 @@ public class BulkWeighingService {
         SELECT t.source_code, t.ticket_no, t.vehicle_ref, t.measured_at, t.gross_kg, t.tare_kg,
                t.line_id, t.location_code, CAST((t.gross_kg - t.tare_kg) / 1000.0 AS NUMERIC(18,3)) AS net_tonnes,
                op.operation_code, t.confirmed_at
-          FROM public.stock_weighing t JOIN public.inv_operation op ON op.id=t.operation_id
+          FROM stock_weighing t JOIN inv_operation op ON op.id=t.operation_id
          WHERE t.company_id=:company AND t.warehouse_id=:warehouse AND t.owner_id=:owner
            AND t.direction=:direction AND t.order_id=:order
         """;
@@ -91,12 +91,12 @@ public class BulkWeighingService {
         String operation = postStock.apply(net, stockRequestKey(ticket, direction, order));
         try {
             int inserted = query("""
-                INSERT INTO public.stock_weighing
+                INSERT INTO stock_weighing
                     (source_code,ticket_no,company_id,warehouse_id,owner_id,direction,order_id,line_id,
                      location_code,vehicle_ref,measured_at,gross_kg,tare_kg,operation_id,confirmed_by)
                 SELECT :source,:ticket,:company,:warehouse,:owner,:direction,:order,:line,
                        :location,:vehicle,:measured,:gross,:tare,op.id,:user
-                  FROM public.inv_operation op
+                  FROM inv_operation op
                  WHERE op.company_id=:company AND op.warehouse_id=:warehouse AND op.owner_id=:owner
                    AND op.operation_code=:operation
                 """, company, warehouse, owner, direction, order)
@@ -114,7 +114,7 @@ public class BulkWeighingService {
 
     public void requireTonneGood(long company, long owner, long goodId) {
         boolean tonne = jdbc.sql("""
-            SELECT unit FROM public.wms_good
+            SELECT unit FROM wms_good
              WHERE id=:id AND company_id=:company AND owner_id=:owner AND status='ENABLED'
             """).param("id", goodId).param("company", company).param("owner", owner)
                 .query(String.class).optional().map(unit -> List.of("吨", "t").contains(unit.strip().toLowerCase(Locale.ROOT)))
@@ -124,7 +124,7 @@ public class BulkWeighingService {
 
     public long requireLocation(long company, long warehouse, String code) {
         return jdbc.sql("""
-            SELECT id FROM public.wms_location
+            SELECT id FROM wms_location
              WHERE company_id=:company AND warehouse_id=:warehouse AND code=:code AND status='ENABLED'
             """).param("company", company).param("warehouse", warehouse).param("code", code).query(Long.class)
                 .optional().orElseThrow(() -> new IllegalArgumentException("库位不存在或已停用"));

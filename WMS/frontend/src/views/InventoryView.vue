@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useLiveRead } from '@/composables/useLiveRead'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import InventoryCounts from '@/components/InventoryCounts.vue'
 import SteelLocator from '@/components/SteelLocator.vue'
-import { useRoute } from 'vue-router'
-const showPanels = import.meta.env.VITE_WMS_SHARED !== '1'
+import { useRoute, useRouter } from 'vue-router'
+import { matchesLocationAndBatch, parseDtsQuery, resolveInventoryTab } from '@/utils/dtsDeepLink'
+const showPanels = true
 const auth = useAuthStore()
 import { listMasterData, type MasterItem } from '@/api/masterData'
 import {
@@ -17,8 +18,24 @@ import {
 } from '@/api/inventory'
 
 type OperationType='MOVE'|'FREEZE'|'UNFREEZE'|'SERIAL'
-const route=useRoute()
-const active=ref(route.query.tab==='counts'?'counts':route.query.tab==='steel'?'steel':'balances'),loading=ref(false),saving=ref(false)
+const route=useRoute(),router=useRouter()
+const dtsContext=computed(()=>parseDtsQuery(route.query as Record<string,unknown>))
+const active=ref(resolveInventoryTab(dtsContext.value)),loading=ref(false),saving=ref(false)
+const locationFilter=ref(dtsContext.value.locationCode),batchFilter=ref(dtsContext.value.batchNo)
+const hasDeepLinkBanner=computed(()=>dtsContext.value.fromDts||!!dtsContext.value.exceptionId||!!dtsContext.value.taskId)
+const filteredBalances=computed(()=>balances.value.filter(row=>matchesLocationAndBatch(row,locationFilter.value,batchFilter.value)))
+watch(dtsContext,ctx=>{
+  active.value=resolveInventoryTab(ctx)
+  locationFilter.value=ctx.locationCode
+  batchFilter.value=ctx.batchNo
+})
+function clearFilters(){
+  locationFilter.value=''
+  batchFilter.value=''
+  if(Object.keys(route.query).some(k=>['locationCode','location_code','batchNo','batchCode','batch_code','exceptionId','exception_id','taskId','task_id','from'].includes(k))){
+    void router.replace({ path: '/inventory', query: active.value==='balances' ? {} : { tab: active.value } })
+  }
+}
 const countBalance=ref<InventoryBalance|null>(null)
 useLiveRead(load, () => !loading.value && !saving.value)
 const balances=ref<InventoryBalance[]>([]),transactions=ref<InventoryTransaction[]>([]),warnings=ref<InventoryWarning[]>([]),serials=ref<InventorySerial[]>([])
@@ -75,12 +92,23 @@ onMounted(load)
       <el-tabs v-model="active">
         <el-tab-pane label="库存余额" name="balances" /><el-tab-pane label="钢材定位" name="steel" /><el-tab-pane label="库存盘点" name="counts" /><el-tab-pane :label="`操作流水 ${transactions.length}`" name="transactions" /><el-tab-pane :label="`库存预警 ${warnings.length}`" name="warnings" /><el-tab-pane :label="`补货规则 ${replenishmentRules.length}`" name="replenishment" /><el-tab-pane :label="`唯一标签 ${serials.length}`" name="serials" />
       </el-tabs>
-      <SteelLocator v-if="active==='steel'" />
-      <el-table v-else-if="active==='balances'" v-loading="loading" :data="balances" stripe>
+      <el-alert v-if="hasDeepLinkBanner" type="info" show-icon :closable="false" class="dts-context-banner"
+        :title="`来自数字孪生（DTS）联查定位：${[dtsContext.locationCode && '库位 ' + dtsContext.locationCode, dtsContext.batchNo && '批次 ' + dtsContext.batchNo, dtsContext.taskId && '任务 ' + dtsContext.taskId, dtsContext.exceptionId && '异常 ' + dtsContext.exceptionId].filter(Boolean).join(' · ') || '已打开库存中心'}`">
+        <template #default><el-button link type="primary" size="small" @click="clearFilters">清除联查筛选</el-button></template>
+      </el-alert>
+      <SteelLocator v-if="active==='steel'" :initial-batch="batchFilter" />
+      <template v-else-if="active==='balances'">
+        <div class="balance-filters">
+          <el-input v-model="locationFilter" clearable placeholder="按库位编码筛选（如 SILO-01 / A01 / REBAR-BAY-03）" style="max-width:340px" />
+          <el-input v-model="batchFilter" clearable placeholder="按批次号筛选" style="max-width:220px" />
+          <el-button v-if="locationFilter || batchFilter" @click="clearFilters">重置筛选</el-button>
+        </div>
+        <el-table v-loading="loading" :data="filteredBalances" stripe>
         <el-table-column prop="goodCode" label="货品编码" min-width="115" /><el-table-column prop="goodName" label="货品名称" min-width="150" /><el-table-column prop="locationCode" label="库位" min-width="105" /><el-table-column prop="batchCode" label="批次" min-width="100"><template #default="s">{{ s.row.batchCode||'-' }}</template></el-table-column>
         <el-table-column label="质量" width="82"><template #default="s">{{ qualityText[s.row.qualityType]||s.row.qualityType }}</template></el-table-column><el-table-column label="可用" width="95" align="right"><template #default="s"><strong>{{ qty(s.row.availableQty) }}</strong></template></el-table-column><el-table-column label="已分配" width="90" align="right"><template #default="s">{{ qty(s.row.allocatedQty) }}</template></el-table-column><el-table-column label="冻结" width="90" align="right"><template #default="s"><span class="frozen-qty">{{ qty(s.row.frozenQty) }}</span></template></el-table-column><el-table-column label="总量" width="95" align="right"><template #default="s"><strong>{{ qty(s.row.totalQty) }}</strong></template></el-table-column>
         <el-table-column label="操作" width="255" fixed="right"><template #default="s"><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" link type="primary" @click="openOperation('MOVE',s.row)">移库</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write')" link type="warning" @click="openOperation('FREEZE',s.row)">冻结</el-button><el-button link :disabled="!auth.canAction('WMS:inventory', 'EDIT', 'inventory:write') || (Number(s.row.frozenQty)<=0)" @click="openOperation('UNFREEZE',s.row)">解冻</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" link @click="countBalance=s.row">盘点</el-button><el-button :disabled="!auth.canAction('WMS:inventory', 'ADD', 'inventory:write')" link @click="openOperation('SERIAL',s.row)">标签</el-button></template></el-table-column>
       </el-table>
+      </template>
       <el-table v-else-if="active==='transactions'" v-loading="loading" :data="transactions" stripe><el-table-column prop="operationCode" label="业务单号" min-width="140" /><el-table-column label="类型" width="95"><template #default="s"><el-tag size="small" effect="plain">{{ typeText[s.row.transactionType]||s.row.transactionType }}</el-tag></template></el-table-column><el-table-column prop="goodCode" label="货品" min-width="110" /><el-table-column prop="locationCode" label="库位" min-width="95" /><el-table-column prop="relatedLocationCode" label="关联库位" min-width="95"><template #default="s">{{ s.row.relatedLocationCode||'-' }}</template></el-table-column><el-table-column label="变动" width="95" align="right"><template #default="s"><span :class="Number(s.row.quantityChange)>=0?'positive':'negative'">{{ Number(s.row.quantityChange)>0?'+':'' }}{{ qty(s.row.quantityChange) }}</span></template></el-table-column><el-table-column label="变动后" width="95" align="right"><template #default="s">{{ qty(s.row.quantityAfter) }}</template></el-table-column><el-table-column prop="operatorName" label="操作人" width="100" /><el-table-column label="时间" min-width="165"><template #default="s">{{ time(s.row.createdAt) }}</template></el-table-column></el-table>
       <el-table v-else-if="active==='warnings'" v-loading="loading" :data="warnings" stripe><el-table-column label="级别" width="100"><template #default="s"><el-tag :type="s.row.level==='LOW'?'warning':'danger'">{{ s.row.level==='LOW'?'低库存':'超储预警' }}</el-tag></template></el-table-column><el-table-column prop="goodCode" label="货品编码" /><el-table-column prop="goodName" label="货品名称" /><el-table-column label="当前库存" align="right"><template #default="s">{{ qty(s.row.currentQty) }}</template></el-table-column><el-table-column label="预警阈值" align="right"><template #default="s">{{ qty(s.row.thresholdQty) }}</template></el-table-column></el-table>
       <el-table v-else-if="active==='serials'" v-loading="loading" :data="serials" stripe><el-table-column prop="serialCode" label="标签编码" min-width="160" /><el-table-column prop="goodCode" label="货品编码" /><el-table-column prop="goodName" label="货品名称" /><el-table-column prop="locationCode" label="库位" /><el-table-column label="数量" align="right"><template #default="s">{{ qty(s.row.quantity) }}</template></el-table-column><el-table-column label="重量(kg)" align="right"><template #default="s">{{ qty(s.row.weightKg) }}</template></el-table-column><el-table-column prop="source" label="来源" /><el-table-column label="创建时间" min-width="165"><template #default="s">{{ time(s.row.createdAt) }}</template></el-table-column></el-table>
@@ -115,5 +143,5 @@ onMounted(load)
 </template>
 
 <style scoped>
-.heading-actions{display:flex;gap:10px}.inventory-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.inventory-stats>div{background:var(--el-bg-color);border:1px solid var(--el-border-color-lighter);border-radius:12px;padding:17px 20px;display:flex;align-items:center;justify-content:space-between}.inventory-stats span{color:var(--el-text-color-secondary);font-size:13px}.inventory-stats strong{font-size:24px;color:var(--app-text-title)}.inventory-stats .danger strong{color:var(--app-color-danger)}.inventory-panel{overflow:hidden}.frozen-qty,.negative{color:var(--app-color-warning)}.positive{color:var(--app-color-success)}.dialog-form{margin-top:18px}.operation-context{padding:12px 14px;margin:0 0 18px;background:var(--app-surface-secondary);border-radius:8px;color:var(--app-text-regular);font-size:13px}@media(max-width:900px){.inventory-stats{grid-template-columns:repeat(2,1fr)}}
+.heading-actions{display:flex;gap:10px}.dts-context-banner{margin-bottom:12px}.balance-filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}.inventory-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.inventory-stats>div{background:var(--el-bg-color);border:1px solid var(--el-border-color-lighter);border-radius:12px;padding:17px 20px;display:flex;align-items:center;justify-content:space-between}.inventory-stats span{color:var(--el-text-color-secondary);font-size:13px}.inventory-stats strong{font-size:24px;color:var(--app-text-title)}.inventory-stats .danger strong{color:var(--app-color-danger)}.inventory-panel{overflow:hidden}.frozen-qty,.negative{color:var(--app-color-warning)}.positive{color:var(--app-color-success)}.dialog-form{margin-top:18px}.operation-context{padding:12px 14px;margin:0 0 18px;background:var(--app-surface-secondary);border-radius:8px;color:var(--app-text-regular);font-size:13px}@media(max-width:900px){.inventory-stats{grid-template-columns:repeat(2,1fr)}}
 </style>

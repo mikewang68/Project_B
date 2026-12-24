@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { loadBoard, time, names, states, type Place, type Board, type Mode, type Result } from './board'
+import { loadBoard, time, names, states, bulk, type Place, type Board, type Mode, type Result } from './board'
+import { locationMatchTokens, parseDtsQuery } from '@/utils/dtsDeepLink'
 import SiloBoard from './SiloBoard.vue'
 import SpanBoard from './SpanBoard.vue'
 import DetailDrawer from './DetailDrawer.vue'
@@ -10,28 +11,76 @@ import TrialDrawer from './TrialDrawer.vue'
 import DeviceLab from './DeviceLab.vue'
 import './panels.scss'
 
-const route=useRoute(), auth=useAuthStore()
+const route=useRoute(), router=useRouter(), auth=useAuthStore()
 const silo=computed(()=>route.path==='/silos')
 const board=ref<Board>(), stamp=ref(''), error=ref(''), busy=ref(false)
 const selected=ref(''), keyword=ref(''), history=ref(false)
 const devices=ref(false)
-const localDevices=computed(()=>import.meta.env.VITE_PANEL_LAB==='1' && import.meta.env.VITE_WMS_JOINT!=='1'
+const isLive=computed(()=>import.meta.env.VITE_WMS_SHARED==='1' || !!board.value?.liveMode)
+const dtsContext=computed(()=>parseDtsQuery(route.query as Record<string,unknown>))
+const hasDtsBanner=computed(()=>dtsContext.value.fromDts || !!dtsContext.value.locationCode || !!dtsContext.value.exceptionId || !!dtsContext.value.taskId)
+const localDevices=computed(()=>!isLive.value && import.meta.env.VITE_PANEL_LAB==='1' && import.meta.env.VITE_WMS_JOINT!=='1'
   && ['localhost','127.0.0.1'].includes(location.hostname) && auth.user?.companyCode==='LAB'
   && auth.user.tenant.currentWarehouse.code==='LAB-01' && auth.user.tenant.currentOwner.code==='LAB-A')
 function locateDevice(code:string,label:string){
   const p=board.value?.places.find(x=>x.code===code)
   if(p){devices.value=false;show(p,label)}
 }
+function applyRouteDeepLink(){
+  const target=dtsContext.value.locationCode
+  if(!target || !board.value?.places.length) return
+  const tokens=locationMatchTokens(target)
+  const candidates=board.value.places.filter(p=>silo.value ? bulk(p) : !bulk(p))
+  const exact=candidates.find(p=>tokens.includes(p.code.toUpperCase()))
+    ?? candidates.find(p=>tokens.includes(p.area.toUpperCase()))
+  if(exact) show(exact, dtsContext.value.batchNo)
+}
+function clearDtsLink(){
+  selected.value=''
+  keyword.value=''
+  void router.replace({ path: route.path })
+}
 const trial=ref<{mode:Mode;label?:string|undefined}>()
 const place=computed(()=>board.value?.places.find(p=>p.code===selected.value))
 const modes=computed<Mode[]>(()=>silo.value?['IN','OUT']:['STEEL','MOVE'])
-const writable=computed(()=>auth.canWrite('inventory:write'))
+const writable=computed(()=>!isLive.value && auth.canWrite('inventory:write'))
 function show(p:Place, match=''){ selected.value=p.code;keyword.value=match }
 function openTrial(mode:Mode,label?:string){ selected.value='';trial.value={mode,label} }
-watch([silo,localDevices],()=>{selected.value='';trial.value=undefined;history.value=false;devices.value=false})
+watch([silo,localDevices],()=>{selected.value='';trial.value=undefined;history.value=false;devices.value=false;applyRouteDeepLink()})
+watch(dtsContext,async (next, prev)=>{
+  if(next.warehouseCode && next.warehouseCode !== prev?.warehouseCode){
+    await refresh()
+    return
+  }
+  applyRouteDeepLink()
+})
+async function switchToWarehouseIfAvailable(code:string):Promise<boolean>{
+  const tenant=auth.user?.tenant
+  if(!tenant || !code || tenant.currentWarehouse.code===code) return false
+  if(!tenant.warehouses.some(w=>w.code===code)) return false
+  try {
+    await auth.selectTenant(code, tenant.currentOwner.code)
+    return true
+  } catch {
+    return false
+  }
+}
 async function refresh(){
   busy.value=true
-  try { board.value=await loadBoard(); stamp.value=time(Date.now()); error.value='' }
+  try {
+    if(dtsContext.value.warehouseCode){
+      await switchToWarehouseIfAvailable(dtsContext.value.warehouseCode)
+    }
+    let data=await loadBoard()
+    if(!data.revision && isLive.value && (dtsContext.value.fromDts || dtsContext.value.locationCode)
+      && !dtsContext.value.warehouseCode && await switchToWarehouseIfAvailable('default')){
+      data=await loadBoard()
+    }
+    board.value=data
+    stamp.value=time(Date.now())
+    error.value=''
+    applyRouteDeepLink()
+  }
   catch(e){ error.value=(e as Error).message;board.value=undefined;selected.value='';trial.value=undefined; history.value=false }
   finally { busy.value=false }
 }
@@ -51,26 +100,31 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
   <div class="lab">
     <header class="lab-head">
       <div>
-        <div class="lab-line"><h1>{{ silo?'筒仓管理':'钢材跨位管理' }}</h1><span class="lab-demo">模拟演示</span><span v-if="!writable" class="lab-pill gray">只读</span></div>
-        <div class="lab-sub">WMS 库存余额 · {{ silo?'模拟测点':'单捆标签与示例布局' }}<span v-if="stamp">　更新于 {{ stamp }}</span></div>
+        <div class="lab-line"><h1>{{ silo?'筒仓管理':'钢材跨位管理' }}</h1><span class="lab-demo">{{ isLive?'实时台账':'模拟演示' }}</span><span v-if="!writable" class="lab-pill gray">只读</span></div>
+        <div class="lab-sub">WMS 库存余额 · {{ isLive?(silo?'账面容量与料位状态（未接物理测点时留空）':'13 跨桥吊与在库明细'):(silo?'模拟测点':'单捆标签与示例布局') }}<span v-if="stamp">　更新于 {{ stamp }}</span></div>
       </div>
       <div class="lab-actions">
+        <RouterLink to="/inventory" class="el-button">库存中心</RouterLink>
         <el-button v-if="localDevices && board?.revision" @click="devices=true">设备模拟</el-button>
         <el-button :loading="busy" @click="refresh">刷新</el-button>
-        <el-button :disabled="!board?.revision" @click="history=true">试算记录</el-button>
+        <el-button v-if="!isLive" :disabled="!board?.revision" @click="history=true">试算记录</el-button>
         <template v-if="writable && board?.revision">
           <el-button v-for="(mode,i) in modes" :key="mode" :type="i===0?'primary':'default'" @click="openTrial(mode)">{{ names[mode] }}</el-button>
         </template>
       </div>
     </header>
+    <el-alert v-if="hasDtsBanner" type="info" show-icon :closable="false"
+      :title="`来自数字孪生（DTS）联查定位：${[dtsContext.locationCode && '库位 ' + dtsContext.locationCode, dtsContext.batchNo && '批次 ' + dtsContext.batchNo, dtsContext.taskId && '任务 ' + dtsContext.taskId, dtsContext.exceptionId && '异常 ' + dtsContext.exceptionId].filter(Boolean).join(' · ') || '已打开看板'}`">
+      <template #default><el-button link type="primary" size="small" @click="clearDtsLink">清除定位筛选</el-button></template>
+    </el-alert>
     <el-alert v-if="error" type="error" :closable="false" :title="error+'，请刷新重试'" />
     <el-skeleton v-else-if="!board" :rows="10" animated />
-    <el-empty v-else-if="!board.revision" description="当前仓库与货主下没有演示数据，请切换至 LAB-01 和 LAB-A" />
+    <el-empty v-else-if="!board.revision" :description="isLive?'当前仓库尚未配置筒仓或钢材跨库位，请切换至含一期库位的仓库':'当前仓库与货主下没有演示数据，请切换至 LAB-01 和 LAB-A'" />
     <template v-else>
       <DeviceLab v-if="devices && localDevices" :board="board" :writable="writable" :silo="silo" @close="devices=false" @locate="locateDevice" />
-      <SiloBoard v-if="silo" :board="board" @show="show" />
-      <SpanBoard v-else :board="board" @show="show" />
-      <DetailDrawer v-if="place" :key="place.code" :board="board" :p="place" :keyword="keyword" @close="selected=''" @refresh="refresh" @move="openTrial('MOVE',$event)" />
+      <SiloBoard v-if="silo" :board="board" :initial-query="dtsContext.locationCode" @show="show" />
+      <SpanBoard v-else :board="board" :initial-span="dtsContext.locationCode" :initial-query="dtsContext.batchNo" @show="show" />
+      <DetailDrawer v-if="place" :key="place.code" :board="board" :p="place" :keyword="keyword" :live-mode="isLive" @close="selected=''" @refresh="refresh" @move="openTrial('MOVE',$event)" />
       <TrialDrawer v-if="trial" :board="board" :mode="trial.mode" :label="trial.label" @refresh="refresh" @close="trial=undefined" />
       <el-drawer v-model="history" size="min(600px,100%)" title="试算记录" append-to-body>
         <div class="lab lab-drawer">

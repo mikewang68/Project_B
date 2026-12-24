@@ -165,6 +165,20 @@ class WmsSecurityFilterChainTest {
         mvc.perform(post("/api/v1/probe/write").servletPath("").session(session).with(csrf()))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_READONLY"));
     }
+    @Test void execTimeHeaderPresentOnSuccessAndSecurityRejections() throws Exception {
+        mvc.perform(get("/api/v1/probe/read").session(session("MANAGER",false)))
+                .andExpect(status().isOk())
+                .andExpect(header().exists("X-Request-Id"))
+                .andExpect(header().string("X-Exec-Time-Ms", org.hamcrest.Matchers.matchesPattern("\\d+")));
+        mvc.perform(get("/api/v1/probe/read"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().exists("X-Request-Id"))
+                .andExpect(header().string("X-Exec-Time-Ms", org.hamcrest.Matchers.matchesPattern("\\d+")));
+        mvc.perform(post("/api/v1/probe/write").session(session("READONLY",false)).with(csrf()))
+                .andExpect(status().isForbidden())
+                .andExpect(header().exists("X-Request-Id"))
+                .andExpect(header().string("X-Exec-Time-Ms", org.hamcrest.Matchers.matchesPattern("\\d+")));
+    }
     @RestController static class BusinessProbe {
         @GetMapping("/api/v1/probe/read") String read(){return "read";}
         @GetMapping("/api/v1/probe/download") String download(){return "download";}

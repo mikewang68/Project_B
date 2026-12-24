@@ -109,4 +109,22 @@ class WmsCentralScopeTest {
     }
     assertFalse(WmsCentralScope.localPermission(c,"system:user:read"));
   }
+  @Test void sharedReadOnlyPanelsRequireInventoryViewAndDenyMutations() {
+    var base=context(Set.of("VIEW"),false);
+    var invReader=new UserContext(base.contextVersion(),base.userId(),base.username(),base.userCode(),base.displayName(),
+        base.adminLevel(),true,base.serviceAudience(),base.projectId(),base.regionId(),base.subsystemCode(),base.scopeMode(),
+        base.allowedScopes(),base.activeScope(),base.roles(),Set.of("WMS:inventory"),
+        Map.of("WMS:inventory",Set.of("VIEW","ADD","EDIT")),base.managementCapabilities(),base.authorizationVersion(),
+        base.my_info(),base.my_project_zone_info(),base.my_info_template(),base.my_project_zone_info_template(),base.scope_params());
+    var invWriter=new UserContext(base.contextVersion(),base.userId(),base.username(),base.userCode(),base.displayName(),
+        base.adminLevel(),false,base.serviceAudience(),base.projectId(),base.regionId(),base.subsystemCode(),base.scopeMode(),
+        base.allowedScopes(),base.activeScope(),base.roles(),Set.of("WMS:inventory"),
+        Map.of("WMS:inventory",Set.of("VIEW","ADD","EDIT")),base.managementCapabilities(),base.authorizationVersion(),
+        base.my_info(),base.my_project_zone_info(),base.my_info_template(),base.my_project_zone_info_template(),base.scope_params());
+    assertTrue(WmsCentralScope.route(invReader,"GET","/api/v1/panels"));
+    assertTrue(WmsCentralScope.route(invReader,"HEAD","/api/v1/panels"));
+    assertFalse(WmsCentralScope.route(base,"GET","/api/v1/panels"));
+    assertFalse(WmsCentralScope.route(invWriter,"POST","/api/v1/panels/trial"));
+    assertFalse(WmsCentralScope.route(invWriter,"POST","/api/v1/panels/setting"));
+  }
 }

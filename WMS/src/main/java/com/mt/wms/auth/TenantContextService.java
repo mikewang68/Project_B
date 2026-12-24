@@ -45,10 +45,16 @@ public class TenantContextService {
                 current.warehouses(), current.owners());
     }
 
-    private AuthModels.TenantOption selected(List<AuthModels.TenantOption> options, Object selectedId) {
+    static AuthModels.TenantOption selected(List<AuthModels.TenantOption> options, Object selectedId) {
         if (selectedId instanceof Long id) {
-            return options.stream().filter(item -> item.id().equals(id)).findFirst().orElse(options.get(0));
+            return options.stream().filter(item -> item.id().equals(id)).findFirst().orElseGet(() -> preferredDefault(options));
         }
-        return options.get(0);
+        return preferredDefault(options);
+    }
+
+    static AuthModels.TenantOption preferredDefault(List<AuthModels.TenantOption> options) {
+        return options.stream().filter(item -> "default".equals(item.code())).findFirst()
+                .or(() -> options.stream().filter(item -> !item.code().startsWith("SIM_")).findFirst())
+                .orElse(options.get(0));
     }
 }

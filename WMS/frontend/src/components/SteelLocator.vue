@@ -3,6 +3,11 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/http'
 import { findBatchLocations, findLabelLocation, type BatchLocation, type LabelLocation } from '@/api/inventory'
 
+const props = defineProps<{
+  initialBatch?: string
+  initialLabel?: string
+}>()
+
 const mode = ref<'batch' | 'label'>('batch')
 const code = ref('')
 const state = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
@@ -13,14 +18,33 @@ const statusText: Record<LabelLocation['status'], string> = {
   IN_STOCK: '在库', PICKED: '已拣待发', SHIPPED: '已发运', VOID: '标签已作废', REVIEW: '待核对',
 }
 let pending: AbortController | undefined
+let suppressModeReset = false
 
 watch(mode, () => {
+  if (suppressModeReset) return
   pending?.abort()
   code.value = ''
   state.value = 'idle'
   batches.value = []
   labels.value = []
 })
+watch(() => [props.initialBatch, props.initialLabel] as const, ([batch, label]) => {
+  const b = (batch ?? '').trim()
+  const l = (label ?? '').trim()
+  if (b) {
+    suppressModeReset = true
+    mode.value = 'batch'
+    code.value = b
+    suppressModeReset = false
+    void search()
+  } else if (l) {
+    suppressModeReset = true
+    mode.value = 'label'
+    code.value = l
+    suppressModeReset = false
+    void search()
+  }
+}, { immediate: true })
 onBeforeUnmount(() => pending?.abort())
 
 async function search() {

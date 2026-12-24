@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { ApiError } from '@/api/http'
@@ -13,6 +13,12 @@ const submitting = ref(false)
 // This public hint is opt-in for lab demos. Never commit a real password here.
 const demoLoginHint = import.meta.env.VITE_DEMO_LOGIN_HINT?.trim()
 const joint = import.meta.env.VITE_WMS_JOINT === '1'
+const shared = import.meta.env.VITE_WMS_SHARED === '1'
+const ssoStartHref = computed(() => {
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+  const page = /^\/(silos|spans|inventory)(\?|$)/.test(redirect) ? 'WMS:inventory' : 'WMS:dashboard'
+  return `/sso/start?page=${encodeURIComponent(page)}`
+})
 const lab = !joint && !!import.meta.env.VITE_PANEL_LOCAL_PASSWORD && import.meta.env.VITE_PANEL_LAB === '1' && ['localhost','127.0.0.1'].includes(location.hostname)
 const form = reactive({ company: lab || joint ? 'LAB' : 'default', username: joint ? '' : lab ? 'operator' : 'admin', password: '' })
 async function enter(target: string, username = 'operator') {
@@ -75,6 +81,7 @@ async function submit(): Promise<void> {
         <el-form-item label="密码" prop="password"><el-input v-model="form.password" type="password" autocomplete="current-password" show-password placeholder="请输入密码" @keyup.enter="submit" /></el-form-item>
         <el-button type="primary" native-type="submit" :loading="submitting" class="login-submit">登录</el-button>
       </el-form>
+      <el-button v-if="shared" tag="a" :href="ssoStartHref" plain class="login-submit sso-portal-btn">统一门户登录（SSO）</el-button>
       <el-alert :title="demoLoginHint || '请使用管理员分配的账号和密码。'" type="info" :closable="false" show-icon />
     </section>
   </main>
@@ -82,6 +89,7 @@ async function submit(): Promise<void> {
 
 <style scoped>
 .lab-intro .el-button{margin-left:0}
+.sso-portal-btn{margin-left:0;margin-top:10px;text-decoration:none}
 @media(max-width:700px){
   .login-page .lab-intro{display:flex;padding:24px}
   .lab-intro .login-brand{margin-bottom:22px}

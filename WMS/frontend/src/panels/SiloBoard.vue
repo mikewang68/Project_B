@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { type Board, type Place, total, qty, openSilo, alarm, siloStatus, tone, fmt, pct, num, bulk } from './board'
-const props=defineProps<{board:Board}>()
+import { locationMatchTokens } from '@/utils/dtsDeepLink'
+const props=defineProps<{board:Board;initialQuery?:string}>()
 defineEmits<{show:[p:Place]}>()
-const phase=ref(1), filter=ref('全部状态'), query=ref(''), material=ref('')
+const phase=ref(1), filter=ref('全部状态'), query=ref(props.initialQuery??''), material=ref('')
+watch(()=>props.initialQuery,value=>{
+  const next=(value??'').trim()
+  if(next){ phase.value=1; filter.value='全部状态'; material.value=''; query.value=next }
+  else if(value===''){ query.value='' }
+})
 const all=computed(()=>props.board.places.filter(bulk))
 const active=computed(()=>all.value.filter(openSilo))
 const first=computed(()=>all.value.filter(p=>p.phase===1))
@@ -17,9 +23,14 @@ const summary=computed<[string,string|number,string,string][]>(()=>[
 ])
 const shown=computed(()=>all.value.filter(p=>{
   if(p.phase!==phase.value)return false
-  if(![p.code,...p.lots.map(l=>l.name)].join(' ').toLowerCase().includes(query.value.toLowerCase()))return false
+  const q=query.value.trim()
+  if(q){
+    const hay=[p.code,p.material||'',...p.lots.map(l=>`${l.name} ${l.batch}`)].join(' ').toUpperCase()
+    const tokens=locationMatchTokens(q)
+    if(!tokens.some(t=>hay.includes(t)))return false
+  }
   if(phase.value===2)return true
-  if(material.value && !p.lots.some(l=>l.name===material.value))return false
+  if(material.value && p.material!==material.value && !p.lots.some(l=>l.name.includes(material.value)))return false
   return filter.value==='全部状态'||(filter.value==='预警与异常'?alarm(p):siloStatus(p)===filter.value)
 }))
 function reset(){ filter.value='全部状态'; query.value=''; material.value='' }
@@ -48,10 +59,10 @@ const height=(p:Place)=>p.limitKg?Math.min(58,Math.round(58*qty(p)*1000/p.limitK
         <button class="lab-link" @click="reset">重置</button>
       </div>
     </div>
-    <div class="lab-between lab-hint"><span>{{ phase===1?'图形表示账面库存占比，点击仓卡查看模拟料位与仓重。':'未启用，不接入测点，不计入容量及选仓。' }}</span><span>共 {{ shown.length }} 座</span></div>
+    <div class="lab-between lab-hint"><span>{{ phase===1?(board.liveMode?'图形表示账面库存占比，点击仓卡查看明细与容量（未接物理雷达料位时留空）。':'图形表示账面库存占比，点击仓卡查看模拟料位与仓重。'):'未启用，不接入测点，不计入容量及选仓。' }}</span><span>共 {{ shown.length }} 座</span></div>
     <div class="silo-grid">
       <button v-for="p in shown" :key="p.code" :data-code="p.code" class="silo-card" :class="tone(p)" @click="$emit('show',p)">
-        <div class="lab-between"><strong>{{ num(p.pos) }}<small> 号仓</small></strong><span class="lab-pill">{{ siloStatus(p) }}</span></div>
+        <div class="lab-between"><strong>{{ num(p.pos) }}<small> 号仓 · {{ p.code }}</small></strong><span class="lab-pill">{{ siloStatus(p) }}</span></div>
         <small v-if="alarm(p)&&['IN','OUT','OCCUPIED'].includes(p.scenario||'')" class="lab-warn">料位或测点异常</small>
         <div v-if="phase===1" class="silo-content">
           <svg viewBox="0 0 48 92" aria-hidden="true">
@@ -73,7 +84,7 @@ const height=(p:Place)=>p.limitKg?Math.min(58,Math.round(58*qty(p)*1000/p.limitK
               <path d="M36 21h6m-4 6h4m-6 6h6m-4 6h4m-6 6h6m-4 6h4m-6 6h6" stroke="currentColor" stroke-width="1.4" />
             </g>
           </svg>
-          <div><span>{{ p.lots[0]?.name || '未存料' }}</span><b>{{ fmt(qty(p)) }} <small>t</small></b><small>余 {{ fmt(Math.max(0,p.limitKg/1000-qty(p))) }} t</small></div>
+          <div><span>{{ p.lots[0]?.name || p.material || '未存料' }}</span><b>{{ fmt(qty(p)) }} <small>t</small></b><small>余 {{ fmt(Math.max(0,p.limitKg/1000-qty(p))) }} t</small></div>
         </div>
         <small v-else>未绑定测点</small>
       </button>

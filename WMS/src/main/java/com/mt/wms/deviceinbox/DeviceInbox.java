@@ -34,8 +34,8 @@ public class DeviceInbox {
     }
 
     void verifyStorage() {
-        jdbc.sql("SELECT event_id FROM public.wms_device_inbox LIMIT 1").query(String.class).optional();
-        jdbc.sql("SELECT event_id FROM public.wms_device_inbox_conflict LIMIT 1").query(String.class).optional();
+        jdbc.sql("SELECT event_id FROM wms_device_inbox LIMIT 1").query(String.class).optional();
+        jdbc.sql("SELECT event_id FROM wms_device_inbox_conflict LIMIT 1").query(String.class).optional();
     }
 
     // MQTT carries the id in the envelope and the nested device event, not a separate key.
@@ -75,14 +75,14 @@ public class DeviceInbox {
         String raw = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
         try {
             jdbc.sql("""
-                    INSERT INTO public.wms_device_inbox
+                    INSERT INTO wms_device_inbox
                       (event_id, device_id, wire_sha256, payload_sha256, payload, observed_ms, source_ms, label, review_reason)
                     VALUES (:id,:device,:wire,:digest,:payload,:observed,:source,:label,:reason)
                     """).param("id", id).param("device", device).param("wire", wire).param("digest", digest)
                     .param("payload", raw).param("observed", observed)
                     .param("source", sourceMs).param("label", scan.label()).param("reason", scan.reason()).update();
         } catch (DuplicateKeyException duplicate) {
-            String previous = jdbc.sql("SELECT payload_sha256 FROM public.wms_device_inbox WHERE event_id=:id")
+            String previous = jdbc.sql("SELECT payload_sha256 FROM wms_device_inbox WHERE event_id=:id")
                     .param("id", id).query(String.class).single();
             if (!digest.equals(previous)) recordConflict(id, digest, wire, raw);
         }
@@ -91,7 +91,7 @@ public class DeviceInbox {
     private void recordConflict(String id, String digest, String wire, String raw) {
         try {
             jdbc.sql("""
-                    INSERT INTO public.wms_device_inbox_conflict (event_id, payload_sha256, wire_sha256, payload)
+                    INSERT INTO wms_device_inbox_conflict (event_id, payload_sha256, wire_sha256, payload)
                     VALUES (:id,:digest,:wire,:payload)
                     """).param("id", id).param("digest", digest).param("wire", wire)
                     .param("payload", raw).update();
@@ -104,20 +104,20 @@ public class DeviceInbox {
 
     public Event event(String eventId, String deviceId) {
         return jdbc.sql("""
-                SELECT event_id, label, review_reason, observed_ms, source_ms FROM public.wms_device_inbox
+                SELECT event_id, label, review_reason, observed_ms, source_ms FROM wms_device_inbox
                 WHERE event_id=:id AND device_id=:device
                 """).param("id", eventId).param("device", deviceId)
                 .query(Event.class).optional().orElseThrow(() -> new IllegalArgumentException("当前范围没有该设备事件"));
     }
 
     public boolean conflicted(String eventId) {
-        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM public.wms_device_inbox_conflict WHERE event_id=:id)")
+        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM wms_device_inbox_conflict WHERE event_id=:id)")
                 .param("id", eventId).query(Boolean.class).single();
     }
 
     public Optional<ScaleReading> scale(String eventId, String deviceId) {
         return jdbc.sql("""
-                SELECT payload, observed_ms FROM public.wms_device_inbox
+                SELECT payload, observed_ms FROM wms_device_inbox
                 WHERE event_id=:id AND device_id=:device
                 """).param("id", eventId).param("device", deviceId)
                 .query((row,index)->new StoredScale(row.getString("payload"),row.getLong("observed_ms")))

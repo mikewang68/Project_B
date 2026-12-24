@@ -23,4 +23,13 @@ describe('login demo hint', () => {
     expect(state.form.password).toBe('')
     wrapper.unmount()
   })
+  it('shows unified portal SSO entry button in shared mode', async () => {
+    vi.stubEnv('VITE_WMS_SHARED', '1')
+    const { default: LoginView } = await import('./LoginView.vue')
+    const wrapper = shallowMount(LoginView, { global: { plugins: [ElementPlus] } })
+    const ssoBtn = wrapper.find('.sso-portal-btn')
+    expect(ssoBtn.exists()).toBe(true)
+    expect(ssoBtn.attributes('href')).toBe('/sso/start?page=WMS%3Adashboard')
+    wrapper.unmount()
+  })
 })
