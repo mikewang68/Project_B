@@ -1573,7 +1573,11 @@ class ReadonlyAggregator:
                     dist = float(raw_dist if raw_dist is not None else base_i["distanceM"])
                     warn_t = float((live_i or {}).get("warnThresholdM") or (live_i or {}).get("warn_threshold_m") or base_i["warnThresholdM"])
                     stop_t = float((live_i or {}).get("stopThresholdM") or (live_i or {}).get("stop_threshold_m") or base_i["stopThresholdM"])
-                    st_i = "STOP" if dist <= stop_t else ("WARN" if dist <= warn_t else "SAFE")
+                    up_st = str((live_i or {}).get("state") or "").upper()
+                    if up_st in ("STOP", "WARN", "WARNING", "SAFE", "BYPASSED"):
+                        st_i = "WARN" if up_st == "WARNING" else up_st
+                    else:
+                        st_i = "STOP" if dist <= stop_t else ("WARN" if dist <= warn_t else "SAFE")
                     safety_interlocks.append({
                         "pairId": base_i["pairId"],
                         "deviceA": str((live_i or {}).get("deviceA") or (live_i or {}).get("device_a") or base_i["deviceA"]),
@@ -1581,7 +1585,7 @@ class ReadonlyAggregator:
                         "distanceM": round(dist, 2),
                         "warnThresholdM": warn_t,
                         "stopThresholdM": stop_t,
-                        "state": str((live_i or {}).get("state") or (live_i or {}).get("status") or st_i).upper(),
+                        "state": ("UNKNOWN" if str((live_i or {}).get("state") or "").upper() == "UNKNOWN" else (st_i if up_st in ("STOP", "WARN", "WARNING", "SAFE", "BYPASSED") else str((live_i or {}).get("state") or (live_i or {}).get("status") or st_i).upper())),
                         "dataSource": "LIVE_S4_SCS" if live_i else "FALLBACK_SIM",
                     })
 
