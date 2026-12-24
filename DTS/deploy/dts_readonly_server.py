@@ -53,7 +53,16 @@ ALLOW_DIRECT_UPSTREAM = _env("DTS_ALLOW_DIRECT_UPSTREAM", "0") in ("1", "true", 
 WMS_BALANCES_API_PATH = _env("WMS_BALANCES_API_PATH", "/api/v1/inventory/balances?page=1&pageSize=200")
 WMS_SILO_API_PATH = _env("WMS_SILO_API_PATH", "/api/v1/silos/levels")
 SCS_CAMERAS_API_PATH = _env("SCS_CAMERAS_API_PATH", "/api/v1/cameras")
-SCS_INTERLOCKS_API_PATH = _env("SCS_INTERLOCKS_API_PATH", "/api/v1/interlocks")
+SCS_INTERLOCKS_API_PATH = _env("SCS_INTERLOCKS_API_PATH", "/api/v1/collision/devices")
+# DTS -> SCS 独立只读服务凭据（K8s Secret 通过 env 注入，绝不出现在 URL/日志/前端响应中）
+SCS_INBOUND_SERVICE_TOKEN = _env("DTS_SCS_INBOUND_SERVICE_TOKEN") or _env("SCS_DTS_READONLY_TOKEN")
+SCS_READ_TOKEN_HEADER = _env("SCS_READ_TOKEN_HEADER", "Authorization")
+SCS_PREFER_STANDARD = _env("DTS_SCS_PREFER_STANDARD", "1") in ("1", "true", "TRUE", "yes")
+# PilotDtsView 标准接口固定校验的参数（若 SCS 未参数化 site_id/coordinate_version，可用 env 覆盖）
+SCS_STANDARD_SITE_ID = _env("DTS_SCS_STANDARD_SITE_ID", "")  # 空则按 region 映射 REGION_TO_SITE_ID
+SCS_STANDARD_PROJECT_ID = _env("DTS_SCS_STANDARD_PROJECT_ID", "PROJECT_B")
+SCS_FALLBACK_PAGE_SIZE = _env("SCS_FALLBACK_PAGE_SIZE", "200")
+SCS_STANDARD_COORD_VERSION = _env("DTS_SCS_STANDARD_COORD_VERSION", "") or _env("DTS_COORDINATE_VERSION", "CAD-ZSB-V1.1")
 SCS_DTS_ALERTS_API_PATH = _env("SCS_DTS_ALERTS_API_PATH", "/api/v1/safety/dts/alerts")
 SCS_DTS_OVERLAY_API_PATH = _env("SCS_DTS_OVERLAY_API_PATH", "/api/v1/safety/dts/overlay")
 EHMS_HEALTH_SUMMARY_PATH_TMPL = _env("EHMS_HEALTH_SUMMARY_PATH_TMPL", "/api/ehm/v1/devices/{code}/health-summary")
@@ -242,7 +251,7 @@ def _extract_list(payload) -> list:
         return payload
     if not isinstance(payload, dict):
         return []
-    for key in ("items", "list", "content", "records"):
+    for key in ("items", "list", "alerts", "fences", "cameras", "records", "content"):
         val = payload.get(key)
         if isinstance(val, list):
             return val
@@ -250,11 +259,96 @@ def _extract_list(payload) -> list:
     if isinstance(data, list):
         return data
     if isinstance(data, dict):
-        for key in ("items", "list", "content", "records"):
+        for key in ("items", "list", "alerts", "fences", "cameras", "records", "content"):
             val = data.get(key)
             if isinstance(val, list):
                 return val
     return []
+
+
+def _normalize_severity(raw) -> str:
+    """把 SCS 标准 severity / riskCode / 中文标签 统一映射为 CRITICAL / HIGH / MEDIUM / LOW。"""
+    s = str(raw or "").strip().upper()
+    mapping = {
+        "URGENT": "CRITICAL", "CRITICAL": "CRITICAL", "HIGH": "HIGH", "SEVERE": "HIGH",
+        "WARNING": "MEDIUM", "WARN": "MEDIUM", "MEDIUM": "MEDIUM",
+        "NORMAL": "LOW", "LOW": "LOW", "INFO": "LOW",
+    }
+    if s in mapping:
+        return mapping[s]
+    label_map = {"紧急": "CRITICAL", "严重": "HIGH", "高": "HIGH", "警告": "MEDIUM", "中": "MEDIUM", "提示": "LOW", "正常": "LOW"}
+    for k, v in label_map.items():
+        if k in str(raw or ""):
+            return v
+    return "MEDIUM"
+
+
+def _normalize_scs_alert(row: dict, coordinate_version: str) -> dict:
+    """把 SCS 标准 SYS-I-13 事件或通用 DemoAlert 统一归一为标准告警字典。"""
+    if not isinstance(row, dict):
+        return {}
+    status = str(row.get("status") or row.get("statusCode") or row.get("status_code") or "OPEN").upper()
+    if status in ("CLOSED", "CANCELLED", "DISMISSED", "已关闭", "已作废"):
+        return {}
+    ev_id = str(row.get("event_id") or row.get("eventId") or row.get("id") or "").strip()
+    if not ev_id:
+        return {}
+    raw_assets = row.get("asset_ids") or row.get("assetIds")
+    assets = []
+    if isinstance(raw_assets, list):
+        assets = [str(a).strip() for a in raw_assets if str(a or "").strip()]
+    elif raw_assets:
+        assets.append(str(raw_assets).strip())
+    single_asset = str(row.get("asset_id") or row.get("assetId") or row.get("target") or "").strip()
+    if single_asset and single_asset not in assets:
+        assets.insert(0, single_asset)
+    rel = str(row.get("relatedEquipmentId") or row.get("decisionSourceCode") or "").strip()
+    if rel and rel not in assets:
+        assets.append(rel)
+    ev_type = str(row.get("event_type") or row.get("eventType") or row.get("decisionSourceType") or "SAFETY_ALERT")
+    if ev_type in ("FENCE", "FENCE_TRIGGERED") or "FENCE" in ev_type.upper():
+        ev_type = "FENCE_TRIGGERED"
+    elif ev_type in ("COLLISION", "ANTI_COLLISION_LEVEL_CHANGED") or "COLLISION" in ev_type.upper():
+        ev_type = "ANTI_COLLISION_LEVEL_CHANGED"
+    link = row.get("detail_deep_link") or row.get("detailDeepLink")
+    if not link:
+        # 回退口无深链字段时按 SYS-I-14 冻结契约生成（浏览器侧走门户 SSO，绝不在 URL 拼凭据）
+        link = f"https://scs.bpoc.internal/safety/alerts?eventId={urllib.parse.quote(ev_id, safe='')}&source=dts"
+    return {
+        "event_id": ev_id,
+        "event_type": ev_type,
+        "title": str(row.get("title") or row.get("summary") or row.get("name") or ev_type),
+        "severity": _normalize_severity(row.get("severity") or row.get("riskCode") or row.get("risk")),
+        "status": status,
+        "asset_ids": assets,
+        "object_id": str(row.get("object_id") or row.get("objectId") or row.get("decisionSourceCode") or ""),
+        "zone_id": str(row.get("zone_id") or row.get("zoneId") or row.get("zoneCode") or row.get("area") or ""),
+        "task_id": row.get("task_id") or row.get("taskId"),
+        "trace_id": row.get("trace_id") or row.get("traceId"),
+        "pose": row.get("pose") if isinstance(row.get("pose"), dict) else None,
+        "camera_refs": row.get("camera_refs") if isinstance(row.get("camera_refs"), list) else [],
+        "detail_deep_link": str(link),
+        "coordinate_version": str(row.get("coordinate_version") or row.get("coordinateVersion") or coordinate_version),
+        "ts_event": row.get("ts_event") or row.get("occurredAt") or row.get("createdAt"),
+    }
+
+
+def _resolve_asset_to_v4(asset_ids: list, valid_v4_ids: set) -> str:
+    asset_to_v4 = {v.upper(): k for k, v in V4_TO_EHMS_ASSET_CODE.items()}
+    asset_to_v4.update({k.upper(): k for k in V4_TO_EHMS_ASSET_CODE.keys()})
+    for aid in asset_ids:
+        up = str(aid or "").strip().upper()
+        if up in valid_v4_ids:
+            return up
+        if up in asset_to_v4:
+            return asset_to_v4[up]
+    # 兼容 SCS DemoFence 关联设备或 decisionSourceCode 中的设备号（如 CR-02）
+    for aid in asset_ids:
+        up = str(aid or "").strip().upper()
+        for token in up.replace("/", " ").replace("_", " ").split():
+            if token in valid_v4_ids:
+                return token
+    return "CR-02"
 
 
 def _normalize_storage_location_id(raw_code: str) -> str:
@@ -545,6 +639,21 @@ class ReadonlyAggregator:
         return {}
 
     def _get_json(self, aud: str, url: str, timeout: float = 6.0):
+        # 独立只读服务 Token 通道：优先级最高，避免 SCS browserSsoOnly 拦截与 Cookie 刷新耦合
+        if aud == "scs" and SCS_INBOUND_SERVICE_TOKEN:
+            if SCS_READ_TOKEN_HEADER.lower() == "authorization":
+                hdrs = {"Authorization": f"Bearer {SCS_INBOUND_SERVICE_TOKEN}"}
+            else:
+                hdrs = {SCS_READ_TOKEN_HEADER: SCS_INBOUND_SERVICE_TOKEN}
+            st, _, _, raw = http_call(url, headers=hdrs, timeout=timeout)
+            if st == 0:
+                return None, f"UNREACHABLE ({raw[:60]})"
+            if st != 200:
+                return None, f"HTTP_{st}"
+            try:
+                return json.loads(raw), "OK_TOKEN"
+            except Exception:
+                return None, "INVALID_JSON"
         if ALLOW_DIRECT_UPSTREAM and not READER_USERNAME:
             try:
                 st, _, _, raw = http_call(url, timeout=min(timeout, 6.0))
@@ -589,21 +698,53 @@ class ReadonlyAggregator:
             wms_silos_ext, wms_silo_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_SILO_API_PATH}")
             ehms_devs, ehms_d_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/devices?projectId=PROJECT_B")
             ehms_alms, ehms_a_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/alarms?projectId=PROJECT_B")
-            scs_site_id = REGION_TO_SITE_ID.get(norm_region, "SITE-01")
-            scs_dts_alerts, scs_da_st = self._get_json(
-                "scs",
-                f"{SCS_BASE_URL}{SCS_DTS_ALERTS_API_PATH}?project_id=PROJECT_B&region_id={norm_region}&site_id={scs_site_id}",
-            )
-            scs_dts_overlay, scs_ov_st = self._get_json(
-                "scs",
-                f"{SCS_BASE_URL}{SCS_DTS_OVERLAY_API_PATH}?project_id=PROJECT_B&region_id={norm_region}&site_id={scs_site_id}&coordinate_version={CAD_COORDINATE_VERSION}",
-            )
-            scs_fences, scs_f_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/fences")
-            scs_ai, scs_a_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/ai-events")
-            scs_cams, scs_c_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_CAMERAS_API_PATH}")
+            scs_site_id = SCS_STANDARD_SITE_ID or REGION_TO_SITE_ID.get(norm_region, "SITE-01")
+            std_coord = SCS_STANDARD_COORD_VERSION or CAD_COORDINATE_VERSION
+            # 1) 标准 SYS-I-13：/api/v1/safety/dts/alerts + /overlay（参数必须带全 project_id/region_id/site_id/coordinate_version）
+            if SCS_PREFER_STANDARD:
+                scs_dts_alerts, scs_da_st = self._get_json(
+                    "scs",
+                    f"{SCS_BASE_URL}{SCS_DTS_ALERTS_API_PATH}?project_id={SCS_STANDARD_PROJECT_ID}&region_id={norm_region}&site_id={urllib.parse.quote(scs_site_id)}&coordinate_version={urllib.parse.quote(std_coord)}",
+                )
+                scs_dts_overlay, scs_ov_st = self._get_json(
+                    "scs",
+                    f"{SCS_BASE_URL}{SCS_DTS_OVERLAY_API_PATH}?project_id={SCS_STANDARD_PROJECT_ID}&region_id={norm_region}&site_id={urllib.parse.quote(scs_site_id)}&coordinate_version={urllib.parse.quote(std_coord)}",
+                )
+            else:
+                scs_dts_alerts, scs_da_st = None, "SKIPPED"
+                scs_dts_overlay, scs_ov_st = None, "SKIPPED"
+
+            # 2) 回退口（server profile 下通用只读口）：标准口 404/405/401/403/503/超时或返回空体时自动拉取补齐
+            need_alerts_fb = scs_dts_alerts is None
+            scs_alerts_fb, scs_alerts_fb_st = (None, "SKIPPED")
+            if need_alerts_fb or scs_dts_overlay is None:
+                scs_alerts_fb, scs_alerts_fb_st = self._get_json(
+                    "scs", f"{SCS_BASE_URL}/api/v1/alerts?page=1&pageSize={SCS_FALLBACK_PAGE_SIZE}"
+                )
+            scs_fences, scs_f_st = (None, "SKIPPED")
+            scs_cams, scs_c_st = (None, "SKIPPED")
+            if scs_dts_overlay is None:
+                scs_fences, scs_f_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/fences")
+                scs_cams, scs_c_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_CAMERAS_API_PATH}")
+            # AI 事件始终拉取用于摄像头告警叠加（有 Token 时开销低）
+            scs_ai, scs_a_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/ai-events?page=1&pageSize=50")
             scs_interlocks, scs_i_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_INTERLOCKS_API_PATH}")
-            if scs_interlocks is None and scs_i_st == "HTTP_404":
-                scs_interlocks, scs_i_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/collision/records")
+
+            # 3) 归一为统一视图（标准优先，标准缺项回退补齐；前端消费结构不变）
+            norm_std_alerts = [
+                a for a in (_normalize_scs_alert(r, CAD_COORDINATE_VERSION) for r in _extract_list(scs_dts_alerts)) if a
+            ]
+            if norm_std_alerts:
+                scs_alerts_merged = norm_std_alerts
+                scs_mode = "STANDARD_SYS_I_13"
+            elif scs_alerts_fb is not None:
+                scs_alerts_merged = [
+                    a for a in (_normalize_scs_alert(r, CAD_COORDINATE_VERSION) for r in _extract_list(scs_alerts_fb)) if a
+                ]
+                scs_mode = "FALLBACK_ALERTS"
+            else:
+                scs_alerts_merged = []
+                scs_mode = "UNAVAILABLE"
 
             # 3-Tier S3 EHMS lookup table: supports list, data.items, Spring PageResult data.content, records
             ehms_by_code = {}
@@ -881,30 +1022,12 @@ class ReadonlyAggregator:
             alert_items = []
             if is_active_region:
                 valid_v4_ids = {d["device_id"] for d in device_items}
-                asset_to_v4 = {v.upper(): k for k, v in V4_TO_EHMS_ASSET_CODE.items()}
-                # 1. SYS-I-13 标准化 S4-SCS 安全告警（含 event_id、detail_deep_link、CAD-ZSB-V1.1 pose）
-                for sa in _extract_list(scs_dts_alerts)[:6]:
-                    if not isinstance(sa, dict):
-                        continue
-                    sa_status = str(sa.get("status") or "OPEN").upper()
-                    if sa_status in ("CLOSED", "CANCELLED", "DISMISSED"):
-                        continue
-                    ev_id = str(sa.get("event_id") or sa.get("eventId") or sa.get("id") or "").strip()
-                    if not ev_id:
-                        continue
-                    sev = str(sa.get("severity") or "HIGH").upper()
-                    raw_assets = sa.get("asset_ids") or sa.get("assetIds") or []
-                    resolved_target = "CR-02"
-                    if isinstance(raw_assets, list):
-                        for aid in raw_assets:
-                            up = str(aid or "").strip().upper()
-                            if up in valid_v4_ids:
-                                resolved_target = up
-                                break
-                            if up in asset_to_v4:
-                                resolved_target = asset_to_v4[up]
-                                break
-                    pose_raw = sa.get("pose") if isinstance(sa.get("pose"), dict) else None
+                # 1. S4-SCS 安全告警（标准 SYS-I-13 优先，回退通用 alerts 已统一归一）
+                for sa in scs_alerts_merged[:6]:
+                    ev_id = sa["event_id"]
+                    sev = sa.get("severity") or "MEDIUM"
+                    resolved_target = _resolve_asset_to_v4(sa.get("asset_ids") or [], valid_v4_ids)
+                    pose_raw = sa.get("pose")
                     pose_norm = (
                         {
                             "x_m": float(pose_raw.get("x_m", 0.0)),
@@ -915,18 +1038,22 @@ class ReadonlyAggregator:
                         if pose_raw
                         else None
                     )
+                    link = sa.get("detail_deep_link")
+                    # 深链仅允许 SCS 官方域名，防开放重定向或误拼凭据
+                    if link and not str(link).startswith("https://scs.bpoc.internal/"):
+                        link = f"https://scs.bpoc.internal/safety/alerts?eventId={urllib.parse.quote(ev_id, safe='')}&source=dts"
                     alert_items.append({
                         "id": ev_id,
                         "event_id": ev_id,
-                        "detail_deep_link": str(sa.get("detail_deep_link") or sa.get("detailDeepLink") or "").strip() or None,
-                        "task_id": str(sa.get("task_id") or sa.get("taskId") or "").strip() or None,
-                        "coordinate_version": str(sa.get("coordinate_version") or sa.get("coordinateVersion") or CAD_COORDINATE_VERSION),
+                        "detail_deep_link": link,
+                        "task_id": str(sa.get("task_id") or "").strip() or None,
+                        "coordinate_version": sa.get("coordinate_version") or CAD_COORDINATE_VERSION,
                         "pose": pose_norm,
                         "level": "critical" if sev in ("CRITICAL", "HIGH") else ("warning" if sev == "MEDIUM" else "info"),
                         "target_id": resolved_target,
-                        "target_name": str(sa.get("work_position_id") or sa.get("zone_id") or resolved_target),
-                        "message": f"[S4 SCS {ev_id}] {sa.get('summary') or sa.get('category') or '安全联锁告警'}",
-                        "safety_distance_m": float(sa.get("safety_distance_m") or (5.5 if sev in ("CRITICAL", "HIGH") else 13.5)),
+                        "target_name": str(sa.get("zone_id") or resolved_target),
+                        "message": f"[S4 SCS {ev_id}] {sa.get('title') or '安全联锁告警'}",
+                        "safety_distance_m": float(5.5 if sev in ("CRITICAL", "HIGH") else 13.5),
                         "source_system": "S4-SCS",
                     })
                 # 2. S1-PSMS 未关闭工艺异常（用于 GYE073 按异常联查）
@@ -1249,14 +1376,18 @@ class ReadonlyAggregator:
 
             # V6 S4-SCS Standardized Safety Snapshot (`GET /api/v1/dts/safety` + `overview.safety`)
             ov_payload = (scs_dts_overlay.get("data") if isinstance(scs_dts_overlay, dict) and isinstance(scs_dts_overlay.get("data"), dict) else scs_dts_overlay) if isinstance(scs_dts_overlay, dict) else {}
+            if not isinstance(ov_payload, dict):
+                ov_payload = {}
             ov_fences = ov_payload.get("fences") if isinstance(ov_payload.get("fences"), list) else []
             ov_cams = ov_payload.get("cameras") if isinstance(ov_payload.get("cameras"), list) else []
-            ov_ilks = (ov_payload.get("interlocks") if isinstance(ov_payload.get("interlocks"), list) else None) or (ov_payload.get("collision_pairs") if isinstance(ov_payload.get("collision_pairs"), list) else [])
+            ov_ilks = (ov_payload.get("interlocks") if isinstance(ov_payload.get("interlocks"), list) else None) or (ov_payload.get("anti_collision_pairs") if isinstance(ov_payload.get("anti_collision_pairs"), list) else None) or (ov_payload.get("collision_pairs") if isinstance(ov_payload.get("collision_pairs"), list) else [])
 
-            live_scs_fences = ov_fences or (((scs_fences or {}).get("list") or (scs_fences or {}).get("items") or ((scs_fences or {}).get("data") or {}).get("items") or []) if isinstance(scs_fences, dict) else (scs_fences if isinstance(scs_fences, list) else []))
-            live_scs_ai = ((scs_ai or {}).get("list") or (scs_ai or {}).get("items") or ((scs_ai or {}).get("data") or {}).get("items") or []) if isinstance(scs_ai, dict) else (scs_ai if isinstance(scs_ai, list) else [])
-            live_scs_cams = ov_cams or (((scs_cams or {}).get("list") or (scs_cams or {}).get("items") or ((scs_cams or {}).get("data") or {}).get("items") or []) if isinstance(scs_cams, dict) else (scs_cams if isinstance(scs_cams, list) else []))
-            live_scs_ilks = ov_ilks or (((scs_interlocks or {}).get("list") or (scs_interlocks or {}).get("items") or ((scs_interlocks or {}).get("data") or {}).get("items") or []) if isinstance(scs_interlocks, dict) else (scs_interlocks if isinstance(scs_interlocks, list) else []))
+            fb_fences = _extract_list(scs_fences) if scs_fences is not None else []
+            fb_cams = _extract_list(scs_cams) if scs_cams is not None else []
+            live_scs_fences = ov_fences or fb_fences
+            live_scs_ai = _extract_list(scs_ai)
+            live_scs_cams = ov_cams or fb_cams
+            live_scs_ilks = ov_ilks or (_extract_list(scs_interlocks) if scs_interlocks is not None else [])
 
             safety_fences = []
             for base_f in DEFAULT_CAD_FENCES:
@@ -1373,7 +1504,13 @@ class ReadonlyAggregator:
                             "riskCode": str(matched_ai.get("riskCode") or matched_ai.get("risk_code") or "MEDIUM").upper(),
                             "detectedAt": str(matched_ai.get("detectedAt") or matched_ai.get("createdAt") or sync_time),
                         }
-                    c_status = str((live_c or {}).get("status") or ("ALERT" if (ai_payload and ai_payload["riskCode"] == "HIGH") else "ONLINE")).upper()
+                    raw_c_online = (live_c or {}).get("online")
+                    if raw_c_online is False:
+                        c_status = "OFFLINE"
+                    else:
+                        c_status = str((live_c or {}).get("status") or (live_c or {}).get("state") or ("ALERT" if (ai_payload and ai_payload["riskCode"] in ("HIGH", "URGENT", "CRITICAL")) else "ONLINE")).upper()
+                        if c_status in ("NORMAL", "HEALTHY", "RUNNING", "GOOD"):
+                            c_status = "ONLINE"
                     c_pose = (live_c or {}).get("pose") if isinstance((live_c or {}).get("pose"), dict) else {}
                     safety_cameras.append({
                         "cameraId": base_c["cameraId"],
@@ -1400,8 +1537,37 @@ class ReadonlyAggregator:
                     ilks_by_id[str(ri.get("pairId") or ri.get("pair_id") or ri.get("id")).upper()] = ri
             for base_i in DEFAULT_INTERLOCKS:
                 live_i = ilks_by_id.get(base_i["pairId"]) if is_active_region else None
+                if live_i is None and is_active_region:
+                    # 回退口 collision/devices 无 pairId：按关联设备编码匹配配对
+                    base_ids = (base_i["deviceA"].upper(), base_i["deviceB"].upper())
+                    for cand in live_scs_ilks:
+                        if not isinstance(cand, dict):
+                            continue
+                        dev_key = str(cand.get("id") or cand.get("deviceId") or "").upper()
+                        rel_key = str(cand.get("relatedEquipmentId") or cand.get("relatedEquipment") or "").upper()
+                        pair_ids = {dev_key, rel_key}
+                        if base_ids[0] in pair_ids and base_ids[1] in pair_ids:
+                            live_i = cand
+                            break
+                        # 至少一侧命中即做风险参考（弱匹配仅在无精确对时回退）
+                        if live_i is None and (base_ids[0] in pair_ids or base_ids[1] in pair_ids):
+                            live_i = cand
                 if not is_active_region:
                     safety_interlocks.append({**base_i, "state": "SAFE", "dataSource": "REGION_ISOLATED"})
+                elif live_i is not None and ("riskCode" in live_i or "risk" in live_i) and "distanceM" not in live_i:
+                    # 回退碰撞设备行（riskCode: SAFE/WARNING/SEVERE/URGENT）
+                    rk = _normalize_severity(live_i.get("riskCode") or live_i.get("risk"))
+                    r_st = "STOP" if rk == "CRITICAL" else ("WARN" if rk in ("HIGH", "MEDIUM") else "SAFE")
+                    safety_interlocks.append({
+                        "pairId": base_i["pairId"],
+                        "deviceA": str(live_i.get("id") or base_i["deviceA"]),
+                        "deviceB": str(live_i.get("relatedEquipmentId") or live_i.get("relatedEquipment") or base_i["deviceB"]),
+                        "distanceM": base_i["distanceM"],
+                        "warnThresholdM": base_i["warnThresholdM"],
+                        "stopThresholdM": base_i["stopThresholdM"],
+                        "state": r_st,
+                        "dataSource": "LIVE_S4_SCS",
+                    })
                 else:
                     raw_dist = (live_i or {}).get("distanceM") if (live_i or {}).get("distanceM") is not None else (live_i or {}).get("distance_m")
                     dist = float(raw_dist if raw_dist is not None else base_i["distanceM"])
@@ -1427,10 +1593,11 @@ class ReadonlyAggregator:
                 "coordinateVersion": CAD_COORDINATE_VERSION,
                 "wsEndpoint": "/ws/v1/safety/dts-events",
                 "requirementCode": "R-D04 & R-S06 / F-D05 (协作 X05 · SYS-I-13)",
+                "scsMode": scs_mode,
                 "fences": safety_fences,
                 "cameras": safety_cameras,
                 "interlocks": safety_interlocks,
-                "source": f"S4-SCS ({scs_da_st}/{scs_ov_st}/{scs_f_st}/{scs_a_st}/{scs_c_st}/{scs_i_st})" if is_active_region else f"区域隔离({norm_region})",
+                "source": f"S4-SCS [{scs_mode}] (std={scs_da_st}/{scs_ov_st}, fb={scs_alerts_fb_st}/{scs_f_st}/{scs_c_st}, ai={scs_a_st}, ilk={scs_i_st})" if is_active_region else f"区域隔离({norm_region})",
                 "updatedAt": sync_time,
             }
 
@@ -1449,7 +1616,7 @@ class ReadonlyAggregator:
                     "psms": f"{psms_st}/{psms_ex_st} ({len(plans_items)} plans, {len(psms_exc_items)} exceptions)",
                     "wms": f"{wms_st} (wh={wms_data.get('warehouseCount', '-')}, bal={len(wms_bal_items)}, liveLocs={len(live_wms_by_loc)})",
                     "ehms": f"{ehms_d_st}/{ehms_a_st} (dev={len(ehms_by_code)})",
-                    "scs": f"{scs_f_st}/{scs_a_st}/{scs_c_st}/{scs_i_st}",
+                    "scs": f"{scs_mode} (std={scs_da_st}/{scs_ov_st}, fb={scs_alerts_fb_st}/{scs_f_st}/{scs_c_st})",
                 },
                 "tasksResponse": {
                     "regionId": norm_region,
