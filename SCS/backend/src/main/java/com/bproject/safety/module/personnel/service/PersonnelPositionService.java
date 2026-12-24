@@ -53,11 +53,19 @@ public class PersonnelPositionService {
     private static final double QUALITY_EXCELLENT_M = 0.30;
     private static final double QUALITY_GOOD_M = 0.80;
 
-    /** 一次上报解析后的位置快照。 */
+    /** 一次上报解析后的位置快照（receivedAtMs 为本地接收时刻毫秒，用于 TTL 判定）。 */
     public record LivePosition(double x, double y, String area, Integer battery,
-                               String quality, String updatedAt, boolean validCoordinates) {
+                               String quality, String updatedAt, boolean validCoordinates,
+                               long receivedAtMs, String sourceKey) {
         public LivePosition(double x, double y, String area, Integer battery, String quality, String updatedAt) {
-            this(x, y, area, battery, quality, updatedAt, validPoint(x, y));
+            this(x, y, area, battery, quality, updatedAt, validPoint(x, y),
+                    OffsetDateTime.parse(updatedAt).toInstant().toEpochMilli(), "default");
+        }
+
+        public LivePosition(double x, double y, String area, Integer battery,
+                            String quality, String updatedAt, boolean validCoordinates) {
+            this(x, y, area, battery, quality, updatedAt, validCoordinates,
+                    OffsetDateTime.parse(updatedAt).toInstant().toEpochMilli(), "default");
         }
     }
 
@@ -72,6 +80,10 @@ public class PersonnelPositionService {
     private final DomainLivePublisher publisher;
     private final Clock clock;
     private final PersonnelTrackRepository trackRepository;
+    /** 实时位置有效期（毫秒）：超过有效期未收到同源新帧时，回到台账基准坐标并标记 expired，避免旧点无限驻留。 */
+    private final long positionTtlMillis;
+    /** 已接受上报的采集时间（毫秒），用于拒绝乱序迟到的旧位置帧。 */
+    private final Map<String, Long> lastObservedAtMs = new ConcurrentHashMap<>();
     @Autowired(required = false)
     private RuleRuntimeService ruleRuntime;
     @Autowired(required = false)
@@ -86,15 +98,54 @@ public class PersonnelPositionService {
 
     @Autowired
     public PersonnelPositionService(PersonnelRepository repository, DomainLivePublisher publisher, Clock clock,
-                                    PersonnelTrackRepository trackRepository) {
+                                    PersonnelTrackRepository trackRepository,
+                                    @org.springframework.beans.factory.annotation.Value("${app.personnel.position-ttl-seconds:30}") long positionTtlSeconds) {
         this.repository = repository;
         this.publisher = publisher;
         this.clock = clock;
         this.trackRepository = trackRepository;
+        this.positionTtlMillis = Math.max(5L, positionTtlSeconds) * 1000L;
+    }
+
+    public PersonnelPositionService(PersonnelRepository repository, DomainLivePublisher publisher, Clock clock,
+                                    PersonnelTrackRepository trackRepository) {
+        this(repository, publisher, clock, trackRepository, 30L);
     }
 
     public LivePosition get(String id) {
         return id == null ? null : positions.get(id);
+    }
+
+    /**
+     * 上报坐标归一化为底图百分比：显式 coordUnit 为 m/米（或未指定单位但数值明显落在 CAD 米制窗口内）时
+     * 按站场米制窗口换算百分比，防止米制值（如 x≈3800）被当作百分比钳到 100 飞到画布右下角。
+     */
+    public static double[] normalizePercent(double x, double y, String coordUnit) {
+        String unit = coordUnit == null ? "" : coordUnit.trim().toLowerCase(java.util.Locale.ROOT);
+        boolean explicitMetres = unit.equals("m") || unit.equals("meter") || unit.equals("meters")
+                || unit.equals("metre") || unit.equals("metres") || unit.equals("米");
+        SitePlan.Window w = SitePlan.get().window();
+        boolean looksMetres = (x < -50.0 || x > 150.0 || y < -50.0 || y > 150.0)
+                && x >= w.xMin() - 100.0 && x <= w.xMax() + 100.0
+                && y >= w.yMin() - 50.0 && y <= w.yMax() + 50.0;
+        if (explicitMetres || (unit.isEmpty() && looksMetres)) {
+            return SitePlan.get().toPercent(x, y);
+        }
+        return new double[]{x, y};
+    }
+
+    private static OffsetDateTime parseObservedAt(String observedAtIso) {
+        if (observedAtIso == null || observedAtIso.isBlank()) return null;
+        try {
+            return OffsetDateTime.parse(observedAtIso.trim());
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static String positionSourceName(String sourceKey) {
+        if (sourceKey == null || sourceKey.isBlank() || "default".equals(sourceKey)) return "UWB";
+        return "UWB·" + sourceKey;
     }
 
     /**
@@ -105,6 +156,16 @@ public class PersonnelPositionService {
      */
     @org.springframework.transaction.annotation.Transactional
     public boolean apply(String id, Double x, Double y, Integer battery, Double accuracy) {
+        return apply(id, x, y, battery, accuracy, null, null, null);
+    }
+
+    /**
+     * 应用一次带来源与采集时间的位置上报：单位归一 + 迟到帧拒绝 + 多源防互踩。
+     * @return true 表示该帧被接受并生效；false 表示人员未知、越权或被防跳规则丢弃。
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public boolean apply(String id, Double x, Double y, Integer battery, Double accuracy,
+                         String coordUnit, String observedAtIso, String sourceKey) {
         if (id == null || id.isBlank() || x == null || y == null) {
             return false;
         }
@@ -114,28 +175,58 @@ public class PersonnelPositionService {
         if (person == null || person.isDeleted) {
             return false;
         }
-        double px = clampPercent(x);
-        double py = clampPercent(y);
+        double[] pct = normalizePercent(x, y, coordUnit);
+        double px = round(clampPercent(pct[0]));
+        double py = round(clampPercent(pct[1]));
         String area = resolveArea(px, py);
-        positions.put(key, new LivePosition(
-                round(px),
-                round(py),
-                area,
-                battery == null ? null : Math.max(0, Math.min(100, battery)),
-                qualityOf(accuracy),
-                OffsetDateTime.now(clock.withZone(ZONE)).toString(), validPoint(x, y)));
-        appendTrackSample(key, round(px), round(py), area);
+        long nowMs = clock.millis();
+        OffsetDateTime observedDt = parseObservedAt(observedAtIso);
+        long rawObservedMs = observedDt != null ? observedDt.toInstant().toEpochMilli() : nowMs;
+        long effectiveObservedMs = Math.min(rawObservedMs, nowMs + 5_000L);
+
+        synchronized (positions) {
+            LivePosition current = positions.get(key);
+            Long prevObserved = lastObservedAtMs.get(key);
+            if (prevObserved != null && effectiveObservedMs < prevObserved - 1L) {
+                return false;
+            }
+            String incomingSrc = srcKeyOrDefault(sourceKey);
+            if (current != null && current.sourceKey() != null && !incomingSrc.equals(current.sourceKey())) {
+                long sinceLastReceive = nowMs - current.receivedAtMs();
+                // TTL 内已由另一命名来源持续驱动：其他命名来源写入忽略，防止多通道交叉抢点
+                if (sinceLastReceive < positionTtlMillis
+                        && !"default".equals(current.sourceKey()) && !"default".equals(incomingSrc)) {
+                    return false;
+                }
+            }
+            OffsetDateTime displayTime = observedDt != null && observedDt.toInstant().toEpochMilli() <= nowMs + 5_000L
+                    ? observedDt : OffsetDateTime.now(clock.withZone(ZONE));
+            lastObservedAtMs.put(key, effectiveObservedMs);
+            positions.put(key, new LivePosition(
+                    px, py, area,
+                    battery == null ? null : Math.max(0, Math.min(100, battery)),
+                    qualityOf(accuracy),
+                    displayTime.toInstant().atZone(ZONE).toOffsetDateTime().toString(),
+                    validPoint(pct[0], pct[1]),
+                    nowMs,
+                    incomingSrc));
+        }
+        appendTrackSample(key, px, py, area);
         if (zoneRisk != null) {
-            boolean valid = validPoint(x, y);
-            var transition = zoneRisk.evaluateTransition(key, round(px), round(py), !valid);
+            boolean valid = validPoint(pct[0], pct[1]);
+            var transition = zoneRisk.evaluateTransition(key, px, py, !valid);
             if (valid) {
-                emitZoneAlertIfEntered(person, round(px), round(py), transition);
+                emitZoneAlertIfEntered(person, px, py, transition);
             }
         }
         if (ruleRuntime != null) {
-            ruleRuntime.evaluateIntrusion(person, round(px), round(py), area);
+            ruleRuntime.evaluateIntrusion(person, px, py, area);
         }
         return true;
+    }
+
+    private static String srcKeyOrDefault(String src) {
+        return (src == null || src.isBlank()) ? "default" : src.trim();
     }
 
     /**
@@ -258,7 +349,7 @@ public class PersonnelPositionService {
 
     /**
      * 把最新上报坐标覆盖到台账副本上，不改写台账本身。
-     * 当前内存态没有 TTL；reportedAt 取接收时刻，不能用台账更新时间或查询时间代替。
+     * 内存态按 positionTtlMillis（默认 30s）过期；reportedAt 取数据包采集时间（未传则为接收时刻），不用查询时间代替。
      */
     public DemoPersonnel overlay(DemoPersonnel person) {
         if (person == null) {
@@ -266,6 +357,21 @@ public class PersonnelPositionService {
         }
         DemoPersonnel copy = person.copy();
         LivePosition live = get(person.id);
+        if (live != null && clock.millis() - live.receivedAtMs() >= positionTtlMillis) {
+            // 上报已过期：不再拿旧内存位置覆盖台账，回到台账基准坐标并标记 expired（前端不计入实时在场）
+            synchronized (positions) {
+                if (positions.get(person.id) == live) {
+                    positions.remove(person.id);
+                    lastObservedAtMs.remove(person.id);
+                }
+            }
+            live = null;
+            copy.reportedAt = null;
+            copy.missingPosition |= !validPoint(copy.x, copy.y);
+            copy.positionSource = copy.missingPosition ? "unknown" : "expired";
+            copy.lastUpdated = "上报已过期";
+            return copy;
+        }
         if (live == null) {
             copy.reportedAt = null;
             copy.missingPosition |= !validPoint(copy.x, copy.y);
@@ -287,7 +393,7 @@ public class PersonnelPositionService {
             }
         }
         copy.positioningQuality = live.quality();
-        copy.coordinate = copy.missingPosition ? null : "UWB / " + trim(live.x()) + ", " + trim(live.y());
+        copy.coordinate = copy.missingPosition ? null : positionSourceName(live.sourceKey()) + " / " + trim(live.x()) + ", " + trim(live.y());
         copy.lastUpdated = copy.missingPosition ? null : "实时";
         copy.reportedAt = live.updatedAt();
         copy.positionSource = copy.missingPosition ? "unknown" : "live";

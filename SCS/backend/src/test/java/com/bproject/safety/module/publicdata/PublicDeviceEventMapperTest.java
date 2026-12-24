@@ -83,12 +83,13 @@ class PublicDeviceEventMapperTest {
     }
 
     @Test
-    @DisplayName("UWB 事件 → 人员实时位置（米制直通，标定待核）")
+    @DisplayName("UWB 事件 → 米制坐标转百分比与采集时间传入人员位置服务")
     void uwbMapped() throws Exception {
-        when(personnel.apply(any(), any(), any(), any(), any())).thenReturn(true);
+        when(personnel.apply(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
         mapper.map(envelope("SIM-14dcba2c643b48f084b55b7e", "GOOD",
-                "\"x_m\": 12.4, \"y_m\": 3.2, \"accuracy_m\": 0.8"));
-        verify(personnel).apply("P-1001", 12.4, 3.2, null, 0.8);
+                "\"x_m\": 3855.0, \"y_m\": 1600.0, \"accuracy_m\": 0.8"));
+        verify(personnel).apply("P-1001", 3855.0, 1600.0, null, 0.8, "m",
+                "2026-11-11T09:00:00+08:00", "public-committed");
     }
 
     @Test

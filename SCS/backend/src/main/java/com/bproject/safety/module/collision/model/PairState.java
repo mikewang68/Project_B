@@ -68,8 +68,8 @@ public class PairState {
                 new CollisionStep("detect", "风险检测", "waiting", "综合距离与运动趋势"),
                 new CollisionStep("alarm", "声光提醒", "waiting", "现场声光设备待命"),
                 new CollisionStep("driver", "司机提醒", "waiting", "车载终端待命"),
-                new CollisionStep("slow", "减速请求", "waiting", "等待风险等级触发"),
-                new CollisionStep("stop", "紧急停机", "waiting", "等待紧急条件触发"),
-                new CollisionStep("plc", "PLC 回执", "waiting", "尚未发送控制指令")));
+                new CollisionStep("slow", "减速建议", "waiting", "等待风险等级触发（作业条件建议）"),
+                new CollisionStep("stop", "本体安全保护", "waiting", "本体安全保护由设备侧 PLC 独立执行，平台仅监视"),
+                new CollisionStep("plc", "PLC 状态回执", "waiting", "等待设备侧本体安全状态回执")));
     }
 }

@@ -337,21 +337,22 @@ public class CollisionService {
             step(pair, "detect", "success", "识别到设备持续接近");
             if (pair.pairId == null) {
                 step(pair, "alarm", "success", "现场声光提醒已触发");
-                step(pair, "driver", "success", "司机终端已收到提醒");
+                step(pair, "driver", "success", "司机终端安全提醒已推送");
             }
         }
         var matchedRule = ruleRuntime == null
                 ? java.util.Optional.<MatchedRule>empty()
                 : ruleRuntime.matchCollision(value);
         if (matchedRule.isPresent()) {
-            step(pair, "slow", "success", "规则阈值命中，减速请求已发送");
+            step(pair, "slow", "success", "规则阈值命中，减速与避让建议已推送设备控制层");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, matchedRule.get());
         } else if (value <= 5.4) {
-            step(pair, "slow", "success", "减速请求已发送");
+            step(pair, "slow", "success", "减速与避让建议已推送设备控制层");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, null);
         }
         if (value < 3) {
-            step(pair, "stop", "running", "正在发送紧急停机指令");
+            step(pair, "stop", pair.deviceStopped ? "success" : "running",
+                    pair.deviceStopped ? "已接收本体安全停机状态回执" : "已向设备控制层推送紧急防护告警（非停机指令），本体保护由本地 PLC 独立执行");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, matchedRule.orElse(null));
             if (pair.activeAlertId != null) {
                 // 持续处于 <3m 时每个轮询周期都会走到这里；已 URGENT 的告警不重复升级，
@@ -552,6 +553,16 @@ public class CollisionService {
                 if (s.x() != null) d.x = Math.max(0, Math.min(100, s.x()));
                 if (s.y() != null) d.y = Math.max(0, Math.min(100, s.y()));
                 applyHealth(d, s.radarStatus());
+                if (isBodyStopStatus(d.status)) {
+                    PairState pair = pairOfDevice(d.id);
+                    if (pair != null) {
+                        pair.deviceStopped = true;
+                        pair.controlFailure = false;
+                        pair.plcStatus = "PLC 已确认停机";
+                        step(pair, "stop", "success", "已接收本体安全停机状态回执（" + d.status + "）");
+                        step(pair, "plc", "success", "设备侧上报停机状态：" + d.status);
+                    }
+                }
                 d.lastUpdated = OffsetDateTime.now(clock).toString();
                 repository.save(d);
                 if (wasRunning != com.bproject.safety.module.fence.service.EquipmentZoneStatusService.isRunning(d)) {
@@ -727,6 +738,12 @@ public class CollisionService {
         }
     }
 
+    private static boolean isBodyStopStatus(String status) {
+        if (status == null) return false;
+        String st = status.trim();
+        return st.contains("停机") || st.contains("已停止") || st.equalsIgnoreCase("STOPPED") || st.equalsIgnoreCase("E_STOP");
+    }
+
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
@@ -755,20 +772,21 @@ public class CollisionService {
             return receiptSteps(pair);
         }
         boolean fail = "fail".equalsIgnoreCase(mode);
-        // Phase B：Alert 联动写 + 广播在缓冲区内，全部 save 成功后统一发布。
+        // ★1.3.1 边界：SCS 属业务管控层，只向设备控制层推送防护通知/作业条件建议，不直接下发停机指令。
+        // 本体是否停机完全由本地 PLC 状态回执（device-state 上报）或人工现场确认（takeover）决定。
         gate.buffer(() -> {
-            if (!fail) {
-                for (String id : List.of("detect", "alarm", "driver", "slow", "stop", "plc")) {
-                    step(pair, id, "success", successDetail(id));
-                }
-                pair.deviceStopped = true;
-                pair.controlFailure = false;
-                pair.plcStatus = "PLC 已确认停机";
-                if (pair.activeAlertId != null) {
-                    alertService.linkage(pair.activeAlertId, new LinkageRequest("success"), null);
-                }
-            } else {
+            step(pair, "detect", "success", "识别设备持续接近风险");
+            step(pair, "alarm", "success", "现场声光提醒已触发");
+            step(pair, "driver", "success", "司机终端安全提醒已推送");
+            step(pair, "slow", "success", fail ? "减速与避让建议已推送设备控制层" : "减速与避让建议已推送设备控制层");
+            if (fail) {
                 linkageFail(pair);
+            } else {
+                step(pair, "stop", pair.deviceStopped ? "success" : "running",
+                        pair.deviceStopped ? "已接收本体安全停机状态回执" : "防护告警已推送设备控制层，本体保护由本地 PLC 独立执行");
+                step(pair, "plc", pair.deviceStopped ? "success" : "running",
+                        pair.deviceStopped ? "设备侧 PLC 停机状态回执已确认" : "等待设备侧 PLC 本体安全状态回执（平台不下发停机指令）");
+                pair.plcStatus = pair.deviceStopped ? "PLC 已确认停机" : "已推送防护通知，等待本体回执";
             }
             broadcastPair(pair, LiveEventTypes.COLLISION_LINKAGE_CHANGED);
         });
@@ -787,10 +805,11 @@ public class CollisionService {
                 pair.activeAlertId = up.id;
             }
         }
-        for (String id : List.of("detect", "alarm", "driver", "slow", "stop")) {
-            step(pair, id, "success", id.equals("stop") ? "停机指令已发送" : "安全动作已完成");
+        for (String id : List.of("detect", "alarm", "driver", "slow")) {
+            step(pair, id, "success", id.equals("slow") ? "减速与避让建议已推送设备控制层" : "现场提醒与告警通知已触发");
         }
-        step(pair, "plc", "failed", "PLC 回执超时");
+        step(pair, "stop", "running", "本体安全保护由本地 PLC 执行，平台持续监视");
+        step(pair, "plc", "failed", "本体 PLC 安全停机回执超时，需现场确认");
         pair.controlFailure = true;
         pair.plcStatus = "PLC 回执超时";
         if (pair.activeAlertId != null) {
@@ -814,7 +833,8 @@ public class CollisionService {
             pair.controlFailure = false;
             pair.deviceStopped = true;
             pair.plcStatus = "人工确认停机";
-            step(pair, "plc", "success", "人工急停已现场确认");
+            step(pair, "stop", "success", "现场人工已确认设备停机");
+            step(pair, "plc", "success", "现场人工已确认设备安全状态");
             broadcastPair(pair, LiveEventTypes.COLLISION_LINKAGE_CHANGED);
         });
         return new TakeoverResult("人工确认停机", "stopped",
@@ -868,10 +888,10 @@ public class CollisionService {
         return switch (id) {
             case "detect" -> "识别到设备持续接近";
             case "alarm" -> "现场声光提醒已触发";
-            case "driver" -> "司机终端已收到提醒";
-            case "slow" -> "减速请求已发送";
-            case "stop" -> "停机指令已发送";
-            case "plc" -> "PLC 已确认设备停止";
+            case "driver" -> "司机终端安全提醒已推送";
+            case "slow" -> "减速与避让建议已推送设备控制层";
+            case "stop" -> "本体安全保护状态已确认";
+            case "plc" -> "已接收设备侧 PLC 状态回执";
             default -> "已完成";
         };
     }

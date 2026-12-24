@@ -32,8 +32,16 @@ public class PersonnelPositionIngestController {
         this.service = service;
     }
 
-    /** 单个标签的位置上报体；x/y 为百分比坐标，battery 与 accuracy 可缺省。 */
-    public record PositionRequest(String id, Double x, Double y, Integer battery, Double accuracy) {}
+    /**
+     * 单个标签的位置上报体：x/y 默认百分比坐标；若显式传 coordUnit="m" 或数值落在 CAD 米制窗口内则按米制换算；
+     * observedAt 可传 ISO-8601 采集时间（用于拒绝迟到旧帧），source 用于多来源隔离。
+     */
+    public record PositionRequest(String id, Double x, Double y, Integer battery, Double accuracy,
+                                  String coordUnit, String observedAt, String source) {
+        public PositionRequest(String id, Double x, Double y, Integer battery, Double accuracy) {
+            this(id, x, y, battery, accuracy, null, null, null);
+        }
+    }
 
     public record IngestRequest(String source, List<PositionRequest> positions) {}
 
@@ -45,12 +53,17 @@ public class PersonnelPositionIngestController {
         int applied = 0;
         List<String> ignored = new ArrayList<>();
         List<String> appliedIds = new ArrayList<>();
+        String batchSource = body != null && body.source() != null && !body.source().isBlank() ? body.source().trim() : null;
+        String sourceHeader = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes sra
+                ? sra.getRequest().getHeader("X-SCS-Source-ID") : null;
         for (PositionRequest p : positions) {
             if (p == null || p.id() == null || p.id().isBlank()) {
                 ignored.add("<empty>");
                 continue;
             }
-            boolean ok = service.apply(p.id(), p.x(), p.y(), p.battery(), p.accuracy());
+            String itemSource = p.source() != null && !p.source().isBlank() ? p.source().trim()
+                    : (sourceHeader != null && !sourceHeader.isBlank() ? sourceHeader.trim() : batchSource);
+            boolean ok = service.apply(p.id(), p.x(), p.y(), p.battery(), p.accuracy(), p.coordUnit(), p.observedAt(), itemSource);
             if (ok) {
                 applied++;
                 appliedIds.add(p.id().trim());

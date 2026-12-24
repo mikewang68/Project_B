@@ -22,7 +22,7 @@ import java.util.Optional;
  *
  * <p>防御式提取：S3 字段依次在点值、event、payload 三层查找，缺省透传 null；
  * quality_code 四值与 null 原样保留（不得把缺失观测当成正常状态）。未知设备/点码按现有
- * ingest 哲学 ignored，不自动建档。UWB 的米制坐标直通（P95 标定待实际设备到位后核）。</p>
+ * ingest 哲学 ignored，不自动建档。UWB 的米制坐标按站场窗口换算为百分比后入库（消除坐标口径混用）。</p>
  */
 @Component
 public class PublicDeviceEventMapper {
@@ -91,15 +91,17 @@ public class PublicDeviceEventMapper {
         return new MappingResult(result.applied(), result.ignored(), "radar distance=" + distance);
     }
 
-    /** UWB 定位 → 人员实时位置（米制坐标直通，标定待实际设备核）。 */
+    /** UWB 定位 → 人员实时位置（S3 字段 x_m/y_m 为 CAD 局部米制，先按站场窗口换算为底图百分比再进入定位服务，并传采集时间防乱序回拉）。 */
     private MappingResult mapUwb(PublicDeviceBindings.Binding b, JsonNode event, List<JsonNode> points) {
         Double x = firstDouble(event, null, points, "x_m");
         Double y = firstDouble(event, null, points, "y_m");
         Double accuracy = firstDouble(event, null, points, "accuracy_m");
-        boolean applied = personnelPositionService.apply(b.objectCode(), x, y, null, accuracy);
+        String tsEvent = firstText(event, event.path("payload"), points, "ts_event");
+        boolean applied = x != null && y != null
+                && personnelPositionService.apply(b.objectCode(), x, y, null, accuracy, "m", tsEvent, "public-committed");
         return applied
                 ? new MappingResult(1, List.of(), "uwb position applied")
-                : new MappingResult(0, List.of(b.objectCode()), "unknown personnel " + b.objectCode());
+                : new MappingResult(0, List.of(b.objectCode()), "uwb rejected or stale " + b.objectCode());
     }
 
     /** AI 观测 → AI 违规事件（置信度 0-1×100；告警等级→风险；证据资产引用保留）。 */

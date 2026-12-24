@@ -158,9 +158,26 @@ class CollisionModuleIntegrationTest {
     }
 
     @Test
-    @DisplayName("联动成功：六步全部 success，设备停机")
+    @DisplayName("联动通知：SCS 只向设备控制层推送防护通知不直接停机；本体 PLC 回执后才确认设备停止")
     void linkageSuccess() throws Exception {
         approach(3);
+        mvc.perform(post("/api/v1/collision/linkage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deviceId\":\"VEH-07\",\"mode\":\"success\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.steps[3].state", is("success")))
+                .andExpect(jsonPath("$.steps[5].state", is("running")));
+        mvc.perform(get("/api/v1/collision/devices/VEH-07"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("运行中")));
+
+        // 本体安全保护停机由设备侧 PLC 完成并回执状态，SCS 收到回执后更新停机状态
+        collisionService.applyExternalState(List.of(
+                new CollisionService.ExternalDeviceState("VEH-07", "停机", 0.0, null, null, null, null, null, null)));
+        mvc.perform(get("/api/v1/collision/devices/VEH-07"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("已停止")))
+                .andExpect(jsonPath("$.controlStatus", is("停机已确认")));
         mvc.perform(post("/api/v1/collision/linkage")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"deviceId\":\"VEH-07\",\"mode\":\"success\"}"))

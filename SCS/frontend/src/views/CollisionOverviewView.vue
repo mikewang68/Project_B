@@ -208,14 +208,16 @@ function simulateApproach(): void {
         return
       }
       if (!result.pairId && result.risk === '紧急') {
-        ElMessage.error('紧急碰撞风险，正在执行联动停机')
+        ElMessage.error('紧急碰撞风险，正在向设备控制层推送防护告警')
         const steps = await collisionApi.linkage(selectedCurrentId.value, 'success')
         if (selection !== selectionVersion) return
         linkageSteps.value = steps
         if (steps.some((item) => item.id === 'plc' && item.state === 'success')) {
           deviceStopped.value = true
           plcStatus.value = 'PLC 已确认停机'
-          ElMessage.success('PLC 已确认停机，风险控制成功')
+          ElMessage.success('已收到本体 PLC 停机回执，风险控制成功')
+        } else {
+          ElMessage.warning('防护通知已推送设备控制层，本体安全停机由本地 PLC 独立执行')
         }
         void loadDevices()
         void loadPair()
