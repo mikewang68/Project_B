@@ -12,12 +12,14 @@ export interface Board {
   revision:number; places:Place[]; goods:Good[]
   events:{location:string;doc:string;kind:string;delta:number;unit:string;time:string;note:string}[]
   history:{id:number;mode:string;who:string;time:string;input:string;result:string}[]
+  layouts?:Record<string,import('./spanLayout').Layout>
+  preview?:boolean
   liveMode?:boolean
 }
 export type Result = {options:{code:string;ok:boolean;reason:string}[];source?:string;target?:string;kg:number;cross:boolean}
 export const names:Record<string,string> = {
   IN:'入仓试算', OUT:'罐车出库试算', STEEL:'入库选位', MOVE:'移库预检',
-  SILO_CONFIG:'筒仓模拟参数', STEEL_CONFIG:'跨位模拟参数',
+  SPAN_LAYOUT:'跨内货位布局',SILO_CONFIG:'筒仓模拟参数', STEEL_CONFIG:'跨位模拟参数',
   STEEL_STORAGE:'存放位',TRANSFER:'转接区',TRAFFIC:'汽车通道',NO_STORAGE:'禁放区'
 }
 export const states:Record<string,string> = {
@@ -56,6 +58,7 @@ export function slotStatus(p:Place){
   if(p.locked)return '锁定'
   if(frozen(p))return '冻结'
   if(unknown(p))return '待核重'
+  if(!(p.limitKg>0))return '未设限重'
   if(known(p)>=p.limitKg)return '满载'
   return qty(p)?'在库':'空位'
 }
@@ -63,13 +66,23 @@ export const usable=(p:Place)=>storage(p)&&['空位','在库'].includes(slotStat
 export function tone(p:Place){
   const s=bulk(p)?siloStatus(p):slotStatus(p)
   if(['设备故障','进出冲突','整跨隔离','停用','锁定'].includes(s))return 'red'
-  if(['已过期','缺测','高料位','满仓','待核重','冻结','满载','任务占用'].includes(s))return 'amber'
+  if(['已过期','缺测','高料位','满仓','待核重','冻结','满载','未设限重','任务占用'].includes(s))return 'amber'
   if(['二期预留','空仓','空位'].includes(s))return 'gray'
   if(s==='发料中'||p.lots[0]?.name==='盘条')return 'purple'
   return s==='进料中'||p.lots[0]?.name==='螺纹钢'?'blue':'green'
 }
+export function loadPercent(weight:number, limit:number, pending:number) {
+  if(!(limit>0))return '限重待定'
+  if(!weight)return pending?'待核重':'0%'
+  const percent=weight/limit*100
+  if(percent<0.1)return pending?'待核重':'<0.1%'
+  // 待核重时只显示下界，临近限重时不提前显示满载。
+  if(pending)return '≥'+Math.floor(weight*1000/limit)/10+'%'
+  if(percent<100 && percent>=99.95)return '>99.9%'
+  return Number(percent.toFixed(1))+'%'
+}
 export const loadBoard=()=>apiFetch<Board>('/api/v1/panels')
-export async function postPanel<T>(action:'trial'|'setting'|'devices', data:unknown) {
+export async function postPanel<T>(action:'trial'|'setting'|'devices'|'layout', data:unknown) {
   const csrf=await apiFetch<{headerName:string;token:string}>('/api/v1/auth/csrf')
   return apiFetch<T>('/api/v1/panels/'+action,{method:'POST',data,headers:{[csrf.headerName]:csrf.token}})
 }

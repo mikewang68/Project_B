@@ -6,7 +6,7 @@ import { type Place,type Board, names, states, qty, total, available, known, unk
 const props=defineProps<{p:Place;board:Board;keyword:string;liveMode?:boolean}>()
 const emit=defineEmits<{close:[];refresh:[];move:[label:string]}>()
 const auth=useAuthStore(), p0=props.p
-const live=computed(()=>!!props.liveMode || !!props.board.liveMode)
+const live=computed(()=>!!props.liveMode || !!props.board.liveMode || !!props.board.preview)
 const silo=bulk(p0), waiting=ref(false), error=ref('')
 const input=reactive({scenario:p0.scenario||'NORMAL',threshold:String(p0.threshold??27),material:p0.material||'',
   locked:p0.locked, isolated:p0.isolated,limitKg:String(p0.limitKg)})
@@ -30,7 +30,7 @@ async function save(){
 <template>
   <el-drawer :model-value="true" size="min(535px,100%)" append-to-body @close="emit('close')" :title="silo?num(p.pos)+' 号筒仓':p.code+' · '+names[p.kind]">
     <div class="lab lab-drawer">
-      <div class="lab-between"><span class="lab-demo">{{ live?'实时台账':'模拟演示' }}</span><span class="lab-pill" :class="tone(p)">{{ silo?siloStatus(p):slotStatus(p) }}</span></div>
+      <div class="lab-between"><span class="lab-demo">{{ live&&!board.preview?'实时台账':'模拟演示' }}</span><span class="lab-pill" :class="tone(p)">{{ silo?siloStatus(p):slotStatus(p) }}</span></div>
       <p v-if="p.phase===2">二期预留仓，未绑定在线测点，不参与选仓和容量统计。</p>
       <p v-else-if="!silo&&!storage(p)">{{ p.area }} 跨 · {{ p.crane }} 桥吊 · {{ p.kind==='TRANSFER'?'仅用于门吊和桥吊交接':'禁止存放钢材' }}。此区域不能选为目标货位。</p>
       <template v-else>
@@ -50,7 +50,7 @@ async function save(){
           <p class="lab-hint">{{ live?'未接入物理雷达测点时保持留空，绝不以账面吨数换算料位。库存以台账为准。':'仓重与料位来自模拟测点，仅用于演示。库存以台账为准。' }}</p>
         </section>
         <section v-else>
-          <h3>{{ p.area }} 跨 <small>桥吊 {{ p.crane }} · {{ p.material?'仅限'+p.material:'不限品种' }} · {{ time(p.updated) }}</small></h3>
+          <h3>{{ p.area }} 跨 <small>桥吊 {{ p.crane }} · {{ p.material?'仅限'+p.material:'不限品种' }} · {{ board.preview?'模拟样例':time(p.updated) }}</small></h3>
           <div class="lab-data">
             <div>在库 / 可用<b>{{ qty(p) }} / {{ available(p) }} 捆</b></div>
             <div>冻结 / 已分配<b>{{ frozen(p) }} / {{ total(p.lots,l=>l.allocated) }} 捆</b></div>

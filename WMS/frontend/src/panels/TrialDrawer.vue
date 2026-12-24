@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { type Board, type Mode, type Result, names, postPanel, bulk, qty, known, fmt } from './board'
+import { type Board, type Mode, type Result, names, postPanel, bulk, qty, known, fmt, usable } from './board'
 const props=defineProps<{board:Board;mode:Mode;label?:string|undefined}>()
 const emit=defineEmits<{close:[];refresh:[]}>()
 const mode=props.mode, silo=mode==='IN'||mode==='OUT'
 const type=ref('螺纹钢')
 const form=reactive({product:silo?'ASH':mode==='STEEL'?'R16':'',batch:mode==='STEEL'?'PC-DEMO-01':'',
   quantity:silo?'25':mode==='STEEL'?'2':'',weight:mode==='STEEL'?'4000':'',trip:mode==='OUT'?'TC-001':'',
-  label:mode==='MOVE'?(props.label||'SIM-01-01-01'):'',target:mode==='MOVE'?'01-03':'',pairOnly:false})
+  label:mode==='MOVE'?(props.label||'SIM-01-01-01'):'',target:mode==='MOVE'?(props.board.places.find(p=>usable(p)&&!qty(p))?.code??''):'',pairOnly:false})
 const result=ref<Result>(), error=ref(''), waiting=ref(false), filter=ref('')
 const goods=computed(()=>props.board.goods.filter(g=>silo?['CEM','ASH'].includes(g.code):g.name===type.value))
 const targets=computed(()=>props.board.places.filter(p=>!bulk(p)))
@@ -43,7 +43,7 @@ async function run(){
         <fieldset class="lab-form" :disabled="waiting">
           <template v-if="mode==='MOVE'">
             <label>单捆标签<input v-model.trim="form.label" maxlength="64" /></label>
-            <label>目标货位<select v-model="form.target"><option v-for="p in targets" :key="p.code" :value="p.code">{{ p.code }} · {{ names[p.kind] }}</option></select></label>
+            <label>目标货位<select v-model="form.target" required><option value="" disabled>请选择目标货位</option><option v-for="p in targets" :key="p.code" :value="p.code">{{ p.code }} · {{ names[p.kind] }}</option></select></label>
           </template>
           <template v-else>
             <label v-if="!silo">品种<select v-model="type" @change="form.product=type==='盘条'?'W08':'R16'"><option>螺纹钢</option><option>盘条</option></select></label>

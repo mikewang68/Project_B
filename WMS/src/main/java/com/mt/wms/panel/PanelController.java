@@ -24,14 +24,16 @@ public class PanelController {
     private final JdbcClient db;
     private final TenantContextService tenants;
     private final ObjectMapper json;
-    PanelController(JdbcClient db,TenantContextService tenants,ObjectMapper json){
+    private final Optional<LabSpanLayout> layout;
+    PanelController(JdbcClient db,TenantContextService tenants,ObjectMapper json,Optional<LabSpanLayout> layout){
+        this.layout=layout;
         this.db=db;this.tenants=tenants;this.json=json;
     }
     record Scope(long company,long warehouse,long owner,long revision){}
     record Good(String code,String name,String spec){}
     record Event(String location,String doc,String kind,BigDecimal delta,String unit,String time,String note){}
     record Run(long id,String mode,String who,String time,String input,String result){}
-    record Board(long revision,List<Location> places,List<Good> goods,List<Event> events,List<Run> history){}
+    record Board(long revision,List<Location> places,List<Good> goods,List<Event> events,List<Run> history,Map<String,LabSpanLayout.Layout> layouts){}
     record Setting(String code,String scenario,String threshold,Boolean locked,Boolean isolated,String limitKg,
                    String material,long revision){}
     private Scope scope(WmsPrincipal user, HttpSession session,boolean lock){
@@ -61,7 +63,7 @@ public class PanelController {
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public ApiResponse<Board> board(@AuthenticationPrincipal WmsPrincipal user,HttpSession session,HttpServletRequest req){
         Scope s=scope(user,session,false);
-        if(s.revision==0)return ok(new Board(0,List.of(),List.of(),List.of(),List.of()),req);
+        if(s.revision==0)return ok(new Board(0,List.of(),List.of(),List.of(),List.of(),Map.of()),req);
         var events=db.sql("""
              SELECT l.code,t.operation_code,t.transaction_type,t.quantity_change,g.unit,
              extract(epoch from t.created_at)*1000,t.remark FROM inv_transaction t JOIN wms_location l ON l.id=t.location_id
@@ -75,7 +77,8 @@ public class PanelController {
              WHERE h.company_id=? AND h.warehouse_id=? AND h.owner_id=? ORDER BY h.id DESC LIMIT 30
              """).params(s.company,s.warehouse,s.owner).query((r,i)->new Run(r.getLong(1),r.getString(2),r.getString(3),
                 Long.toString(r.getLong(4)),r.getString(5),r.getString(6))).list();
-        return ok(new Board(s.revision,places(s),goods(s),events,history),req);
+        var layouts=layout.map(service->service.read(s)).orElse(Map.of());
+        return ok(new Board(s.revision,places(s),goods(s),events,history,layouts),req);
     }
     private void save(Scope s,WmsPrincipal user,String op,Object input,Object result) {
         try {
@@ -98,6 +101,24 @@ public class PanelController {
         save(s,user,input.mode(),input,result);
         return ok(result,req);
     }
+    @PostMapping("/layout")
+    @PreAuthorize("hasAuthority('master:write') and hasAuthority('inventory:read')")
+    @Transactional
+    public ApiResponse<Long> layout(@RequestBody LabSpanLayout.Change in,@AuthenticationPrincipal WmsPrincipal user,
+                                    HttpSession session,HttpServletRequest req) {
+        var tenant=tenants.current(user,session);
+        if(layout.isEmpty() || user.readOnly() || !"LAB".equals(user.companyCode()) ||
+           !"LAB-01".equals(tenant.currentWarehouse().code()) || !"LAB-A".equals(tenant.currentOwner().code()))
+            throw new org.springframework.security.access.AccessDeniedException("仅允许本机演示仓配置布局");
+        Scope s=scope(user,session,true);
+        checkVersion(s,in.revision());
+        var added=layout.get().apply(s,in);
+        db.sql("UPDATE lab_panel_scope SET revision=revision+1 WHERE warehouse_id=? AND owner_id=?")
+            .params(s.warehouse,s.owner).update();
+        save(s,user,"SPAN_LAYOUT",in,Map.of("revision",s.revision+1,"added",added));
+        return ok(s.revision+1,req);
+    }
+
     @PostMapping("/setting")
     @PreAuthorize("hasAuthority('master:write') and hasAuthority('inventory:read')")
     @Transactional

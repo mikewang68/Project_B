@@ -5,6 +5,8 @@ import { useAuthStore } from '@/stores/auth'
 import { loadBoard, time, names, states, bulk, type Place, type Board, type Mode, type Result } from './board'
 import { locationMatchTokens, parseDtsQuery } from '@/utils/dtsDeepLink'
 import SiloBoard from './SiloBoard.vue'
+import {flows,type Flow} from './spanLayout'
+import {steelDemo} from './steelDemo'
 import SpanBoard from './SpanBoard.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import TrialDrawer from './TrialDrawer.vue'
@@ -41,7 +43,14 @@ function clearDtsLink(){
   void router.replace({ path: route.path })
 }
 const trial=ref<{mode:Mode;label?:string|undefined}>()
-const place=computed(()=>board.value?.places.find(p=>p.code===selected.value))
+const preview=ref<Board>()
+function toggleDemo(){
+  selected.value='';keyword.value=''
+  preview.value=preview.value?undefined:steelDemo()
+}
+function reloadSpans(){preview.value=steelDemo()}
+watch([silo,dtsContext,board],()=>{preview.value=undefined})
+const place=computed(()=>(preview.value??board.value)?.places.find(p=>p.code===selected.value))
 const modes=computed<Mode[]>(()=>silo.value?['IN','OUT']:['STEEL','MOVE'])
 const writable=computed(()=>!isLive.value && auth.canWrite('inventory:write'))
 function show(p:Place, match=''){ selected.value=p.code;keyword.value=match }
@@ -89,7 +98,9 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
   const x=JSON.parse(h.input)
   const r=JSON.parse(h.result) as Result
   const g=board.value?.goods.find(v=>v.code===x.product)
-  const input=h.mode==='SILO_CONFIG'?x.code+' · '+states[x.scenario]+' · 预警 '+x.threshold+' m':
+  const input=h.mode==='SPAN_LAYOUT'?[x.area,x.count+' 位',x.columns+' 列',flows[x.flow as Flow],
+      x.remove.length?'撤下 '+x.remove.join('、'):''].filter(Boolean).join(' · '):
+    h.mode==='SILO_CONFIG'?x.code+' · '+states[x.scenario]+' · 预警 '+x.threshold+' m':
     h.mode==='STEEL_CONFIG'?[x.code,x.limitKg+' kg',x.material||'不限品种',x.locked?'锁定':'未锁定',x.isolated?'跨隔离':'未隔离'].join(' · '):
     h.mode==='MOVE'?x.label+' → '+x.target:[g?.name,g?.spec,x.batch,x.trip,x.quantity+(h.mode==='STEEL'?' 捆':' t'),x.weight&&x.weight+' kg',x.pairOnly?'双仓场景':''].filter(Boolean).join(' · ')
   const first=r.options?.[0]
@@ -100,20 +111,22 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
   <div class="lab">
     <header class="lab-head">
       <div>
-        <div class="lab-line"><h1>{{ silo?'筒仓管理':'钢材跨位管理' }}</h1><span class="lab-demo">{{ isLive?'实时台账':'模拟演示' }}</span><span v-if="!writable" class="lab-pill gray">只读</span></div>
-        <div class="lab-sub">WMS 库存余额 · {{ isLive?(silo?'账面容量与料位状态（未接物理测点时留空）':'13 跨桥吊与在库明细'):(silo?'模拟测点':'单捆标签与示例布局') }}<span v-if="stamp">　更新于 {{ stamp }}</span></div>
+        <div class="lab-line"><h1>{{ silo?'筒仓管理':'钢材跨位管理' }}</h1><span class="lab-demo">{{ isLive&&!preview?'实时台账':'模拟演示' }}</span><span v-if="!writable && !preview" class="lab-pill gray">只读</span></div>
+        <div v-if="preview" class="lab-sub">模拟库存与布局 · 修改仅保留在当前浏览器标签页，不影响共享台账</div>
+        <div v-else class="lab-sub">WMS 库存余额 · {{ isLive?(silo?'账面容量与料位状态（未接物理测点时留空）':'13 跨桥吊与在库明细'):(silo?'模拟测点':'单捆标签与示例布局') }}<span v-if="stamp">　更新于 {{ stamp }}</span></div>
       </div>
       <div class="lab-actions">
         <RouterLink to="/inventory" class="el-button">库存中心</RouterLink>
         <el-button v-if="localDevices && board?.revision" @click="devices=true">设备模拟</el-button>
-        <el-button :loading="busy" @click="refresh">刷新</el-button>
+        <el-button v-if="isLive && !silo && board?.revision" type="primary" plain @click="toggleDemo">{{ preview?'返回实时台账':'模拟演示' }}</el-button>
+        <el-button v-if="!preview" :loading="busy" @click="refresh">刷新</el-button>
         <el-button v-if="!isLive" :disabled="!board?.revision" @click="history=true">试算记录</el-button>
         <template v-if="writable && board?.revision">
           <el-button v-for="(mode,i) in modes" :key="mode" :type="i===0?'primary':'default'" @click="openTrial(mode)">{{ names[mode] }}</el-button>
         </template>
       </div>
     </header>
-    <el-alert v-if="hasDtsBanner" type="info" show-icon :closable="false"
+    <el-alert v-if="hasDtsBanner && !preview" type="info" show-icon :closable="false"
       :title="`来自数字孪生（DTS）联查定位：${[dtsContext.locationCode && '库位 ' + dtsContext.locationCode, dtsContext.batchNo && '批次 ' + dtsContext.batchNo, dtsContext.taskId && '任务 ' + dtsContext.taskId, dtsContext.exceptionId && '异常 ' + dtsContext.exceptionId].filter(Boolean).join(' · ') || '已打开看板'}`">
       <template #default><el-button link type="primary" size="small" @click="clearDtsLink">清除定位筛选</el-button></template>
     </el-alert>
@@ -123,8 +136,9 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
     <template v-else>
       <DeviceLab v-if="devices && localDevices" :board="board" :writable="writable" :silo="silo" @close="devices=false" @locate="locateDevice" />
       <SiloBoard v-if="silo" :board="board" :initial-query="dtsContext.locationCode" @show="show" />
-      <SpanBoard v-else :board="board" :initial-span="dtsContext.locationCode" :initial-query="dtsContext.batchNo" @show="show" />
-      <DetailDrawer v-if="place" :key="place.code" :board="board" :p="place" :keyword="keyword" :live-mode="isLive" @close="selected=''" @refresh="refresh" @move="openTrial('MOVE',$event)" />
+      <SpanBoard v-else-if="preview" :board="preview" editable @refresh="reloadSpans" @show="show" />
+      <SpanBoard v-else :board="board" :editable="localDevices && auth.canWrite('master:write')" @refresh="refresh" :initial-span="dtsContext.locationCode" :initial-query="dtsContext.batchNo" @show="show" />
+      <DetailDrawer v-if="place" :key="place.code" :board="preview??board" :p="place" :keyword="keyword" :live-mode="isLive" @close="selected=''" @refresh="refresh" @move="openTrial('MOVE',$event)" />
       <TrialDrawer v-if="trial" :board="board" :mode="trial.mode" :label="trial.label" @refresh="refresh" @close="trial=undefined" />
       <el-drawer v-model="history" size="min(600px,100%)" title="试算记录" append-to-body>
         <div class="lab lab-drawer">
