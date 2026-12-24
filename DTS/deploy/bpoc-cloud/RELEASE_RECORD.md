@@ -78,3 +78,15 @@ $K rollout status deployment/dts-web --timeout=120s
   - `/api/v1/dts/storage?regionId=SHEN_TIE` 返回 `liveMatchedCount=53/53`（`LIVE_S2_WMS`），物理料位 `physicalLevelM=null`；XIZANG 区域隔离 `0`；SCS `STANDARD_SYS_I_13` 保持正常。
   - Harbor 只读模式已在测后切回 `harbor-registry`（`readonly.enabled=true`）。
   - 回退命令：按 RWO 纪律 `scale 0 → patch rollback-dts-api-wms-ex02.json → scale 1 → scale 2` 回退 `dts-api`；`dts-web` 用 `kubectl set image deployment/dts-web <container>=harbor.bpoc.internal/bpoc/dts-web@sha256:36dc2038be7cdcce4eb9a928750d1b2fb8658d24081f60a5c130b7aec2dc8684` 回退。
+## 6. DTS 接入统一门户 进入功能 SSO 直达（2026-12-24 19:58 CST）
+
+- **源码提交**：`origin/main` `cf8a2352`（`dts_readonly_server.py` 新增 `/api/v1/auth/sso/exchange`（仅允许携带 `DTS_SSO_SERVICE_TOKEN` 的受信边缘桥调用，调 IAM `/auth/sso/verify-and-consume` 核销 `aud=dts` 票据并签发 `DTS_SESSION` HttpOnly 会话）、`/api/v1/auth/sso/revoke`、`/api/v1/auth/me` 与 `/api/v1/auth/sso/health`；其他业务 POST/PUT/DELETE 仍严格返回 405）。单测 `test_dts_sso_exchange.py` 3/3 PASS。
+
+- **线上部署方式（未使用 Harbor 新镜像，因当时 RGW 存储写超时）**：
+  - 将最新 3 个 Python 文件写入 `ConfigMap/dts-sso-gateway-code`，挂载到 `StatefulSet/dts-api` 的 `/app_sso` 启动（RWO 串行 scale 纪律重启）。
+  - 新建 `Deployment/sso-edge-dts`（双容器同 Pod 回环：`api` 运行 DTS SSO 网关、`edge` 运行 `EdgeBridge`，回环调 `http://127.0.0.1:20989/api/v1/auth/sso/exchange`，避免跨节点丢包），`Service/sso-edge-dts` 设 `internalTrafficPolicy: Local`。
+  - IAM `sso-service-tokens` 保留原有全部条目并追加 `dts`（Token 存于独立 `Secret/dts-sso-svc-credentials`）；中央桥 `Secret/sso-central-portal-registry` 的 `applications.json` 增加 `dts`（`origin: https://dts.bpoc.internal`）。
+  - IAM DB `iam_navigation_app` 的 `DTS.sso_enabled=true`；补齐 `PROJECT_B` 对 `DTS` 的系统双级授权与 12 条菜单 VIEW 授权（此前缺失导致门户后端触发硬编码非 SSO 兜底节点）；同时修正 `ConfigMap/sso-portal-launcher` 的兜底逻辑，确保任何项目上下文下不会退回非 SSO 路径。
+  - HAProxy `dts.bpoc.internal` 增加 `/sso/*` → `sso_edge_dts_backend`（位于 `/api/` 路由之前）。
+
+- **真实浏览器验收**：从统一门户点击“进入项目 → DTS 综合态势大屏 / 三维作业台 → 进入功能”全部直达 `https://dts.bpoc.internal/dts/bigscreen` / `/dts/`，`passwordInputs=0`；SCS、WMS 同样免登直达正常。
