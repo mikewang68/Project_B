@@ -1,11 +1,11 @@
 /**
- * WMS-EX13（SYS-I-14）三维点击跳 WMS 库存中心深链构造（纯函数、零运行时依赖）。
+ * WMS-EX13（SYS-I-14）三维点击跳 WMS 深链构造（纯函数、零运行时依赖）。
  *
- * 2026-12-24 与 WMS 负责人周绪敬书面定稿口径：
- * - 统一落到 hash 路由 /#/inventory（共享版 VITE_WMS_SHARED=1 隐藏 /silos 与 /spans，跳旧路径会 404）：
- *   - 筒仓 / 通用库位 / 无批次钢材跨：/#/inventory?tab=balances&locationCode=...&from=dts
- *   - 钢材跨且携带批次号（直达钢材定位组件并自动触发查询）：/#/inventory?tab=steel&locationCode=REBAR-BAY-...&batchNo=...&from=dts
- * - 参数规则：locationCode、batchNo（有值才带）、from=dts、可选 exceptionId、taskId；绝不携带任何 token/凭据。
+ * 2026-12-24 与 WMS 负责人周绪敬最终书面定稿口径（HAProxy 已放行 /inventory、/silos、/spans）：
+ * - 筒仓：/silos?locationCode=SILO-xx&from=dts
+ * - 钢材跨：/spans?locationCode=REBAR-BAY-xx&from=dts
+ * - 无目标编码回退：/inventory?from=dts
+ * - 参数规则：locationCode（有值时）、from=dts，可选 batchNo、exceptionId、taskId；绝不携带任何 token/凭据。
  */
 export function buildWmsLocationUrl(
   baseUrl: string,
@@ -20,7 +20,7 @@ export function buildWmsLocationUrl(
         : 'https://wms.bpoc.internal'
     const u = new URL(baseUrl || 'https://wms.bpoc.internal/', origin)
     const basePath = u.pathname.replace(/\/+$/, '')
-    u.pathname = basePath && !basePath.endsWith('/inventory') ? basePath : ''
+    u.pathname = ''
     u.search = ''
     u.hash = ''
 
@@ -43,17 +43,21 @@ export function buildWmsLocationUrl(
     const exId = (opts?.exceptionId || '').trim()
     const tid = (opts?.taskId || '').trim()
 
-    const tab = locCode.startsWith('REBAR-BAY-') && b ? 'steel' : 'balances'
+    const targetPath = locCode.startsWith('REBAR-BAY-')
+      ? '/spans'
+      : locCode.startsWith('SILO-')
+        ? '/silos'
+        : '/inventory'
 
     const params = new URLSearchParams()
-    params.set('tab', tab)
     if (locCode) params.set('locationCode', locCode)
-    if (b) params.set('batchNo', b)
     params.set('from', 'dts')
+    if (b) params.set('batchNo', b)
     if (exId) params.set('exceptionId', exId)
     if (tid) params.set('taskId', tid)
 
-    u.hash = `/inventory?${params.toString()}`
+    u.pathname = targetPath
+    u.search = params.toString()
     return u.href
   } catch {
     return baseUrl

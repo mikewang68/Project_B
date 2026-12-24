@@ -56,6 +56,10 @@ SCS_CAMERAS_API_PATH = _env("SCS_CAMERAS_API_PATH", "/api/v1/cameras")
 SCS_INTERLOCKS_API_PATH = _env("SCS_INTERLOCKS_API_PATH", "/api/v1/collision/devices")
 # DTS -> SCS 独立只读服务凭据（K8s Secret 通过 env 注入，绝不出现在 URL/日志/前端响应中）
 SCS_INBOUND_SERVICE_TOKEN = _env("DTS_SCS_INBOUND_SERVICE_TOKEN") or _env("SCS_DTS_READONLY_TOKEN")
+# DTS -> WMS WMS-EX02 独立只读机器凭据（K8s Secret secretKeyRef 注入，绝不出现在 URL/日志/前端响应中）
+WMS_DTS_READONLY_TOKEN = _env("WMS_DTS_READONLY_TOKEN")
+WMS_BALANCES_EX02_PATH = _env("WMS_BALANCES_EX02_PATH", "/api/v1/integrations/dts/inventory-balances")
+WMS_PREFER_EX02 = _env("DTS_WMS_PREFER_EX02", "1") in ("1", "true", "TRUE", "yes")
 SCS_READ_TOKEN_HEADER = _env("SCS_READ_TOKEN_HEADER", "Authorization")
 SCS_PREFER_STANDARD = _env("DTS_SCS_PREFER_STANDARD", "1") in ("1", "true", "TRUE", "yes")
 # PilotDtsView 标准接口固定校验的参数（若 SCS 未参数化 site_id/coordinate_version，可用 env 覆盖）
@@ -639,6 +643,17 @@ class ReadonlyAggregator:
         return {}
 
     def _get_json(self, aud: str, url: str, timeout: float = 6.0):
+        # WMS-EX02 独立机器 Token 通道（仅在显式配置了 Token 且调用 EX02 路径时启用，避免通用口带错 Token 被 401）
+        if aud == "wms" and WMS_DTS_READONLY_TOKEN and WMS_BALANCES_EX02_PATH in url:
+            st, _, _, raw = http_call(url, headers={"Authorization": f"Bearer {WMS_DTS_READONLY_TOKEN}"}, timeout=timeout)
+            if st == 0:
+                return None, f"UNREACHABLE ({raw[:60]})"
+            if st != 200:
+                return None, f"HTTP_{st}"
+            try:
+                return json.loads(raw), "OK_WMS_TOKEN"
+            except Exception:
+                return None, "INVALID_JSON"
         # 独立只读服务 Token 通道：优先级最高，避免 SCS browserSsoOnly 拦截与 Cookie 刷新耦合
         if aud == "scs" and SCS_INBOUND_SERVICE_TOKEN:
             if SCS_READ_TOKEN_HEADER.lower() == "authorization":
@@ -694,7 +709,19 @@ class ReadonlyAggregator:
             psms_plans, psms_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/plans")
             psms_excs, psms_ex_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/exceptions")
             wms_sum, wms_st = self._get_json("wms", f"{WMS_BASE_URL}/api/v1/dashboard/summary")
-            wms_bal, wms_b_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_BALANCES_API_PATH}")
+            # WMS-EX02 机器专口优先（项目/区域隔离 + includeZero=true 保证空仓 0 吨可见，不被过滤丢失）
+            wms_ex02_st = "SKIPPED"
+            if WMS_PREFER_EX02 and WMS_DTS_READONLY_TOKEN:
+                wms_bal, wms_ex02_st = self._get_json(
+                    "wms",
+                    f"{WMS_BASE_URL}{WMS_BALANCES_EX02_PATH}?projectId=PROJECT_B&regionId={norm_region}&includeZero=true",
+                )
+            else:
+                wms_bal = None
+            wms_b_st = wms_ex02_st
+            if wms_bal is None:
+                # 回退通用 balances 口（周绪敬未切线上前如实标记 fallback/HTTP_401）
+                wms_bal, wms_b_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_BALANCES_API_PATH}")
             wms_silos_ext, wms_silo_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_SILO_API_PATH}")
             ehms_devs, ehms_d_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/devices?projectId=PROJECT_B")
             ehms_alms, ehms_a_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/alarms?projectId=PROJECT_B")
@@ -1618,7 +1645,7 @@ class ReadonlyAggregator:
                 "upstreams": {
                     "publicInbox": f"SQLITE_RO ({inbox['eventCount']} events)" if inbox["available"] else "MISSING",
                     "psms": f"{psms_st}/{psms_ex_st} ({len(plans_items)} plans, {len(psms_exc_items)} exceptions)",
-                    "wms": f"{wms_st} (wh={wms_data.get('warehouseCount', '-')}, bal={len(wms_bal_items)}, liveLocs={len(live_wms_by_loc)})",
+                    "wms": f"{wms_ex02_st}/{wms_b_st} (wh={wms_data.get('warehouseCount', '-')}, bal={len(wms_bal_items)}, liveLocs={len(live_wms_by_loc)})",
                     "ehms": f"{ehms_d_st}/{ehms_a_st} (dev={len(ehms_by_code)})",
                     "scs": f"{scs_mode} (std={scs_da_st}/{scs_ov_st}, fb={scs_alerts_fb_st}/{scs_f_st}/{scs_c_st})",
                 },
