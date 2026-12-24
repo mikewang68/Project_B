@@ -1702,6 +1702,47 @@ PSMS_ADAPTER = PsmsReadonlyAdapter()
 OG_BRIDGE = OpenGaussReadOnlyBridge()
 
 
+# --- DTS SSO 会话与票据消费（仅用于从统一门户点击“进入功能”免登进入 DTS，不改变任何业务只读边界）---
+import http.cookies
+import secrets as _secrets
+
+DTS_SSO_SERVICE_TOKEN = _env("DTS_SSO_SERVICE_TOKEN")
+DTS_SSO_IAM_BASE_URL = (_env("DTS_SSO_IAM_BASE_URL") or IAM_BASE_URL).rstrip("/")
+if not DTS_SSO_IAM_BASE_URL.endswith("/api/v1/iam"):
+    DTS_SSO_IAM_BASE_URL = DTS_SSO_IAM_BASE_URL + "/api/v1/iam"
+_DTS_SESSIONS = {}
+_DTS_SESSIONS_LOCK = threading.Lock()
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _consume_dts_ticket(ticket: str):
+    """调用 IAM verify-and-consume 一次性验票（aud=dts），返回 (ok, user_info_or_errmsg)。"""
+    if not DTS_SSO_SERVICE_TOKEN or not ticket:
+        return False, "SSO 未配置或票据为空"
+    url = DTS_SSO_IAM_BASE_URL + "/auth/sso/verify-and-consume"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"ticket": ticket, "audience": "dts", "consumer": "dts-readonly"}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-SSO-Service-Token": DTS_SSO_SERVICE_TOKEN},
+        method="POST",
+    )
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    try:
+        with opener.open(req, timeout=8) as resp:
+            body = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return False, f"IAM 验票失败 HTTP {e.code}"
+    except Exception as e:
+        return False, f"IAM 不可达: {type(e).__name__}"
+    if body.get("code") != 0 or not body.get("data"):
+        return False, str(body.get("message") or "票据无效")
+    return True, body["data"]
+
+
 class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1723,10 +1764,13 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Trace-Id, Authorization, X-DTS-Auth-User")
 
-    def _reply_json(self, status: int, payload: dict):
+    def _reply_json(self, status: int, payload: dict, extra_headers: dict = None):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self._cors_headers()
+        if extra_headers:
+            for hk, hv in extra_headers.items():
+                self.send_header(hk, hv)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -1754,7 +1798,42 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             "message": "S5 数字孪生系统遵循只监不控边界，禁止写操作",
         })
 
-    def do_POST(self): self._reject_write()
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/v1/auth/sso/exchange":
+            # 仅允许携带内部服务凭据 X-SSO-Service-Token 的边缘桥调用；浏览器直调无凭据一律拒绝
+            if not DTS_SSO_SERVICE_TOKEN or self.headers.get("X-SSO-Service-Token", "") != DTS_SSO_SERVICE_TOKEN:
+                self._reply_json(401, {"code": 40101, "message": "无效服务身份"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(max(length, 0), 65536)) or b"{}")
+            except Exception:
+                self._reply_json(400, {"code": 40001, "message": "请求格式错误"})
+                return
+            ok, info = _consume_dts_ticket(str(body.get("ticket") or ""))
+            if not ok:
+                self._reply_json(401, {"code": 40101, "message": info})
+                return
+            sid = _secrets.token_urlsafe(32)
+            with _DTS_SESSIONS_LOCK:
+                _DTS_SESSIONS[sid] = {"user": info, "ts": time.time()}
+                if len(_DTS_SESSIONS) > 1000:
+                    oldest = sorted(_DTS_SESSIONS.items(), key=lambda kv: kv[1]["ts"])[:200]
+                    for k, _ in oldest: _DTS_SESSIONS.pop(k, None)
+            cookie = f"DTS_SESSION={sid}; Path=/; HttpOnly; Secure; SameSite=Lax"
+            self._reply_json(200, {"code": 0, "ok": True, "data": {"username": info.get("username"), "subject": info.get("subject")}}, {"Set-Cookie": cookie})
+            return
+        if path == "/api/v1/auth/sso/revoke":
+            ck = http.cookies.SimpleCookie()
+            try: ck.load(self.headers.get("Cookie", ""))
+            except Exception: pass
+            if "DTS_SESSION" in ck:
+                with _DTS_SESSIONS_LOCK:
+                    _DTS_SESSIONS.pop(ck["DTS_SESSION"].value, None)
+            self._reply_json(200, {"code": 0}, {"Set-Cookie": "DTS_SESSION=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"})
+            return
+        self._reject_write()
     def do_PUT(self): self._reject_write()
     def do_PATCH(self): self._reject_write()
     def do_DELETE(self): self._reject_write()
@@ -1825,6 +1904,23 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             self._reply_json(200, payload)
             return
 
+        if path == "/api/v1/auth/me":
+            ck = http.cookies.SimpleCookie()
+            try: ck.load(self.headers.get("Cookie", ""))
+            except Exception: pass
+            sess = None
+            if "DTS_SESSION" in ck:
+                with _DTS_SESSIONS_LOCK:
+                    sess = _DTS_SESSIONS.get(ck["DTS_SESSION"].value)
+            if not sess:
+                self._reply_json(401, {"code": 40101, "message": "未登录或登录已过期"})
+            else:
+                u = sess["user"]
+                self._reply_json(200, {"code": 0, "data": {"username": u.get("username"), "subject": u.get("subject"), "localSubject": u.get("localSubject")}})
+            return
+        if path == "/api/v1/auth/sso/health":
+            self._reply_json(200, {"code": 0, "audience": "dts", "configured": bool(DTS_SSO_SERVICE_TOKEN)})
+            return
         if path in ("/health", "/api/v1/dts/health"):
             snap = AGGREGATOR.build_snapshot(region_id)
             self._reply_json(200, {
