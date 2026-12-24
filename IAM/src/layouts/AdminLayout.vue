@@ -60,7 +60,7 @@ const fallbackNavMenu: NavItem[] = router
       id: String(record.name ?? record.path),
       label: meta.title ?? String(record.name ?? record.path),
       icon: meta.icon ?? 'Menu',
-      path: record.path,
+      path: router.resolve({ name: record.name }).path,
       perm: meta.menuPerm ?? meta.perm,
       platformOnly: meta.platformAdminOnly === true,
       order: meta.order ?? Number.MAX_SAFE_INTEGER,
@@ -107,18 +107,28 @@ onMounted(loadDynamicSidebar)
 
 const filteredMenu = computed(() => {
   const registeredPaths = new Set(router.getRoutes().map((r) => r.path))
+  const fallbackAllowed = fallbackNavMenu.filter((item) =>
+    (!item.perm || auth.permCodes.has(item.perm))
+    && (!item.platformOnly || auth.isSuperAdmin)
+    && (!auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)),
+  )
   let result: NavItem[]
   if (dbMenuItems.value.length > 0) {
     result = dbMenuItems.value
       .filter((item) => registeredPaths.has(item.path))
       .filter((item) => !auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)
         || item.path === '/system/scope-management')
+    // 防御性合并：库菜单漏配某已注册页面时（如 V2.2 种子遗漏），从已授权路由元数据补齐，避免侧栏入口凭空消失
+    const seenPaths = new Set(result.map((r) => r.path))
+    for (const item of fallbackAllowed) {
+      if (!seenPaths.has(item.path)) {
+        result.push(item)
+        seenPaths.add(item.path)
+      }
+    }
+    result.sort((a, b) => a.order - b.order)
   } else {
-    result = fallbackNavMenu.filter((item) =>
-      (!item.perm || auth.permCodes.has(item.perm))
-      && (!item.platformOnly || auth.isSuperAdmin)
-      && (!auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)),
-    )
+    result = fallbackAllowed
   }
   const hasPath = (p: string) => result.some((i) => i.path === p)
   if (auth.canManageScope && !hasPath('/system/scope-management')) {

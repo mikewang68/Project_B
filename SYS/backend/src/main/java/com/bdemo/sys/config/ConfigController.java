@@ -76,6 +76,14 @@ public class ConfigController {
         return R.ok(created);
     }
 
+    /** 项目与区域目录下拉框数据：由后端持受信服务身份代查 IAM，避免 SSO Cookie 在 SYS 域名下 401/404。 */
+    @GetMapping("/project-directory")
+    @RequirePerm("sys:config:list:view")
+    public R<Object> projectDirectory() {
+        if (ssoSessions == null) throw BizException.unauthorized("服务未配置");
+        return R.ok(ssoSessions.projectDirectory(null));
+    }
+
     @PutMapping("/override")
     @RequirePerm("sys:config:list:edit")
     public R<SysConfigItem> upsertOverride(@RequestBody ConfigService.ScopedOverrideRequest request,

@@ -11,7 +11,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import type { AuthSession, LoginRequest, LoginResponse, SysUser, SysRole } from '@/sys/types'
 import { MENU_TREE, filterMenuByPerms, collectAllPerms, type MenuNode } from '@/sys/sys-menu'
-import { sysApi, type LoginResult, type MeResult } from '@/api/sys'
+import { sysApi, type MeResult } from '@/api/sys'
 
 /** 登录落地页候选：取第一个有权限的页面，都没有则去 403 */
 const LANDING_CANDIDATES = [
@@ -92,13 +92,13 @@ export const useAuthStore = defineStore('auth', () => {
     hydrated.value = true
   }
 
-  /** 登录：直接调用 IAM 认证中心 */
+  /** 登录：由 SYS 后端代理 IAM 账号密码认证并建立本系统原生 Cookie 会话 */
   async function login(req: LoginRequest): Promise<LoginResponse> {
     try {
-      const result: LoginResult = await sysApi.login(req.username.trim(), req.password)
-      sysApi.token.setToken(result.token)
-      hydrate(result.user, result.roles, result.permissions, result.token,
-        result.superAdmin, result.readOnly, result.userContext?.contextVersion, result.userContext?.menuOperations)
+      sysApi.token.clearToken()
+      await sysApi.passwordLogin(req.username.trim(), req.password)
+      const me: MeResult = await sysApi.me()
+      hydrate(me.user, me.roles, me.permissions, '', me.superAdmin, me.readOnly, me.userContext?.contextVersion, me.userContext?.menuOperations)
       return {
         success: true,
         session: session.value || undefined,
@@ -106,6 +106,7 @@ export const useAuthStore = defineStore('auth', () => {
         permCodes: Array.from(permCodes.value),
       }
     } catch (e) {
+      reset()
       return { success: false, message: e instanceof Error ? e.message : '登录失败' }
     }
   }

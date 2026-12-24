@@ -12,6 +12,12 @@ public class SysSsoController {
   private final SysSsoSessions sessions;
   public SysSsoController(SysSsoSessions sessions){this.sessions=sessions;}
   public record Exchange(String ticket){} public record Revoke(String iamSessionId){}
+  public record PasswordLogin(String username,String password){}
+  @PostMapping("/password-login")
+  public R<Map<String,Object>> passwordLogin(@RequestBody PasswordLogin body,HttpServletRequest request){
+    sessions.loginWithPassword(body==null?null:body.username(),body==null?null:body.password(),request);
+    return R.ok(Map.of("ok",true));
+  }
   @PostMapping("/exchange")public R<Map<String,Object>> exchange(@RequestBody Exchange body,
       @RequestHeader(value="X-SSO-Service-Token",required=false)String credential,HttpServletRequest request){
     sessions.authorizeService(credential);sessions.exchange(body.ticket(),request);return R.ok(Map.of("ok",true));

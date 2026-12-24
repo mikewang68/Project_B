@@ -70,8 +70,8 @@ export const sysApi = {
   token: client,
 
   // ---------------- 认证（IAM 签发，SYS 恢复） ----------------
-  login: (username: string, password: string) =>
-    client.request<LoginResult>('/iam/auth/login', { method: 'POST', body: { username, password }, skipCsrf: true }),
+  passwordLogin: (username: string, password: string) =>
+    client.request<{ ok: boolean }>('/sys/auth/sso/password-login', { method: 'POST', body: { username, password }, skipCsrf: true }),
   logout: () => client.request<void>(client.getToken() ? '/iam/auth/logout' : '/sys/auth/sso/logout', { method: 'POST' }),
   me: () => client.request<MeResult>('/sys/auth/me'),
   selfMenu: () =>
@@ -148,5 +148,5 @@ export const sysApi = {
       body: { entries },
     }),
   listProjectsDirectory: () =>
-    client.request<Array<{ projectId: string; projectName: string; status: string; regions: Array<{ regionId: string; regionName: string; status: string }> }>>('/iam/directory/projects'),
+    client.request<Array<{ projectId: string; projectName: string; status: string; regions: Array<{ regionId: string; regionName: string; status: string }> }>>('/sys/configs/project-directory'),
 }

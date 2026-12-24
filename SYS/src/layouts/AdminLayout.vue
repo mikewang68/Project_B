@@ -51,7 +51,7 @@ const fallbackNavMenu: NavItem[] = router
       id: String(r.name ?? r.path),
       label: meta.title ?? String(r.name ?? r.path),
       icon: meta.icon ?? 'Setting',
-      path: r.path,
+      path: router.resolve({ name: r.name }).path,
       perm: meta.perm,
       order: meta.order ?? Number.MAX_SAFE_INTEGER,
     }
@@ -59,13 +59,30 @@ const fallbackNavMenu: NavItem[] = router
   .sort((a, b) => a.order - b.order)
 
 const dbMenuItems = ref<NavItem[]>([])
+const menuLoaded = ref(false)
+
+const fallbackAllowed = () =>
+  fallbackNavMenu.filter((item) => !item.perm || auth.permCodes.has(item.perm))
+
+/** 侧栏菜单：数据库驱动项与已授权的路由注册项取并集，避免库中漏配菜单导致前端页面在侧栏“消失”。 */
+function mergeWithRouteFallback(mapped: NavItem[]): NavItem[] {
+  const seen = new Set(mapped.map((m) => m.path))
+  const merged = [...mapped]
+  for (const item of fallbackAllowed()) {
+    if (!seen.has(item.path)) {
+      merged.push(item)
+      seen.add(item.path)
+    }
+  }
+  return merged.sort((a, b) => a.order - b.order)
+}
 
 async function loadDynamicSidebar() {
-  // 优先向 IAM 拉取权威动态菜单（Bearer 场景），其次向 SYS 本地 /auth/self-menu 拉取（SSO/合库场景）
-  const trySources = [
-    () => (sysApi.token.getToken() ? sysApi.iamSelfMenu() : sysApi.selfMenu()),
-    () => (sysApi.token.getToken() ? sysApi.selfMenu() : sysApi.iamSelfMenu()),
-  ]
+  // 有 Bearer token 时优先向 IAM 拉取并备援 SYS 本地；SSO Cookie 场景直接走 SYS 本地接口（避免跨前缀 404）
+  const hasBearer = Boolean(sysApi.token.getToken())
+  const trySources = hasBearer
+    ? [() => sysApi.iamSelfMenu(), () => sysApi.selfMenu()]
+    : [() => sysApi.selfMenu()]
   for (const fn of trySources) {
     try {
       const res = await fn()
@@ -81,24 +98,24 @@ async function loadDynamicSidebar() {
             order: n.sortOrder ?? idx + 1,
           }))
           .sort((a, b) => a.order - b.order)
-        if (mapped.length > 0) {
-          dbMenuItems.value = mapped
-          return
-        }
+        dbMenuItems.value = mergeWithRouteFallback(mapped)
+        menuLoaded.value = true
+        return
       }
     } catch {
       // 尝试下一个来源或降级至路由兜底
     }
   }
   dbMenuItems.value = []
+  menuLoaded.value = true
 }
 
 onMounted(loadDynamicSidebar)
 
 const filteredMenu = computed(() =>
-  dbMenuItems.value.length > 0
-    ? dbMenuItems.value
-    : fallbackNavMenu.filter((item) => !item.perm || auth.permCodes.has(item.perm)),
+  menuLoaded.value
+    ? mergeWithRouteFallback(dbMenuItems.value)
+    : fallbackAllowed(),
 )
 const activeMenu = computed(() => route.path)
 

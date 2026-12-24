@@ -78,6 +78,58 @@ public class SysSsoSessions {
     sessions.put(session.getId(),session);
   }
   public LoginUser current(Binding b){return resolve(b,call("session/introspect",Map.of("subject",b.subject(),"sessionId",b.sid(),"audience","sys")));}
+  /** 由 SYS 后端代理 IAM 账号密码登录并换取本系统原生会话（避免浏览器跨服务携带 IAM Bearer 到 SYS 后 401）。 */
+  public void loginWithPassword(String username,String password,HttpServletRequest request){
+    if(!enabled||base.isBlank()||credential==null||credential.length()<32||!scopeV2)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"统一登录暂不可用");
+    if(username==null||password==null||username.isBlank()||password.isEmpty()||username.length()>128||password.length()>256)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"账号或密码格式不正确");
+    String jwt=null;
+    try{
+      var req=HttpRequest.newBuilder(URI.create(base+"/auth/login")).timeout(Duration.ofSeconds(10))
+          .header("Content-Type","application/json").header("Accept","application/json")
+          .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("username",username.trim(),"password",password)),StandardCharsets.UTF_8)).build();
+      var resp=http.send(req,HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      if(resp.statusCode()!=200)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"账号或密码错误");
+      JsonNode root=json.readTree(resp.body());
+      if(root.path("code").asInt(-1)!=0)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"账号或密码错误");
+      jwt=root.path("data").path("token").asText("");
+      if(jwt.isBlank())throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"登录响应缺少凭据");
+      // Mint a SYS-audience one-time ticket with the user's Bearer token, then consume it via normal exchange flow.
+      var tReq=HttpRequest.newBuilder(URI.create(base+"/auth/sso/ticket")).timeout(Duration.ofSeconds(10))
+          .header("Content-Type","application/json").header("Accept","application/json").header("Authorization","Bearer "+jwt)
+          .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("audience","sys")),StandardCharsets.UTF_8)).build();
+      var tResp=http.send(tReq,HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      if(tResp.statusCode()!=200)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"当前账号未获本系统访问授权");
+      JsonNode tRoot=json.readTree(tResp.body());
+      JsonNode dataNode=tRoot.path("data");
+      String ticket=dataNode.isTextual()?dataNode.asText():dataNode.path("ticket").asText("");
+      if(!"0".equals(tRoot.path("code").asText("0"))&&tRoot.path("code").asInt(-1)!=0||ticket.isBlank())
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,"无法签发本系统访问票据");
+      exchange(ticket,request);
+    }catch(ResponseStatusException e){throw e;}
+    catch(InterruptedException e){Thread.currentThread().interrupt();throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"身份服务暂不可用");}
+    catch(Exception e){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"身份服务暂不可用");}
+    finally{
+      // 立即注销刚为取票签发的 IAM 用户 JWT 会话? 注意：exchange 票据绑定了该 IAM sid，如果注销会导致刚建立的 SYS 会话失效！
+      // 因此这里保留该 IAM sid（它对应刚建立的业务会话），仅不再向浏览器暴露 JWT。
+    }
+  }
+  /** 由后端持服务身份读取 IAM 项目与区域目录（SSO Cookie 会话在浏览器侧没有 Bearer token，需后端代查）。 */
+  public JsonNode projectDirectory(String projectId){
+    if(credential==null||credential.length()<32)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"服务凭据未配置");
+    try{
+      String q=(projectId!=null&&!projectId.isBlank())?"?status=active":"";
+      var req=HttpRequest.newBuilder(URI.create(base+"/directory/projects"+q)).timeout(Duration.ofSeconds(8))
+          .header("Accept","application/json").header("X-SSO-Service-Token",credential).GET().build();
+      var resp=http.send(req,HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      if(resp.statusCode()!=200)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"项目目录服务暂不可用");
+      JsonNode root=json.readTree(resp.body());
+      if(root.path("code").asInt(-1)!=0)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"项目目录响应异常");
+      return root.path("data");
+    }catch(ResponseStatusException e){throw e;}
+    catch(InterruptedException e){Thread.currentThread().interrupt();throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"项目目录服务暂不可用");}
+    catch(Exception e){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"项目目录服务暂不可用");}
+  }
   private LoginUser resolve(Binding b,JsonNode a){
     if(a.path("userContext").path("contextVersion").asInt()==2)return resolveCentral(b,a);
     String localUserId;

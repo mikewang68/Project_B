@@ -64,4 +64,23 @@ class ContextScopeTest {
     assertThrows(java.lang.reflect.InvocationTargetException.class,()->resolve.invoke(sessions,new SysSsoSessions.Binding("central-id","sid","central-id"),payload));
     verifyNoInteractions(loader);
   }
+
+  @Test void selfMenuAndConfigWritesPassContextActionGuardForAuthorizedAdmin() {
+    actor(context(false, Map.of("SYS:config", Set.of("VIEW", "EDIT"))));
+    var guard = new ContextActionInterceptor();
+    assertTrue(guard.preHandle(new MockHttpServletRequest("GET", "/auth/self-menu"), new MockHttpServletResponse(), new Object()));
+    // Non-L1 writing global configs stays forbidden by security policy
+    assertThrows(com.bdemo.sys.common.BizException.class, () -> guard.preHandle(new MockHttpServletRequest("POST", "/configs"), new MockHttpServletResponse(), new Object()));
+    // L1_SUPER with SYS:config EDIT permission can create/delete/override configs
+    var scope = new ScopeTriple("PROJECT_B", "SHEN_TIE", "SYS");
+    var c = context(false, Map.of("SYS:config", Set.of("VIEW", "EDIT")));
+    var adminCtx = new UserContext(2, c.userId(), c.username(), c.userCode(), c.displayName(), "L1_SUPER", false, "SYS", null, null, null, ScopeSql.Mode.GLOBAL, List.of(scope), List.of(scope), c.roles(), c.visibleMenuKeys(), c.menuOperations(), c.managementCapabilities(), "v2", c.my_info(), c.my_project_zone_info(), c.my_info_template(), c.my_project_zone_info_template(), c.scope_params());
+    LoginUser admin = new LoginUser(adminCtx.userId(), adminCtx.username(), adminCtx.displayName(), true, Set.of("sys:config:list:edit"));
+    admin.setUserContext(adminCtx);
+    SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(admin, null, List.of()));
+    assertTrue(guard.preHandle(new MockHttpServletRequest("POST", "/configs"), new MockHttpServletResponse(), new Object()));
+    assertTrue(guard.preHandle(new MockHttpServletRequest("DELETE", "/configs/cfg-1"), new MockHttpServletResponse(), new Object()));
+    assertTrue(guard.preHandle(new MockHttpServletRequest("PUT", "/configs/override"), new MockHttpServletResponse(), new Object()));
+  }
 }
+

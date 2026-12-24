@@ -14,7 +14,7 @@ public class ContextActionInterceptor implements HandlerInterceptor {
   public boolean preHandle(HttpServletRequest request,HttpServletResponse response,Object handler) {
     var user=JwtAuthFilter.currentUser();if(user==null||user.getUserContext()==null)return true;
     String path=request.getRequestURI().substring(request.getContextPath().length());
-    if(Set.of("/auth/me","/auth/sso/csrf","/auth/sso/logout").contains(path))return true;
+    if(Set.of("/auth/me","/auth/self-menu","/auth/sso/csrf","/auth/sso/logout").contains(path))return true;
     var c=user.getUserContext();
     if(c.scopeMode()==ScopeSql.Mode.DENY)throw BizException.forbidden("当前范围已失效");
     String menu=path.equals("/dict")||path.startsWith("/dict/")?"SYS:dict":
@@ -23,7 +23,9 @@ public class ContextActionInterceptor implements HandlerInterceptor {
     if(menu==null)throw BizException.forbidden("接口尚未登记新版范围策略");
     String method=request.getMethod();
     String action;
+    boolean configMenu="SYS:config".equals(menu);
     if(method.equals("GET")||method.equals("HEAD"))action=path.endsWith("/export")?"EXPORT":"VIEW";
+    else if(configMenu)action="EDIT";
     else if(method.equals("DELETE")||path.endsWith("/batch-delete"))action="DELETE";
     else if(method.equals("PUT")||method.equals("PATCH"))action="EDIT";
     else if(method.equals("POST"))action="ADD";

@@ -57,7 +57,7 @@ public class SecurityConfig implements WebMvcConfigurer {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/error", "/actuator/health").permitAll()
-                        .requestMatchers("/auth/sso/exchange","/auth/sso/revoke","/configs/security-policy","/configs/effective").permitAll()
+                        .requestMatchers("/auth/sso/exchange","/auth/sso/revoke","/auth/sso/password-login","/configs/security-policy","/configs/effective").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(eh -> eh
                         .authenticationEntryPoint((request, response, ex) ->
