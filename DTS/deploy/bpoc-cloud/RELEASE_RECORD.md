@@ -66,3 +66,15 @@ $K rollout status deployment/dts-web --timeout=120s
   - 补回容器端口名映射 `ports: [{name: http, containerPort: 20989}]`（`Service/dts-test-entry` 的 targetPort 为命名端口 `http`）。
 - **升级方式与 RWO 卷纪律（必读）**：`inbox-dts-api-0` / `inbox-dts-api-1` 为独立 `RWO` Ceph RBD 卷，原 `podManagementPolicy=Parallel` 且不可在线 patch。升级时**切勿同时删除两个 Pod**（调度器可能把序号调度到对方原卷所在节点造成跨节点 RWO 挂载死锁）；必须 `scale` 到 0 待 `VolumeAttachment` 全部释放后，再 `scale=1` 等 `dts-api-0` Ready 后 `scale=2` 等 `dts-api-1` Ready。
 - **验收**：`dts-api-0`（node5）与 `dts-api-1`（node4）2/2 Running，原 `inbox.sqlite`（579 条事件）完好；经 `https://dts.bpoc.internal` 连续多次实测 `/api/v1/dts/safety`、`/overview`、`/alerts` 均 200，命中 `STANDARD_SYS_I_13`（`std=OK_TOKEN/OK_TOKEN`），POST 返回 405。真实 Edge 浏览器大屏切到只读数据库 (/api/v1) 后状态 GOOD，左栏实时显示 SCS 告警。
+
+
+## 5. StatefulSet/dts-api + Deployment/dts-web 接入 WMS-EX02 与定稿跳转上线（2026-12-24 17:12 CST）
+
+- **源码提交**：`origin/main` `ebe88e1f`（WMS-EX02 Token 通道 + 定稿 `/silos` `/spans` 深链）及后续 manifest 提交。
+- **线上生效镜像**：
+  - `StatefulSet/dts-api` → `harbor.bpoc.internal/bpoc/dts-api-status@sha256:a77d709594dd4438484dd8cc3b4c7c6f0761f10fb48201f2d6a0664bec3decf8`（同时包含 SCS 标准 SYS-I-13 优先回退与 WMS-EX02 Token 拉取；`WMS_DTS_READONLY_TOKEN` 由 `Secret/wms-dts-integration-token` key `WMS_DTS_READONLY_TOKEN` 经 `secretKeyRef` 注入，`WMS_BASE_URL`/`DTS_UPSTREAM_WMS` 为 `http://wms:18081`）。
+  - `Deployment/dts-web` → `harbor.bpoc.internal/bpoc/dts-web@sha256:d80ccf6ff0c7eac81d9d8297a51b5257ca313a07de7d9b6a3ebc425ca1e9e72f`（默认 `VITE_DEFAULT_DATA_MODE=realtime_readonly`，跳转分流至 `/silos?locationCode=SILO-xx&from=dts`、`/spans?locationCode=REBAR-BAY-xx&from=dts`）。
+- **验收与回退**：
+  - `/api/v1/dts/storage?regionId=SHEN_TIE` 返回 `liveMatchedCount=53/53`（`LIVE_S2_WMS`），物理料位 `physicalLevelM=null`；XIZANG 区域隔离 `0`；SCS `STANDARD_SYS_I_13` 保持正常。
+  - Harbor 只读模式已在测后切回 `harbor-registry`（`readonly.enabled=true`）。
+  - 回退命令：按 RWO 纪律 `scale 0 → patch rollback-dts-api-wms-ex02.json → scale 1 → scale 2` 回退 `dts-api`；`dts-web` 用 `kubectl set image deployment/dts-web <container>=harbor.bpoc.internal/bpoc/dts-web@sha256:36dc2038be7cdcce4eb9a928750d1b2fb8658d24081f60a5c130b7aec2dc8684` 回退。
