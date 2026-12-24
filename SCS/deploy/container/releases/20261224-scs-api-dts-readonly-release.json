@@ -1,0 +1,86 @@
+{
+  "releaseId": "scs-api-20261224-09adaa8-dts-readonly",
+  "releasedAtUtc": "2026-12-24T07:09:30Z",
+  "service": "scs-api",
+  "module": "SCS/backend",
+  "status": "deployed-in-bpoc-cloud-dts-readonly-verified",
+  "highlights": [
+    "Added DTS read-only Bearer service token channel (SCS_DTS_INBOUND_SERVICE_TOKEN) before browserSsoOnly in SecurityInterceptor, whitelisting GET/HEAD only and binding read-only SCOPED ScsCentralScope per project_id/region_id",
+    "Exposed ServerDtsViewController (@Profile(\"!psms-simulation\")) for GET /api/v1/safety/dts/alerts and /api/v1/safety/dts/overlay with SITE-01/SITE-ZSB-01 compatibility, optional CAD-ZSB-V1.1 coordinate_version, and https://scs.bpoc.internal deep links",
+    "Injected SCS_DTS_INBOUND_SERVICE_TOKEN into Secret/scs-runtime (6 keys total, no plaintext stored in repo or docs)",
+    "Verified 16/16 live cluster probes directly from dts-api Pod network namespace against Service/scs:18082"
+  ],
+  "cluster": {
+    "namespace": "bpoc-cloud",
+    "deployment": "scs",
+    "container": "api",
+    "serviceClusterIP": "10.96.171.153",
+    "servicePort": 18082,
+    "runtimeProfile": "server",
+    "legacySchema": "safety_legacy",
+    "interlockSchema": "safety",
+    "secretRef": "bpoc-cloud/scs-runtime",
+    "secretKeys": [
+      "APP_SECURITY_API_KEY",
+      "APP_SECURITY_IAM_SERVICE_TOKEN",
+      "APP_SECURITY_JWT_SECRET",
+      "KVROCKS_PASSWORD",
+      "OPENGAUSS_PASSWORD",
+      "SCS_DTS_INBOUND_SERVICE_TOKEN"
+    ],
+    "dtsIntegrationEnv": {
+      "APP_DTS_INTEGRATION_ENABLED": "true",
+      "SCS_DTS_WEB_ORIGIN": "https://scs.bpoc.internal",
+      "SCS_DTS_INBOUND_SERVICE_TOKEN": "secretKeyRef:scs-runtime/SCS_DTS_INBOUND_SERVICE_TOKEN"
+    }
+  },
+  "source": {
+    "gitBranch": "main",
+    "gitCommit": "09adaa8a5db885f54deb198bd773ca8f309875ce"
+  },
+  "image": {
+    "platform": "linux/amd64",
+    "harborRepository": "harbor.bpoc.internal/bpoc/scs-api",
+    "releaseTag": "release-8a56bc15fa0116c5",
+    "manifestDigest": "sha256:8a56bc15fa0116c5f8ceb85229defd1275d975bad00d0d186b136d933474e9b9",
+    "configDigest": "sha256:4917266e312c4e51c85e98e7871afe8dc85f9e8dccca8291ff3de54ebb8d798c",
+    "deployImageRef": "harbor.bpoc.internal/bpoc/scs-api@sha256:8a56bc15fa0116c5f8ceb85229defd1275d975bad00d0d186b136d933474e9b9",
+    "jarName": "safety-gate-service.jar",
+    "jarSha256": "cfdd9585bd79b843acbd33b616d585592221e73b5525746cafac3abe527c4aff",
+    "runtimeLayerSha256": "bdd7a295e00156f87b4accbe48c38ca13048e268487d2adeca3b8687e1bed3f6"
+  },
+  "rollback": {
+    "previousImageRef": "harbor.bpoc.internal/bpoc/scs-api@sha256:328ce8bf01aa588fd39c7a57664781df0da6d8c329a004571e3af90e66f7f7d8",
+    "deploymentBackupOnBn4": "/tmp/scs-deployment-backup-20261224-pre-dts.json",
+    "deploymentUndoCommand": "kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud rollout undo deployment/scs"
+  },
+  "verification": {
+    "zeroRocketmqJarAuditPassed": true,
+    "bootInfLibCount": 83,
+    "bn2SelfTestPassed": true,
+    "harborDigestMatchesReceipt": true,
+    "k8sRollout": {
+      "readyReplicas": "2/2",
+      "pods": [
+        "scs-758dfcc647-72grw on bpoc-node4 (10.244.108.121)",
+        "scs-758dfcc647-pkdb9 on bpoc-node5 (10.244.121.38)"
+      ],
+      "restarts": 0,
+      "podErrorLogLines": 0,
+      "externalHttpsReady": "HTTP 200 UP (application=UP, cache=UP, database=UP, openGemini=DISABLED)"
+    },
+    "liveClusterProbesFromDtsApiNetns": {
+      "dtsAlertsShenTie": "HTTP 200 (25 alerts, coordinate_version=CAD-ZSB-V1.1, site_id=SITE-01, detail_deep_link=https://scs.bpoc.internal/safety/alerts?eventId=...&source=dts)",
+      "dtsOverlayShenTieSite01": "HTTP 200 (fences=4, cameras=0, anti_collision_pairs=3, interlocks=3)",
+      "dtsOverlayShenTieSiteZsb01": "HTTP 200 (fences=4, cameras=0, anti_collision_pairs=3, interlocks=3)",
+      "dtsOverlayXizangTie": "HTTP 200 (fences=0, cameras=0, anti_collision_pairs=0, interlocks=0 - isolated)",
+      "dtsOverlayBadCoordV10": "HTTP 400 BAD_REQUEST",
+      "genericFencesShenTieVsXizang": "HTTP 200 (4 vs 0)",
+      "genericAlertsShenTie": "HTTP 200 (20 page-1 items)",
+      "genericCollisionDevicesShenTie": "HTTP 200 (13 devices)",
+      "genericCamerasAndAiEventsShenTie": "HTTP 200 (0 rows currently tagged SHEN_TIE in safety_legacy)",
+      "noTokenAndWrongToken": "HTTP 401 UNAUTHORIZED",
+      "postFencesAndGetRulesWithDtsToken": "HTTP 403 FORBIDDEN_READONLY_ROLE"
+    }
+  }
+}
