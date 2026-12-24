@@ -1,0 +1,78 @@
+{
+  "releaseId": "scs-api-20261224-1b9edea-coreflux-mqtt",
+  "releasedAtUtc": "2026-12-24T07:25:35Z",
+  "service": "scs-api",
+  "module": "SCS/backend",
+  "status": "deployed-in-bpoc-cloud-coreflux-mqtt-verified",
+  "highlights": [
+    "Added lightweight Eclipse Paho MQTT v3 (1.2.5) client aligned with WMS; zero RocketMQ residue verified (84 BOOT-INF/lib jars, 0 RocketMQ entries)",
+    "Implemented CorefluxMqttGateway (single connection per Pod, unique per-replica clientId, anonymous MQTT/TCP, background auto-reconnect and auto-resubscribe)",
+    "Added CorefluxMqttProbe (componentName=mqtt in /health/ready; DISABLED locally by default, UP when connected in bpoc-cloud)",
+    "Wired cross-replica WebSocket live event sync in DomainLivePublisher over scs/live/events with originClientId echo suppression",
+    "Added PublicDataMqttConsumer (b.device-committed.v1 idempotent inbox consumer, configurable via COREFLUX_PUBLIC_DATA_TOPIC) and live MQTT status in /api/v1/public-data/status"
+  ],
+  "cluster": {
+    "namespace": "bpoc-cloud",
+    "deployment": "scs",
+    "container": "api",
+    "runtimeProfile": "server",
+    "corefluxService": "coreflux.bpoc-cloud.svc.cluster.local:1883 (10.96.216.192:1883)",
+    "corefluxEnv": {
+      "COREFLUX_ENABLED": "true",
+      "COREFLUX_BROKER_URL": "tcp://coreflux.bpoc-cloud.svc.cluster.local:1883",
+      "COREFLUX_LIVE_BROADCAST_ENABLED": "true",
+      "COREFLUX_LIVE_BROADCAST_TOPIC": "scs/live/events"
+    }
+  },
+  "source": {
+    "gitBranch": "main",
+    "gitCommit": "1b9edeaa892d72d6381e187e4c5582231c833607"
+  },
+  "image": {
+    "platform": "linux/amd64",
+    "harborRepository": "harbor.bpoc.internal/bpoc/scs-api",
+    "releaseTag": "release-7a5593a06c92f258",
+    "manifestDigest": "sha256:7a5593a06c92f2587938100dfa6e0ae0c121c8be8076a38b1704b7faeff4c673",
+    "configDigest": "sha256:f9088a66a3d90bacdbf4d2a6d8ff5c551c36b3b2b7806d8ad067c53b8d5ca88d",
+    "deployImageRef": "harbor.bpoc.internal/bpoc/scs-api@sha256:7a5593a06c92f2587938100dfa6e0ae0c121c8be8076a38b1704b7faeff4c673",
+    "jarName": "safety-gate-service.jar",
+    "jarSha256": "f549e217326453a3df5fc8c484130bd89fbd8b3d9b97e785bf40d9c7f224764a",
+    "runtimeLayerSha256": "bdd7a295e00156f87b4accbe48c38ca13048e268487d2adeca3b8687e1bed3f6"
+  },
+  "rollback": {
+    "previousImageRef": "harbor.bpoc.internal/bpoc/scs-api@sha256:8a56bc15fa0116c5f8ceb85229defd1275d975bad00d0d186b136d933474e9b9",
+    "deploymentBackupOnBn4": "/tmp/scs-deployment-backup-20261224-pre-coreflux.json",
+    "deploymentUndoCommand": "kubectl --kubeconfig=/etc/kubernetes/admin.conf -n bpoc-cloud rollout undo deployment/scs"
+  },
+  "verification": {
+    "zeroRocketmqJarAuditPassed": true,
+    "bootInfLibCount": 84,
+    "pahoMqttJar": "BOOT-INF/lib/org.eclipse.paho.client.mqttv3-1.2.5.jar",
+    "bn2SelfTestPassed": true,
+    "harborDigestMatchesReceipt": true,
+    "k8sRollout": {
+      "readyReplicas": "2/2",
+      "pods": [
+        {
+          "name": "scs-846bdf6445-khsqd",
+          "node": "bpoc-node4",
+          "podIP": "10.244.108.77",
+          "restarts": 0,
+          "errorLogLines": 0,
+          "mqttClientId": "scs-scs-846bdf6445-khsqd-63ffd8",
+          "mqttSubscribedTopics": ["scs/live/events"]
+        },
+        {
+          "name": "scs-846bdf6445-lgp72",
+          "node": "bpoc-node5",
+          "podIP": "10.244.121.43",
+          "restarts": 0,
+          "errorLogLines": 0,
+          "mqttClientId": "scs-scs-846bdf6445-lgp72-b23aed",
+          "mqttSubscribedTopics": ["scs/live/events"]
+        }
+      ],
+      "externalHttpsReady4x": "HTTP 200 UP x4 (application=UP, database=UP, cache=UP, mqtt=UP, openGemini=DISABLED)"
+    }
+  }
+}
