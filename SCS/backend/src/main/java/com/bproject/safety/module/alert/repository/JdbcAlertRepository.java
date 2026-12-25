@@ -551,14 +551,7 @@ public class JdbcAlertRepository implements AlertRepository {
                     ? Timestamp.from(a.closedAt.toInstant())
                     : Timestamp.from(a.updatedAt != null ? a.updatedAt.toInstant() : OffsetDateTime.now(clock).toInstant());
         }
-        Timestamp confirmedAtTs = null;
-        if (a.confirmTime != null && !a.confirmTime.isBlank()) {
-            try {
-                LocalTime lt = LocalTime.parse(a.confirmTime, HMS);
-                confirmedAtTs = Timestamp.from(LocalDate.now(clock).atTime(lt).atZone(ZONE).toInstant());
-            } catch (Exception ignored) {
-            }
-        }
+        Timestamp confirmedAtTs = resolveEventStepTimestamp(a.confirmedAt, a.confirmTime, a.occurredAt);
 
         String origin = a.origin != null ? a.origin : "CLOUD";
         String edgeNodeCode = a.edgeReplay != null ? a.edgeReplay.edgeNodeId : null;
@@ -826,13 +819,9 @@ public class JdbcAlertRepository implements AlertRepository {
         if (tr.attachment() != null) attachments.add(tr.attachment());
         tr.photos().forEach(photo -> attachments.add(objectMapper.valueToTree(photo)));
         PGobject attachmentsPg = attachments.isEmpty() ? null : toPgJsonb(attachments.toString());
-        Timestamp submittedAtTs = Timestamp.from(OffsetDateTime.now(clock).toInstant());
-        if (tr.submitTime() != null && !tr.submitTime().isBlank()) {
-            try {
-                LocalTime lt = LocalTime.parse(tr.submitTime(), HMS);
-                submittedAtTs = Timestamp.from(LocalDate.now(clock).atTime(lt).atZone(ZONE).toInstant());
-            } catch (Exception ignored) {
-            }
+        Timestamp submittedAtTs = resolveEventStepTimestamp(tr.submittedAt(), tr.submitTime(), a.occurredAt);
+        if (submittedAtTs == null) {
+            submittedAtTs = Timestamp.from(OffsetDateTime.now(clock).toInstant());
         }
 
         List<Long> treatmentIds = jdbcTemplate.query(
@@ -1026,9 +1015,10 @@ public class JdbcAlertRepository implements AlertRepository {
                 String handler = rs.getString("operator_name_snapshot");
                 TreatmentAttachments attachments = deserializeAttachments(rs.getString("attachments"));
                 Timestamp subTs = rs.getTimestamp("submitted_at");
-                String submitTime = subTs != null ? subTs.toInstant().atZone(ZONE).format(HMS) : null;
+                OffsetDateTime submittedAt = subTs != null ? subTs.toInstant().atZone(ZONE).toOffsetDateTime() : null;
+                String submitTime = submittedAt != null ? submittedAt.format(HMS) : null;
                 a.treatment = new TreatmentRecord(measures, summary, attachments.legacy(), null, submitTime, handler,
-                        attachments.photos());
+                        attachments.photos(), submittedAt);
             }
         });
 
@@ -1070,6 +1060,44 @@ public class JdbcAlertRepository implements AlertRepository {
     }
 
     // ---------- 查询条件与映射辅助 ----------
+
+    /**
+     * P1-11：将生命周期步骤时间解析为精确 Timestamp，优先采用完整 OffsetDateTime；
+     * 若仅存历史 HH:mm:ss 字符串，则以事件自身 occurredAt 所在上海时区日期为锚点（若时分秒早于 occurredAt 则顺延 +1 天），
+     * 严禁按 LocalDate.now(clock) 重拼导致跨午夜保存时向未来漂移 +24h。
+     */
+    private Timestamp resolveEventStepTimestamp(OffsetDateTime exact, String timeText, OffsetDateTime anchorOccurredAt) {
+        if (exact != null) {
+            return Timestamp.from(exact.toInstant());
+        }
+        if (timeText == null || timeText.isBlank()) {
+            return null;
+        }
+        String trimmed = timeText.trim();
+        try {
+            return Timestamp.from(OffsetDateTime.parse(trimmed).toInstant());
+        } catch (Exception ignored) {
+        }
+        try {
+            LocalTime lt = LocalTime.parse(trimmed, HMS);
+            if (anchorOccurredAt != null) {
+                var anchorZoned = anchorOccurredAt.atZoneSameInstant(ZONE);
+                LocalDate baseDate = anchorZoned.toLocalDate();
+                if (lt.isBefore(anchorZoned.toLocalTime().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))) {
+                    baseDate = baseDate.plusDays(1);
+                }
+                return Timestamp.from(baseDate.atTime(lt).atZone(ZONE).toInstant());
+            }
+            var nowZoned = OffsetDateTime.now(clock).atZoneSameInstant(ZONE);
+            var candidate = nowZoned.toLocalDate().atTime(lt).atZone(ZONE);
+            if (candidate.isAfter(nowZoned.plusMinutes(1))) {
+                candidate = candidate.minusDays(1);
+            }
+            return Timestamp.from(candidate.toInstant());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
 
     /** 复查-P2-4：timeRange 口径（近2小时/近4小时）→ occurred_at 下界；未知标签忽略。 */
     private OffsetDateTime timeRangeStart(String timeRange) {
@@ -1204,7 +1232,8 @@ public class JdbcAlertRepository implements AlertRepository {
 
         Timestamp confirmedTs = rs.getTimestamp("confirmed_at");
         if (confirmedTs != null) {
-            a.confirmTime = confirmedTs.toInstant().atZone(ZONE).format(HMS);
+            a.confirmedAt = confirmedTs.toInstant().atZone(ZONE).toOffsetDateTime();
+            a.confirmTime = a.confirmedAt.format(HMS);
         }
 
         Timestamp acceptedTs = rs.getTimestamp("accepted_at");

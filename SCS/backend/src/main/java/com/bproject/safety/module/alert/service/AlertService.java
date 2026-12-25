@@ -193,8 +193,10 @@ public class AlertService {
                     boolean firstConfirm = AlertStatuses.PENDING_CONFIRM.equals(alert.statusCode);
                     alert.statusCode = AlertStatuses.PENDING_ASSIGNMENT;
                     if (firstConfirm) {
+                        OffsetDateTime confirmedNow = OffsetDateTime.now(clock);
                         alert.confirmUser = operator;
-                        alert.confirmTime = nowHms();
+                        alert.confirmedAt = confirmedNow;
+                        alert.confirmTime = confirmedNow.format(HMS);
                         addEvent(alert, AlertTimelineEventTypes.CONFIRMED, "active",
                                 operator + " 确认事件，等待派单");
                     }
@@ -225,9 +227,9 @@ public class AlertService {
             int limitMin = req != null && req.limitMin() != null ? req.limitMin()
                     : req != null && req.slaLimitMin() != null ? req.slaLimitMin()
                     : alert.slaLimitMin != null ? alert.slaLimitMin : 15;
-            // 复查-1.4：非正数时限会直接生成已过期的 slaDeadline，拒绝
-            if (limitMin <= 0) {
-                throw ApiException.unprocessable("SLA 时限必须为正数分钟: " + limitMin);
+            // 复查-1.4 & P2-04：非正数或超上界（43200 分钟 = 30 天）会导致立即超时或年份溢出，拒绝
+            if (limitMin <= 0 || limitMin > 43_200) {
+                throw ApiException.unprocessable("SLA 时限必须在 1 ~ 43200 分钟之间: " + limitMin);
             }
             alert.assigneeUserCode = user.id();
             alert.assignee = user.name();
@@ -323,12 +325,13 @@ public class AlertService {
             var photos = new java.util.LinkedHashSet<com.bproject.safety.module.alert.model.AlertPhoto>();
             if (alert.treatment != null) photos.addAll(alert.treatment.photos());
             photos.addAll(submittedPhotos);
+            OffsetDateTime submittedNow = OffsetDateTime.now(clock);
             TreatmentRecord record = new TreatmentRecord(
                     List.copyOf(req.measures()),
                     firstNonBlank(req.result(), "风险已解除"),
                     req.photoIds() == null ? firstNonBlank(req.attachment(), req.evidence(), "现场处置证据（Mock）")
                             : req.attachment(),
-                    req.note(), nowHms(), handler, List.copyOf(photos));
+                    req.note(), submittedNow.format(HMS), handler, List.copyOf(photos), submittedNow);
             alert.treatment = record;
             alert.statusCode = AlertStatuses.PENDING_REVIEW;
             boolean highRisk = RiskLevels.isHigh(alert.riskCode);

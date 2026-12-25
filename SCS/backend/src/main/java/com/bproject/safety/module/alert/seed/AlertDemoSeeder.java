@@ -81,7 +81,7 @@ public class AlertDemoSeeder implements CommandLineRunner {
                         tl("13:21:10", "通知安全员 王建国", "done"), tl("13:21:11", "通知调度员", "done"),
                         tl("13:21:14", "向 G-CRANE-01 发送减速请求", "done"),
                         tl("13:21:30", "安全员确认事件，王建国接单", "done"),
-                        tl("13:21:31", "发起设备停机，等待 PLC 回执", "active")),
+                        tl("13:21:31", "推送紧急防护告警通知（非停机指令），等待本地 PLC 本体保护回执", "active")),
                 "王建国", "13:21:30", "13:21:30", "紧急", 10, clock));
 
         list.add(alert("ALM-20260904-002", "作业人员未佩戴安全帽", "严重", "未佩戴安全帽", "13:18:52",
@@ -150,7 +150,7 @@ public class AlertDemoSeeder implements CommandLineRunner {
                         tl("12:31:20", "生成严重告警并启动联动", "done"),
                         tl("12:31:21", "现场声光 / 手环 / 通知全部送达", "done"),
                         tl("12:31:25", "翻箱机自动减速", "done"),
-                        tl("12:31:33", "设备停机，PLC 已确认", "done"),
+                        tl("12:31:33", "已记录本地 PLC 本体安全保护回执", "done"),
                         tl("12:33:02", "班长刘志明确认并接单", "done"),
                         tl("12:38:47", "提交处置结果：人员已撤离、设备已停止，等待管理复核", "active")),
                 "刘志明", "12:33:02", "12:33:02", "紧急", 15, clock);
@@ -230,7 +230,7 @@ public class AlertDemoSeeder implements CommandLineRunner {
                 true, firstNStepsSuccess(6),
                 List.of(tl("10:22:47", "制动油压跌破下限，生成严重告警", "done"),
                         tl("10:23:05", "联动减速并通知设备管理员", "done"),
-                        tl("10:25:18", "周海接单，设备停机检修", "done"),
+                        tl("10:25:18", "周海接单，现场确认设备安全待机后检修", "done"),
                         tl("10:50:47", "更换密封件，油压恢复", "done"),
                         tl("10:54:02", "复核通过，事件关闭", "done")),
                 "周海", "10:23:40", "10:25:18", "紧急", null, clock);
@@ -398,8 +398,8 @@ public class AlertDemoSeeder implements CommandLineRunner {
                 LinkageStep.waitStep("safety-officer", "安全员通知", "等待送达"),
                 LinkageStep.waitStep("dispatcher", "调度员通知", "等待送达"),
                 LinkageStep.waitStep("slowdown", "减速请求", "等待发送"),
-                LinkageStep.waitStep("shutdown", "设备停机", "等待执行"),
-                LinkageStep.waitStep("plc", "PLC 回执", "等待回执"));
+                LinkageStep.waitStep("shutdown", "推送紧急防护告警通知（非停机指令）", "等待推送"),
+                LinkageStep.waitStep("plc", "等待本地 PLC 本体保护回执", "等待回执"));
     }
 
     private static String successDetail(String id) {

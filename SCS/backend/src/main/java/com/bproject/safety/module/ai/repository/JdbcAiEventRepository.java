@@ -312,14 +312,7 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
 
         Timestamp occurredAtTs = e.occurredAt != null ? Timestamp.from(e.occurredAt.toInstant())
                 : Timestamp.from(OffsetDateTime.now(clock).toInstant());
-        Timestamp reviewTimeTs = null;
-        if (e.reviewTime != null && !e.reviewTime.isBlank()) {
-            try {
-                java.time.LocalTime lt = java.time.LocalTime.parse(e.reviewTime, HMS);
-                reviewTimeTs = Timestamp.from(java.time.LocalDate.now(clock).atTime(lt).atZone(ZONE).toInstant());
-            } catch (Exception ignored) {
-            }
-        }
+        Timestamp reviewTimeTs = resolveEventStepTimestamp(e.reviewedAt, e.reviewTime, e.occurredAt);
 
         // 置信度与阈值转为 openGauss NUMERIC(5,4) 范围：0.0000 ~ 1.0000
         BigDecimal confBd = null;
@@ -499,13 +492,9 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
             String eventType = node.eventType() != null ? node.eventType() : deriveEventType(node.text());
             String stateCode = node.state() != null ? node.state() : "done";
 
-            Timestamp nodeOccurredAt = Timestamp.from(OffsetDateTime.now(clock).toInstant());
-            if (node.time() != null && !node.time().isBlank()) {
-                try {
-                    java.time.LocalTime lt = java.time.LocalTime.parse(node.time(), HMS);
-                    nodeOccurredAt = Timestamp.from(java.time.LocalDate.now(clock).atTime(lt).atZone(ZONE).toInstant());
-                } catch (Exception ignored) {
-                }
+            Timestamp nodeOccurredAt = resolveEventStepTimestamp(node.at(), node.time(), e.occurredAt);
+            if (nodeOccurredAt == null) {
+                nodeOccurredAt = Timestamp.from(OffsetDateTime.now(clock).toInstant());
             }
 
             batchParams.add(new MapSqlParameterSource()
@@ -521,6 +510,44 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
 
         if (!batchParams.isEmpty()) {
             jdbcTemplate.batchUpdate(insertSql, batchParams.toArray(new MapSqlParameterSource[0]));
+        }
+    }
+
+    /**
+     * P1-11：将 AI 复核/时间线节点时间解析为精确 Timestamp，优先采用完整 OffsetDateTime；
+     * 若仅存历史 HH:mm:ss 字符串，则以事件自身 occurredAt 所在上海时区日期为锚点（若时分秒早于 occurredAt 则顺延 +1 天），
+     * 严禁按 LocalDate.now(clock) 重拼导致跨午夜保存时向未来漂移 +24h。
+     */
+    private Timestamp resolveEventStepTimestamp(OffsetDateTime exact, String timeText, OffsetDateTime anchorOccurredAt) {
+        if (exact != null) {
+            return Timestamp.from(exact.toInstant());
+        }
+        if (timeText == null || timeText.isBlank()) {
+            return null;
+        }
+        String trimmed = timeText.trim();
+        try {
+            return Timestamp.from(OffsetDateTime.parse(trimmed).toInstant());
+        } catch (Exception ignored) {
+        }
+        try {
+            java.time.LocalTime lt = java.time.LocalTime.parse(trimmed, HMS);
+            if (anchorOccurredAt != null) {
+                var anchorZoned = anchorOccurredAt.atZoneSameInstant(ZONE);
+                java.time.LocalDate baseDate = anchorZoned.toLocalDate();
+                if (lt.isBefore(anchorZoned.toLocalTime().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))) {
+                    baseDate = baseDate.plusDays(1);
+                }
+                return Timestamp.from(baseDate.atTime(lt).atZone(ZONE).toInstant());
+            }
+            var nowZoned = OffsetDateTime.now(clock).atZoneSameInstant(ZONE);
+            var candidate = nowZoned.toLocalDate().atTime(lt).atZone(ZONE);
+            if (candidate.isAfter(nowZoned.plusMinutes(1))) {
+                candidate = candidate.minusDays(1);
+            }
+            return Timestamp.from(candidate.toInstant());
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
@@ -561,9 +588,10 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
                 String stateCode = rs.getString("state_code");
                 String msg = rs.getString("message");
                 Timestamp ts = rs.getTimestamp("occurred_at");
-                String timeStr = ts != null ? ts.toInstant().atZone(ZONE).format(HMS) : "";
+                OffsetDateTime at = ts != null ? ts.toInstant().atZone(ZONE).toOffsetDateTime() : null;
+                String timeStr = at != null ? at.format(HMS) : "";
 
-                event.timeline.add(new AiTimelineNode(timeStr, msg, stateCode, eventType, seq));
+                event.timeline.add(new AiTimelineNode(timeStr, msg, stateCode, eventType, seq, at));
             }
         });
     }
@@ -637,7 +665,8 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
         e.reviewer = rs.getString("reviewer_name_snapshot");
         Timestamp rt = rs.getTimestamp("review_time");
         if (rt != null) {
-            e.reviewTime = rt.toInstant().atZone(ZONE).format(HMS);
+            e.reviewedAt = rt.toInstant().atZone(ZONE).toOffsetDateTime();
+            e.reviewTime = e.reviewedAt.format(HMS);
         }
 
         e.falseReason = rs.getString("false_reason");

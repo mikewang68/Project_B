@@ -42,6 +42,7 @@ public class DemoAiEvent {
 
     public String reviewer;
     public String reviewTime;
+    public OffsetDateTime reviewedAt;
     public String falseReason;
     /** 责任人用户 code（USR-xxx，权威关联，F-02）。 */
     public String assigneeUserCode;
@@ -114,6 +115,7 @@ public class DemoAiEvent {
         c.judgeText = judgeText;
         c.reviewer = reviewer;
         c.reviewTime = reviewTime;
+        c.reviewedAt = reviewedAt;
         c.falseReason = falseReason;
         c.assigneeUserCode = assigneeUserCode;
         c.assignee = assignee;

@@ -8,10 +8,16 @@ import java.util.List;
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record TreatmentRecord(List<String> measures, String result, String attachment,
-                              String note, String submitTime, String handler, List<AlertPhoto> photos) {
+                              String note, String submitTime, String handler,
+                              List<AlertPhoto> photos, java.time.OffsetDateTime submittedAt) {
     public TreatmentRecord(List<String> measures, String result, String attachment, String note,
                            String submitTime, String handler) {
-        this(measures, result, attachment, note, submitTime, handler, List.of());
+        this(measures, result, attachment, note, submitTime, handler, List.of(), null);
+    }
+
+    public TreatmentRecord(List<String> measures, String result, String attachment, String note,
+                           String submitTime, String handler, List<AlertPhoto> photos) {
+        this(measures, result, attachment, note, submitTime, handler, photos, null);
     }
 
     public TreatmentRecord {

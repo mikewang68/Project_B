@@ -10,14 +10,25 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param sequenceNo 同一 AI 事件内严格递增序号，不依赖 List 偶然顺序
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record AiTimelineNode(String time, String text, String state, String eventType, Integer sequenceNo) {
+public record AiTimelineNode(String time, String text, String state, String eventType,
+                             Integer sequenceNo, java.time.OffsetDateTime at) {
 
     /** 兼容旧 3 参构造（纯展示节点，无机器事件类型）。 */
     public AiTimelineNode(String time, String text, String state) {
-        this(time, text, state, null, null);
+        this(time, text, state, null, null, null);
+    }
+
+    /** 兼容旧 5 参构造。 */
+    public AiTimelineNode(String time, String text, String state, String eventType, Integer sequenceNo) {
+        this(time, text, state, eventType, sequenceNo, null);
     }
 
     public static AiTimelineNode of(String time, String text, String state, String eventType, Integer sequenceNo) {
-        return new AiTimelineNode(time, text, state, eventType, sequenceNo);
+        return new AiTimelineNode(time, text, state, eventType, sequenceNo, null);
+    }
+
+    public static AiTimelineNode of(java.time.OffsetDateTime at, String time, String text,
+                                    String state, String eventType, Integer sequenceNo) {
+        return new AiTimelineNode(time, text, state, eventType, sequenceNo, at);
     }
 }

@@ -98,6 +98,8 @@ public class DemoAlert {
      * 仅用于承接移动端“待接单→已接单→已到场→处理中”与管理端“待处理→处理中”的差异。
      */
     public String mobileStage;
+    /** 确认事件规范时间戳（ISO-8601，带时区；避免跨午夜按 HH:mm:ss 重拼发生 +24h 漂移）。 */
+    public OffsetDateTime confirmedAt;
     /** 移动端接单时间（ISO-8601）。 */
     public OffsetDateTime acceptedAt;
     /** 移动端到场时间（ISO-8601）。 */
@@ -213,15 +215,18 @@ public class DemoAlert {
                 : new TreatmentRecord(treatment.measures() == null ? null
                         : List.copyOf(treatment.measures()),
                         treatment.result(), treatment.attachment(), treatment.note(),
-                        treatment.submitTime(), treatment.handler(), treatment.photos());
+                        treatment.submitTime(), treatment.handler(), treatment.photos(),
+                        treatment.submittedAt());
         a.reviewUser = reviewUser;
         a.reviewTime = reviewTime;
         a.reviewNote = reviewNote;
         a.upgradedFromCode = upgradedFromCode;
         a.previousRiskLevelCode = previousRiskLevelCode;
         a.mobileStage = mobileStage;
+        a.confirmedAt = confirmedAt;
         a.acceptedAt = acceptedAt;
         a.arrivedAt = arrivedAt;
+        a.closedAt = closedAt;
         a.occurredAt = occurredAt;
         a.slaDeadline = slaDeadline;
         a.updatedAt = updatedAt;

@@ -187,9 +187,11 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
         return mutate(id, idemKey, "reviewed",
                 List.of(AiReviewStatuses.PENDING, AiReviewStatuses.UNCERTAIN), event -> {
                     String reviewer = pick(body == null ? null : body.reviewer());
+                    OffsetDateTime reviewedNow = OffsetDateTime.now(clock.withZone(ZONE));
                     event.statusCode = AiReviewStatuses.CONFIRMED;
                     event.reviewer = reviewer;
-                    event.reviewTime = nowHms();
+                    event.reviewedAt = reviewedNow;
+                    event.reviewTime = reviewedNow.format(HMS);
                     appendTimeline(event, reviewer + " 确认违规", "active", AiTimelineEventTypes.CONFIRMED);
 
                     // 已有关联 Alert（重复 confirm / 派单后回流）不重复创建
@@ -227,9 +229,11 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
                     String reviewer = pick(body == null ? null : body.reviewer());
                     String reason = body != null && body.reason() != null && !body.reason().isBlank()
                             ? body.reason() : "遮挡误判";
+                    OffsetDateTime reviewedNow = OffsetDateTime.now(clock.withZone(ZONE));
                     event.statusCode = AiReviewStatuses.FALSE_POSITIVE;
                     event.reviewer = reviewer;
-                    event.reviewTime = nowHms();
+                    event.reviewedAt = reviewedNow;
+                    event.reviewTime = reviewedNow.format(HMS);
                     event.falseReason = reason;
                     appendTimeline(event, "标记为误报（" + reason + "）", "active",
                             AiTimelineEventTypes.FALSE_POSITIVE);
@@ -241,9 +245,11 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
     public DemoAiEvent uncertain(String id, UncertainRequest body, String idemKey) {
         return mutate(id, idemKey, "changed", List.of(AiReviewStatuses.PENDING), event -> {
             String reviewer = pick(body == null ? null : body.reviewer());
+            OffsetDateTime reviewedNow = OffsetDateTime.now(clock.withZone(ZONE));
             event.statusCode = AiReviewStatuses.UNCERTAIN;
             event.reviewer = reviewer;
-            event.reviewTime = nowHms();
+            event.reviewedAt = reviewedNow;
+            event.reviewTime = reviewedNow.format(HMS);
             appendTimeline(event, "置信度不足，转入人工复核队列", "active",
                     AiTimelineEventTypes.UNCERTAIN);
         });
@@ -286,8 +292,10 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
                         current = alertService.get(alertId);
                     }
                     if (event.reviewer == null) {
+                        OffsetDateTime reviewedNow = OffsetDateTime.now(clock.withZone(ZONE));
                         event.reviewer = reviewer;
-                        event.reviewTime = nowHms();
+                        event.reviewedAt = reviewedNow;
+                        event.reviewTime = reviewedNow.format(HMS);
                     }
                     if (AlertStatuses.PENDING_ASSIGNMENT.equals(current.statusCode)) {
                         AssignRequest req = new AssignRequest(user.name(), user.id(), user.name(),
@@ -413,14 +421,14 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
                     ? body.occurredAt() : OffsetDateTime.now(clock.withZone(ZONE));
             event.occurredAt = occurred;
             event.updatedAt = occurred;
-            event.time = occurred.format(HMS);
+            event.time = occurred.atZoneSameInstant(ZONE).format(HMS);
             event.fresh = Boolean.TRUE;
 
-            // 时间线：检测发现 -> 进入复核队列
+            // 时间线：检测发现 -> 进入复核队列（显式写入精确 at，避免退化为秒级 HH:mm:ss 反推）
             event.timeline = List.of(
-                    new AiTimelineNode(event.time, "AI 边缘视觉引擎检测到违规行为：" + type, "done",
+                    AiTimelineNode.of(occurred, event.time, "AI 边缘视觉引擎检测到违规行为：" + type, "done",
                             AiTimelineEventTypes.DETECTED, 1),
-                    new AiTimelineNode(event.time, "事件已进入人工复核队列", "active",
+                    AiTimelineNode.of(occurred, event.time, "事件已进入人工复核队列", "active",
                             AiTimelineEventTypes.QUEUED, 2)
             );
 
@@ -468,9 +476,10 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
     }
 
     private DemoAiEvent buildNewEvent() {
-        String time = nowHms();
+        OffsetDateTime now = OffsetDateTime.now(clock.withZone(ZONE));
+        String time = now.format(HMS);
         DemoAiEvent e = baseSim("未佩戴安全帽", "CAM-07", "装卸区 B 球机", "装卸区 B",
-                96.2, 1.4, "PPE-Detection-v2.4.1", 85, "高", "正常", time);
+                96.2, 1.4, "PPE-Detection-v2.4.1", 85, "高", "正常", now, time);
         e.boxes = List.of(
                 new AiBox("person", "PERSON", 97.4, 40, 44, 23, 44, "person"),
                 new AiBox("helmet", "NO HELMET", 96.2, 45, 42, 13, 14, "violation"));
@@ -481,9 +490,10 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
     }
 
     private DemoAiEvent buildLowConfidence() {
-        String time = nowHms();
+        OffsetDateTime now = OffsetDateTime.now(clock.withZone(ZONE));
+        String time = now.format(HMS);
         DemoAiEvent e = baseSim("翻越护栏", "CAM-05", "铁路线 B 枪机", "铁路装卸线 B",
-                61, 0.9, "Fence-Guard-v1.8.2", 85, "中", "正常", time);
+                61, 0.9, "Fence-Guard-v1.8.2", 85, "中", "正常", now, time);
         e.statusCode = AiReviewStatuses.UNCERTAIN;
         e.boxes = List.of(
                 new AiBox("person", "PERSON", 61.0, 55, 26, 21, 42, "person"),
@@ -492,27 +502,28 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
         e.judgeText = "动作与翻越模型部分匹配，但置信度仅 61%，低于 85% 阈值，不自动升级为严重告警，转人工复核。";
         e.relatedPerson = "现场待确认人员";
         e.timeline = List.of(
-                new AiTimelineNode(time, "AI 检测到疑似翻越护栏", "done"),
-                new AiTimelineNode(time, "置信度不足，转入人工复核队列", "active"));
+                AiTimelineNode.of(now, time, "AI 检测到疑似翻越护栏", "done", AiTimelineEventTypes.DETECTED, 1),
+                AiTimelineNode.of(now, time, "置信度不足，转入人工复核队列", "active", AiTimelineEventTypes.QUEUED, 2));
         return e;
     }
 
     private DemoAiEvent buildCameraFault() {
-        String time = nowHms();
+        OffsetDateTime now = OffsetDateTime.now(clock.withZone(ZONE));
+        String time = now.format(HMS);
         DemoAiEvent e = baseSim("摄像头异常", "CAM-03", "装卸区 A 球机", "装卸区 A",
-                0, 0, "Camera-Health-v1.2.0", 0, "中", "画面质量下降", time);
+                0, 0, "Camera-Health-v1.2.0", 0, "中", "画面质量下降", now, time);
         e.relatedDevice = "摄像头 CAM-03";
         e.rule = "画面清晰度低于可用阈值时降级";
         e.judgeText = "检测到画面遮挡 / 清晰度下降，AI 识别能力受限；摄像头异常不代表现场无违规。";
         e.timeline = List.of(
-                new AiTimelineNode(time, "摄像头画面质量下降", "done"),
-                new AiTimelineNode(time, "AI 能力受限，等待人工核查", "active"));
+                AiTimelineNode.of(now, time, "摄像头画面质量下降", "done", AiTimelineEventTypes.NOTE, 1),
+                AiTimelineNode.of(now, time, "AI 能力受限，等待人工核查", "active", AiTimelineEventTypes.NOTE, 2));
         return e;
     }
 
     private DemoAiEvent baseSim(String type, String camera, String cameraName, String area,
                                 double confidence, double duration, String model, double threshold,
-                                String risk, String health, String time) {
+                                String risk, String health, OffsetDateTime now, String time) {
         DemoAiEvent e = new DemoAiEvent();
         e.id = nextAiId();
         e.type = type;
@@ -533,9 +544,8 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
         e.relatedDevice = "—";
         e.judgeText = "";
         e.timeline = List.of(
-                new AiTimelineNode(time, "AI 检测到疑似" + type, "done"),
-                new AiTimelineNode(time, "事件进入复核队列", "active"));
-        OffsetDateTime now = OffsetDateTime.now(clock.withZone(ZONE));
+                AiTimelineNode.of(now, time, "AI 检测到疑似" + type, "done", AiTimelineEventTypes.DETECTED, 1),
+                AiTimelineNode.of(now, time, "事件进入复核队列", "active", AiTimelineEventTypes.QUEUED, 2));
         e.occurredAt = now;
         e.updatedAt = now;
         e.fresh = Boolean.TRUE;
@@ -615,11 +625,12 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
         List<AiTimelineNode> nodes = new ArrayList<>(event.timeline);
         nodes.replaceAll(n -> "active".equals(n.state())
                 ? new AiTimelineNode(n.time(), n.text(), "done",
-                        n.eventType(), n.sequenceNo()) : n);
-        String hms = nowHms();
+                        n.eventType(), n.sequenceNo(), n.at()) : n);
+        OffsetDateTime now = OffsetDateTime.now(clock.withZone(ZONE));
+        String hms = now.format(HMS);
         int sequenceNo = nodes.stream()
                 .mapToInt(n -> n.sequenceNo() == null ? 0 : n.sequenceNo()).max().orElse(0) + 1;
-        nodes.add(new AiTimelineNode(hms, text, state, eventType, sequenceNo));
+        nodes.add(new AiTimelineNode(hms, text, state, eventType, sequenceNo, now));
         event.timeline = List.copyOf(nodes);
     }
 
