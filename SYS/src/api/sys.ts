@@ -4,7 +4,7 @@
  * - 保留旧 IAM Bearer 登录兼容；退出按实际会话类型选择平台退出端点
  */
 import { createClient } from './request'
-import type { DictItem, DictType, SysConfigItem, SysLog } from '@/sys/types'
+import type { DictItem, DictType, SysConfigItem, SysLog, TaskEventItem, TaskSummaryItem } from '@/sys/types'
 import type {
   DiagQuery,
   LogDiagnosisReport,
@@ -151,6 +151,13 @@ export const sysApi = {
       method: 'PUT',
       body: { entries },
     }),
+  // ---------------- TaskID 任务操作日志追溯 ----------------
+  taskEventTasks: (params: { projectId?: string; regionId?: string; subsystemCode?: string; keyword?: string; limit?: number } = {}) =>
+    client.request<TaskSummaryItem[]>('/sys/logs/task-events/tasks', { query: params }),
+  taskEventTimeline: (taskId: string, params: { projectId?: string; regionId?: string; subsystemCode?: string } = {}) =>
+    client.request<TaskEventItem[]>(`/sys/logs/task-events/tasks/${encodeURIComponent(taskId)}/timeline`, { query: params }),
+  exportTaskTimeline: (taskId: string, params: { projectId?: string; regionId?: string } = {}) =>
+    client.request<Response>(`/sys/logs/task-events/tasks/${encodeURIComponent(taskId)}/export`, { query: params, raw: true }),
   listProjectsDirectory: () =>
     client.request<Array<{ projectId: string; projectName: string; status: string; regions: Array<{ regionId: string; regionName: string; status: string }> }>>('/sys/configs/project-directory'),
 }

@@ -7,6 +7,7 @@ import com.bdemo.sys.config.domain.SysConfigItem;
 import com.bdemo.sys.config.dto.ConfigGroupRequest;
 import com.bdemo.sys.log.LogService;
 import com.bdemo.sys.security.JwtAuthFilter;
+import com.bdemo.sys.security.LoginUser;
 import com.bdemo.sys.security.RequirePerm;
 import com.bdemo.sys.security.SysSsoSessions;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +23,8 @@ public class ConfigController {
 
     private final ConfigService configService;
     private final LogService logService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bdemo.sys.log.task.TaskEventLogService taskEventBridge;
     @Autowired(required = false)
     private SysSsoSessions ssoSessions;
 
@@ -90,10 +93,20 @@ public class ConfigController {
         logService.record(JwtAuthFilter.currentUser(), "operation", "config", "add",
                 created.getKey(), "新增动态系统配置「" + created.getLabel() + "」(" + created.getScopeKind() + ")",
                 http.getMethod(), http.getRequestURI(), WebUtils.clientIp(http), "success");
+        bridgeConfigAudit("add", created.getKey(), "新增参数「" + created.getLabel() + "」=" + created.getValue() + " (" + created.getScopeKind() + ")", http);
         return R.ok(created);
     }
 
     /** 项目与区域目录下拉框数据：由后端持受信服务身份代查 IAM，避免 SSO Cookie 在 SYS 域名下 401/404。 */
+    private void bridgeConfigAudit(String action, String key, String summary, HttpServletRequest http) {
+        if (taskEventBridge == null) return;
+        try {
+            LoginUser u = JwtAuthFilter.currentUser();
+            taskEventBridge.recordSysConfigAudit(action, key, summary,
+                u == null ? null : u.getUserId(), u == null ? "system" : u.getUsername());
+        } catch (Exception ignored) { }
+    }
+
     @GetMapping("/project-directory")
     @RequirePerm("sys:config:list:view")
     public R<Object> projectDirectory() {
@@ -110,6 +123,7 @@ public class ConfigController {
                 saved.getKey(), "保存分层配置覆盖「" + saved.getKey() + "」(" + saved.getScopeKind()
                         + "/" + saved.getProjectId() + ")",
                 http.getMethod(), http.getRequestURI(), WebUtils.clientIp(http), "success");
+        bridgeConfigAudit("override", saved.getKey(), "保存参数「" + saved.getLabel() + "」分层覆盖值=" + saved.getValue() + " (" + saved.getScopeKind() + "/" + (saved.getSubsystemCode() != null ? saved.getSubsystemCode() : saved.getProjectId()) + ")", http);
         return R.ok(saved);
     }
 
@@ -122,6 +136,7 @@ public class ConfigController {
         logService.record(JwtAuthFilter.currentUser(), "operation", "config", "edit",
                 saved.getKey(), "修改配置「" + saved.getLabel() + "」值为「" + value + "」(" + saved.getScopeKind() + ")",
                 http.getMethod(), http.getRequestURI(), WebUtils.clientIp(http), "success");
+        bridgeConfigAudit("edit", saved.getKey(), "修改配置「" + saved.getLabel() + "」值为「" + value + "」(" + saved.getScopeKind() + ")", http);
         return R.ok(saved);
     }
 
@@ -155,6 +170,7 @@ public class ConfigController {
         logService.record(JwtAuthFilter.currentUser(), "operation", "config", "delete",
                 targetKey, detailInfo,
                 http.getMethod(), http.getRequestURI(), WebUtils.clientIp(http), "success");
+        bridgeConfigAudit("delete", targetKey, detailInfo, http);
         return R.ok();
     }
 
@@ -168,6 +184,15 @@ public class ConfigController {
             logService.record(JwtAuthFilter.currentUser(), "operation", "config", "edit",
                     "系统配置", "保存「" + group + "」配置，更新 " + changed + " 项参数",
                     http.getMethod(), http.getRequestURI(), WebUtils.clientIp(http), "success");
+            StringBuilder keysSb = new StringBuilder();
+            for (var e : request.getEntries()) {
+                if (e != null && e.getKey() != null) {
+                    if (keysSb.length() > 0) keysSb.append(", ");
+                    keysSb.append(e.getKey());
+                }
+            }
+            String keyList = keysSb.length() > 160 ? keysSb.substring(0, 160) + "..." : keysSb.toString();
+            bridgeConfigAudit("group-save", group, "保存「" + group + "」分组参数，更新 " + changed + " 项：" + keyList, http);
         }
         return R.ok(Map.of("updated", changed));
     }
