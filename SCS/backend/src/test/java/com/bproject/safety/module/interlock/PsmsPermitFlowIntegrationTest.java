@@ -331,7 +331,7 @@ class PsmsPermitFlowIntegrationTest {
         String scope = SCOPE_QUERY + "&coordinate_version=CAD-ZSB-V1.1";
         JsonNode overlay = exchange("GET", "/dts/overlay" + scope, DTS, null, 200);
         assertThat(overlay.path("fences").size()).isEqualTo(4);
-        assertThat(overlay.path("cameras").size()).isEqualTo(6);
+        assertThat(overlay.path("cameras").size()).isEqualTo(8);
         assertThat(overlay.path("anti_collision_pairs").size()).isEqualTo(3);
         exchange("GET", "/dts/overlay" + scope.replace(REGION, "XIZANG_TIE"), DTS, null, 403);
         exchange("GET", "/dts/alerts" + scope, EHMS, null, 403);

@@ -180,7 +180,7 @@
       "pitch_deg": -16.0,
       "fov_deg": 58.0,
       "range_m": 72.0,
-      "supported_stream_protocols": ["HLS", "WEBRTC", "MJPEG"],
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
       "stream_url": null
     },
     {
@@ -195,7 +195,7 @@
       "pitch_deg": -20.0,
       "fov_deg": 52.0,
       "range_m": 48.0,
-      "supported_stream_protocols": ["HLS", "WEBRTC", "MJPEG"],
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
       "stream_url": null
     },
     {
@@ -210,7 +210,7 @@
       "pitch_deg": -14.0,
       "fov_deg": 48.0,
       "range_m": 64.0,
-      "supported_stream_protocols": ["HLS", "WEBRTC", "MJPEG"],
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
       "stream_url": null
     },
     {
@@ -225,7 +225,7 @@
       "pitch_deg": -18.0,
       "fov_deg": 56.0,
       "range_m": 58.0,
-      "supported_stream_protocols": ["HLS", "WEBRTC", "MJPEG"],
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
       "stream_url": null
     },
     {
@@ -240,7 +240,7 @@
       "pitch_deg": -20.0,
       "fov_deg": 60.0,
       "range_m": 80.0,
-      "supported_stream_protocols": ["HLS", "WEBRTC", "MJPEG"],
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
       "stream_url": null
     },
     {
@@ -255,7 +255,37 @@
       "pitch_deg": -16.0,
       "fov_deg": 62.0,
       "range_m": 76.0,
-      "supported_stream_protocols": ["HLS", "WEBRTC", "MJPEG"],
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
+      "stream_url": null
+    },
+    {
+      "camera_id": "CAM-07",
+      "name": "2# 散料翻箱棚与斗提机高位监控",
+      "zone_code": "TIPPER_WORKZONE",
+      "work_type": "BULK",
+      "pilot_stage1": false,
+      "coordinate_version": "CAD-ZSB-V1.1",
+      "pose": { "x_m": 3862.0, "y_m": 1528.0, "z_m": 12.4 },
+      "heading_deg": 145.0,
+      "pitch_deg": -22.0,
+      "fov_deg": 54.0,
+      "range_m": 56.0,
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
+      "stream_url": null
+    },
+    {
+      "camera_id": "CAM-08",
+      "name": "粉煤灰一区筒仓北侧定量装车监控",
+      "zone_code": "SILO_LOADING",
+      "work_type": "BULK",
+      "pilot_stage1": false,
+      "coordinate_version": "CAD-ZSB-V1.1",
+      "pose": { "x_m": 3816.0, "y_m": 1582.0, "z_m": 9.6 },
+      "heading_deg": -90.0,
+      "pitch_deg": -16.0,
+      "fov_deg": 52.0,
+      "range_m": 62.0,
+      "supported_stream_protocols": ["WEBRTC", "HLS", "MJPEG"],
       "stream_url": null
     }
   ],

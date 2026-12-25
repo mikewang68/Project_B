@@ -59,7 +59,7 @@ class InterlockMigrationIntegrationTest {
     void rollbackRemovesDdlAndSeedTogether() {
         transaction.executeWithoutResult(tx -> {
             migrate();
-            assertThat(db.queryForObject("SELECT count(*) FROM safety_interlock.spatial_object", Integer.class)).isEqualTo(10);
+            assertThat(db.queryForObject("SELECT count(*) FROM safety_interlock.spatial_object", Integer.class)).isEqualTo(12);
             tx.setRollbackOnly();
         });
         assertThat(db.queryForObject("SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname='safety_interlock'", Integer.class)).isZero();
@@ -113,7 +113,7 @@ class InterlockMigrationIntegrationTest {
         for (JsonNode camera : cad.required("cameras")) {
             assertObject("CAMERA", camera.required("camera_id").asText(), camera);
         }
-        assertThat(db.queryForObject("SELECT count(*) FROM safety_interlock.spatial_object", Integer.class)).isEqualTo(10);
+        assertThat(db.queryForObject("SELECT count(*) FROM safety_interlock.spatial_object", Integer.class)).isEqualTo(12);
         assertThat(db.queryForObject("SELECT legacy_id FROM safety.safety_alert", Integer.class)).isEqualTo(17);
     }
 
