@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class InventoryCountService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.mt.wms.sys.SysEvents sys;
     private static final BigDecimal ZERO=BigDecimal.ZERO;
     private final InventoryCountRepository counts;
     private final InventoryRepository inventory;
@@ -113,6 +115,7 @@ class InventoryCountService {
                 "COUNT",code,count.bookQty(),count.differenceQty(),count.actualQty(),balance.availableQty(),count.differenceQty(),after,
                 balance.frozenQty(),ZERO,balance.frozenQty(),null,key,user,count.reason());
         counts.finish(scope,count.id(),State.POSTED,user,note,operation);
+        if(sys!=null)sys.record("INVENTORY_ADJUST",operation,null,"COUNT",code,balance.locationId(),count.differenceQty());
         return code;
     }
 

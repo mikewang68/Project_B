@@ -1,0 +1,51 @@
+[
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/name",
+    "value": "api"
+  },
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/wms-unified@sha256:e97530558190c716738b19d426f8a3eed8e34bace7075e2d12132ac1727e5d3a"
+  },
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/wms-unified@sha256:6003cec8af4309469c22a6dceb80caec78cf0028f641ac952c9cd1149ab2174e"
+  },
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/env/21",
+    "value": {
+      "name": "WMS_SYS_SERVICE_TOKEN",
+      "valueFrom": {
+        "secretKeyRef": {
+          "name": "wms-sys-integration-token",
+          "key": "sys-service-token"
+        }
+      }
+    }
+  },
+  {
+    "op": "remove",
+    "path": "/spec/template/spec/containers/0/env/21"
+  },
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/env/20",
+    "value": {
+      "name": "WMS_SYS_BASE_URL",
+      "valueFrom": {
+        "secretKeyRef": {
+          "name": "wms-sys-integration-token",
+          "key": "sys-base-url"
+        }
+      }
+    }
+  },
+  {
+    "op": "remove",
+    "path": "/spec/template/spec/containers/0/env/20"
+  }
+]

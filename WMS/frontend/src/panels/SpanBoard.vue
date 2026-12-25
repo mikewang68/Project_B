@@ -58,7 +58,7 @@ const maxima=computed(()=>materials.map((_,i)=>Math.max(0,...spans.value.map(s=>
 const matched=computed(()=>spans.value.filter(s=>s.list.some(p=>hit.value.has(p.code))))
 const current=computed(()=>spans.value.find(s=>s.code===selected.value))
 const editing=ref(false)
-watch([selected,()=>props.board],()=>{editing.value=false})
+watch([selected,()=>props.board.revision,()=>props.board.preview],()=>{editing.value=false})
 const layout=computed(()=>props.board.layouts?.[selected.value])
 const columns=computed(()=>Math.max(1,Math.min(current.value?.list.length??0,layout.value?.columns??5)))
 const displaySlots=computed(()=>arrange(current.value?.list??[],columns.value,layout.value?.flow??'ROW'))

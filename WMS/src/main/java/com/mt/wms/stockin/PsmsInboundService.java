@@ -13,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class PsmsInboundService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.mt.wms.sys.SysEvents sys;
     private final PsmsInboundRepository repository;
     private final PsmsInboundSettings settings;
     private final PsmsJson json;
@@ -124,6 +126,7 @@ class PsmsInboundService {
         repository.confirm(row.id(),context.currentWarehouse().id(),context.currentWarehouse().code(),order);
         if(arrangement!=null)repository.saveArrangement(row.id(),arrangement,principal.userId());
         recorder.confirmed(repository.byOrder(order.id(),true).orElseThrow());
+        if(sys!=null)sys.record("TASK_ACCEPT",row.id(),row.taskId(),"STOCKIN_ORDER",order.orderCode(),null,null);
         return view(repository.byOrder(order.id(),false).orElseThrow(),true);
     }
     private java.util.Map<String,String> validateArrangement(PsmsInboundModels.ArrangementRequest request,
