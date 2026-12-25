@@ -1,4 +1,4 @@
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SafetyScreenView from './SafetyScreenView.vue'
 
@@ -57,6 +57,38 @@ describe('safety screen live refresh', () => {
 
     live.alert?.({ type: 'alert.changed' })
     expect(incident.scheduleRefresh).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('renders neutral pending state instead of 0 / 0 in BigScreenDeviceHealth when total is zero', async () => {
+    const { default: RealBigScreenDeviceHealth } = await vi.importActual<typeof import('@/components/screen/BigScreenDeviceHealth.vue')>(
+      '@/components/screen/BigScreenDeviceHealth.vue',
+    )
+    const wrapper = mount(RealBigScreenDeviceHealth, {
+      props: {
+        overview: {
+          onDuty: 6,
+          deviceOnline: 8,
+          deviceTotal: 8,
+          activeAlerts: 5,
+          processingAlerts: 4,
+          urgentAlerts: 1,
+          severeAlerts: 4,
+          closedRate: 25,
+          deviceHealth: [
+            { name: '摄像头', online: 0, total: 0, demo: false },
+            { name: '防碰撞设备', online: 4, total: 4, demo: false },
+          ],
+          riskTypeDistribution: [],
+        } as never,
+      },
+      global: { stubs: { ElIcon: { template: '<i><slot /></i>' } } },
+    })
+    const items = wrapper.findAll('.bs-health__item')
+    expect(items).toHaveLength(2)
+    expect(items[0]!.text()).toContain('待接入')
+    expect(items[0]!.text()).not.toContain('0 / 0')
+    expect(items[1]!.text()).toContain('4 / 4')
     wrapper.unmount()
   })
 })

@@ -32,6 +32,7 @@ import type { SnapMode } from '@/components/fence/fenceGeometry'
 import FencePolygon from './FencePolygon.vue'
 import SitePlanLayer from './SitePlanLayer.vue'
 import SafetyMap3DLayer from './SafetyMap3DLayer.vue'
+import type { Camera3DTelemetry } from './SafetyMap3DLayer.vue'
 import { fenceLabelAnchor, fenceMapLabel } from './fenceMapLabel'
 import type { FenceLabelAnchor } from './fenceMapLabel'
 
@@ -118,9 +119,15 @@ const { layers, toggleLayer, measuring, marks, measureText, measure, toggleMeasu
 const urlViewParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null
 const view25d = shallowRef(urlViewParam === '25d')
 const freeView3d = shallowRef(false)
+const camera3d = shallowRef<Camera3DTelemetry>({ zoomPct: 100, canZoomIn: true, canZoomOut: true })
 const canToggle25d = computed(() => !props.editing && !measuring.value)
 const effective25d = computed(() => view25d.value && canToggle25d.value)
-watch(effective25d, (active) => { if (!active) freeView3d.value = false })
+watch(effective25d, (active) => {
+  if (!active) {
+    freeView3d.value = false
+    camera3d.value = { zoomPct: 100, canZoomIn: true, canZoomOut: true }
+  }
+})
 function toggle25d() {
   if (!canToggle25d.value) return
   view25d.value = !view25d.value
@@ -455,6 +462,7 @@ function addPoint(event: MouseEvent): void {
           @select-fence="handleSelectFence3d"
           @clear-selection="localId = ''; emit('clearSelection')"
           @free-view-change="freeView3d = $event"
+          @camera-change="camera3d = $event"
         >
           <template #overlay="{ popupStyle: pStyle }">
             <slot name="overlay" :popup-style="pStyle" />
@@ -563,7 +571,18 @@ function addPoint(event: MouseEvent): void {
         </div>
       </div>
 
-      <MapControls :zoom="zoom" :max-zoom="maxZoom" :target="targetLabel" @step="handleStep" @reset="handleResetMap" @locate="handleLocate" />
+      <MapControls
+        :zoom="zoom"
+        :max-zoom="maxZoom"
+        :target="targetLabel"
+        :is-25d="effective25d"
+        :zoom-3d-pct="camera3d.zoomPct"
+        :can-zoom-in-3d="camera3d.canZoomIn"
+        :can-zoom-out-3d="camera3d.canZoomOut"
+        @step="handleStep"
+        @reset="handleResetMap"
+        @locate="handleLocate"
+      />
       <MapNavigator v-if="!hideNavigator" :risks-visible="layers.risks" :totals="totals" :data-available="dataAvailable" :people="people" :equipment="showEquipment ? equipment : []" :fences="fences" :area-code="areaCode"
         @choose="handleNavigate" @reset="handleResetMap" />
       <MapTools :layers="layers" :available="available" :expanded="expanded" :measuring="measuring"
@@ -603,7 +622,7 @@ function addPoint(event: MouseEvent): void {
       <div v-else-if="zoom === 1" class="map-gesture-hint">滚轮缩放 · 左键拖动</div>
       <MapSafetyInfo v-if="!measuring && (position || highlight?.context)" :position="position" :alert="highlight"
         :following="following" :playback="!!track.length" @focus="focusSafety" />
-      <div v-if="ruler" class="map-ruler" :style="{ width: `${ruler.pixels}px` }">{{ ruler.metres }} 米</div>
+      <div v-if="ruler && !effective25d" class="map-ruler" :style="{ width: `${ruler.pixels}px` }">{{ ruler.metres }} 米</div>
       <div class="map-cad-status"><b>{{ sitePlan.coordinateVersion }}</b><span>按图生成 · 待现场标定</span></div>
       <div v-if="!showInset && (people.length || !dataAvailable)" class="map-meta"><span v-if="dataAvailable"><i></i>地图数据</span><span v-else>刷新失败 · 保留上次位置</span><b>人员 {{ people.length }} · 围栏 {{ fences.length }}</b></div>
     </div>

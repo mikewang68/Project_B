@@ -49,6 +49,37 @@
   pointer-events: auto;
 }
 
+/* 避让偏移后的极细柔和 SVG 牵引线 */
+.map3d-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 4;
+}
+
+.map3d-leader line {
+  stroke: rgb(71 85 105 / 55%);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-dasharray: 2.5 2.5;
+}
+
+.map3d-leader circle {
+  fill: #fff;
+  stroke: rgb(71 85 105 / 72%);
+  stroke-width: 1.3;
+}
+
+.map3d-leader[data-tone="danger"] line { stroke: rgb(239 68 68 / 68%); }
+.map3d-leader[data-tone="danger"] circle { stroke: #ef4444; }
+.map3d-leader[data-tone="warning"] line { stroke: rgb(245 158 11 / 72%); }
+.map3d-leader[data-tone="warning"] circle { stroke: #f59e0b; }
+.map3d-leader[data-tone="info"] line { stroke: rgb(37 99 235 / 62%); }
+.map3d-leader[data-tone="info"] circle { stroke: #2563eb; }
+
 /* 站场地名标注（高德风格：清晰白边光晕，正对镜头不压扁） */
 .map3d-site-label {
   position: absolute;
@@ -79,17 +110,18 @@
 /* 围栏悬浮标签 */
 .map3d-fence-label {
   position: absolute;
-  transform: translate(-50%, -100%);
-  padding: 2px 7px;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid rgb(59 130 246 / 32%);
-  background: rgb(255 255 255 / 88%);
+  background: rgb(255 255 255 / 90%);
   color: #1e5aa8;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
   box-shadow: 0 3px 10px rgb(15 23 42 / 10%);
   backdrop-filter: blur(4px);
+  z-index: 8;
 }
 
 .map3d-fence-label.is-selected {
@@ -319,6 +351,22 @@
 }
 
 /* ==================== 深色安全大屏 2.5D 科技白模适配 ==================== */
+.map3d-layer[data-theme="dark"] .map3d-leader line {
+  stroke: rgb(148 163 184 / 58%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-leader circle {
+  fill: #0f1b2d;
+  stroke: rgb(148 163 184 / 82%);
+}
+
+.map3d-layer[data-theme="dark"] .map3d-leader[data-tone="danger"] line { stroke: rgb(248 113 113 / 78%); }
+.map3d-layer[data-theme="dark"] .map3d-leader[data-tone="danger"] circle { stroke: #f87171; }
+.map3d-layer[data-theme="dark"] .map3d-leader[data-tone="warning"] line { stroke: rgb(251 191 36 / 78%); }
+.map3d-layer[data-theme="dark"] .map3d-leader[data-tone="warning"] circle { stroke: #fbbf24; }
+.map3d-layer[data-theme="dark"] .map3d-leader[data-tone="info"] line { stroke: rgb(96 165 250 / 72%); }
+.map3d-layer[data-theme="dark"] .map3d-leader[data-tone="info"] circle { stroke: #60a5fa; }
+
 .map3d-layer[data-theme="dark"] .map3d-site-label {
   color: #b7d3f5;
   text-shadow: 0 1px 3px rgb(4 12 24 / 95%), 0 0 6px rgb(4 12 24 / 90%);

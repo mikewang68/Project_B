@@ -189,4 +189,38 @@ describe('loading area live presence', () => {
       wrapper.unmount()
     }
   })
+
+  it('prioritizes occupied fences and collapses idle fences behind a toggle button', async () => {
+    const manyFences: ZonePresence[] = [
+      { code: 'F-IDLE-1', name: '1# 箱变高压禁入围栏', kind: 'fence', personCount: 0, bufferCount: 0, fenceStatus: '已生效', fenceId: 'F-IDLE-1' },
+      { code: 'F-ACT-1', name: '水泥筒仓安全围栏', kind: 'fence', personCount: 2, bufferCount: 0, fenceStatus: '已生效', fenceId: 'F-ACT-1' },
+      { code: 'F-IDLE-2', name: '2# 箱变高压禁入围栏', kind: 'fence', personCount: 0, bufferCount: 0, fenceStatus: '已生效', fenceId: 'F-IDLE-2' },
+      { code: 'F-ACT-2', name: '1# 翻箱协同围栏', kind: 'fence', personCount: 1, bufferCount: 0, fenceStatus: '已生效', fenceId: 'F-ACT-2' },
+      { code: 'F-IDLE-3', name: '3# 箱变高压禁入围栏', kind: 'fence', personCount: 0, bufferCount: 0, fenceStatus: '已生效', fenceId: 'F-IDLE-3' },
+    ]
+    vi.mocked(zonesApi.presence).mockResolvedValue(manyFences)
+    const wrapper = mountPanel()
+    try {
+      await flushPromises()
+      // 默认仅展开有人围栏，按人数降序置顶
+      const initialItems = wrapper.findAll('.loading-area-list--fence li')
+      expect(initialItems).toHaveLength(2)
+      expect(initialItems[0]!.text()).toContain('水泥筒仓安全围栏')
+      expect(initialItems[1]!.text()).toContain('1# 翻箱协同围栏')
+
+      const toggle = wrapper.get('.loading-area-toggle-btn')
+      expect(toggle.text()).toContain('展开其余 3 处无人围栏')
+      expect(toggle.attributes('aria-expanded')).toBe('false')
+
+      await toggle.trigger('click')
+      expect(wrapper.findAll('.loading-area-list--fence li')).toHaveLength(5)
+      expect(toggle.text()).toContain('收起无人围栏')
+      expect(toggle.attributes('aria-expanded')).toBe('true')
+
+      await toggle.trigger('click')
+      expect(wrapper.findAll('.loading-area-list--fence li')).toHaveLength(2)
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

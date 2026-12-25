@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { Flag, Van, UserFilled } from '@element-plus/icons-vue'
 import { zonesApi } from '@/api/zones'
 import { useLiveStore } from '@/stores/live'
@@ -15,6 +15,7 @@ import type { ZonePresence, ZoneState } from '@/types/zone'
  */
 const zones = ref<ZoneState[]>([])
 const presence = ref<ZonePresence[]>([])
+const fencesExpanded = shallowRef(false)
 const liveStore = useLiveStore()
 let disposeLive: (() => void) | undefined
 let disposeReconnect: (() => void) | undefined
@@ -59,7 +60,21 @@ onUnmounted(() => {
 })
 
 const fixedAreas = computed<ZonePresence[]>(() => presence.value.filter((p) => p.kind === 'fixed'))
-const tempFences = computed<ZonePresence[]>(() => presence.value.filter((p) => p.kind === 'fence'))
+const tempFences = computed<ZonePresence[]>(() => {
+  const list = presence.value.filter((p) => p.kind === 'fence')
+  return [...list].sort((a, b) => {
+    const aActive = a.personCount > 0 || a.bufferCount > 0 ? 1 : 0
+    const bActive = b.personCount > 0 || b.bufferCount > 0 ? 1 : 0
+    if (bActive !== aActive) return bActive - aActive
+    return (b.personCount + b.bufferCount) - (a.personCount + a.bufferCount)
+  })
+})
+const activeTempFences = computed(() => tempFences.value.filter((f) => f.personCount > 0 || f.bufferCount > 0))
+const idleTempFenceCount = computed(() => tempFences.value.length - activeTempFences.value.length)
+const defaultFenceCount = computed(() => (activeTempFences.value.length > 0 ? activeTempFences.value.length : Math.min(4, tempFences.value.length)))
+const visibleTempFences = computed(() => (fencesExpanded.value ? tempFences.value : tempFences.value.slice(0, defaultFenceCount.value)))
+const hiddenTempFenceCount = computed(() => Math.max(0, tempFences.value.length - visibleTempFences.value.length))
+const canToggleTempFences = computed(() => tempFences.value.length > defaultFenceCount.value)
 const empty = computed(() => !fixedAreas.value.length && !tempFences.value.length && !rows.value.length)
 
 interface Row {
@@ -103,74 +118,257 @@ const rows = computed<Row[]>(() => zones.value.map((z) => {
         <h2>装卸区状态</h2>
         <p>实时在场：固定区域按人员坐标归区 · 已生效临时围栏按多边形判定</p>
       </div>
-    </header>
-    <ul class="loading-area-list">
-      <li v-for="area in fixedAreas" :key="area.code" :data-tone="area.personCount > 0 ? 'on' : 'off'">
-        <RouterLink class="loading-area-link" :to="{ path: '/people', query: { area: area.name } }" :title="`查看 ${area.name} 人员定位`">
-          <span class="loading-area-icon"><el-icon><UserFilled /></el-icon></span>
-          <div class="loading-area-main">
-            <b>{{ area.name }}</b>
-            <small>{{ area.personCount > 0 ? '人员在场' : '当前无人' }}</small>
-          </div>
-          <em>{{ area.personCount > 0 ? `${area.personCount} 人` : '无人' }}</em>
-        </RouterLink>
-      </li>
-      <li v-if="empty" class="loading-area-empty">暂无区域数据</li>
-    </ul>
-    <div v-if="tempFences.length" class="loading-area-fence-section">
-      <div class="loading-area-fence-title">
-        <el-icon><Flag /></el-icon>
-        <span>临时围栏 · 已生效</span>
+      <div v-if="fixedAreas.length || tempFences.length" class="loading-area-summary">
+        <span v-if="fixedAreas.length">作业区 <b>{{ fixedAreas.length }}</b></span>
+        <span v-if="tempFences.length">围栏 <b>{{ activeTempFences.length }}</b>/{{ tempFences.length }} 有人</span>
       </div>
-      <ul class="loading-area-list loading-area-list--fence">
-        <li v-for="fence in tempFences" :key="fence.code" data-tone="on">
-          <RouterLink class="loading-area-link" :to="fence.fenceId ? { path: '/fences', query: { fence: fence.fenceId } } : '/fences'">
-            <span class="loading-area-icon"><el-icon><Flag /></el-icon></span>
+    </header>
+
+    <div class="loading-area-body">
+      <ul class="loading-area-list loading-area-grid">
+        <li v-for="area in fixedAreas" :key="area.code" :data-tone="area.personCount > 0 ? 'on' : 'off'">
+          <RouterLink class="loading-area-link" :to="{ path: '/people', query: { area: area.name } }" :title="`查看 ${area.name} 人员定位`">
+            <span class="loading-area-icon"><el-icon><UserFilled /></el-icon></span>
             <div class="loading-area-main">
-              <b>{{ fence.name }}</b>
-              <small>
-                {{ fence.bufferCount > 0 ? `隔离带 ${fence.bufferCount} 人` : '核心区内' }}
-              </small>
+              <b>{{ area.name }}</b>
+              <small>{{ area.personCount > 0 ? '人员在场' : '当前无人' }}</small>
             </div>
-            <em>{{ fence.personCount > 0 ? `${fence.personCount} 人` : '无人' }}</em>
+            <em>{{ area.personCount > 0 ? `${area.personCount} 人` : '无人' }}</em>
           </RouterLink>
         </li>
+        <li v-if="empty" class="loading-area-empty">暂无区域数据</li>
       </ul>
-    </div>
-    <div v-if="rows.length" class="loading-area-device-section">
-      <div class="loading-area-device-title">设备上报</div>
-      <ul class="loading-area-list loading-area-list--device">
-        <li v-for="row in rows" :key="row.key" :data-tone="row.tone">
-          <div class="loading-area-main">
-            <b>{{ row.title }}</b>
-            <small>{{ row.sensor }} · {{ row.detail }}</small>
+
+      <div v-if="tempFences.length" class="loading-area-fence-section">
+        <div class="loading-area-fence-head">
+          <div class="loading-area-fence-title">
+            <el-icon><Flag /></el-icon>
+            <span>临时围栏 · 已生效</span>
+            <small class="loading-area-fence-stats">
+              共 {{ tempFences.length }} 处 · 有人 {{ activeTempFences.length }} · 无人 {{ idleTempFenceCount }}
+            </small>
           </div>
-          <em>{{ row.label }}</em>
-        </li>
-      </ul>
+          <button
+            v-if="canToggleTempFences"
+            type="button"
+            class="loading-area-toggle-btn"
+            :aria-expanded="fencesExpanded"
+            @click="fencesExpanded = !fencesExpanded"
+          >
+            {{ fencesExpanded ? '收起无人围栏 ▴' : `展开其余 ${hiddenTempFenceCount} 处无人围栏 ▾` }}
+          </button>
+        </div>
+        <ul class="loading-area-list loading-area-list--fence loading-area-grid">
+          <li
+            v-for="fence in visibleTempFences"
+            :key="fence.code"
+            :data-tone="fence.personCount > 0 || fence.bufferCount > 0 ? 'on' : 'off'"
+          >
+            <RouterLink class="loading-area-link" :to="fence.fenceId ? { path: '/fences', query: { fence: fence.fenceId } } : '/fences'">
+              <span class="loading-area-icon"><el-icon><Flag /></el-icon></span>
+              <div class="loading-area-main">
+                <b :title="fence.name">{{ fence.name }}</b>
+                <small>
+                  {{ fence.bufferCount > 0 ? `隔离带 ${fence.bufferCount} 人` : '核心区内' }}
+                </small>
+              </div>
+              <em>{{ fence.personCount > 0 ? `${fence.personCount} 人` : '无人' }}</em>
+            </RouterLink>
+          </li>
+        </ul>
+      </div>
+
+      <div v-if="rows.length" class="loading-area-device-section">
+        <div class="loading-area-device-title">设备上报</div>
+        <ul class="loading-area-list loading-area-list--device">
+          <li v-for="row in rows" :key="row.key" :data-tone="row.tone">
+            <div class="loading-area-main">
+              <b>{{ row.title }}</b>
+              <small>{{ row.sensor }} · {{ row.detail }}</small>
+            </div>
+            <em>{{ row.label }}</em>
+          </li>
+        </ul>
+      </div>
     </div>
   </article>
 </template>
 
 <style scoped>
-.loading-area-list { list-style: none; margin: 0; padding: 0 16px 10px; display: grid; gap: 8px; }
-.loading-area-list li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
-  background: rgba(148, 163, 184, 0.08); }
-.loading-area-link { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.loading-area-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+.loading-area-summary b {
+  color: var(--app-text-title);
+  font-variant-numeric: tabular-nums;
+}
+.loading-area-body {
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.loading-area-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.loading-area-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.loading-area-list--device {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+.loading-area-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid #eef2f7;
+  background: #f8fafc;
+  transition: border-color .16s ease, background-color .16s ease;
+}
+.loading-area-list li[data-tone='on'] {
+  border-color: rgb(103 194 58 / 22%);
+  background: rgb(240 249 235 / 55%);
+}
+.loading-area-list li:hover {
+  border-color: #c6e2ff;
+  background: #f5faff;
+}
+.loading-area-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
 .loading-area-link:hover b { color: var(--color-primary); }
-.loading-area-icon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
-  border-radius: 9px; background: rgba(148, 163, 184, 0.16); font-size: 18px; }
-.loading-area-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.loading-area-main b { font-size: 14px; }
-.loading-area-main small { font-size: 12px; opacity: 0.72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.loading-area-list em { font-style: normal; font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
-.loading-area-list li[data-tone='on'] em { color: #0f9d58; background: rgba(15, 157, 88, 0.12); }
-.loading-area-list li[data-tone='off'] em { color: #64748b; background: rgba(100, 116, 139, 0.12); }
-.loading-area-list li[data-tone='unknown'] em { color: #b45309; background: rgba(180, 83, 9, 0.12); }
-.loading-area-empty { justify-content: center; opacity: 0.6; font-size: 13px; }
-.loading-area-fence-section { padding: 4px 16px 0; }
+.loading-area-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  background: rgb(148 163 184 / 15%);
+  color: var(--app-text-regular);
+  font-size: 15px;
+}
+.loading-area-list li[data-tone='on'] .loading-area-icon {
+  background: rgb(103 194 58 / 16%);
+  color: #3d8b1c;
+}
+.loading-area-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.loading-area-main b {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--app-text-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loading-area-main small {
+  font-size: 11.5px;
+  color: var(--color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loading-area-list em {
+  flex: none;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.loading-area-list li[data-tone='on'] em { color: #0f9d58; background: rgb(15 157 88 / 13%); }
+.loading-area-list li[data-tone='off'] em { color: #64748b; background: rgb(100 116 139 / 11%); }
+.loading-area-list li[data-tone='unknown'] em { color: #b45309; background: rgb(180 83 9 / 12%); }
+.loading-area-empty {
+  grid-column: 1 / -1;
+  justify-content: center;
+  opacity: .65;
+  font-size: 13px;
+}
+.loading-area-fence-section {
+  padding-top: 10px;
+  border-top: 1px solid #ebeef5;
+}
+.loading-area-fence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
 .loading-area-fence-title,
-.loading-area-device-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
-  color: rgba(148, 163, 184, 0.9); padding: 6px 0 2px; letter-spacing: 0.04em; }
-.loading-area-device-section { padding: 2px 0 6px; }
+.loading-area-device-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--app-text-regular);
+}
+.loading-area-fence-stats {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.loading-area-toggle-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid #d9ecff;
+  border-radius: 999px;
+  background: #f3f9ff;
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color .16s ease, border-color .16s ease;
+}
+.loading-area-toggle-btn:hover {
+  border-color: var(--color-primary);
+  background: #ecf5ff;
+}
+.loading-area-device-section {
+  padding-top: 10px;
+  border-top: 1px solid #ebeef5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 1480px) {
+  .loading-area-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1024px) {
+  .loading-area-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .loading-area-grid { grid-template-columns: 1fr; }
+}
 </style>

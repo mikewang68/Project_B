@@ -1,0 +1,260 @@
+import * as THREE from 'three'
+import { describe, expect, it, vi } from 'vitest'
+import type { EquipmentPoint, MapCollisionPair, PersonnelPoint } from '@/types/overview'
+import type { FenceRecord } from '@/types/fence'
+import {
+  estimateTextWidth,
+  layout3DAnnotations,
+  shouldShowPersonName,
+} from './labelLayout3d'
+import type { BusinessLabelInput, StaticLabelInput } from './labelLayout3d'
+import { buildSitePlan3DGroup, disposeObject3D } from './sitePlan3dGeometry'
+import {
+  buildDynamicEntities3DGroup,
+  buildFences3DGroup,
+} from './fence3dBuilder'
+
+function boxesOverlap(
+  a: { x: number; y: number; halfW: number; halfH: number; offsetY?: number },
+  b: { x: number; y: number; halfW: number; halfH: number; offsetY?: number },
+): boolean {
+  const ay = a.y + (a.offsetY ?? 0)
+  const by = b.y + (b.offsetY ?? 0)
+  return (
+    a.x - a.halfW < b.x + b.halfW
+    && a.x + a.halfW > b.x - b.halfW
+    && ay - a.halfH < by + b.halfH
+    && ay + a.halfH > by - b.halfH
+  )
+}
+
+describe('2.5D screen-space annotation layout', () => {
+  it('separates coincident business markers (person + vehicle + distance + active fence) with zero overlap and emits leader lines', () => {
+    const business: BusinessLabelInput[] = [
+      { id: 'person:P-005', kind: 'person', anchorX: 460, anchorY: 300, halfW: 16, halfH: 16, priority: 82, tone: 'normal' },
+      { id: 'equip:VEH-07', kind: 'equip', anchorX: 460, anchorY: 296, halfW: 40, halfH: 14, priority: 76, tone: 'normal' },
+      { id: 'pair:VEH-07:TIP-02', kind: 'pair', anchorX: 455, anchorY: 312, halfW: 38, halfH: 13, priority: 71, tone: 'normal' },
+      { id: 'fence:FENCE-TIPPER-02', kind: 'fence', anchorX: 458, anchorY: 316, halfW: 78, halfH: 12, priority: 67, tone: 'danger' },
+      { id: 'equip:TIP-02', kind: 'equip', anchorX: 452, anchorY: 326, halfW: 38, halfH: 14, priority: 76, tone: 'normal' },
+    ]
+
+    const result = layout3DAnnotations(business, [], { width: 960, height: 540 })
+    expect(result.business.size).toBe(5)
+
+    // Verify pairwise zero overlap across all 5 resolved boxes
+    const placed = business.map((item) => {
+      const pos = result.business.get(item.id)!
+      return { id: item.id, x: pos.x, y: pos.y, halfW: item.halfW, halfH: item.halfH }
+    })
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        expect(boxesOverlap(placed[i]!, placed[j]!)).toBe(false)
+      }
+    }
+
+    // Displaced items should emit subtle leader lines back to their true 3D anchor
+    expect(result.leaders.length).toBeGreaterThanOrEqual(3)
+    for (const line of result.leaders) {
+      expect(Math.hypot(line.x2 - line.x1, line.y2 - line.y1)).toBeGreaterThanOrEqual(12)
+    }
+  })
+
+  it('auto-hides static labels that would clip viewport edges and clamps near-edge business labels safely inside', () => {
+    const business: BusinessLabelInput[] = [
+      { id: 'equip:EDGE-OK', kind: 'equip', anchorX: 20, anchorY: 260, halfW: 44, halfH: 14, priority: 86, tone: 'danger' },
+      { id: 'fence:OFFSCREEN', kind: 'fence', anchorX: -12, anchorY: 260, halfW: 68, halfH: 12, priority: 67, tone: 'danger' },
+    ]
+    const statics: StaticLabelInput[] = [
+      { id: 'site:clipped-right', anchorX: 945, anchorY: 200, halfW: 40, halfH: 10 },
+      { id: 'site:clipped-top', anchorX: 480, anchorY: 30, halfW: 36, halfH: 10 },
+      { id: 'site:inside', anchorX: 480, anchorY: 220, halfW: 36, halfH: 10 },
+    ]
+
+    const result = layout3DAnnotations(business, statics, { width: 960, height: 540, left: 14, right: 14, top: 56, bottom: 54 })
+    // Offscreen anchor is dropped rather than dragged into view
+    expect(result.business.has('fence:OFFSCREEN')).toBe(false)
+    // Near-edge visible anchor is clamped safely inside [14 + 44, ...]
+    const clamped = result.business.get('equip:EDGE-OK')!
+    expect(clamped.x).toBeGreaterThanOrEqual(58)
+    // Clipped static labels are hidden; safe interior static label stays visible
+    expect(result.visibleStaticIds.has('site:clipped-right')).toBe(false)
+    expect(result.visibleStaticIds.has('site:clipped-top')).toBe(false)
+    expect(result.visibleStaticIds.has('site:inside')).toBe(true)
+  })
+
+  it('hides normal personnel nameplates at far zoom while always keeping risk, selected, hovered, or close-zoom names', () => {
+    expect(shouldShowPersonName({ personId: 'P-1', state: 'normal', camDist: 62 })).toBe(false)
+    expect(shouldShowPersonName({ personId: 'P-1', state: 'danger', camDist: 62 })).toBe(true)
+    expect(shouldShowPersonName({ personId: 'P-1', state: 'warning', camDist: 62 })).toBe(true)
+    expect(shouldShowPersonName({ personId: 'P-1', state: 'normal', selectedPersonId: 'P-1', camDist: 62 })).toBe(true)
+    expect(shouldShowPersonName({ personId: 'P-1', state: 'normal', hoveredPersonId: 'P-1', camDist: 62 })).toBe(true)
+    expect(shouldShowPersonName({ personId: 'P-1', state: 'normal', camDist: 38 })).toBe(true)
+    expect(estimateTextWidth('钢筋仓库', 12)).toBeGreaterThan(estimateTextWidth('VEH-08', 11.5))
+  })
+})
+
+describe('2.5D Three.js models, elevation gauge, and resource disposal', () => {
+  function mockCanvas2D() {
+    const grad = { addColorStop: vi.fn() }
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      fillRect: vi.fn(),
+      clearRect: vi.fn(),
+      strokeRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      createLinearGradient: vi.fn(() => grad),
+      createRadialGradient: vi.fn(() => grad),
+    }
+    return vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  }
+
+  it('builds site plan 3D groups for light & dark themes and disposes every geometry, material, and owned texture', () => {
+    const ctxSpy = mockCanvas2D()
+    try {
+      for (const theme of ['light', 'dark'] as const) {
+        const group = buildSitePlan3DGroup(theme)
+        const geomSpies: Array<ReturnType<typeof vi.spyOn>> = []
+        const matSpies: Array<ReturnType<typeof vi.spyOn>> = []
+        const texSpies: Array<ReturnType<typeof vi.spyOn>> = []
+        const seenGeom = new Set<THREE.BufferGeometry>()
+        const seenMat = new Set<THREE.Material>()
+        const seenTex = new Set<THREE.Texture>()
+
+        group.traverse((child) => {
+          const mesh = child as THREE.Mesh
+          if (mesh.geometry && !seenGeom.has(mesh.geometry)) {
+            seenGeom.add(mesh.geometry)
+            geomSpies.push(vi.spyOn(mesh.geometry, 'dispose'))
+          }
+          const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+          for (const m of mats) {
+            if (!seenMat.has(m)) {
+              seenMat.add(m)
+              matSpies.push(vi.spyOn(m, 'dispose'))
+            }
+            const map = (m as THREE.MeshStandardMaterial).map
+            if (map && !seenTex.has(map)) {
+              seenTex.add(map)
+              texSpies.push(vi.spyOn(map, 'dispose'))
+            }
+          }
+        })
+
+        expect(seenGeom.size).toBeGreaterThan(20)
+        // 验证离屏 Canvas 程序化立面与接触阴影贴图全部生成并挂载
+        expect(seenTex.size).toBeGreaterThanOrEqual(5)
+
+        disposeObject3D(group)
+
+        for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1)
+        for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1)
+        for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(1)
+      }
+    } finally {
+      ctxSpy.mockRestore()
+    }
+  })
+
+  it('builds 3D truck, tipper, crane spreader, and vertical clearance gauge and disposes cleanly without touching shared textures', () => {
+    const ctxSpy = mockCanvas2D()
+    try {
+      const people: PersonnelPoint[] = [
+        { id: 'P-1', name: '李娜', team: '安全组', status: '在线', battery: 90, area: '装卸区 A', risk: '正常', state: 'normal', x: 42, y: 44 },
+      ]
+      const equipment: EquipmentPoint[] = [
+        { id: 'CRANE-01', name: '龙门吊 01', type: 'crane', state: 'normal', x: 32.8, y: 57.6 },
+        { id: 'VEH-08', name: '转运车辆 08', type: 'vehicle', state: 'danger', x: 38.4, y: 39.2 },
+        { id: 'TIP-02', name: '翻箱机 02', type: 'tipper', state: 'normal', x: 41.7, y: 86.5 },
+      ]
+      const pairs: MapCollisionPair[] = [
+        {
+          id: 'VEH-08:CRANE-01',
+          fromId: 'VEH-08',
+          toId: 'CRANE-01',
+          distance: 6.2,
+          risk: '高空错层',
+          state: 'mitigated',
+          radarDown: false,
+          hookHeight: 9.2,
+          vehicleHeight: 3.6,
+          verticalClearance: 5.6,
+          mitigationCode: 'HEIGHT_CLEAR',
+        },
+      ]
+
+      const dynamicGroup = buildDynamicEntities3DGroup({
+        people,
+        showPeople: true,
+        equipment,
+        showEquipment: true,
+        collisionPairs: pairs,
+        showCollision: true,
+        track: [{ x: 30, y: 50, time: '10:00' }, { x: 35, y: 55, time: '10:01' }],
+        trackIndex: 1,
+        showTrack: true,
+        theme: 'light',
+      })
+
+      let meshCount = 0
+      let lineCount = 0
+      const texSpies: Array<ReturnType<typeof vi.spyOn>> = []
+      const seenTex = new Set<THREE.Texture>()
+      dynamicGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          meshCount++
+          const mat = (obj as THREE.Mesh).material
+          const mats = Array.isArray(mat) ? mat : mat ? [mat] : []
+          for (const m of mats) {
+            const map = (m as THREE.MeshStandardMaterial).map
+            if (map && !seenTex.has(map)) {
+              seenTex.add(map)
+              texSpies.push(vi.spyOn(map, 'dispose'))
+            }
+          }
+        }
+        if ((obj as THREE.Line).isLine) lineCount++
+      })
+      expect(meshCount).toBeGreaterThanOrEqual(20)
+      expect(lineCount).toBeGreaterThanOrEqual(10)
+      expect(seenTex.size).toBeGreaterThanOrEqual(2)
+      disposeObject3D(dynamicGroup)
+      for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(1)
+
+      // Shared curtain texture on fences must NOT be disposed by disposeObject3D
+      const sharedTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+      sharedTex.userData = { shared: true }
+      const sharedDispose = vi.spyOn(sharedTex, 'dispose')
+
+      const fence: FenceRecord = {
+        id: 'FENCE-TIPPER-02',
+        name: '2# 翻箱协同电子围栏',
+        kind: '设备区域',
+        tone: 'danger',
+        dynamicActive: true,
+        area: '翻箱机区',
+        version: 'v1.0',
+        status: '已生效',
+        effectiveAt: '',
+        expiresAt: '',
+        teams: '',
+        approver: '',
+        edgeSynced: 4,
+        edgeTotal: 4,
+        polygon: [{ x: 41, y: 85 }, { x: 43, y: 85 }, { x: 43, y: 88 }, { x: 41, y: 88 }],
+        nodes: [],
+      }
+      const fencesGroup = buildFences3DGroup([fence], '', 'dark', sharedTex)
+      disposeObject3D(fencesGroup)
+      expect(sharedDispose).not.toHaveBeenCalled()
+      sharedTex.dispose()
+    } finally {
+      ctxSpy.mockRestore()
+    }
+  })
+})

@@ -51,5 +51,5 @@ watch(() => props.incident?.id, () => {
 
 <style scoped>
 /* 定位后让出中间的地图和右侧事件列表，保留独立的确认已读操作。 */
-.bs-critical.is-viewing-map { right: auto; left: 28px; }
+.bs-critical.is-viewing-map { right: auto; left: 28px; top: auto; bottom: 28px; }
 </style>

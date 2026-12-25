@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Component } from 'vue'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   label: string
   value: string | number
   suffix?: string
@@ -16,6 +17,8 @@ withDefaults(defineProps<{
   variant: 'default',
   progress: 0,
 })
+
+const clampedProgress = computed(() => Math.max(8, Math.min(100, props.progress || (props.variant === 'default' ? 62 : 18))))
 </script>
 
 <template>
@@ -26,8 +29,11 @@ withDefaults(defineProps<{
     </div>
     <small>{{ label }}</small>
     <div class="safety-stat-card__value"><strong>{{ value }}</strong><em>{{ suffix }}</em></div>
-    <div v-if="variant === 'progress'" class="stat-progress"><i :style="{ width: `${progress}%` }"></i></div>
-    <div v-else-if="variant === 'signal'" class="stat-signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-    <span v-else-if="variant === 'risk'" class="stat-risk-line"></span>
+    <div class="safety-stat-card__foot">
+      <div v-if="variant === 'signal'" class="stat-signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div v-else class="stat-progress" :data-tone="tone" aria-hidden="true">
+        <i :style="{ width: `${variant === 'progress' ? progress : clampedProgress}%` }"></i>
+      </div>
+    </div>
   </article>
 </template>

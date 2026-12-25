@@ -1,7 +1,10 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SafetyOverview from './SafetyOverview.vue'
+import DeviceHealth from './DeviceHealth.vue'
+import SafetyStatCard from './SafetyStatCard.vue'
 import { overviewApi } from '@/api/overview'
+import { Clock } from '@element-plus/icons-vue'
 
 vi.mock('@/api/overview', () => ({
   overviewApi: {
@@ -80,5 +83,39 @@ describe('safety overview backed by overview api', () => {
     const wrapper = mountOverview()
     await flushPromises()
     expect(wrapper.find('[data-test="toggle-risk"]').exists()).toBe(false)
+  })
+})
+
+describe('DeviceHealth & SafetyStatCard visual states', () => {
+  it('renders friendly pending badge instead of 0 / 0 when device total is zero', () => {
+    const wrapper = mount(DeviceHealth, {
+      props: {
+        demo: false,
+        items: [
+          { label: '摄像头', online: 0, total: 0 },
+          { label: '防碰撞设备', online: 4, total: 4 },
+        ],
+      },
+      global: {
+        stubs: {
+          RouterLink: { template: '<a><slot /></a>' },
+          ElIcon: { template: '<i><slot /></i>' },
+        },
+      },
+    })
+    const rows = wrapper.findAll('.device-health-row')
+    expect(rows[0]!.text()).toContain('待接入')
+    expect(rows[0]!.text()).toContain('暂未接入设备')
+    expect(rows[0]!.text()).not.toContain('0 / 0')
+    expect(rows[1]!.text()).toContain('4')
+    expect(rows[1]!.text()).toContain('/ 4')
+  })
+
+  it('renders uniform bottom bar footer across default and risk stat cards', () => {
+    const wrapper = mount(SafetyStatCard, {
+      props: { label: '处置中', value: 4, suffix: '条', note: '其中 1 条紧急', icon: Clock, tone: 'amber', variant: 'default', progress: 44 },
+      global: { stubs: { ElIcon: { template: '<i><slot /></i>' } } },
+    })
+    expect(wrapper.find('.safety-stat-card__foot .stat-progress').exists()).toBe(true)
   })
 })

@@ -22,6 +22,17 @@ import {
   buildFences3DGroup,
   createLightCurtainTexture,
 } from './map3d/fence3dBuilder'
+import {
+  estimateTextWidth,
+  layout3DAnnotations,
+  shouldShowPersonName,
+} from './map3d/labelLayout3d'
+import type {
+  BusinessLabelInput,
+  LeaderLine,
+  LeaderTone,
+  StaticLabelInput,
+} from './map3d/labelLayout3d'
 
 interface Props {
   theme?: Map3DTheme
@@ -61,6 +72,12 @@ const props = withDefaults(defineProps<Props>(), {
   showOverlay: false,
 })
 
+export interface Camera3DTelemetry {
+  zoomPct: number
+  canZoomIn: boolean
+  canZoomOut: boolean
+}
+
 const emit = defineEmits<{
   selectPerson: [person: PersonnelPoint]
   selectEquipment: [equipment: EquipmentPoint]
@@ -68,6 +85,7 @@ const emit = defineEmits<{
   selectFence: [fence: FenceRecord]
   clearSelection: []
   freeViewChange: [active: boolean]
+  cameraChange: [telemetry: Camera3DTelemetry]
 }>()
 
 defineSlots<{
@@ -81,6 +99,13 @@ const webglReady = shallowRef(true)
 const azimuthDeg = shallowRef(-18)
 const lowPitchMode = shallowRef(false)
 const freeView = shallowRef(false)
+const hoveredPersonId = shallowRef('')
+function setHoveredPerson(id: string) {
+  hoveredPersonId.value = id
+}
+function clearHoveredPerson(id: string) {
+  if (hoveredPersonId.value === id) hoveredPersonId.value = ''
+}
 const viewportSize = shallowRef({ width: 960, height: 540 })
 
 interface ProjectedPoint {
@@ -104,6 +129,7 @@ interface ProjectedFenceLabel extends ProjectedPoint {
 interface ProjectedPerson extends ProjectedPoint {
   person: PersonnelPoint
   selected: boolean
+  showName: boolean
 }
 
 interface ProjectedEquipment extends ProjectedPoint {
@@ -123,11 +149,14 @@ const projectedFences = shallowRef<ProjectedFenceLabel[]>([])
 const projectedPeople = shallowRef<ProjectedPerson[]>([])
 const projectedEquipment = shallowRef<ProjectedEquipment[]>([])
 const projectedPairs = shallowRef<ProjectedPair[]>([])
+const projectedLeaders = shallowRef<LeaderLine[]>([])
 const popupStyle3d = shallowRef<{ left: string; top: string }>({ left: '16px', top: '16px' })
 
 // 默认高德 2.5D 黄金斜俯视角：中心落在主作业区（仓库/筒仓/翻箱/门吊），微微偏航同时露出建筑正面与侧面
 const DEFAULT_TARGET = new THREE.Vector3(-4.0, 0, -0.2)
 const DEFAULT_CAMERA_POS = new THREE.Vector3(-22.5, 38.0, 46.5)
+const DEFAULT_CAM_DIST = DEFAULT_CAMERA_POS.distanceTo(DEFAULT_TARGET)
+let lastTelemetryKey = ''
 
 // 非响应式 Three.js 实例句柄
 let renderer: THREE.WebGLRenderer | null = null
@@ -190,8 +219,62 @@ function projectWorld(x: number, y: number, z: number): ProjectedPoint {
   const sx = (projVec.x * 0.5 + 0.5) * w
   const sy = (-projVec.y * 0.5 + 0.5) * h
   const inFront = projVec.z >= -1 && projVec.z <= 1
-  const inBounds = sx >= -60 && sx <= w + 60 && sy >= -40 && sy <= h + 40
+  const inBounds = sx >= 4 && sx <= w - 4 && sy >= 4 && sy <= h - 4
   return { x: sx, y: sy, visible: inFront && inBounds }
+}
+
+function leaderToneOf(state: string): LeaderTone {
+  if (state === 'danger') return 'danger'
+  if (state === 'warning' || state === 'uncertain') return 'warning'
+  if (state === 'mitigated') return 'info'
+  return 'normal'
+}
+
+/** 计算 3D 围栏在当前视口内的合理锚点（大跨度动态围栏取多边形质心或最居中的可见边点，杜绝贴边半截字）。 */
+function resolveFence3DAnchor(fence: FenceRecord, elev: number, dynamicOrSelected: boolean): ProjectedPoint | null {
+  const w = viewportSize.value.width
+  const h = viewportSize.value.height
+  const cxView = w / 2
+  const cyView = h / 2
+
+  if (fence.polygon.length >= 3 && dynamicOrSelected) {
+    let sx = 0
+    let sy = 0
+    for (const pt of fence.polygon) {
+      sx += pt.x
+      sy += pt.y
+    }
+    const [cxW, czW] = pctToWorld(sx / fence.polygon.length, sy / fence.polygon.length)
+    const centerProj = projectWorld(cxW, elev, czW)
+    if (centerProj.visible && centerProj.x >= 28 && centerProj.x <= w - 28 && centerProj.y >= 56 && centerProj.y <= h - 56) {
+      return centerProj
+    }
+    // 质心不在安全区内时，在围栏多边形顶点及边中点里择优取最居中可见点
+    let best: ProjectedPoint | null = null
+    let bestScore = Infinity
+    for (let i = 0; i < fence.polygon.length; i++) {
+      const a = fence.polygon[i]!
+      const b = fence.polygon[(i + 1) % fence.polygon.length]!
+      const samples = [a, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }]
+      for (const s of samples) {
+        const [wx, wz] = pctToWorld(s.x, s.y)
+        const p = projectWorld(wx, elev, wz)
+        if (!p.visible || p.x < 28 || p.x > w - 28 || p.y < 56 || p.y > h - 56) continue
+        const score = Math.hypot(p.x - cxView, p.y - cyView)
+        if (score < bestScore) {
+          bestScore = score
+          best = p
+        }
+      }
+    }
+    if (best) return best
+  }
+
+  const anchor = fenceLabelAnchor(fence)
+  if (!anchor) return null
+  const [wx, wz] = pctToWorld(anchor.x, anchor.y)
+  const p = projectWorld(wx, elev, wz)
+  return p.visible ? p : null
 }
 
 function updateProjections() {
@@ -199,36 +282,65 @@ function updateProjections() {
   camera.updateMatrixWorld()
   const camDist = camera.position.distanceTo(controls.target)
 
-  // 更新指北针偏航角
+  // 更新指北针偏航角与 3D 视距比例遥测
   const dx = camera.position.x - controls.target.x
   const dz = camera.position.z - controls.target.z
   azimuthDeg.value = Math.round((Math.atan2(dx, dz) * 180) / Math.PI)
 
-  // 屏幕空间简易避让盒（高优先级：人员/设备/碰撞距离 > 动态禁区/选中围栏 > 地名标注，避免叠字）
-  const occupied: Array<{ l: number; t: number; r: number; b: number }> = []
-  const overlaps = (l: number, t: number, r: number, b: number) =>
-    occupied.some(o => l < o.r && r > o.l && t < o.b && b > o.t)
-  const reserve = (cx: number, cy: number, halfW: number, halfH: number) => {
-    occupied.push({ l: cx - halfW, t: cy - halfH, r: cx + halfW, b: cy + halfH })
+  const minD = freeView.value ? 6 : 14
+  const maxD = freeView.value ? 170 : 135
+  const zoomPct = Math.max(25, Math.min(900, Math.round((DEFAULT_CAM_DIST / Math.max(6, camDist)) * 100)))
+  const canZoomIn = camDist > minD + 0.6
+  const canZoomOut = camDist < maxD - 0.6
+  const telemetryKey = `${zoomPct}:${canZoomIn}:${canZoomOut}`
+  if (telemetryKey !== lastTelemetryKey) {
+    lastTelemetryKey = telemetryKey
+    emit('cameraChange', { zoomPct, canZoomIn, canZoomOut })
   }
 
-  // 1. 人员悬浮立式头像（紧贴地面锚柱顶，拖拽旋转 1:1 锁定不漂移）
+  const businessInputs: BusinessLabelInput[] = []
+  const staticInputs: StaticLabelInput[] = []
+
+  const peopleDraft = new Map<string, { person: PersonnelPoint; selected: boolean; showName: boolean }>()
+  const equipDraft = new Map<string, { equipment: EquipmentPoint; selected: boolean; highlighted: boolean; heightBadge: string }>()
+  const pairDraft = new Map<string, { pair: MapCollisionPair; label: string }>()
+  const dynamicFenceDraft = new Map<string, { fence: FenceRecord; selected: boolean; dynamicActive: boolean }>()
+  const regularFenceDraft = new Map<string, { fence: FenceRecord; x: number; y: number }>()
+  const siteLabelDraft = new Map<string, { key: string; text: string; level: string; x: number; y: number }>()
+
+  // 1. 人员悬浮立式头像（远视距仅显头像，告警/选中/悬停或拉近镜头后展示姓名牌）
   if (props.showPeople) {
-    const list: ProjectedPerson[] = []
     for (const person of props.people) {
       const [wx, wz] = pctToWorld(person.x, person.y)
-      const p = projectWorld(wx, 0.68, wz)
-      if (p.visible) {
-        list.push({ ...p, person, selected: person.id === props.selectedPersonId })
-        reserve(p.x, p.y + 8, 28, 26)
-      }
+      const p = projectWorld(wx, 0.72, wz)
+      if (!p.visible) continue
+      const selected = person.id === props.selectedPersonId
+      const showName = shouldShowPersonName({
+        personId: person.id,
+        state: person.state,
+        selectedPersonId: props.selectedPersonId,
+        hoveredPersonId: hoveredPersonId.value,
+        camDist,
+      })
+      const id = `person:${person.id}`
+      peopleDraft.set(id, { person, selected, showName })
+      const nameHalfW = showName ? Math.max(18, Math.ceil(estimateTextWidth(person.name, 11) / 2) + 8) : 16
+      businessInputs.push({
+        id,
+        kind: 'person',
+        anchorX: p.x,
+        anchorY: p.y,
+        halfW: nameHalfW,
+        halfH: showName ? 25 : 16,
+        boxOffsetY: showName ? 9 : 0,
+        priority: selected ? 100 : (person.state === 'danger' ? 92 : person.state === 'warning' ? 88 : 82),
+        tone: leaderToneOf(person.state),
+        leaderThresholdPx: 14,
+      })
     }
-    projectedPeople.value = list
-  } else {
-    projectedPeople.value = []
   }
 
-  // 2. 设备悬浮立式图标 + 吊钩高度徽标（高优先级）
+  // 2. 设备悬浮立式徽标 + 吊钩高度徽标
   const hookMap = new Map<string, number>()
   for (const pair of props.collisionPairs) {
     if (pair.hookHeight !== undefined) {
@@ -237,58 +349,68 @@ function updateProjections() {
     }
   }
   if (props.showEquipment) {
-    const list: ProjectedEquipment[] = []
     for (const eq of props.equipment) {
       const [wx, wz] = pctToWorld(eq.x, eq.y)
-      const elev = eq.type === 'crane' ? 15 * METRE_TO_WORLD_Y + 0.55 : 1.05
+      const elev = eq.type === 'crane' ? 15 * METRE_TO_WORLD_Y + 0.65 : 1.35
       const p = projectWorld(wx, elev, wz)
-      if (p.visible) {
-        const hook = eq.type === 'crane' ? hookMap.get(eq.id) : undefined
-        const heightBadge = hook !== undefined ? `钩高 ${hook.toFixed(1)}m` : ''
-        list.push({
-          ...p,
-          equipment: eq,
-          selected: eq.id === props.selectedEquipmentId,
-          highlighted: highlightedSet.value.has(eq.id),
-          heightBadge,
-        })
-        reserve(p.x, p.y, heightBadge ? 64 : 40, 15)
-      }
+      if (!p.visible) continue
+      const hook = eq.type === 'crane' ? hookMap.get(eq.id) : undefined
+      const heightBadge = hook !== undefined ? `钩高 ${hook.toFixed(1)}m` : ''
+      const selected = eq.id === props.selectedEquipmentId
+      const highlighted = highlightedSet.value.has(eq.id)
+      const id = `equip:${eq.id}`
+      equipDraft.set(id, { equipment: eq, selected, highlighted, heightBadge })
+      const textW = estimateTextWidth(eq.id, 11.5) + (heightBadge ? estimateTextWidth(heightBadge, 11) + 12 : 0)
+      const halfW = Math.max(36, Math.ceil(textW / 2) + 16)
+      businessInputs.push({
+        id,
+        kind: 'equip',
+        anchorX: p.x,
+        anchorY: p.y,
+        halfW,
+        halfH: 14,
+        priority: selected ? 99 : (eq.state === 'danger' ? 90 : eq.state === 'warning' ? 86 : 76),
+        tone: leaderToneOf(eq.state),
+        leaderThresholdPx: 12,
+      })
     }
-    projectedEquipment.value = list
-  } else {
-    projectedEquipment.value = []
   }
 
   // 3. 防碰撞距离胶囊
   if (props.showEquipment && props.showCollision && props.collisionPairs.length) {
     const eqMap = new Map(props.equipment.map(e => [e.id, e]))
-    const list: ProjectedPair[] = []
     for (const pair of props.collisionPairs) {
       const a = eqMap.get(pair.fromId)
       const b = eqMap.get(pair.toId)
       if (!a || !b) continue
       const [ax, az] = pctToWorld(a.x, a.y)
       const [bx, bz] = pctToWorld(b.x, b.y)
-      const ay = a.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : 0.78
-      const by = b.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : 0.78
+      const ay = a.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : (pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y
+      const by = b.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : (pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y
       const p = projectWorld((ax + bx) / 2, Math.max(ay, by) + 1.05, (az + bz) / 2)
-      if (p.visible) {
-        const distText = pair.distance !== undefined ? `${pair.distance.toFixed(1)}m` : pair.risk
-        const clearText = pair.verticalClearance !== undefined ? ` · 净空 ${pair.verticalClearance.toFixed(1)}m` : ''
-        const label = `${distText}${clearText}`
-        list.push({ ...p, pair, label })
-        reserve(p.x, p.y, 58, 14)
-      }
+      if (!p.visible) continue
+      const distText = pair.distance !== undefined ? `${pair.distance.toFixed(1)}m` : pair.risk
+      const clearText = pair.verticalClearance !== undefined ? ` · 净空 ${pair.verticalClearance.toFixed(1)}m` : ''
+      const label = `${distText}${clearText}`
+      const id = `pair:${pair.id}`
+      pairDraft.set(id, { pair, label })
+      const halfW = Math.max(32, Math.ceil(estimateTextWidth(label, 11.5) / 2) + 15)
+      businessInputs.push({
+        id,
+        kind: 'pair',
+        anchorX: p.x,
+        anchorY: p.y,
+        halfW,
+        halfH: 13,
+        priority: pair.state === 'danger' ? 89 : pair.state === 'warning' ? 84 : 71,
+        tone: leaderToneOf(pair.state),
+        leaderThresholdPx: 12,
+      })
     }
-    projectedPairs.value = list
-  } else {
-    projectedPairs.value = []
   }
 
-  // 4. 围栏悬浮标签（优先保留动态运行禁区与选中围栏，其余按视距与空间避让展示，杜绝与业务标记重叠）
+  // 4. 围栏悬浮标签：动态激活禁区与选中围栏进入高优互斥避让；普通围栏进入静态非重叠检验并防贴边截字
   if (props.showLabels && props.showFences) {
-    const fLabels: ProjectedFenceLabel[] = []
     const sorted = [...props.fences].sort((a, b) => {
       const score = (f: FenceRecord) =>
         (f.id === props.selectedFenceId ? 4 : 0)
@@ -297,45 +419,105 @@ function updateProjections() {
       return score(b) - score(a)
     })
     for (const fence of sorted) {
-      const anchor = fenceLabelAnchor(fence)
-      if (!anchor) continue
       const selected = fence.id === props.selectedFenceId
       const dynamicActive = fence.kind === '设备区域' && !!fence.dynamicActive
       if (!selected && !dynamicActive && fence.id.startsWith('FENCE-TRACK-') && camDist > 42) continue
       if (!selected && !dynamicActive && camDist > 52) continue
-      const [wx, wz] = pctToWorld(anchor.x, anchor.y)
-      const elev = dynamicActive || fence.kind === '危险区域' ? 1.95 : 1.25
-      const p = projectWorld(wx, elev, wz)
-      if (!p.visible) continue
-      const halfW = dynamicActive ? 68 : 42
-      if (!selected && !dynamicActive && overlaps(p.x - halfW, p.y - 22, p.x + halfW, p.y + 2)) continue
-      fLabels.push({ ...p, fence, selected, dynamicActive })
-      reserve(p.x, p.y - 10, halfW, 13)
+      const elev = dynamicActive || fence.kind === '危险区域' ? 1.85 : 1.25
+      const p = resolveFence3DAnchor(fence, elev, selected || dynamicActive)
+      if (!p) continue
+      const text = dynamicActive ? `${fenceMapLabel(fence)} · 运行中 · 禁入` : fenceMapLabel(fence)
+      const halfW = Math.ceil(estimateTextWidth(text, 11) / 2) + 11
+      if (selected || dynamicActive) {
+        const id = `fence:${fence.id}`
+        dynamicFenceDraft.set(id, { fence, selected, dynamicActive })
+        businessInputs.push({
+          id,
+          kind: 'fence',
+          anchorX: p.x,
+          anchorY: p.y,
+          halfW,
+          halfH: 12,
+          priority: selected ? 96 : 67,
+          tone: dynamicActive ? 'danger' : 'info',
+          leaderThresholdPx: 14,
+        })
+      } else {
+        const id = `sfence:${fence.id}`
+        regularFenceDraft.set(id, { fence, x: p.x, y: p.y })
+        staticInputs.push({ id, anchorX: p.x, anchorY: p.y, halfW, halfH: 12 })
+      }
     }
-    projectedFences.value = fLabels
-  } else {
-    projectedFences.value = []
   }
 
-  // 5. 站场地名标注（避让业务标记与围栏标签，画面清爽通透）
+  // 5. 站场地名标注（贴边超出安全视口自动隐去，与所有业务标注零重叠）
   if (props.showLabels) {
-    const labels: ProjectedSiteLabel[] = []
     for (const item of staticLabelAnchors) {
       if (item.level === 'minor' && camDist > 42) continue
       if (item.level === 'major' && camDist > 92) continue
       const p = projectWorld(item.pos.x, item.pos.y, item.pos.z)
       if (!p.visible) continue
-      const halfW = Math.min(48, Math.max(24, item.text.length * 6))
-      if (overlaps(p.x - halfW, p.y - 10, p.x + halfW, p.y + 10)) continue
-      labels.push({ ...p, key: item.key, text: item.text, level: item.level })
-      reserve(p.x, p.y, halfW, 10)
+      const fontSize = item.level === 'key' ? 12 : item.level === 'minor' ? 10 : 11
+      const halfW = Math.ceil(estimateTextWidth(item.text, fontSize) / 2) + 6
+      const id = `site:${item.key}`
+      siteLabelDraft.set(id, { key: item.key, text: item.text, level: item.level, x: p.x, y: p.y })
+      staticInputs.push({ id, anchorX: p.x, anchorY: p.y, halfW, halfH: 10 })
     }
-    projectedLabels.value = labels
-  } else {
-    projectedLabels.value = []
   }
 
-  // 6. 选中弹窗定位（自动避让画布四边）
+  // 6. 统一屏幕空间避让与边缘安全夹紧求解
+  const layout = layout3DAnnotations(businessInputs, staticInputs, {
+    width: viewportSize.value.width,
+    height: viewportSize.value.height,
+    left: 14,
+    right: 14,
+    top: 56,
+    bottom: 54,
+  })
+
+  const nextPeople: ProjectedPerson[] = []
+  for (const [id, item] of peopleDraft) {
+    const placed = layout.business.get(id)
+    if (placed) nextPeople.push({ x: placed.x, y: placed.y, visible: true, ...item })
+  }
+  projectedPeople.value = nextPeople
+
+  const nextEquip: ProjectedEquipment[] = []
+  for (const [id, item] of equipDraft) {
+    const placed = layout.business.get(id)
+    if (placed) nextEquip.push({ x: placed.x, y: placed.y, visible: true, ...item })
+  }
+  projectedEquipment.value = nextEquip
+
+  const nextPairs: ProjectedPair[] = []
+  for (const [id, item] of pairDraft) {
+    const placed = layout.business.get(id)
+    if (placed) nextPairs.push({ x: placed.x, y: placed.y, visible: true, ...item })
+  }
+  projectedPairs.value = nextPairs
+
+  const nextFences: ProjectedFenceLabel[] = []
+  for (const [id, item] of dynamicFenceDraft) {
+    const placed = layout.business.get(id)
+    if (placed) nextFences.push({ x: placed.x, y: placed.y, visible: true, ...item })
+  }
+  for (const [id, item] of regularFenceDraft) {
+    if (layout.visibleStaticIds.has(id)) {
+      nextFences.push({ x: item.x, y: item.y, visible: true, fence: item.fence, selected: false, dynamicActive: false })
+    }
+  }
+  projectedFences.value = nextFences
+
+  const nextLabels: ProjectedSiteLabel[] = []
+  for (const [id, item] of siteLabelDraft) {
+    if (layout.visibleStaticIds.has(id)) {
+      nextLabels.push({ ...item, visible: true })
+    }
+  }
+  projectedLabels.value = nextLabels
+  projectedLeaders.value = layout.leaders
+
+  // 7. 选中弹窗定位（自动避让画布四边）
   updatePopupPosition()
 }
 
@@ -518,13 +700,13 @@ function toggleTilt() {
   animateTo(controls.target.clone().add(offset), controls.target)
 }
 
-function stepZoom(delta: number) {
+function stepZoom(factor: number) {
   if (!camera || !controls) return
   const offset = camera.position.clone().sub(controls.target)
-  const factor = delta > 0 ? 0.78 : 1.28
+  const scale = factor >= 1 ? 0.78 : 1.28
   const minD = freeView.value ? 6 : 14
   const maxD = freeView.value ? 170 : 135
-  const nextLen = Math.max(minD, Math.min(maxD, offset.length() * factor))
+  const nextLen = Math.max(minD, Math.min(maxD, offset.length() * scale))
   offset.setLength(nextLen)
   animateTo(controls.target.clone().add(offset), controls.target)
 }
@@ -825,6 +1007,7 @@ watch(
     () => props.selectedEquipmentId,
     () => props.highlightedEquipmentIds,
     () => props.showOverlay,
+    hoveredPersonId,
   ],
   () => { needsProjection = true },
 )
@@ -845,6 +1028,18 @@ watch(
 
     <!-- 悬浮立式标签、人员、设备、碰撞距离胶囊与详情弹窗（正对镜头不压扁） -->
     <div v-else class="map3d-overlay">
+      <svg
+        v-if="projectedLeaders.length"
+        class="map3d-leaders"
+        :viewBox="`0 0 ${viewportSize.width} ${viewportSize.height}`"
+        aria-hidden="true"
+      >
+        <g v-for="line in projectedLeaders" :key="line.id" class="map3d-leader" :data-tone="line.tone">
+          <line :x1="line.x1" :y1="line.y1" :x2="line.x2" :y2="line.y2" />
+          <circle :cx="line.x1" :cy="line.y1" r="2.6" />
+        </g>
+      </svg>
+
       <span
         v-for="item in projectedLabels"
         :key="item.key"
@@ -879,16 +1074,20 @@ watch(
         :key="`p-${item.person.id}`"
         type="button"
         class="personnel-marker map3d-person-pin"
-        :class="{ 'is-selected': item.selected }"
+        :class="{ 'is-selected': item.selected, 'has-name': item.showName }"
         :data-state="item.person.state"
         :data-low-battery="item.person.battery < 20"
         :style="{ left: `${item.x}px`, top: `${item.y}px` }"
         :aria-label="`${item.person.name}，${item.person.risk}`"
+        @mouseenter="setHoveredPerson(item.person.id)"
+        @mouseleave="clearHoveredPerson(item.person.id)"
+        @focus="setHoveredPerson(item.person.id)"
+        @blur="clearHoveredPerson(item.person.id)"
         @click.stop="emit('selectPerson', item.person)"
       >
         <span class="personnel-marker__core"><el-icon><UserFilled /></el-icon></span>
         <i></i>
-        <em class="map3d-pin-name">{{ item.person.name }}</em>
+        <em v-if="item.showName" class="map3d-pin-name">{{ item.person.name }}</em>
       </button>
 
       <button

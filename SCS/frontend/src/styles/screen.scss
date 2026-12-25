@@ -165,6 +165,11 @@
 .bs-health__item .el-icon { color: #79bbff; }
 .bs-health__item b { margin-left: auto; font-size: 14px; color: #ffffff; font-variant-numeric: tabular-nums; }
 .bs-health__item b[data-warn="true"] { color: #e6a23c; }
+.bs-health__pending {
+  margin-left: auto; padding: 2px 8px; border-radius: 999px;
+  background: rgb(148 163 184 / 16%); color: #9db4cc;
+  font-size: 11.5px; font-weight: 600; white-space: nowrap;
+}
 .bs-types h4 { margin: 4px 0 10px; font-size: 13px; color: #ffffff; }
 .bs-types__row {
   display: grid; grid-template-columns: 86px 1fr 34px; align-items: center; gap: 10px;
@@ -175,7 +180,7 @@
 .bs-types__bar i[data-tone="danger"] { background: #f56c6c; }
 .bs-types__bar i[data-tone="amber"] { background: #e6a23c; }
 .bs-types__bar i[data-tone="muted"] { background: #909399; }
-.bs-types__row b { text-align: right; color: #ffffff; font-size: 12.5px; }
+.bs-types__row b { text-align: right; color: #ffffff; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 
 /* ---- 实时事件流 ---- */
 .bs-feed { flex: 1; overflow: hidden; }
@@ -218,50 +223,52 @@
 .bs-feed-item-enter-active { transition: all .4s ease; }
 .bs-feed-item-enter-from { opacity: 0; transform: translateX(18px); }
 
-/* ---- 紧急弹窗（避让地图右上角图层/2.5D/测距工具栏，且层级高于工具栏） ---- */
+/* ---- 紧急弹窗（紧凑停靠于地图右上空域、工具栏正下方，100% 不遮挡 2.5D 主作业区与任何设备/地名） ---- */
 .bs-critical {
-  position: absolute; right: 462px; top: 204px; z-index: 40;
-  width: 380px; pointer-events: none;
+  position: absolute; right: 468px; top: 204px; z-index: 40;
+  width: 296px; pointer-events: none;
 }
 .bs-critical__card {
   pointer-events: auto;
-  background: #17263a; border-radius: 12px;
-  border: 1px solid rgb(245 108 108 / 45%);
-  box-shadow: 0 16px 48px rgb(245 108 108 / 22%);
-  padding: 18px 20px 16px;
+  background: rgb(21 36 56 / 94%); border-radius: 11px;
+  border: 1px solid rgb(245 108 108 / 48%);
+  box-shadow: 0 14px 36px rgb(4 12 24 / 52%), 0 0 0 1px rgb(245 108 108 / 12%);
+  backdrop-filter: blur(8px);
+  padding: 13px 15px 12px;
 }
 .bs-critical__card header { display: flex; align-items: center; justify-content: space-between; }
 .bs-critical__tag {
-  display: inline-flex; align-items: center; gap: 6px;
-  background: #f56c6c; color: #fff; font-weight: 700; font-size: 12.5px;
-  padding: 5px 12px; border-radius: 999px; letter-spacing: 1px;
+  display: inline-flex; align-items: center; gap: 5px;
+  background: #f56c6c; color: #fff; font-weight: 700; font-size: 11.5px;
+  padding: 3px 10px; border-radius: 999px; letter-spacing: .5px;
 }
 .bs-critical__pulse {
-  width: 12px; height: 12px; border-radius: 50%; background: #f56c6c;
+  width: 10px; height: 10px; border-radius: 50%; background: #f56c6c;
   animation: bs-pulse 1.2s infinite;
 }
-.bs-critical__card h3 { margin: 12px 0 10px; font-size: 17px; color: #ffffff; }
+.bs-critical__card h3 { margin: 9px 0 8px; font-size: 15px; line-height: 1.3; color: #ffffff; }
 .bs-critical__card dl {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 0;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 0;
 }
-.bs-critical__card dl div { display: flex; flex-direction: column; gap: 2px; }
-.bs-critical__card dt { font-size: 11px; color: #afc2d8; }
+.bs-critical__card dl div { display: flex; flex-direction: column; gap: 1px; }
+.bs-critical__card dt { font-size: 10.5px; color: #9bb3cc; }
 .bs-critical__card dd {
-  margin: 0; font-size: 13px; color: #ffffff; font-weight: 600;
+  margin: 0; font-size: 12px; color: #ffffff; font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .bs-critical__card dd[data-state="待接单"] { color: #f56c6c; }
-.bs-critical__card footer { display: flex; gap: 10px; margin-top: 14px; }
+.bs-critical__card footer { display: flex; gap: 8px; margin-top: 11px; }
 .bs-critical__card footer button {
-  flex: 1; height: 38px; border-radius: 8px; font-size: 13.5px; font-weight: 600;
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  flex: 1; height: 32px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   cursor: pointer; transition: all .15s ease;
 }
-.bs-critical__locate { background: rgb(64 158 255 / 10%); border: 1px solid rgb(64 158 255 / 45%); color: #79bbff; }
-.bs-critical__locate:hover { background: rgb(64 158 255 / 20%); color: #fff; }
+.bs-critical__locate { background: rgb(64 158 255 / 12%); border: 1px solid rgb(64 158 255 / 45%); color: #79bbff; }
+.bs-critical__locate:hover { background: rgb(64 158 255 / 22%); color: #fff; }
 .bs-critical__ack { background: #f56c6c; border: 1px solid #f56c6c; color: #fff; }
 .bs-critical__ack:hover { background: #f78989; border-color: #f78989; }
-.bs-critical__note { margin: 10px 0 0; font-size: 11px; color: #afc2d8; text-align: center; }
+.bs-critical__note { margin: 8px 0 0; font-size: 10.5px; color: #95adc6; text-align: center; }
 
-.bs-critical-enter-active { transition: all .35s cubic-bezier(.22,.8,.36,1); }
-.bs-critical-leave-active { transition: all .25s ease; }
-.bs-critical-enter-from, .bs-critical-leave-to { opacity: 0; transform: translateY(-14px) scale(.97); }
+.bs-critical-enter-active { transition: all .32s cubic-bezier(.22,.8,.36,1); }
+.bs-critical-leave-active { transition: all .22s ease; }
+.bs-critical-enter-from, .bs-critical-leave-to { opacity: 0; transform: translateY(10px) scale(.97); }

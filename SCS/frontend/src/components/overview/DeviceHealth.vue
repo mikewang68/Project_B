@@ -35,10 +35,14 @@ const rate = computed(() => {
       </div>
     </header>
     <div class="device-health-list">
-      <div v-for="device in devices" :key="device.label" class="device-health-row">
+      <div v-for="device in devices" :key="device.label" class="device-health-row" :class="{ 'is-pending': device.total === 0 }">
         <span><el-icon><component :is="device.icon" /></el-icon></span>
-        <div><b>{{ device.label }}</b><small>{{ device.online === device.total ? '全部在线' : `${device.total - device.online} 台离线` }}</small></div>
-        <strong :data-warning="device.online < device.total">{{ device.online }}<em>/ {{ device.total }}</em></strong>
+        <div>
+          <b>{{ device.label }}</b>
+          <small>{{ device.total === 0 ? '暂未接入设备' : device.online === device.total ? '全部在线' : `${device.total - device.online} 台离线` }}</small>
+        </div>
+        <span v-if="device.total === 0" class="device-health-pending">待接入</span>
+        <strong v-else :data-warning="device.online < device.total">{{ device.online }}<em>/ {{ device.total }}</em></strong>
       </div>
     </div>
   </article>

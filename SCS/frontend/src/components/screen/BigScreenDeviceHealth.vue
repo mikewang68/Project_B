@@ -45,7 +45,8 @@ const max = computed(() => Math.max(1, ...riskTypes.value.map((t) => t.value)))
       <div v-for="d in devices" :key="d.name" class="bs-health__item">
         <el-icon :size="16"><component :is="d.icon" /></el-icon>
         <span>{{ d.name }}</span>
-        <b :data-warn="d.online < d.total">{{ d.online }} / {{ d.total }}</b>
+        <span v-if="d.total === 0" class="bs-health__pending">待接入</span>
+        <b v-else :data-warn="d.online < d.total">{{ d.online }} / {{ d.total }}</b>
       </div>
     </div>
     <div class="bs-types">

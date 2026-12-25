@@ -1,6 +1,11 @@
 import * as THREE from 'three'
 import { sitePlan } from '@/generated/sitePlan'
 import type { PlanPoint } from '@/types/sitePlan'
+import {
+  createContactShadowTexture,
+  createOfficeFacadeTexture,
+  createWarehouseFacadeTexture,
+} from './textures3d'
 
 export type Map3DTheme = 'light' | 'dark'
 
@@ -77,32 +82,32 @@ export const SITE_PALETTES: Record<Map3DTheme, SiteThemePalette> = {
     ballast: 0xdde3ec,
     rail: 0x627388,
     runway: 0x8d9db0,
-    buildingDefault: 0xf4f7fc,
-    buildingOffice: 0xf8fbff,
-    buildingUtility: 0xf6ede7,
-    buildingWater: 0xe3eef8,
-    buildingEdge: 0xa9b8cc,
-    buildingEdgeOpacity: 0.78,
+    buildingDefault: 0xf1f5fb,
+    buildingOffice: 0xf7faff,
+    buildingUtility: 0xf4e8e0,
+    buildingWater: 0xdfebf7,
+    buildingEdge: 0x90a4bd,
+    buildingEdgeOpacity: 0.82,
     plannedFill: 0xe5ebf2,
     plannedEdge: 0xa4b2c4,
-    warehouseWall: 0xf0f5fb,
-    warehouseRidge: 0xd7e2ef,
-    siloBody: 0xf0f5fb,
+    warehouseWall: 0xedf3fa,
+    warehouseRidge: 0xd0ddec,
+    siloBody: 0xedf3fa,
     siloTop: 0xfafcff,
-    siloWalkway: 0xb4c4d8,
-    roomWall: 0xf5e9df,
-    roomRail: 0xd8a880,
+    siloWalkway: 0xa9bbd2,
+    roomWall: 0xf3e4d7,
+    roomRail: 0xd5a176,
     gantrySteel: 0xe57e25,
     gantryTrolley: 0xfff5e8,
     weighbridge: 0xefc296,
     yardFill: 0xe7edf5,
-    hemiSky: 0xffffff,
-    hemiGround: 0xa6b9d2,
-    hemiIntensity: 1.12,
-    sunColor: 0xfffdf8,
-    sunIntensity: 1.32,
-    rimColor: 0xcfe2fa,
-    rimIntensity: 0.32,
+    hemiSky: 0xf8fbff,
+    hemiGround: 0x8ea4c2,
+    hemiIntensity: 0.78,
+    sunColor: 0xfffcf5,
+    sunIntensity: 1.62,
+    rimColor: 0xc2daf8,
+    rimIntensity: 0.36,
   },
   dark: {
     background: 0x071222,
@@ -123,7 +128,7 @@ export const SITE_PALETTES: Record<Map3DTheme, SiteThemePalette> = {
     buildingUtility: 0x3a3245,
     buildingWater: 0x15395b,
     buildingEdge: 0x5caeff,
-    buildingEdgeOpacity: 0.5,
+    buildingEdgeOpacity: 0.52,
     plannedFill: 0x10253f,
     plannedEdge: 0x355c87,
     warehouseWall: 0x1f3c61,
@@ -137,13 +142,13 @@ export const SITE_PALETTES: Record<Map3DTheme, SiteThemePalette> = {
     gantryTrolley: 0xfef3c7,
     weighbridge: 0x8a5b32,
     yardFill: 0x122844,
-    hemiSky: 0x8cc2ff,
-    hemiGround: 0x0a192e,
-    hemiIntensity: 1.05,
+    hemiSky: 0x82bcff,
+    hemiGround: 0x081528,
+    hemiIntensity: 0.88,
     sunColor: 0xdbeeff,
-    sunIntensity: 1.18,
+    sunIntensity: 1.38,
     rimColor: 0x38bdf8,
-    rimIntensity: 0.45,
+    rimIntensity: 0.48,
   },
 }
 
@@ -190,12 +195,44 @@ function buildingFillColor(category: string, palette: SiteThemePalette): number 
   return palette.buildingDefault
 }
 
+function addContactShadow(
+  parent: THREE.Object3D,
+  cx: number,
+  cz: number,
+  width: number,
+  depth: number,
+  y: number,
+  shadowTex: THREE.Texture | null,
+  opacity: number,
+) {
+  if (!shadowTex) return
+  const geom = new THREE.PlaneGeometry(width, depth)
+  geom.rotateX(-Math.PI / 2)
+  const mat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  })
+  const mesh = new THREE.Mesh(geom, mat)
+  mesh.position.set(cx, y, cz)
+  parent.add(mesh)
+}
+
 function buildExtrudedPolygon(
   polygon: PlanPoint[],
   height: number,
   fillColor: number,
   palette: SiteThemePalette,
-  options?: { bevel?: boolean; parapet?: boolean },
+  options?: {
+    bevel?: boolean
+    parapet?: boolean
+    wallTexture?: THREE.Texture | null
+    contactShadowTex?: THREE.Texture | null
+    contactShadowOpacity?: number
+  },
 ): THREE.Group | null {
   const shape = shapeFromPlanPolygon(polygon)
   if (!shape) return null
@@ -208,30 +245,54 @@ function buildExtrudedPolygon(
     bevelSegments: 1,
   })
   geom.rotateX(-Math.PI / 2)
-  const mat = new THREE.MeshStandardMaterial({
+  const roofMat = new THREE.MeshStandardMaterial({
     color: fillColor,
-    roughness: 0.88,
+    roughness: 0.86,
     metalness: 0.04,
   })
-  const mesh = new THREE.Mesh(geom, mat)
+  let material: THREE.Material | THREE.Material[] = roofMat
+  if (options?.wallTexture) {
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: options.wallTexture,
+      roughness: 0.78,
+      metalness: 0.08,
+    })
+    material = [roofMat, wallMat]
+  }
+  const mesh = new THREE.Mesh(geom, material)
   mesh.castShadow = true
   mesh.receiveShadow = true
   group.add(mesh)
   addCrispEdges(mesh, geom, palette.buildingEdge, palette.buildingEdgeOpacity)
 
+  const box = new THREE.Box3().setFromObject(mesh)
+  const size = new THREE.Vector3()
+  const center = new THREE.Vector3()
+  box.getSize(size)
+  box.getCenter(center)
+
+  if (options?.contactShadowTex && height >= 0.8) {
+    addContactShadow(
+      group,
+      center.x,
+      center.z,
+      size.x + 0.55,
+      size.z + 0.55,
+      0.042,
+      options.contactShadowTex,
+      options.contactShadowOpacity ?? 0.85,
+    )
+  }
+
   if (options?.parapet && height >= 2.2) {
     // 顶部微凸女儿墙/采光顶体块，让高楼屋顶更有建筑层次
-    const box = new THREE.Box3().setFromObject(mesh)
-    const size = new THREE.Vector3()
-    const center = new THREE.Vector3()
-    box.getSize(size)
-    box.getCenter(center)
     if (size.x > 1.4 && size.z > 0.9) {
       const capW = Math.min(size.x * 0.42, 1.8)
       const capD = Math.min(size.z * 0.45, 0.72)
       const capH = 0.28
       const capGeom = new THREE.BoxGeometry(capW, capH, capD)
-      const capMesh = new THREE.Mesh(capGeom, mat)
+      const capMesh = new THREE.Mesh(capGeom, roofMat)
       capMesh.position.set(center.x, height + capH / 2, center.z)
       capMesh.castShadow = true
       capMesh.receiveShadow = true
@@ -340,7 +401,7 @@ function buildRoadRibbon(
   return group
 }
 
-function buildRailwayTrack(points: PlanPoint[], palette: SiteThemePalette): THREE.Group {
+function buildRailwayTrack(points: PlanPoint[], palette: SiteThemePalette, theme: Map3DTheme): THREE.Group {
   const group = new THREE.Group()
   if (points.length < 2) return group
   const [x1, z1] = planToWorld(points[0]![0], points[0]![1])
@@ -353,7 +414,7 @@ function buildRailwayTrack(points: PlanPoint[], palette: SiteThemePalette): THRE
   const cx = (x1 + x2) / 2
   const cz = (z1 + z2) / 2
 
-  const ballastGeom = new THREE.BoxGeometry(len, 0.04, 0.3)
+  const ballastGeom = new THREE.BoxGeometry(len, 0.04, 0.34)
   const ballastMat = new THREE.MeshStandardMaterial({ color: palette.ballast, roughness: 0.98 })
   const ballast = new THREE.Mesh(ballastGeom, ballastMat)
   ballast.position.set(cx, 0.025, cz)
@@ -361,18 +422,94 @@ function buildRailwayTrack(points: PlanPoint[], palette: SiteThemePalette): THRE
   ballast.receiveShadow = true
   group.add(ballast)
 
-  const railMat = new THREE.MeshStandardMaterial({ color: palette.rail, roughness: 0.45, metalness: 0.45 })
-  const railGeom = new THREE.BoxGeometry(len, 0.045, 0.032)
-  for (const offset of [-0.07, 0.07]) {
+  // 低饱和工业枕木阵列（单次 InstancedMesh 合批渲染，增强货场铁轨质感不抢业务视线）
+  const sleeperSpacing = 0.44
+  const sleeperCount = Math.floor(len / sleeperSpacing)
+  if (sleeperCount > 1) {
+    const sleeperGeom = new THREE.BoxGeometry(0.09, 0.024, 0.26)
+    const sleeperMat = new THREE.MeshStandardMaterial({
+      color: theme === 'dark' ? 0x263d5a : 0xb3becc,
+      roughness: 0.95,
+      metalness: 0.05,
+    })
+    const instanced = new THREE.InstancedMesh(sleeperGeom, sleeperMat, sleeperCount)
+    const dummy = new THREE.Object3D()
+    for (let i = 0; i < sleeperCount; i++) {
+      const t = (i + 0.5) / sleeperCount
+      dummy.position.set(x1 + dx * t, 0.048, z1 + dz * t)
+      dummy.rotation.set(0, -angle, 0)
+      dummy.updateMatrix()
+      instanced.setMatrixAt(i, dummy.matrix)
+    }
+    instanced.instanceMatrix.needsUpdate = true
+    instanced.receiveShadow = true
+    group.add(instanced)
+  }
+
+  const railMat = new THREE.MeshStandardMaterial({ color: palette.rail, roughness: 0.42, metalness: 0.5 })
+  const railGeom = new THREE.BoxGeometry(len, 0.046, 0.032)
+  for (const offset of [-0.075, 0.075]) {
     const rail = new THREE.Mesh(railGeom, railMat)
-    rail.position.set(cx - Math.sin(angle) * offset, 0.06, cz + Math.cos(angle) * offset)
+    rail.position.set(cx - Math.sin(angle) * offset, 0.068, cz + Math.cos(angle) * offset)
     rail.rotation.y = -angle
     group.add(rail)
   }
   return group
 }
 
-function buildWarehouse(palette: SiteThemePalette): THREE.Group {
+/** 露天堆放区低饱和钢材堆垛体块（工业货场环境点缀，克制不抢主体标注）。 */
+function buildYardSteelStacks(theme: Map3DTheme, rectShadowTex: THREE.Texture | null): THREE.Group {
+  const group = new THREE.Group()
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: theme === 'dark' ? 0x33557a : 0x9eb0c4,
+    roughness: 0.52,
+    metalness: 0.42,
+  })
+  const bandMat = new THREE.MeshStandardMaterial({
+    color: theme === 'dark' ? 0x1e3857 : 0x768ba3,
+    roughness: 0.72,
+    metalness: 0.25,
+  })
+
+  // 落位在露天堆放区南半部空地（避开维修间轮廓 12.4..13.8, 13.98..14.91）
+  const stacks: Array<[number, number, number, number, number]> = [
+    [11.2, 16.0, 1.35, 0.36, 0.48],
+    [11.35, 16.75, 1.45, 0.42, 0.5],
+    [12.7, 16.15, 1.15, 0.32, 0.44],
+    [12.75, 17.05, 1.3, 0.38, 0.46],
+    [11.9, 17.55, 1.5, 0.34, 0.44],
+  ]
+
+  for (const [px, py, sw, sh, sd] of stacks) {
+    const [wx, wz] = planToWorld(px, py)
+    addContactShadow(group, wx, wz, sw + 0.26, sd + 0.24, 0.042, rectShadowTex, 0.65)
+    // 底部枕木垫块
+    for (const dxOff of [-sw * 0.32, sw * 0.32]) {
+      const dunnage = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, sd + 0.04), bandMat)
+      dunnage.position.set(wx + dxOff, 0.065, wz)
+      group.add(dunnage)
+    }
+    // 钢材主体双层堆垛
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(sw, sh * 0.58, sd), steelMat)
+    lower.position.set(wx, 0.095 + sh * 0.29, wz)
+    lower.castShadow = true
+    lower.receiveShadow = true
+    group.add(lower)
+
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(sw * 0.88, sh * 0.44, sd * 0.78), steelMat)
+    upper.position.set(wx, 0.095 + sh * 0.58 + sh * 0.22, wz)
+    upper.castShadow = true
+    group.add(upper)
+  }
+  return group
+}
+
+function buildWarehouse(
+  palette: SiteThemePalette,
+  frontTex: THREE.Texture | null,
+  sideTex: THREE.Texture | null,
+  rectShadowTex: THREE.Texture | null,
+): THREE.Group {
   const group = new THREE.Group()
   const [left, top, right, bottom] = sitePlan.warehouse.rect
   const [xMin, zMin] = planToWorld(left, top)
@@ -383,13 +520,21 @@ function buildWarehouse(palette: SiteThemePalette): THREE.Group {
   const cx = (xMin + xMax) / 2
   const cz = (zMin + zMax) / 2
 
+  addContactShadow(group, cx, cz, w + 0.9, d + 0.9, 0.042, rectShadowTex, 0.92)
+
   const bodyGeom = new THREE.BoxGeometry(w, h, d)
-  const bodyMat = new THREE.MeshStandardMaterial({
+  const roofMat = new THREE.MeshStandardMaterial({
     color: palette.warehouseWall,
     roughness: 0.84,
     metalness: 0.06,
   })
-  const body = new THREE.Mesh(bodyGeom, bodyMat)
+  const frontMat = frontTex
+    ? new THREE.MeshStandardMaterial({ color: 0xffffff, map: frontTex, roughness: 0.78, metalness: 0.12 })
+    : roofMat
+  const sideMat = sideTex
+    ? new THREE.MeshStandardMaterial({ color: 0xffffff, map: sideTex, roughness: 0.78, metalness: 0.12 })
+    : roofMat
+  const body = new THREE.Mesh(bodyGeom, [sideMat, sideMat, roofMat, roofMat, frontMat, frontMat])
   body.position.set(cx, h / 2, cz)
   body.castShadow = true
   body.receiveShadow = true
@@ -424,13 +569,17 @@ function buildWarehouse(palette: SiteThemePalette): THREE.Group {
   return group
 }
 
-function buildSilos(palette: SiteThemePalette): THREE.Group {
+function buildSilos(
+  palette: SiteThemePalette,
+  circleShadowTex: THREE.Texture | null,
+  rectShadowTex: THREE.Texture | null,
+): THREE.Group {
   const group = new THREE.Group()
   const siloH = 24 * METRE_TO_WORLD_Y
   const bodyMat = new THREE.MeshStandardMaterial({
     color: palette.siloBody,
-    roughness: 0.62,
-    metalness: 0.16,
+    roughness: 0.56,
+    metalness: 0.2,
   })
   const topMat = new THREE.MeshStandardMaterial({
     color: palette.siloTop,
@@ -439,30 +588,37 @@ function buildSilos(palette: SiteThemePalette): THREE.Group {
   })
   const walkwayMat = new THREE.MeshStandardMaterial({
     color: palette.siloWalkway,
-    roughness: 0.6,
-    metalness: 0.22,
+    roughness: 0.58,
+    metalness: 0.24,
   })
 
-  // 模块底板（水泥筒仓 + 粉煤灰筒仓 I~III）
+  // 模块底板（水泥筒仓 + 粉煤灰筒仓 I~III）及模块接触底影
   for (const mod of sitePlan.siloModules) {
     const [l, t, r, b] = mod.rect
     const [x1, z1] = planToWorld(l, t)
     const [x2, z2] = planToWorld(r, b)
-    const padGeom = new THREE.BoxGeometry(x2 - x1, 0.14, z2 - z1)
+    const padW = x2 - x1
+    const padD = z2 - z1
+    const padCx = (x1 + x2) / 2
+    const padCz = (z1 + z2) / 2
+    addContactShadow(group, padCx, padCz, padW + 0.55, padD + 0.55, 0.042, rectShadowTex, 0.8)
+    const padGeom = new THREE.BoxGeometry(padW, 0.14, padD)
     const padMat = new THREE.MeshStandardMaterial({ color: palette.yardFill, roughness: 0.9 })
     const pad = new THREE.Mesh(padGeom, padMat)
-    pad.position.set((x1 + x2) / 2, 0.07, (z1 + z2) / 2)
+    pad.position.set(padCx, 0.07, padCz)
     pad.receiveShadow = true
     addCrispEdges(pad, padGeom, palette.buildingEdge, 0.5)
     group.add(pad)
   }
 
-  // 40 座 24m 圆柱筒仓
+  // 40 座 24m 圆柱筒仓 + 单仓底座 Contact AO 底影
   for (const s of sitePlan.silos) {
     const [wx, wz] = planToWorld(s.x, s.y)
+    addContactShadow(group, wx, wz, s.r * 2.55, s.r * 2.55, 0.145, circleShadowTex, 0.9)
+
     const cylGeom = new THREE.CylinderGeometry(s.r * 0.96, s.r * 0.98, siloH, 20)
     const cyl = new THREE.Mesh(cylGeom, bodyMat)
-    cyl.position.set(wx, siloH / 2 + 0.12, wz)
+    cyl.position.set(wx, siloH / 2 + 0.14, wz)
     cyl.castShadow = true
     cyl.receiveShadow = true
     group.add(cyl)
@@ -470,13 +626,13 @@ function buildSilos(palette: SiteThemePalette): THREE.Group {
     // 筒仓顶盖环与人孔
     const capGeom = new THREE.CylinderGeometry(s.r * 0.98, s.r * 0.98, 0.09, 20)
     const cap = new THREE.Mesh(capGeom, topMat)
-    cap.position.set(wx, siloH + 0.16, wz)
+    cap.position.set(wx, siloH + 0.18, wz)
     addCrispEdges(cap, capGeom, palette.buildingEdge, palette.buildingEdgeOpacity * 0.85)
     group.add(cap)
 
     const hatchGeom = new THREE.CylinderGeometry(s.r * 0.26, s.r * 0.3, 0.16, 12)
     const hatch = new THREE.Mesh(hatchGeom, walkwayMat)
-    hatch.position.set(wx, siloH + 0.26, wz)
+    hatch.position.set(wx, siloH + 0.28, wz)
     group.add(hatch)
   }
 
@@ -489,7 +645,7 @@ function buildSilos(palette: SiteThemePalette): THREE.Group {
     const [, zMid] = planToWorld(xs[0]!, (Math.min(...ys) + Math.max(...ys)) / 2)
     const bridgeGeom = new THREE.BoxGeometry(xMax - xMin + 0.4, 0.18, 0.38)
     const bridge = new THREE.Mesh(bridgeGeom, walkwayMat)
-    bridge.position.set((xMin + xMax) / 2, siloH + 0.34, zMid)
+    bridge.position.set((xMin + xMax) / 2, siloH + 0.36, zMid)
     bridge.castShadow = true
     group.add(bridge)
   }
@@ -497,7 +653,7 @@ function buildSilos(palette: SiteThemePalette): THREE.Group {
   return group
 }
 
-function buildTipperRooms(palette: SiteThemePalette): THREE.Group {
+function buildTipperRooms(palette: SiteThemePalette, rectShadowTex: THREE.Texture | null): THREE.Group {
   const group = new THREE.Group()
   const roomH = 9 * METRE_TO_WORLD_Y
   const roomMat = new THREE.MeshStandardMaterial({
@@ -515,9 +671,14 @@ function buildTipperRooms(palette: SiteThemePalette): THREE.Group {
     const [l, t, r, b] = room.rect
     const [x1, z1] = planToWorld(l, t)
     const [x2, z2] = planToWorld(r, b)
-    const geom = new THREE.BoxGeometry(x2 - x1, roomH, z2 - z1)
+    const rw = x2 - x1
+    const rd = z2 - z1
+    const rcx = (x1 + x2) / 2
+    const rcz = (z1 + z2) / 2
+    addContactShadow(group, rcx, rcz, rw + 0.42, rd + 0.42, 0.042, rectShadowTex, 0.82)
+    const geom = new THREE.BoxGeometry(rw, roomH, rd)
     const mesh = new THREE.Mesh(geom, roomMat)
-    mesh.position.set((x1 + x2) / 2, roomH / 2 + 0.04, (z1 + z2) / 2)
+    mesh.position.set(rcx, roomH / 2 + 0.04, rcz)
     mesh.castShadow = true
     mesh.receiveShadow = true
     addCrispEdges(mesh, geom, palette.buildingEdge, palette.buildingEdgeOpacity)
@@ -613,6 +774,18 @@ export function buildSitePlan3DGroup(theme: Map3DTheme): THREE.Group {
   const root = new THREE.Group()
   root.name = 'site-plan-3d'
 
+  // 程序化建筑立面纹理与接触底影（由 disposeObject3D 随场景组一并释放）
+  const officeFacadeTex = createOfficeFacadeTexture(theme)
+  if (officeFacadeTex) officeFacadeTex.repeat.set(0.55, 0.42)
+  const warehouseFrontTex = createWarehouseFacadeTexture(theme, true)
+  if (warehouseFrontTex) warehouseFrontTex.repeat.set(13, 1)
+  const warehouseSideTex = createWarehouseFacadeTexture(theme, false)
+  if (warehouseSideTex) warehouseSideTex.repeat.set(2.5, 1)
+  const shedWallTex = createWarehouseFacadeTexture(theme, false)
+  if (shedWallTex) shedWallTex.repeat.set(0.42, 0.48)
+  const rectShadowTex = createContactShadowTexture('rect', theme)
+  const circleShadowTex = createContactShadowTexture('circle', theme)
+
   // 1. 无限延伸底面（与雾效融合，消除边缘黑框）
   const outerGeom = new THREE.PlaneGeometry(520, 520)
   outerGeom.rotateX(-Math.PI / 2)
@@ -626,7 +799,7 @@ export function buildSitePlan3DGroup(theme: Map3DTheme): THREE.Group {
   const shellGroup = buildFlatPolygon(sitePlan.shell, 0, palette.shell, 1, palette.shellBorder)
   if (shellGroup) root.add(shellGroup)
 
-  // 3. 绿化带（微微抬起 0.04 形成高德绿地层次）
+  // 3. 绿化带（微微抬起形成高德绿地层次）
   for (const belt of sitePlan.greenbelts) {
     const g = buildFlatPolygon(belt, 0.025, palette.greenbelt, 0.95)
     if (g) root.add(g)
@@ -656,9 +829,9 @@ export function buildSitePlan3DGroup(theme: Map3DTheme): THREE.Group {
     root.add(buildRoadRibbon(road.points, road.width, 0.036, roadMat, stripeMat))
   }
 
-  // 6. 铁路股道（货1~货4）与门吊轨道线
+  // 6. 铁路股道（货1~货4，含低饱和枕木）与门吊轨道线
   for (const rail of sitePlan.rails) {
-    root.add(buildRailwayTrack(rail.points, palette))
+    root.add(buildRailwayTrack(rail.points, palette, theme))
   }
   const runwayMat = new THREE.LineDashedMaterial({
     color: palette.runway,
@@ -680,7 +853,7 @@ export function buildSitePlan3DGroup(theme: Map3DTheme): THREE.Group {
     }
   }
 
-  // 7. 常规建筑群（按真实类别高度挤出，带女儿墙与高德白模细描边）
+  // 7. 常规建筑群（按真实类别高度挤出，办公楼/宿舍挂水平窗带，仓库挂竖向压型钢板，配接触底影）
   for (const item of sitePlan.buildings) {
     const hm = buildingHeightMetres(item.category, item.planned)
     if (hm <= 0) {
@@ -694,29 +867,39 @@ export function buildSitePlan3DGroup(theme: Map3DTheme): THREE.Group {
       if (pad) root.add(pad)
       continue
     }
+    const isOfficeLike = item.category === 'office' || item.category === 'dorm'
+    const isIndustrialWall = item.category === 'warehouse' || item.category === 'industrial_shed'
     const ext = buildExtrudedPolygon(
       item.polygon,
       hm * METRE_TO_WORLD_Y,
       buildingFillColor(item.category, palette),
       palette,
-      { parapet: item.category === 'office' || item.category === 'dorm' || item.category === 'warehouse' },
+      {
+        parapet: isOfficeLike || item.category === 'warehouse',
+        wallTexture: isOfficeLike ? officeFacadeTex : isIndustrialWall ? shedWallTex : null,
+        contactShadowTex: rectShadowTex,
+        contactShadowOpacity: isOfficeLike ? 0.92 : 0.78,
+      },
     )
     if (ext) root.add(ext)
   }
 
-  // 8. 钢筋仓库（13 跨大棚 + 屋脊采光带）
-  root.add(buildWarehouse(palette))
+  // 8. 钢筋仓库（13 跨大棚 + 压型钢板/工业门立面 + 接触底影 + 屋脊采光带）
+  root.add(buildWarehouse(palette, warehouseFrontTex, warehouseSideTex, rectShadowTex))
 
-  // 9. 40 座 24m 圆柱筒仓群 + 仓顶栈桥
-  root.add(buildSilos(palette))
+  // 9. 40 座 24m 圆柱筒仓群 + 单仓/模块接触底影 + 仓顶栈桥
+  root.add(buildSilos(palette, circleShadowTex, rectShadowTex))
 
-  // 10. 4 组 9m 翻箱卸料室 + 室外翻箱轨道
-  root.add(buildTipperRooms(palette))
+  // 10. 4 组 9m 翻箱卸料室 + 接触底影 + 室外翻箱轨道
+  root.add(buildTipperRooms(palette, rectShadowTex))
 
   // 11. 6 台 15m 铁路龙门吊立体龙门架
   root.add(buildGantries(palette))
 
-  // 12. 3 座汽车衡/轨道衡台面
+  // 12. 露天堆场低饱和钢材堆垛点缀
+  root.add(buildYardSteelStacks(theme, rectShadowTex))
+
+  // 13. 3 座汽车衡/轨道衡台面
   for (const wb of sitePlan.weighbridges) {
     const ext = buildExtrudedPolygon(wb.polygon, 0.16, palette.weighbridge, palette)
     if (ext) root.add(ext)
@@ -725,16 +908,42 @@ export function buildSitePlan3DGroup(theme: Map3DTheme): THREE.Group {
   return root
 }
 
-/** 递归释放 Three.js 对象树中的所有几何体与材质。 */
+const TEXTURE_SLOTS = [
+  'map',
+  'alphaMap',
+  'aoMap',
+  'bumpMap',
+  'emissiveMap',
+  'metalnessMap',
+  'normalMap',
+  'roughnessMap',
+] as const
+
+/** 递归释放 Three.js 对象树中的所有几何体、材质及非共享纹理（去重防止重复 dispose）。 */
 export function disposeObject3D(obj: THREE.Object3D) {
+  const geometries = new Set<THREE.BufferGeometry>()
+  const materials = new Set<THREE.Material>()
+  const textures = new Set<THREE.Texture>()
+
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh
-    if (mesh.geometry) mesh.geometry.dispose()
+    if (mesh.geometry) geometries.add(mesh.geometry)
     const mat = mesh.material
-    if (Array.isArray(mat)) {
-      mat.forEach((m) => m.dispose())
-    } else if (mat) {
-      mat.dispose()
+    const list = Array.isArray(mat) ? mat : mat ? [mat] : []
+    for (const m of list) {
+      materials.add(m)
+      const rec = m as unknown as Record<string, unknown>
+      for (const slot of TEXTURE_SLOTS) {
+        const tex = rec[slot]
+        if (tex && typeof (tex as THREE.Texture).dispose === 'function') {
+          const t = tex as THREE.Texture
+          if (!t.userData?.shared) textures.add(t)
+        }
+      }
     }
   })
+
+  textures.forEach((t) => t.dispose())
+  materials.forEach((m) => m.dispose())
+  geometries.forEach((g) => g.dispose())
 }

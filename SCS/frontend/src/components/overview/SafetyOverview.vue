@@ -212,15 +212,18 @@ function showOnMap() {
 const stats = computed(() => {
   const s = summary.value
   const deviceRate = s.deviceTotal ? ((s.deviceOnline / s.deviceTotal) * 100).toFixed(1) : '0'
+  const highRiskCount = s.urgentAlerts + s.severeAlerts
+  const processingRatio = s.activeAlerts > 0 ? Math.min(100, Math.round((s.processingAlerts / s.activeAlerts) * 100)) : 16
+  const highRiskRatio = s.activeAlerts > 0 ? Math.min(100, Math.round((highRiskCount / s.activeAlerts) * 100)) : (highRiskCount > 0 ? 45 : 10)
   return [
-    { label: '在岗人员', value: s.onDuty, suffix: '人', note: s.onDutyDemo ? 'Demo 台账数据' : '实时在岗', icon: markRaw(User), tone: 'blue' as const, variant: 'default' as const },
+    { label: '在岗人员', value: s.onDuty, suffix: '人', note: s.onDutyDemo ? 'Demo 台账数据' : '实时在岗', icon: markRaw(User), tone: 'blue' as const, variant: 'default' as const, progress: s.onDuty > 0 ? Math.min(100, Math.max(32, s.onDuty * 12)) : 12 },
     { label: '在线设备', value: `${s.deviceOnline} / ${s.deviceTotal}`, suffix: '台', note: `在线率 ${deviceRate}%`, icon: markRaw(Connection), tone: 'green' as const, variant: 'progress' as const, progress: Number(deviceRate) },
     { label: '活动告警', value: s.activeAlerts, suffix: '条', note: `AI 待复核 ${s.pendingAi} 条`, icon: markRaw(Bell), tone: 'blue' as const, variant: 'signal' as const },
-    { label: '处置中', value: s.processingAlerts, suffix: '条', note: `其中 ${s.urgentAlerts} 条紧急`, icon: markRaw(Clock), tone: 'amber' as const, variant: 'default' as const },
+    { label: '处置中', value: s.processingAlerts, suffix: '条', note: `其中 ${s.urgentAlerts} 条紧急`, icon: markRaw(Clock), tone: 'amber' as const, variant: 'default' as const, progress: processingRatio },
     {
-      label: '高风险事件', value: s.urgentAlerts + s.severeAlerts, suffix: '起',
-      note: s.urgentAlerts + s.severeAlerts > 0 ? '需要立即关注' : '当前状态平稳',
-      icon: markRaw(WarningFilled), tone: 'red' as const, variant: 'risk' as const,
+      label: '高风险事件', value: highRiskCount, suffix: '起',
+      note: highRiskCount > 0 ? '需要立即关注' : '当前状态平稳',
+      icon: markRaw(WarningFilled), tone: 'red' as const, variant: 'risk' as const, progress: highRiskRatio,
     },
   ]
 })

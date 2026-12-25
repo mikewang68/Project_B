@@ -21,8 +21,9 @@
 .shared-map__viewport .track-node { r: calc(2.6px * var(--map-unit)); }
 .shared-map-canvas.is-editing .is-preview .fence-vertex { display: block; stroke: var(--color-primary); }
 .shared-map-canvas :is(.map-cad-status, .map-meta, .map-gesture-hint, .map-ruler) { pointer-events: none; }
-.map-gesture-hint, .map-ruler { position: absolute; z-index: 12; color: #3e5367; font-size: 13px; white-space: nowrap; }
-.map-gesture-hint { left: 231px; bottom: 18px; background: rgb(255 255 255 / 86%); padding: 4px 8px; border-radius: 6px; }
+.map-gesture-hint, .map-ruler { position: absolute; z-index: 12; color: #3e5367; font-size: 12px; white-space: nowrap; }
+.map-gesture-hint { left: 222px; bottom: 13px; background: rgb(255 255 255 / 88%); border: 1px solid rgb(203 213 225 / 68%); padding: 5px 10px; border-radius: 8px; }
+.shared-map-canvas.is-25d .map-gesture-hint { left: 204px; bottom: 13px; }
 .map-fullscreen-dialog { position: fixed; inset: 0; max-width: none; max-height: none; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; }
 body:has(.map-fullscreen-dialog[open]) { overflow: hidden; }
 .shared-map-canvas:fullscreen { width: 100%; height: 100%; border-radius: 0; }
