@@ -36,6 +36,22 @@ class PortalLauncherTests(unittest.TestCase):
             '                        },\n'
             '                    ],\n'
             '                op_perms["DTS"] = ["dts:workbench:view", "dts:bigscreen:view", "dts:calibration:view"]\n'
+            '                    if sess.get("userContext") is not None:\n'
+            '                        try:\n'
+            '                            result, _ = sso_request_json(IAM_BASE_URL + IAM_CONTEXT_PATH + "/auth/me",\n'
+            '                                headers={"Authorization": "Bearer " + sess["token"]})\n'
+            '                            data = result.get("data", {})\n'
+            '                            context = data.get("userContext")\n'
+            '                            if result.get("code") != 0 or data.get("user", {}).get("id") != sess["user"].get("id"):\n'
+            '                                raise ValueError("Portal principal mismatch")\n'
+            '                            full, readonly, mode = scope_session_flags(context)\n'
+            '                            sess.update(user=data["user"], roles=data.get("roles", []),\n'
+            '                                permissions=data.get("permissions", []), userContext=context,\n'
+            '                                superAdmin=full, readOnly=readonly, accessMode=mode)\n'
+            '                        except Exception:\n'
+            '                            # No stale authorization or context is returned on an outage or revoke.\n'
+            '                            revoke_session(sid)\n'
+            '                            return None, None\n'
             'IAM = "http://127.0.0.1:{IAM_PORT}"\n'
             'SYS = "http://127.0.0.1:{SYS_PORT}"\n'
         )
@@ -75,6 +91,8 @@ class PortalLauncherTests(unittest.TestCase):
         self.assertNotIn('"dts:workbench:view"', code_text)
         self.assertIn('iam.bpoc-cloud.svc.cluster.local:28184', code_text)
         self.assertIn('sys.bpoc-cloud.svc.cluster.local:20982', code_text)
+        self.assertIn('for _attempt in range(2):', code_text)
+        self.assertIn('if _failure.status in (401, 403):', code_text)
         self.assertEqual(captured['symlink'], ('/etc/portal-frontend', mock.ANY if False else captured['symlink'][1]))
 
     def test_edge_launcher_allows_http_and_binds_all_interfaces(self):

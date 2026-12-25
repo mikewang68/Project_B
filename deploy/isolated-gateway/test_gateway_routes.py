@@ -55,6 +55,22 @@ class GatewayRoutesTest(unittest.TestCase):
             self.assertEqual((None,None),h.get_client_session())
         self.assertIsNone(gateway.get_session(sid))
 
+    def test_v2_portal_session_survives_single_transient_iam_blip_via_retry(self):
+        initial=dict(contextVersion=2,adminLevel='L1_SUPER',readOnly=False,scopeMode='GLOBAL',authorizationVersion='v1')
+        current=dict(contextVersion=2,adminLevel='L1_SUPER',readOnly=False,scopeMode='GLOBAL',authorizationVersion='v2')
+        sid,_=gateway.create_session('test-private-token',{'id':'u'},[],[],True,user_context=initial)
+        try:
+            h=Probe('GET','/api/v1/portal/session/me')
+            h.headers['Cookie']=gateway.SESSION_COOKIE_NAME+'='+sid
+            calls=[OSError('transient pod failover'),({'code':0,'data':{'user':{'id':'u'},'userContext':current}},[])]
+            with patch.object(gateway,'sso_request_json',side_effect=calls),patch.object(gateway.time,'sleep'):
+                got_sid,got_sess=h.get_client_session()
+                self.assertEqual(sid,got_sid)
+                self.assertEqual('v2',got_sess['userContext']['authorizationVersion'])
+            self.assertIsNotNone(gateway.get_session(sid))
+        finally:
+            gateway.revoke_session(sid)
+
     def test_psms_api_uses_identity_exchange_for_reads_and_writes(self):
         for method in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']:
             with self.subTest(method=method):
