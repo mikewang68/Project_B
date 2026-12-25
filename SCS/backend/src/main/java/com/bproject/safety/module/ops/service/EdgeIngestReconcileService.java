@@ -118,6 +118,8 @@ public class EdgeIngestReconcileService {
     private final Map<String, ScopedBatchReport> simulatedReports = new ConcurrentHashMap<>();
     private final Map<String, Long> simulatedAcceptedKeys = new ConcurrentHashMap<>();
     private final Map<String, OffsetDateTime> simulatedLatestByDevice = new ConcurrentHashMap<>();
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate attributionJdbc;
 
     @org.springframework.beans.factory.annotation.Autowired
     public EdgeIngestReconcileService(EdgeEventQueueRepository queueRepository,
@@ -220,9 +222,17 @@ public class EdgeIngestReconcileService {
         }
         String source = blankToDefault(request.source(), "edge-gateway");
         String batchId = blankToDefault(request.batchId(), "BATCH-" + UUID.randomUUID());
-        String scopeNs = currentScopeNamespace();
+        ScopeTriple inferredWriteScope = inferWriteTupleIfUnscoped(request);
+        String scopeNs = inferredWriteScope != null ? tupleKey(inferredWriteScope) : currentScopeNamespace();
         List<String> warnings = new ArrayList<>();
-        ensureDedupKeysLoaded(scopeNs, warnings);
+        if (inferredWriteScope != null) {
+            ScsCentralScope.callInBackgroundScope(inferredWriteScope, () -> {
+                ensureDedupKeysLoaded(scopeNs, warnings);
+                return null;
+            });
+        } else {
+            ensureDedupKeysLoaded(scopeNs, warnings);
+        }
 
         List<String> newlyAcceptedKeys = new ArrayList<>();
         BatchReport report;
@@ -234,7 +244,15 @@ public class EdgeIngestReconcileService {
                     new ScopedBatchReport(scopeNs, trimReportForMemory(report)), maxMemoryReports);
         }
         // 数据库持久化放在内存锁外执行，且每批严格 O(1) 次写入（绝不逐条写 N 次 audit_event）
-        persist(report, request.nodeId(), newlyAcceptedKeys);
+        if (inferredWriteScope != null) {
+            final BatchReport finalReport = report;
+            ScsCentralScope.callInBackgroundScope(inferredWriteScope, () -> {
+                persist(finalReport, request.nodeId(), newlyAcceptedKeys);
+                return null;
+            });
+        } else {
+            persist(report, request.nodeId(), newlyAcceptedKeys);
+        }
         return report;
     }
 
@@ -246,7 +264,8 @@ public class EdgeIngestReconcileService {
         requireWriteAllowed();
         String scene = rawScene == null ? "normal" : rawScene.trim().toLowerCase(java.util.Locale.ROOT);
         String batchId = "DEMO-" + scene.toUpperCase(java.util.Locale.ROOT) + "-" + System.currentTimeMillis();
-        String scopeNs = currentScopeNamespace();
+        ScopeTriple l1Selected = resolveGlobalContextSelectedTuple(ScsCentralScope.current());
+        String scopeNs = l1Selected != null ? tupleKey(l1Selected) : currentScopeNamespace();
         OffsetDateTime base = now();
         BatchRequest request = switch (scene) {
             case "normal" -> new BatchRequest("demo-edge-gateway", batchId, "DEMO-EDGE", List.of(
@@ -691,7 +710,7 @@ public class EdgeIngestReconcileService {
                 : reports.values().stream()
                 .filter(entry -> isScopeVisible(entry.scopeNs(), ctx))
                 .map(ScopedBatchReport::report)
-                .sorted((a, b) -> String.valueOf(b.completedAt()).compareTo(String.valueOf(a.completedAt())))
+                .sorted((a, b) -> completedInstant(b).compareTo(completedInstant(a)))
                 .limit(max).toList();
         if (!includeSimulated || simulatedReports.isEmpty()) {
             return realList;
@@ -707,7 +726,7 @@ public class EdgeIngestReconcileService {
         merged.addAll(realList);
         merged.addAll(simList);
         return merged.stream()
-                .sorted((a, b) -> String.valueOf(b.completedAt()).compareTo(String.valueOf(a.completedAt())))
+                .sorted((a, b) -> completedInstant(b).compareTo(completedInstant(a)))
                 .limit(max).toList();
     }
 
@@ -853,13 +872,103 @@ public class EdgeIngestReconcileService {
         map.put(key, value);
         if (map.size() > maxSize) {
             String oldestKey = map.entrySet().stream()
-                    .min((a, b) -> String.valueOf(a.getValue().report().completedAt())
-                            .compareTo(String.valueOf(b.getValue().report().completedAt())))
+                    .min((a, b) -> completedInstant(a.getValue().report())
+                            .compareTo(completedInstant(b.getValue().report())))
                     .map(Map.Entry::getKey).orElse(null);
             if (oldestKey != null && !oldestKey.equals(key)) {
                 map.remove(oldestKey);
             }
         }
+    }
+
+    private static java.time.Instant completedInstant(BatchReport r) {
+        if (r == null || r.completedAt() == null || r.completedAt().isBlank()) {
+            return java.time.Instant.EPOCH;
+        }
+        String raw = r.completedAt().trim();
+        try {
+            return OffsetDateTime.parse(raw).toInstant();
+        } catch (RuntimeException ex) {
+            try {
+                return java.time.Instant.parse(raw);
+            } catch (RuntimeException ignored) {
+                return java.time.Instant.EPOCH;
+            }
+        }
+    }
+
+    /**
+     * P2-01：当遗留 X-API-Key（无 X-SCS-Source-ID）或 L1_SUPER 全局账号提交批次时，
+     * 优先从边缘节点/设备台账归属表反查唯一租户三元组（或 L1 当前选定项目/区域），防止落入 UNSCOPED/NULL；
+     * 若单批跨越多个不同租户三元组则直接 403 拒绝。
+     */
+    private ScopeTriple inferWriteTupleIfUnscoped(BatchRequest request) {
+        var ctx = ScsCentralScope.current();
+        if (ctx == null) {
+            // 遗留 X-API-Key 不绑定租户上下文，但请求带 SCS_LEGACY_MACHINE_INGRESS 标记；无该标记（内部调用/单测）直接跳过
+            if (!ScsCentralScope.legacyMachineIngress()) {
+                return null;
+            }
+        } else if (!ctx.global()) {
+            // 已绑定租户请求：沿用既有作用域命名空间
+            return null;
+        }
+        Set<ScopeTriple> found = new LinkedHashSet<>();
+        if (attributionJdbc != null && request != null) {
+            if (request.nodeId() != null && !request.nodeId().isBlank()) {
+                collectAttributedScope(found, "edge_node", "node_code", List.of(request.nodeId().trim()));
+            }
+            if (found.isEmpty() && request.items() != null) {
+                Set<String> devCodes = new LinkedHashSet<>();
+                for (IngestItem it : request.items()) {
+                    if (it != null && it.deviceCode() != null && !it.deviceCode().isBlank()) {
+                        devCodes.add(it.deviceCode().trim());
+                    }
+                }
+                if (!devCodes.isEmpty()) {
+                    collectAttributedScope(found, "collision_device", "device_code", devCodes);
+                }
+            }
+        }
+        if (found.size() > 1) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "单批补传事件跨越多个租户归属范围，请使用绑定的 X-SCS-Source-ID 分租户上报");
+        }
+        if (found.size() == 1) {
+            return found.iterator().next();
+        }
+        return resolveGlobalContextSelectedTuple(ctx);
+    }
+
+    private void collectAttributedScope(Set<ScopeTriple> out, String table, String keyCol, java.util.Collection<String> keys) {
+        try {
+            String sql = "SELECT DISTINCT project_id, region_id, subsystem_code FROM "
+                    + com.bproject.safety.config.ScsDatabaseSchemas.legacyTable(table)
+                    + " WHERE " + keyCol + " IN (:keys)";
+            List<Map<String, Object>> rows = attributionJdbc.queryForList(sql, Map.of("keys", keys));
+            for (Map<String, Object> row : rows) {
+                Object p = row.get("project_id");
+                Object r = row.get("region_id");
+                Object s = row.get("subsystem_code");
+                if (p instanceof String ps && r instanceof String rs && s instanceof String ss
+                        && !ps.isBlank() && !rs.isBlank() && !ss.isBlank()
+                        && !"LEGACY".equalsIgnoreCase(ps) && !"UNASSIGNED".equalsIgnoreCase(rs)) {
+                    out.add(new ScopeTriple(ps.trim(), rs.trim(), ss.trim()));
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 本地无表或内存模式平滑跳过
+        }
+    }
+
+    private static ScopeTriple resolveGlobalContextSelectedTuple(UserContext ctx) {
+        if (ctx != null && ctx.global()
+                && ctx.projectId() != null && !ctx.projectId().isBlank() && !"LEGACY".equalsIgnoreCase(ctx.projectId())
+                && ctx.regionId() != null && !ctx.regionId().isBlank() && !"UNASSIGNED".equalsIgnoreCase(ctx.regionId())) {
+            String sys = (ctx.subsystemCode() == null || ctx.subsystemCode().isBlank()) ? "SCS" : ctx.subsystemCode();
+            return new ScopeTriple(ctx.projectId().trim(), ctx.regionId().trim(), sys.trim());
+        }
+        return null;
     }
 
     private static String clip(String s, int max) {
@@ -902,11 +1011,24 @@ public class EdgeIngestReconcileService {
         }
     }
 
-    /** 同步既有队列事件的 occurredAt 基线（可选，供启动后校准时序窗口）。 */
+    /** 同步既有队列事件的 occurredAt 基线（供启动后校准时序窗口，严格携带 scopeNs:: 前缀与 classify 对齐）。 */
     public void seedBaselineFromQueue() {
+        String scopeNs = currentScopeNamespace();
+        if (DENY_NS.equals(scopeNs)) {
+            return;
+        }
+        seedBaselineFromQueue(scopeNs);
+    }
+
+    public void seedBaselineFromQueue(String scopeNs) {
+        String ns = (scopeNs == null || scopeNs.isBlank()) ? UNSCOPED_NS : scopeNs.trim();
+        if (DENY_NS.equals(ns)) {
+            return;
+        }
         for (EdgePendingEvent event : queueRepository.findAll()) {
-            if (event.edgeOccurredAt == null || event.businessKey == null) continue;
-            latestByDevice.merge(event.businessKey, event.edgeOccurredAt,
+            if (event.edgeOccurredAt == null || event.businessKey == null || event.businessKey.isBlank()) continue;
+            String deviceKey = ns + "::" + event.businessKey.trim();
+            latestByDevice.merge(deviceKey, event.edgeOccurredAt,
                     (a, b) -> a.isAfter(b) ? a : b);
         }
     }

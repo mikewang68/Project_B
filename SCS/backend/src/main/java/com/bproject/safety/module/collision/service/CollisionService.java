@@ -288,14 +288,17 @@ public class CollisionService {
         pair.trend = new ArrayList<>(pair.trend.subList(Math.max(0, pair.trend.size() - 13), pair.trend.size()));
         pair.trend.add(new DistancePoint("现在", value));
 
-        // 多维空间与运动因子计算（缺失字段时保持 null，退回传统距离口径，兼容旧设备/测试）
-        Double lateral = (reading != null && reading.lateralOffset() != null)
-                ? Double.valueOf(Math.max(0.0, Math.round(reading.lateralOffset() * 100.0) / 100.0)) : null;
-        Double hookH = reading != null ? reading.hookHeight() : null;
-        Double vehH = reading != null ? reading.vehicleHeight() : null;
+        // 多维空间与运动因子计算（缺失或越界非有限值时保持 null，退回传统距离口径，防极值误触发缓解洗白）
+        Double lateral = sanitizeBounded(reading != null ? reading.lateralOffset() : null, 0.0, 200.0);
+        if (lateral != null) {
+            lateral = Math.round(lateral * 100.0) / 100.0;
+        }
+        Double hookH = sanitizeBounded(reading != null ? reading.hookHeight() : null, 0.0, 60.0);
+        Double vehH = sanitizeBounded(reading != null ? reading.vehicleHeight() : null, 0.5, 25.0);
+        Double rawClearance = sanitizeBounded(reading != null ? reading.heightClearance() : null, -25.0, 60.0);
         Double clearance = null;
-        if (reading != null && reading.heightClearance() != null) {
-            clearance = Math.round(reading.heightClearance() * 100.0) / 100.0;
+        if (rawClearance != null) {
+            clearance = Math.round(rawClearance * 100.0) / 100.0;
         } else if (hookH != null && vehH != null) {
             clearance = Math.round((hookH - vehH) * 100.0) / 100.0;
         }
@@ -545,6 +548,13 @@ public class CollisionService {
                 DemoCollisionDevice d = existing.get();
                 boolean wasRunning = com.bproject.safety.module.fence.service.EquipmentZoneStatusService.isRunning(d);
                 String override = manualStatusOverrides.get(d.id);
+                boolean realActiveTelemetry = (hasText(s.status())
+                        && !com.bproject.safety.module.fence.service.EquipmentZoneStatusService.isIdleStatus(s.status().trim()))
+                        || (s.speed() != null && Double.isFinite(s.speed()) && s.speed() > 0.0);
+                if (override != null && realActiveTelemetry) {
+                    manualStatusOverrides.remove(d.id);
+                    override = null;
+                }
                 if (override != null) {
                     d.status = override;
                 } else if (hasText(s.status())) {
@@ -557,8 +567,8 @@ public class CollisionService {
                 if (hasText(s.direction())) d.direction = clip(s.direction());
                 if (hasText(s.controlStatus())) d.controlStatus = clip(s.controlStatus());
                 if (hasText(s.communication())) d.communication = clip(s.communication());
-                if (s.x() != null) d.x = Math.max(0, Math.min(100, s.x()));
-                if (s.y() != null) d.y = Math.max(0, Math.min(100, s.y()));
+                if (s.x() != null && Double.isFinite(s.x())) d.x = Math.max(0, Math.min(100, s.x()));
+                if (s.y() != null && Double.isFinite(s.y())) d.y = Math.max(0, Math.min(100, s.y()));
                 applyHealth(d, s.radarStatus());
                 if (isBodyStopStatus(d.status)) {
                     PairState pair = pairOfDevice(d.id);
@@ -673,8 +683,18 @@ public class CollisionService {
                         &&(repository.findById(pair.currentId).isEmpty()||repository.findById(pair.relatedId).isEmpty())){
                         ignored.add(code);continue;
                     }
-                    double distance = Math.max(0, Math.min(500, reading.distance()));
-                    double speed = reading.relSpeed() == null ? pair.relSpeed : reading.relSpeed();
+                    double rawDistance = reading.distance();
+                    if (!Double.isFinite(rawDistance) || rawDistance < 0.0 || rawDistance > 500.0) {
+                        pair.radarDown = false;
+                        pair.healthCode = SensorHealth.UNCERTAIN;
+                        pair.updatedAt = OffsetDateTime.now(clock);
+                        step(pair, "detect", "failed", "雷达测距读数异常（非有限值或超出 0~500m 量程），转入待确认态");
+                        ignored.add(code);
+                        broadcastPair(pair, LiveEventTypes.COLLISION_RISK_CHANGED);
+                        continue;
+                    }
+                    double distance = rawDistance;
+                    double speed = sanitizeRelSpeed(reading.relSpeed(), pair.relSpeed);
                     String direction = speed > 0.05 ? "接近" : speed < -0.05 ? "远离" : "保持";
                     var machine = ScsMachineRegistry.current();
                     if (machine != null) {
@@ -686,7 +706,7 @@ public class CollisionService {
                     try {
                         applyDistance(pair, distance, speed, direction, reading, thresholds);
                         applyRadarHealth(pair, reading.health());
-                        if (reading.radarQuality() != null) {
+                        if (reading.radarQuality() != null && Double.isFinite(reading.radarQuality())) {
                             pair.radarQuality = (int) Math.round(Math.max(0, Math.min(100, reading.radarQuality())));
                         }
                         pair.updatedAt = OffsetDateTime.now(clock);
@@ -764,11 +784,30 @@ public class CollisionService {
         return t.length() <= MAX_TEXT_LEN ? t : t.substring(0, MAX_TEXT_LEN);
     }
 
+    private static final double MAX_REL_SPEED_MPS = 30.0;
+
     private static double clampSpeed(double value) {
-        if (Double.isNaN(value) || value < 0) {
+        if (!Double.isFinite(value) || value < 0) {
             return 0;
         }
         return Math.min(value, MAX_SPEED_KMH);
+    }
+
+    private static double sanitizeRelSpeed(Double raw, double fallback) {
+        if (raw == null) {
+            return Double.isFinite(fallback) ? fallback : 0.0;
+        }
+        if (!Double.isFinite(raw)) {
+            return 0.0;
+        }
+        return Math.max(-MAX_REL_SPEED_MPS, Math.min(MAX_REL_SPEED_MPS, raw));
+    }
+
+    private static Double sanitizeBounded(Double raw, double min, double max) {
+        if (raw == null || !Double.isFinite(raw) || raw < min || raw > max) {
+            return null;
+        }
+        return raw;
     }
 
     // ---------- 联动 ----------
@@ -844,7 +883,7 @@ public class CollisionService {
             pair.controlFailure = false;
             pair.deviceStopped = true;
             pair.plcStatus = "人工确认停机";
-            step(pair, "stop", "success", "现场人工已确认设备停机");
+            step(pair, "stop", "success", "现场人工已确认本地安全保护到位");
             step(pair, "plc", "success", "现场人工已确认设备安全状态");
             broadcastPair(pair, LiveEventTypes.COLLISION_LINKAGE_CHANGED);
         });
@@ -902,7 +941,7 @@ public class CollisionService {
 
     private ThresholdSnapshot snapshotThresholds() {
         double[] d = collisionThresholds();
-        double severeAlert = severeAlertThreshold();
+        double severeAlert = Math.max(d[2], Math.min(d[1], severeAlertThreshold()));
         return new ThresholdSnapshot(d[0], d[1], d[2], severeAlert);
     }
 
@@ -912,6 +951,9 @@ public class CollisionService {
     }
 
     private String riskCodeOf(double distance, ThresholdSnapshot t) {
+        if (!Double.isFinite(distance) || distance < 0.0) {
+            return CollisionRiskLevels.URGENT;
+        }
         if (distance < t.urgentM()) {
             return CollisionRiskLevels.URGENT;
         }

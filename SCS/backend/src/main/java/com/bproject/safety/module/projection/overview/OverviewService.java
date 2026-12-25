@@ -60,6 +60,8 @@ public class OverviewService {
     private final PersonnelZoneRiskService zoneRiskService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.bproject.safety.module.fence.service.EquipmentZoneStatusService equipmentZoneStatus;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.support.demo.DemoFeatureGuard demoGuard;
 
     public OverviewService(SafetyProjectionService projection,
                            AiEventRepository aiEventRepository,
@@ -142,7 +144,8 @@ public class OverviewService {
                 .toList();
         boolean liveOverlay = people.stream().anyMatch(MapPerson::liveOverlay)
                 || equipment.stream().anyMatch(MapEquipment::liveOverlay);
-        return new OverviewMap(true, liveOverlay, people, equipment, baseFences(fences), collisionPairs);
+        boolean simEnabled = demoGuard != null && demoGuard.isSimulatorEnabled();
+        return new OverviewMap(true, liveOverlay, people, equipment, baseFences(fences), collisionPairs, simEnabled);
     }
 
     public OverviewFeed feed(int limit) {
@@ -260,7 +263,7 @@ public class OverviewService {
                 .filter(p -> NON_TEST_ID.test(p.id))
                 .map(personnelPositions::overlay)
                 .filter(p -> !p.missingPosition)
-                .map(p -> zoneRiskService.apply(p, fences))
+                .map(p -> zoneRiskService.peekApply(p, fences))
                 .map(p -> new MapPerson(p.id, p.name, p.team, p.getStatus(), p.battery, p.area,
                         p.getRisk(), p.state, p.x, p.y,
                         !PersonnelZoneRiskService.NORMAL.equals(p.zoneStatus),

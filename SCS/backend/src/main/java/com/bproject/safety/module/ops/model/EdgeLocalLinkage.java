@@ -19,7 +19,7 @@ public class EdgeLocalLinkage {
     public boolean localVoice;
     /** 本地警示灯。 */
     public boolean localLight;
-    /** PLC 停车指令结果：success / fail / skipped（Demo，不连真实 PLC）。 */
+    /** 本地 PLC 本体安全保护回执状态：success / fail / skipped（Demo，平台不下发停机指令）。 */
     public String plcStop;
     /** 联动结果文本摘要（前端事件行动列表）。 */
     public java.util.List<String> actions = new java.util.ArrayList<>();

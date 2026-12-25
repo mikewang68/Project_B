@@ -68,7 +68,7 @@ public class EdgePendingEvent {
         public String businessId;
         public String title;
         public String area;
-        /** 结构化补充（如距离 3.6m、PLC 停车指令已执行）。 */
+        /** 结构化补充（如距离 3.6m、已记录本地 PLC 本体保护回执）。 */
         public String detail;
 
         public PayloadSummary() {

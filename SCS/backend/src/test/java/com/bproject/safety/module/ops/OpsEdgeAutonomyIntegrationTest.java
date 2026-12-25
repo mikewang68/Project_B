@@ -109,11 +109,11 @@ class OpsEdgeAutonomyIntegrationTest {
     }
 
     @Test
-    @DisplayName("运维总览：4 节点实时聚合 + DEV 环境 + 5 项基础设施健康 + SIMULATED 标记")
+    @DisplayName("运维总览：4 节点实时聚合 + 当前 Profile 环境标 + 5 项基础设施健康 + SIMULATED 标记")
     void overviewAggregatedFromRepositories() throws Exception {
         mvc.perform(get("/api/v1/ops/overview"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.environment", is("DEV")))
+                .andExpect(jsonPath("$.environment", is("TEST")))
                 .andExpect(jsonPath("$.simulatedEdgeAutonomy", is(true)))
                 .andExpect(jsonPath("$.edgeNodesTotal", is(4)))
                 .andExpect(jsonPath("$.edgeNodesOnline", is(4)))

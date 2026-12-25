@@ -62,6 +62,8 @@ public class EdgeOpsService {
     private final AlertService alertService;
     private final List<InfrastructureProbe> probes;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.core.env.Environment springEnvironment;
 
     public EdgeOpsService(EdgeNodeRepository nodeRepository,
                           EdgeEventQueueRepository queueRepository,
@@ -102,7 +104,7 @@ public class EdgeOpsService {
         long apiDegraded = interfaces.size() - apiHealthy;
 
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("environment", "DEV");
+        data.put("environment", resolveEnvironmentLabel());
         data.put("simulatedEdgeAutonomy", true);
         data.put("edgeNodesTotal", nodes.size());
         data.put("edgeNodesOnline", online);
@@ -569,7 +571,7 @@ public class EdgeOpsService {
                 tpl.fence(), tpl.device(), risk, e.businessKey, detail);
         List<String> actions = new ArrayList<>(tpl.actions());
         if (needPlc) {
-            actions.add("PLC 停车指令已执行");
+            actions.add("推送紧急防护告警通知（非停机指令），已记录本地 PLC 本体保护回执");
         }
         e.localLinkage = EdgeLocalLinkage.success(actions, needPlc);
         e.status = PendingEventStatuses.PENDING;
@@ -590,6 +592,21 @@ public class EdgeOpsService {
         log.info("断网期间边缘本地事件入队 node={} event={} type={}（未进入云端 Alert）",
                 nodeId, e.eventId, eventType);
         return e.copy();
+    }
+
+    private String resolveEnvironmentLabel() {
+        if (springEnvironment != null) {
+            String configured = springEnvironment.getProperty("app.ops.environment");
+            if (configured != null && !configured.isBlank()) {
+                return configured.trim().toUpperCase(java.util.Locale.ROOT);
+            }
+            for (String profile : springEnvironment.getActiveProfiles()) {
+                if (profile != null && !profile.isBlank()) {
+                    return profile.trim().toUpperCase(java.util.Locale.ROOT);
+                }
+            }
+        }
+        return "DEV";
     }
 
     /** 本地风险事件模板（对齐前端 LOCAL_RISK_POOL，SIMULATED）。 */

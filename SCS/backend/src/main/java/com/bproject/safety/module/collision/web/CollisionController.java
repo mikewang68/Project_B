@@ -48,8 +48,9 @@ public class CollisionController {
     }
 
     @PostMapping("/devices/{id}/status")
-    @Operation(summary = "切换设备运行状态（作业中/运行中/待机/停机/检修/auto，联动设备区域动态禁区）")
+    @Operation(summary = "模拟切换设备运行状态（仅演示开启时可用：作业中/运行中/待机/停机/检修/auto）")
     public DemoCollisionDevice updateStatus(@PathVariable String id, @RequestBody(required = false) Map<String, String> body) {
+        demoGuard.requireSimulator();
         String status = body == null ? null : body.get("status");
         return service.setDeviceStatus(id, status);
     }

@@ -120,6 +120,8 @@ class OverviewIntegrationTest {
         person.x = insideX;
         person.y = insideY;
         personnelRepository.save(person);
+        // P1-04：GET 只读不推进状态机；进入/离开危险区的状态跃迁由真实上报写路径驱动
+        zoneRiskService.evaluate("P-ZHAO", insideX, insideY, false);
         mvc.perform(get("/api/v1/overview/map"))
                 .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].state").value(org.hamcrest.Matchers.contains("danger")))
                 .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].zoneStatus").value(org.hamcrest.Matchers.contains("IN_DANGER")))
@@ -129,6 +131,7 @@ class OverviewIntegrationTest {
         person.x = 95.0;
         person.y = 5.0;
         personnelRepository.save(person);
+        zoneRiskService.evaluate("P-ZHAO", 95.0, 5.0, false);
         mvc.perform(get("/api/v1/overview/map"))
                 .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].state").value(org.hamcrest.Matchers.contains("warning")))
                 .andExpect(jsonPath("$.people[?(@.id=='P-ZHAO')].zoneStatus").value(org.hamcrest.Matchers.contains("PENDING_REVIEW")));

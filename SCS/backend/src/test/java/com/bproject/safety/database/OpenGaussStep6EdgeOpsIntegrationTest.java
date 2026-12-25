@@ -230,14 +230,16 @@ public class OpenGaussStep6EdgeOpsIntegrationTest extends OpenGaussSpikeSupport 
     void testLocalLinkageRoundtrip() {
         EdgePendingEvent e = newEvent("41", PendingEventStatuses.PENDING,
                 OffsetDateTime.now(ZONE).minusMinutes(1));
-        e.localLinkage = EdgeLocalLinkage.success(List.of("现场声光报警已启动", "PLC 停车指令已执行"), true);
+        e.localLinkage = EdgeLocalLinkage.success(
+                List.of("现场声光报警已启动", "推送紧急防护告警通知（非停机指令），已记录本地 PLC 本体保护回执"), true);
         queueRepository.save(e);
 
         EdgePendingEvent loaded = queueRepository.findByIdempotencyKey(e.idempotencyKey).orElseThrow();
         assertThat(loaded.localLinkage).isNotNull();
         assertThat(loaded.localLinkage.alarm).isTrue();
         assertThat(loaded.localLinkage.plcStop).isEqualTo("success");
-        assertThat(loaded.localLinkage.actions).containsExactly("现场声光报警已启动", "PLC 停车指令已执行");
+        assertThat(loaded.localLinkage.actions)
+                .containsExactly("现场声光报警已启动", "推送紧急防护告警通知（非停机指令），已记录本地 PLC 本体保护回执");
     }
 
     @Test

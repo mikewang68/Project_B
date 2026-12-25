@@ -57,8 +57,9 @@ public class AuditLogController {
     }
 
     @GetMapping("/integrity")
-    @Operation(summary = "核验防篡改审计哈希链完整性（previous_hash / event_hash 连续性与重算）")
-    public AuditLogService.IntegrityReport integrity() {
-        return service.verifyIntegrity();
+    @Operation(summary = "核验防篡改审计哈希链完整性（previous_hash / event_hash 连续性与重算，支持可选 ?taskId= 按单号核验）")
+    public AuditLogService.IntegrityReport integrity(
+            @RequestParam(required = false) String taskId) {
+        return service.verifyIntegrity(taskId);
     }
 }

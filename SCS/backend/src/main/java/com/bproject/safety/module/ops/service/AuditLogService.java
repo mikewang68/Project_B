@@ -90,15 +90,23 @@ public class AuditLogService {
             List<AuditRecord> list,
             Map<String, String> sourceStats) {}
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public record IntegrityReport(
             boolean valid,
             int checkedCount,
             String firstBrokenId,
             String detail,
             String verifiedAt,
-            boolean truncated) {
+            boolean truncated,
+            String taskId,
+            Long elapsedMs) {
         public IntegrityReport(boolean valid, int checkedCount, String firstBrokenId, String detail, String verifiedAt) {
-            this(valid, checkedCount, firstBrokenId, detail, verifiedAt, false);
+            this(valid, checkedCount, firstBrokenId, detail, verifiedAt, false, null, null);
+        }
+
+        public IntegrityReport(boolean valid, int checkedCount, String firstBrokenId, String detail,
+                               String verifiedAt, boolean truncated) {
+            this(valid, checkedCount, firstBrokenId, detail, verifiedAt, truncated, null, null);
         }
     }
 
@@ -404,6 +412,32 @@ public class AuditLogService {
 
     /** 哈希链完整性核验：按链顺序重算 event_hash 并核对 previous_hash 连续性；触及上限时显式返回 truncated=true。 */
     public IntegrityReport verifyIntegrity() {
+        return verifyIntegrity(null);
+    }
+
+    /**
+     * 哈希链完整性核验（支持可选 taskId 按工单/单据号即时重算核验）。
+     * <ul>
+     *   <li>未传 {@code taskId}：对全链前 {@code maxChainRows} 条顺序核验 {@code previous_hash} 连续性与 {@code event_hash} 摘要；</li>
+     *   <li>传入 {@code taskId}：在当前多租户授权作用域内按整号匹配该单据关联审计记录，逐条重算 SHA-256 哈希摘要并核验前驱锚点存在性，返回匹配条数、完整性状态与毫秒级耗时 {@code elapsedMs}。</li>
+     * </ul>
+     */
+    public IntegrityReport verifyIntegrity(String taskId) {
+        long startNs = System.nanoTime();
+        String normalizedTask = (taskId == null || taskId.isBlank()) ? null : taskId.trim();
+        if (normalizedTask != null) {
+            if (normalizedTask.length() > 128 || !normalizedTask.matches("[A-Za-z0-9_.:/-]+")) {
+                throw ApiException.badRequest("单据/工单号 taskId 格式不合法: " + taskId);
+            }
+            return verifyTaskIntegrity(normalizedTask, startNs);
+        }
+
+        var ctx = ScsCentralScope.current();
+        if (ctx != null && ctx.scopeMode() == ScopeSql.Mode.DENY) {
+            long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+            return new IntegrityReport(true, 0, null, "当前作用域无授权审计记录", nowIso(), false, null, elapsedMs);
+        }
+
         List<RawEventRow> chain = new ArrayList<>();
         boolean truncated = false;
         String expectedPrev = GENESIS_PREV_HASH;
@@ -432,7 +466,8 @@ public class AuditLogService {
                     chain.addAll(fetched);
                 }
             } catch (Exception ex) {
-                return new IntegrityReport(false, 0, null, "审计表读取失败: " + ex.getMessage(), nowIso(), false);
+                long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+                return new IntegrityReport(false, 0, null, "审计表读取失败: " + ex.getMessage(), nowIso(), false, null, elapsedMs);
             }
         } else {
             synchronized (this) {
@@ -461,8 +496,131 @@ public class AuditLogService {
         String okDetail = truncated
                 ? "已核验窗口内 " + checked + " 条审计记录均完整，但总记录数超出单次核验上限（结果已截断，未覆盖全链）"
                 : "审计哈希链完整，未发现篡改或断链";
+        long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
         return new IntegrityReport(firstBroken == null, checked, firstBroken,
-                firstBroken == null ? okDetail : brokenReason, nowIso(), truncated);
+                firstBroken == null ? okDetail : brokenReason, nowIso(), truncated, null, elapsedMs);
+    }
+
+    private IntegrityReport verifyTaskIntegrity(String normalizedTask, long startNs) {
+        var ctx = ScsCentralScope.current();
+        if (ctx != null && (ctx.scopeMode() == ScopeSql.Mode.DENY
+                || (!ctx.global() && (ctx.activeScope() == null || ctx.activeScope().isEmpty())))) {
+            long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+            return new IntegrityReport(true, 0, null,
+                    "当前授权范围内未检索到单据 " + normalizedTask + " 的上链审计记录",
+                    nowIso(), false, normalizedTask, elapsedMs);
+        }
+
+        java.util.regex.Pattern exactTask = exactTaskPattern(normalizedTask);
+        List<RawEventRow> matched = new ArrayList<>();
+        Set<String> validAnchors = new java.util.HashSet<>();
+        validAnchors.add(GENESIS_PREV_HASH);
+        boolean truncated = false;
+
+        if (serverMode && jdbc != null) {
+            try {
+                MapSqlParameterSource params = new MapSqlParameterSource()
+                        .addValue("chain", BIZ_CHAIN_TAG, Types.VARCHAR)
+                        .addValue("taskLike", likeParam(normalizedTask), Types.VARCHAR)
+                        .addValue("maxRows", maxQueryRows + 1, Types.INTEGER);
+                StringBuilder sql = new StringBuilder(
+                        "SELECT audit_event_id::text AS id, occurred_at, actor_type, actor_id, action_code, entity_type,"
+                                + " entity_id, request_id, trace_id, detail::text AS detail_text, previous_hash, event_hash FROM "
+                                + ScsDatabaseSchemas.interlockTable("audit_event")
+                                + " WHERE detail ->> 'audit_chain' = :chain"
+                                + " AND (entity_id ILIKE CAST(:taskLike AS varchar)"
+                                + " OR COALESCE(request_id, '') ILIKE CAST(:taskLike AS varchar)"
+                                + " OR detail::text ILIKE CAST(:taskLike AS varchar))");
+                appendScopeSqlPushdown(sql, params, ctx);
+                sql.append(" ORDER BY occurred_at ASC, COALESCE(NULLIF(detail ->> 'chain_seq', ''), '0')::bigint ASC, audit_event_id ASC"
+                        + " LIMIT :maxRows");
+                List<RawEventRow> fetched = jdbc.query(sql.toString(), params, (rs, i) -> {
+                    Timestamp ts = rs.getTimestamp("occurred_at");
+                    String detailText = rs.getString("detail_text");
+                    String iso = extractDetailTime(detailText).orElseGet(() -> ts == null ? "" : formatHashTime(ts.toInstant()));
+                    return new RawEventRow(rs.getString("id"), iso, rs.getString("actor_type"), rs.getString("actor_id"),
+                            null, rs.getString("action_code"), rs.getString("entity_type"), rs.getString("entity_id"),
+                            rs.getString("request_id"), rs.getString("trace_id"), detailText,
+                            rs.getString("previous_hash"), rs.getString("event_hash"));
+                });
+                if (fetched.size() > maxQueryRows) {
+                    truncated = true;
+                    fetched = fetched.subList(0, maxQueryRows);
+                }
+                for (RawEventRow r : fetched) {
+                    AuditRecord rec = toRecord(r, "BUSINESS");
+                    if (inCurrentScope(r.detailJson())
+                            && matchesExactTask(rec, r.requestId(), exactTask)) {
+                        matched.add(r);
+                    }
+                }
+                Set<String> prevToLookup = new java.util.LinkedHashSet<>();
+                for (RawEventRow r : matched) {
+                    if (r.prevHash() != null && !r.prevHash().isBlank() && !GENESIS_PREV_HASH.equals(r.prevHash())) {
+                        prevToLookup.add(r.prevHash());
+                    }
+                }
+                if (!prevToLookup.isEmpty()) {
+                    List<String> foundAnchors = jdbc.queryForList(
+                            "SELECT event_hash FROM " + ScsDatabaseSchemas.interlockTable("audit_event")
+                                    + " WHERE detail ->> 'audit_chain' = :chain AND event_hash IN (:hashes)",
+                            new MapSqlParameterSource()
+                                    .addValue("chain", BIZ_CHAIN_TAG)
+                                    .addValue("hashes", prevToLookup),
+                            String.class);
+                    validAnchors.addAll(foundAnchors);
+                }
+            } catch (Exception ex) {
+                long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+                return new IntegrityReport(false, 0, null, "审计表读取失败: " + ex.getMessage(),
+                        nowIso(), false, normalizedTask, elapsedMs);
+            }
+        } else {
+            List<RawEventRow> snapshot;
+            synchronized (this) {
+                validAnchors.add(memoryAnchorPrevHash);
+                truncated = memoryTruncated;
+                snapshot = new ArrayList<>(memoryAudit);
+            }
+            for (RawEventRow r : snapshot) {
+                AuditRecord rec = toRecord(r, "BUSINESS");
+                if (inCurrentScope(r.detailJson())
+                        && matchesExactTask(rec, r.requestId(), exactTask)) {
+                    matched.add(r);
+                }
+                if (r.eventHash() != null && !r.eventHash().isBlank()) {
+                    validAnchors.add(r.eventHash());
+                }
+            }
+        }
+
+        String firstBroken = null;
+        String brokenReason = null;
+        int checked = 0;
+        for (RawEventRow r : matched) {
+            String canonicalDetail = canonicalizeJson(r.detailJson());
+            String expectedHash = computeHash(r.prevHash(), r.actorType(), r.actorId(), r.actionCode(), r.entityType(),
+                    r.entityId(), r.tsIso(), canonicalDetail);
+            boolean linkOk = r.prevHash() != null && validAnchors.contains(r.prevHash());
+            boolean hashOk = expectedHash.equals(r.eventHash());
+            checked++;
+            if ((!linkOk || !hashOk) && firstBroken == null) {
+                firstBroken = r.id();
+                brokenReason = !linkOk ? "previous_hash 前驱锚点缺失或断链" : "event_hash 内容摘要不一致（记录可能被篡改）";
+            }
+        }
+        long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+        String okDetail;
+        if (checked == 0) {
+            okDetail = truncated
+                    ? "当前授权范围内单次核验窗口（结果已截断）未检索到单据 " + normalizedTask + " 的上链审计记录"
+                    : "当前授权范围内未检索到单据 " + normalizedTask + " 的上链审计记录";
+        } else {
+            okDetail = "单据 " + normalizedTask + " 共 " + checked + " 条审计记录哈希重算与前驱锚点核验通过"
+                    + (truncated ? "（单次核验窗口结果已截断，仅覆盖窗口内记录）" : "");
+        }
+        return new IntegrityReport(firstBroken == null, checked, firstBroken,
+                firstBroken == null ? okDetail : brokenReason, nowIso(), truncated, normalizedTask, elapsedMs);
     }
 
     /**
@@ -711,6 +869,20 @@ public class AuditLogService {
         String taskId = extractTaskId(r.detailJson(), r.entityId());
         return new AuditRecord(r.id(), origin, r.tsIso(), r.actorType(), r.actorId(), r.actionCode(),
                 device, r.entityType(), r.entityId(), r.traceId(), summary, r.eventHash(), r.prevHash(), taskId);
+    }
+
+    /** 单号整号匹配：前后不得再连着字母数字（含以 - 或 _ 连接的后缀），防止 GY000001 串到 GY0000010 / GY000001-2。 */
+    private static java.util.regex.Pattern exactTaskPattern(String taskId) {
+        return java.util.regex.Pattern.compile(
+                "(?<![A-Za-z0-9])(?<![A-Za-z0-9][-_])" + java.util.regex.Pattern.quote(taskId) + "(?![-_]?[A-Za-z0-9])",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+    }
+
+    private static boolean matchesExactTask(AuditRecord r, String requestId, java.util.regex.Pattern exactTask) {
+        for (String text : new String[]{r.taskId(), r.entityId(), r.summary(), requestId}) {
+            if (text != null && exactTask.matcher(text).find()) return true;
+        }
+        return false;
     }
 
     private static boolean passesFilter(AuditRecord r, String actor, String device, String action,

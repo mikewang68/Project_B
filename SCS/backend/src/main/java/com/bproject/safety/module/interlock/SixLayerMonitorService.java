@@ -24,6 +24,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -100,6 +101,8 @@ public class SixLayerMonitorService {
     private com.bproject.safety.module.platform.SysTaskEventReporter taskEventReporter;
     private final long nodeTimeoutMillis;
     private final long watchdogScanMillis;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate attributionJdbc;
     private long lastWatchdogScanAt;
 
     @Autowired
@@ -136,6 +139,8 @@ public class SixLayerMonitorService {
             ScsCentralScope.writeScope();
         }
         String scopeKey = resolveWriteScopeKey(machine, ctx);
+        Map<String, Optional<ScopeTriple>> inferredScopeByDevice = UNSCOPED_KEY.equals(scopeKey)
+                ? new java.util.HashMap<>() : Map.of();
         boolean changed = false;
         java.util.Set<String> changedDevices = new java.util.LinkedHashSet<>();
 
@@ -178,7 +183,12 @@ public class SixLayerMonitorService {
                     ? explicitNodeCode : deviceCode + ":" + shortLayerCode(layer.code());
             String src = r.source() != null && !r.source().isBlank() ? r.source().trim()
                     : (machine != null ? machine.id() : (transportSource != null && !transportSource.isBlank() ? transportSource.trim() : "plc-gateway"));
-            String mapKey = scopedEntryKey(scopeKey, nodeCode);
+            ScopeTriple inferredDeviceScope = UNSCOPED_KEY.equals(scopeKey)
+                    ? inferredScopeByDevice.computeIfAbsent(deviceCode,
+                            code -> Optional.ofNullable(inferDeviceWriteTuple(code, ctx))).orElse(null)
+                    : null;
+            String effectiveScopeKey = inferredDeviceScope != null ? tupleKey(inferredDeviceScope) : scopeKey;
+            String mapKey = scopedEntryKey(effectiveScopeKey, nodeCode);
 
             synchronized (this) {
                 Entry prev = entries.get(mapKey);
@@ -187,7 +197,10 @@ public class SixLayerMonitorService {
                         clip(r.detail(), 200), src);
                 String effectiveState = effectiveState(next, clock.millis());
                 // 先执行告警建单/升级与台账留痕；若告警侧异常（如鉴权或存储失败），绝不提前脏写 entries
-                Entry finalized = handleAlertAndLog(scopeKey, prev, next, effectiveState, false);
+                Entry finalized = inferredDeviceScope != null
+                        ? ScsCentralScope.callInBackgroundScope(inferredDeviceScope,
+                                () -> handleAlertAndLog(effectiveScopeKey, prev, next, effectiveState, false))
+                        : handleAlertAndLog(effectiveScopeKey, prev, next, effectiveState, false);
                 if (entries.size() < MAX_ENTRIES || entries.containsKey(mapKey)) {
                     entries.put(mapKey, finalized);
                 }
@@ -562,6 +575,44 @@ public class SixLayerMonitorService {
             return tupleKey(ctx.activeScope().get(0));
         }
         return UNSCOPED_KEY;
+    }
+
+    /**
+     * P2-01：当遗留 X-API-Key 或 L1_SUPER 全局模拟未携带单一 activeScope 时，
+     * 优先从设备台账表反查该 deviceCode 唯一租户三元组（或 L1 当前选定项目/区域），避免落入 UNSCOPED/NULL。
+     */
+    private ScopeTriple inferDeviceWriteTuple(String deviceCode, UserContext ctx) {
+        if (ctx == null && !ScsCentralScope.legacyMachineIngress()) {
+            return null;
+        }
+        if (attributionJdbc != null && deviceCode != null && !deviceCode.isBlank()) {
+            try {
+                String sql = "SELECT project_id, region_id, subsystem_code FROM "
+                        + com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("collision_device")
+                        + " WHERE device_code = :code LIMIT 1";
+                List<Map<String, Object>> rows = attributionJdbc.queryForList(sql, Map.of("code", deviceCode));
+                if (!rows.isEmpty()) {
+                    Object p = rows.get(0).get("project_id");
+                    Object r = rows.get(0).get("region_id");
+                    Object s = rows.get(0).get("subsystem_code");
+                    if (p instanceof String ps && r instanceof String rs && s instanceof String ss
+                            && !ps.isBlank() && !rs.isBlank() && !ss.isBlank()
+                            && !"LEGACY".equalsIgnoreCase(ps) && !"UNASSIGNED".equalsIgnoreCase(rs)) {
+                        return new ScopeTriple(ps.trim(), rs.trim(), ss.trim());
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (ctx != null && ctx.global()
+                && ctx.projectId() != null && !ctx.projectId().isBlank()
+                && !"LEGACY".equalsIgnoreCase(ctx.projectId()) && !"*".equals(ctx.projectId().trim())
+                && ctx.regionId() != null && !ctx.regionId().isBlank()
+                && !"UNASSIGNED".equalsIgnoreCase(ctx.regionId()) && !"*".equals(ctx.regionId().trim())) {
+            String sys = (ctx.subsystemCode() == null || ctx.subsystemCode().isBlank()) ? "SCS" : ctx.subsystemCode();
+            return new ScopeTriple(ctx.projectId().trim(), ctx.regionId().trim(), sys.trim());
+        }
+        return null;
     }
 
     private static String tupleKey(ScopeTriple t) {

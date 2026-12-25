@@ -63,10 +63,16 @@ public final class OverviewDtos {
                                    String mitigationCode, String mitigationLabel) {
     }
 
-    /** baseDemo=true 表示人员/设备/围栏坐标为 Demo 底图；liveOverlay=true 表示风险覆盖来自真实 Alert。 */
+    /** baseDemo=true 表示人员/设备/围栏坐标为 Demo 底图；liveOverlay=true 表示风险覆盖来自真实 Alert；simulatorEnabled 表示是否允许演示模拟控制。 */
     public record OverviewMap(boolean baseDemo, boolean liveOverlay,
                               List<MapPerson> people, List<MapEquipment> equipment, List<MapFence> fences,
-                              List<MapCollisionPair> collisionPairs) {
+                              List<MapCollisionPair> collisionPairs,
+                              boolean simulatorEnabled) {
+        public OverviewMap(boolean baseDemo, boolean liveOverlay,
+                           List<MapPerson> people, List<MapEquipment> equipment, List<MapFence> fences,
+                           List<MapCollisionPair> collisionPairs) {
+            this(baseDemo, liveOverlay, people, equipment, fences, collisionPairs, false);
+        }
     }
 
     public record FeedTimeline(String time, String title, String detail) {
