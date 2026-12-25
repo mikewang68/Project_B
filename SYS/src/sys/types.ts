@@ -117,7 +117,7 @@ export interface SysLog {
 // 系统配置
 // ============================================================================
 
-export type ConfigType = 'string' | 'number' | 'boolean' | 'select'
+export type ConfigType = 'string' | 'textarea' | 'number' | 'boolean' | 'select'
 
 /** 系统配置项（分组键值参数） */
 export interface SysConfigItem {

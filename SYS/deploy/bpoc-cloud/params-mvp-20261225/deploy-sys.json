@@ -1,0 +1,276 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "annotations": {
+      "deployment.kubernetes.io/revision": "23"
+    },
+    "name": "sys",
+    "namespace": "bpoc-cloud"
+  },
+  "spec": {
+    "progressDeadlineSeconds": 600,
+    "replicas": 2,
+    "revisionHistoryLimit": 10,
+    "selector": {
+      "matchLabels": {
+        "app": "sys"
+      }
+    },
+    "strategy": {
+      "rollingUpdate": {
+        "maxSurge": 0,
+        "maxUnavailable": 1
+      },
+      "type": "RollingUpdate"
+    },
+    "template": {
+      "metadata": {
+        "annotations": {
+          "dts-ops/mvpRev": "1798165441",
+          "dts-ops/sysMvpAt": "1798164590",
+          "kubectl.kubernetes.io/restartedAt": "2026-12-24T01:27:27+08:00"
+        },
+        "labels": {
+          "app": "sys"
+        }
+      },
+      "spec": {
+        "affinity": {
+          "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+              "nodeSelectorTerms": [
+                {
+                  "matchExpressions": [
+                    {
+                      "key": "kubernetes.io/hostname",
+                      "operator": "In",
+                      "values": [
+                        "bpoc-node4",
+                        "bpoc-node5"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "podAntiAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "sys"
+                  }
+                },
+                "topologyKey": "kubernetes.io/hostname"
+              }
+            ]
+          }
+        },
+        "automountServiceAccountToken": false,
+        "containers": [
+          {
+            "command": [
+              "/bin/sh",
+              "/etc/sys-patch/run-mvp.sh"
+            ],
+            "env": [
+              {
+                "name": "SERVER_PORT",
+                "value": "20982"
+              },
+              {
+                "name": "SPRING_PROFILES_ACTIVE",
+                "value": "prod"
+              },
+              {
+                "name": "SPRING_DATASOURCE_URL",
+                "value": "jdbc:postgresql://integrated-db.bpoc-cloud.svc.cluster.local:15432/bpoc_integrated_v10?currentSchema=sys&ApplicationName=sys-backend&tcpKeepAlive=true"
+              },
+              {
+                "name": "SPRING_DATASOURCE_USERNAME",
+                "value": "bpoc_sys_app"
+              },
+              {
+                "name": "SPRING_DATASOURCE_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "password",
+                    "name": "sys-runtime"
+                  }
+                }
+              },
+              {
+                "name": "SPRING_DATASOURCE_DRIVER_CLASS_NAME",
+                "value": "org.postgresql.Driver"
+              },
+              {
+                "name": "JWT_SECRET",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "jwt",
+                    "name": "sys-runtime"
+                  }
+                }
+              },
+              {
+                "name": "SYS_PUBLIC_AUDIT_ENABLED",
+                "value": "false"
+              },
+              {
+                "name": "SYS_SSO_ENABLED",
+                "value": "true"
+              },
+              {
+                "name": "SYS_SSO_IAM_BASE_URL",
+                "value": "http://iam-browser-fixed.bpoc-cloud.svc.cluster.local:8009/api/v1/iam"
+              },
+              {
+                "name": "SYS_SCOPE_V2_ENABLED",
+                "value": "true"
+              },
+              {
+                "name": "SYS_SSO_SERVICE_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "credential",
+                    "name": "sso-bridge-sys-credentials"
+                  }
+                }
+              },
+              {
+                "name": "AI_ENABLED",
+                "value": "false"
+              },
+              {
+                "name": "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE",
+                "value": "3"
+              },
+              {
+                "name": "SPRING_SQL_INIT_MODE",
+                "value": "never"
+              },
+              {
+                "name": "SPRING_FLYWAY_ENABLED",
+                "value": "false"
+              },
+              {
+                "name": "SPRING_LIQUIBASE_ENABLED",
+                "value": "false"
+              },
+              {
+                "name": "SPRING_JPA_HIBERNATE_DDL_AUTO",
+                "value": "none"
+              },
+              {
+                "name": "SYS_IAM_DIRECT_SCHEMA_ACCESS",
+                "value": "false"
+              },
+              {
+                "name": "SYS_SSO_INBOUND_SERVICE_TOKENS",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "sso-inbound-service-tokens",
+                    "name": "sys-runtime",
+                    "optional": true
+                  }
+                }
+              }
+            ],
+            "image": "harbor.bpoc.internal/bpoc/sys@sha256:93642559f5458490f76c4fccb91fcab447424deea418bc54a72a2495b153e1fd",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "api",
+            "ports": [
+              {
+                "containerPort": 20982,
+                "name": "http",
+                "protocol": "TCP"
+              }
+            ],
+            "readinessProbe": {
+              "failureThreshold": 3,
+              "periodSeconds": 10,
+              "successThreshold": 1,
+              "tcpSocket": {
+                "port": "http"
+              },
+              "timeoutSeconds": 3
+            },
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "768Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "384Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/tmp",
+                "name": "tmp"
+              },
+              {
+                "mountPath": "/etc/sys-patch",
+                "name": "sys-mvp-code",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "imagePullSecrets": [
+          {
+            "name": "bpoc-harbor-pull-20261217"
+          }
+        ],
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "fsGroup": 65532,
+          "runAsGroup": 65532,
+          "runAsUser": 65532,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "terminationGracePeriodSeconds": 30,
+        "tolerations": [
+          {
+            "effect": "NoSchedule",
+            "key": "node-role.kubernetes.io/control-plane",
+            "operator": "Exists"
+          }
+        ],
+        "volumes": [
+          {
+            "emptyDir": {
+              "sizeLimit": "64Mi"
+            },
+            "name": "tmp"
+          },
+          {
+            "configMap": {
+              "defaultMode": 420,
+              "name": "sys-param-mvp-code"
+            },
+            "name": "sys-mvp-code"
+          }
+        ]
+      }
+    }
+  }
+}

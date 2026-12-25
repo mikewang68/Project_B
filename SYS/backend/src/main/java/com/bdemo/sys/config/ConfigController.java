@@ -49,7 +49,24 @@ public class ConfigController {
             }
             ssoSessions.authorizeService(serviceToken);
         }
+        // 保持原有调用方（如 SCS monitor.* 拉取）行为 100% 不变；业务子系统专用隔离视图请调 /configs/business-params
         return R.ok(configService.effectiveBundle(projectId, regionId, subsystemCode));
+    }
+
+    /** 面向五大业务子系统的参数拉取专口：按归属前缀与公共前缀裁剪，绝不外泄平台安全与会话策略。 */
+    @GetMapping("/business-params")
+    public R<Map<String, Object>> businessParams(
+            @RequestParam(required = false) String projectId,
+            @RequestParam(required = false) String regionId,
+            @RequestParam(required = false) String subsystemCode,
+            @RequestHeader(value = "X-SSO-Service-Token", required = false) String serviceToken) {
+        if (JwtAuthFilter.currentUser() == null) {
+            if (ssoSessions == null || serviceToken == null || serviceToken.isBlank()) {
+                throw BizException.unauthorized("需要有效会话或内部服务令牌");
+            }
+            ssoSessions.authorizeService(serviceToken);
+        }
+        return R.ok(configService.subsystemEffectiveBundle(projectId, regionId, subsystemCode));
     }
 
     /** 供 IAM 实时联动读取安全与会话策略（支持内部服务令牌或已登录用户）。 */
@@ -96,12 +113,47 @@ public class ConfigController {
         return R.ok(saved);
     }
 
+    @PutMapping("/item/{id}")
+    @RequirePerm("sys:config:list:edit")
+    public R<SysConfigItem> updateItem(@PathVariable String id, @RequestBody Map<String, Object> body,
+                                       HttpServletRequest http) {
+        String value = body == null || body.get("value") == null ? null : String.valueOf(body.get("value"));
+        SysConfigItem saved = configService.updateItemValueById(id, value);
+        logService.record(JwtAuthFilter.currentUser(), "operation", "config", "edit",
+                saved.getKey(), "修改配置「" + saved.getLabel() + "」值为「" + value + "」(" + saved.getScopeKind() + ")",
+                http.getMethod(), http.getRequestURI(), WebUtils.clientIp(http), "success");
+        return R.ok(saved);
+    }
+
     @DeleteMapping("/{id}")
     @RequirePerm("sys:config:list:edit")
     public R<Void> delete(@PathVariable String id, HttpServletRequest http) {
+        // 先查出参数键与作用域再删除，保证审计日志能按参数键检索追溯（满足 ★2.5.2 可追溯性）
+        String targetKey = id;
+        String detailInfo = "删除配置项 ID=" + id;
+        try {
+            for (SysConfigItem c : configService.list()) {
+                if (c.getId() != null && c.getId().equals(id)) {
+                    targetKey = c.getKey();
+                    detailInfo = "删除配置「" + c.getLabel() + "」参数键=" + c.getKey() + " 作用域=" + c.getScopeKind();
+                    break;
+                }
+            }
+            if (targetKey.equals(id)) {
+                // 覆盖行可能不在 list() 中，查询覆盖行元数据（服务内部只读方法）
+                Map<String, String> meta = configService.describeConfigRowForAudit(id);
+                if (meta != null) {
+                    targetKey = meta.getOrDefault("key", id);
+                    detailInfo = "删除配置/覆盖项「" + meta.getOrDefault("label", targetKey) + "」参数键=" + targetKey
+                            + " 作用域=" + meta.getOrDefault("scopeKind", "");
+                }
+            }
+        } catch (Exception ignored) {
+            // 审计增强信息失败不影响正常删除流程，但保留 ID
+        }
         configService.deleteConfig(id);
         logService.record(JwtAuthFilter.currentUser(), "operation", "config", "delete",
-                id, "删除动态/覆盖配置项：" + id,
+                targetKey, detailInfo,
                 http.getMethod(), http.getRequestURI(), WebUtils.clientIp(http), "success");
         return R.ok();
     }

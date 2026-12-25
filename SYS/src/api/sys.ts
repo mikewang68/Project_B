@@ -117,7 +117,9 @@ export const sysApi = {
   // ---------------- 系统配置 ----------------
   listConfigs: () => client.request<SysConfigItem[]>('/sys/configs'),
   effectiveConfigs: (params: { projectId?: string; regionId?: string; subsystemCode?: string } = {}) =>
-    client.request<{ projectId?: string | null; regionId?: string | null; subsystemCode?: string | null; count: number; values: Record<string, string>; items: SysConfigItem[] }>('/sys/configs/effective', { query: params }),
+    client.request<{ projectId?: string | null; regionId?: string | null; subsystemCode?: string | null; count: number; values: Record<string, string>; items: SysConfigItem[]; configVersion?: number }>('/sys/configs/effective', { query: params }),
+  businessParams: (params: { projectId?: string; regionId?: string; subsystemCode: string }) =>
+    client.request<{ projectId?: string | null; regionId?: string | null; subsystemCode: string; count: number; values: Record<string, string>; items: SysConfigItem[]; configVersion?: number }>('/sys/configs/business-params', { query: params }),
   createConfig: (payload: {
     key: string
     label: string
@@ -140,6 +142,8 @@ export const sysApi = {
     regionId?: string
     subsystemCode?: string
   }) => client.request<SysConfigItem>('/sys/configs/override', { method: 'PUT', body: payload }),
+  updateConfigItemValue: (id: string, value: string) =>
+    client.request<SysConfigItem>(`/sys/configs/item/${encodeURIComponent(id)}`, { method: 'PUT', body: { value } }),
   deleteConfig: (id: string) =>
     client.request<void>(`/sys/configs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveConfigGroup: (group: string, entries: Array<{ key: string; value: string }>) =>
