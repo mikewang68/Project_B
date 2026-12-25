@@ -253,6 +253,28 @@ public class JdbcAlertRepository implements AlertRepository {
     }
 
     @Override
+    public int countOpenByDedupKeys(java.util.Collection<String> dedupKeys) {
+        if (dedupKeys == null || dedupKeys.isEmpty()) {
+            return 0;
+        }
+        java.util.List<String> keys = dedupKeys.stream()
+                .filter(k -> k != null && !k.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (keys.isEmpty()) {
+            return 0;
+        }
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM safety.safety_alert"
+                        + " WHERE dedup_key IN (:keys)"
+                        + " AND status_code <> 'CLOSED' AND status_code <> 'CANCELLED'",
+                Map.of("keys", keys),
+                Long.class);
+        return count == null ? 0 : count.intValue();
+    }
+
+    @Override
     public Optional<DemoAlert> findByDedupKey(String dedupKey) {
         return findByDedupKey(dedupKey, false);
     }

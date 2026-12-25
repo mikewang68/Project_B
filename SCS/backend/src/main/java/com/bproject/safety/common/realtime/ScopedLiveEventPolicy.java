@@ -30,7 +30,7 @@ public class ScopedLiveEventPolicy {
     if(type.startsWith("fence."))return List.of(new View("SCS:fences","safety:fence:list:view"));
     if(type.startsWith("collision."))return List.of(new View("SCS:devices","safety:module:collision:view"));
     if(type.startsWith("rule."))return List.of(new View("SCS:rules","safety:module:rule:view"));
-    if(type.startsWith("ops."))return List.of(new View("SCS:operations","safety:module:ops:view"));
+    if(type.startsWith("ops.")||type.startsWith("interlock."))return List.of(new View("SCS:operations","safety:module:ops:view"));
     if(type.startsWith("zone."))return List.of(new View("SCS:overview","safety:home:map:view"),new View("SCS:people","safety:person:map:view"),new View("SCS:safety-screen","safety:screen:view"));
     return List.of();
   }
@@ -64,6 +64,7 @@ public class ScopedLiveEventPolicy {
     else if(type.startsWith("collision.")){table="collision_device";key="device_code";fields=List.of("deviceId","relatedDeviceId","deviceIds");}
     else if(type.startsWith("rule.")){table="safety_rule";key="rule_code";fields=List.of("ruleId");}
     else if(type.startsWith("ops.")){table="edge_node";key="node_code";fields=List.of("nodeId");}
+    else if(type.startsWith("interlock.")){table="collision_device";key="device_code";fields=List.of("deviceCode","deviceCodes");}
     else if(type.startsWith("zone.")){table="safety_area";key="area_code";fields=List.of("code");}
     else return Audience.denied();
     Set<String> ids=new LinkedHashSet<>();

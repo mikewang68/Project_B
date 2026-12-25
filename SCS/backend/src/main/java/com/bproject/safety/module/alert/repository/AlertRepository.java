@@ -33,6 +33,27 @@ public interface AlertRepository {
      */
     Optional<DemoAlert> findOpenByDedupKey(String dedupKey);
 
+    /**
+     * 按一组去重键一次性统计未关闭（非 CLOSED / CANCELLED）告警数量，避免调用方循环 N+1 查库。
+     */
+    default int countOpenByDedupKeys(java.util.Collection<String> dedupKeys) {
+        if (dedupKeys == null || dedupKeys.isEmpty()) {
+            return 0;
+        }
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (String k : dedupKeys) {
+            if (k != null && !k.isBlank()) keys.add(k.trim());
+        }
+        if (keys.isEmpty()) {
+            return 0;
+        }
+        return (int) findAll().stream()
+                .filter(a -> a.dedupKey != null && keys.contains(a.dedupKey)
+                        && !com.bproject.safety.module.alert.model.AlertStatuses.CLOSED.equals(a.statusCode)
+                        && !com.bproject.safety.module.alert.model.AlertStatuses.CANCELLED.equals(a.statusCode))
+                .count();
+    }
+
     /** Repeat submission lookup for a client-generated report number, including closed reports. */
     default Optional<DemoAlert> findByDedupKey(String dedupKey) {
         return findAll().stream().filter(alert -> dedupKey.equals(alert.dedupKey)).findFirst();

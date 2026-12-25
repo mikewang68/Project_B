@@ -600,6 +600,11 @@ public class AlertService {
         return repository.findOpenByDedupKey(dedupKey).orElse(null);
     }
 
+    /** 按一组去重键一次性统计未关闭告警数量（替代循环查库 N+1）。 */
+    public int countOpenByDedupKeys(java.util.Collection<String> dedupKeys) {
+        return repository.countOpenByDedupKeys(dedupKeys);
+    }
+
     /**
      * 命名机器来源首次接管时的去重：先按当前元组查；若没有，再查旧共享 key/
      * 公共底座留下的无范围戳未关闭防碰撞告警，把它认领到当前元组后复用，
@@ -622,7 +627,7 @@ public class AlertService {
      */
     @Transactional
     public DemoAlert upgradeRisk(String id, String targetCodeOrLabel, String reason) {
-        return keyedLock.execute(id, () -> {
+        return keyedLock.execute(id, () -> executeInTransaction(() -> {
             DemoAlert alert = requireAlert(id);
             String target = RiskLevels.normalize(targetCodeOrLabel);
             if (!RiskLevels.isValid(target)) {
@@ -642,7 +647,7 @@ public class AlertService {
             repository.save(alert);
             notifier.changed("escalate", alert);
             return get(id);
-        });
+        }));
     }
 
     /** 由已确认违规的 AI 事件创建一条新的安全告警（状态：待确认，来源：AI违规）。 */
