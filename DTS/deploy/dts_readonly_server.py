@@ -2236,7 +2236,8 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/api/v1/dts/video/cameras":
                 area = (qs.get("areaCode") or qs.get("area_code") or [""])[0]
-                res = VIDEO_SERVICE.list_cameras(cams, system_code=sys_code, project_id=eff_pid, region_id=eff_rid, area_code=area)
+                dev = (qs.get("deviceCode") or qs.get("device_code") or [""])[0]
+                res = VIDEO_SERVICE.list_cameras(cams, system_code=sys_code, project_id=eff_pid, region_id=eff_rid, area_code=area, device_code=dev)
                 self._reply_json(200, res)
                 return
 

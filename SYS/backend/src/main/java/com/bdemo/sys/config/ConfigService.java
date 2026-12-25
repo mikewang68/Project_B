@@ -231,6 +231,7 @@ public class ConfigService {
         tmp.setOptionsJson(optionsJson);
         String val = req.value() == null ? "" : req.value().trim();
         validateConfigValue(tmp, val);
+        validateScsCollisionOrdering(scopeKind, p, r, s, Map.of(key, val));
 
         Integer dup = db.queryForObject(
             "SELECT count(*) FROM sys_config WHERE config_key=? AND scope_kind=?"
@@ -301,6 +302,7 @@ public class ConfigService {
             throw BizException.forbidden("只读配置项不可覆盖：" + key);
         }
         validateConfigValue(base, val);
+        validateScsCollisionOrdering(scopeKind, p, r, s, Map.of(key, val));
 
         var existing = db.queryForList(
             "SELECT id FROM sys_config WHERE config_key=? AND scope_kind=?"
@@ -393,6 +395,7 @@ public class ConfigService {
         item.setEditable(1);
 
         validateConfigValue(item, value);
+        validateScsCollisionOrdering(item.getScopeKind(), item.getProjectId(), item.getRegionId(), item.getSubsystemCode(), Map.of(item.getKey(), value));
         LocalDateTime now = LocalDateTime.now();
         db.update("UPDATE sys_config SET config_value=?, updated_at=? WHERE id=?", value, Timestamp.valueOf(now), cleanIdVal);
         item.setValue(value);
@@ -429,7 +432,7 @@ public class ConfigService {
                 .filter(c -> c.getScopeKind() == null || "GLOBAL".equals(c.getScopeKind()) || "LEGACY".equals(c.getScopeKind()))
                 .collect(Collectors.toMap(SysConfigItem::getKey, Function.identity(), (a, b) -> a));
         LocalDateTime now = LocalDateTime.now();
-        int changed = 0;
+        Map<String, String> pendingChanges = new LinkedHashMap<>();
         for (ConfigGroupRequest.Entry e : request.getEntries()) {
             SysConfigItem item = byKey.get(e.getKey());
             if (item == null) {
@@ -444,11 +447,16 @@ public class ConfigService {
             String newValue = e.getValue() == null ? "" : e.getValue();
             if (!newValue.equals(item.getValue())) {
                 validateConfigValue(item, newValue);
-                mapper.updateValue(e.getKey(), newValue, now);
-                changed++;
+                pendingChanges.put(e.getKey(), newValue);
             }
         }
-        return changed;
+        if (!pendingChanges.isEmpty()) {
+            validateScsCollisionOrdering("GLOBAL", null, null, null, pendingChanges);
+            for (Map.Entry<String, String> ch : pendingChanges.entrySet()) {
+                mapper.updateValue(ch.getKey(), ch.getValue(), now);
+            }
+        }
+        return pendingChanges.size();
     }
 
     private List<SysConfigItem> queryByScope(String scopeKind, String p, String r, String s) {
@@ -558,14 +566,16 @@ public class ConfigService {
         String type = item.getType() == null ? "string" : item.getType();
         switch (type) {
             case "number" -> {
+                double n;
                 try {
-                    double n = Double.parseDouble(value.trim());
+                    n = Double.parseDouble(value.trim());
                     if (Double.isNaN(n) || Double.isInfinite(n)) {
                         throw new NumberFormatException();
                     }
                 } catch (NumberFormatException ex) {
                     throw BizException.badRequest("配置项「" + item.getLabel() + "」必须是数字");
                 }
+                validateKnownNumberRange(key, item.getLabel(), n);
             }
             case "boolean" -> {
                 if (!"true".equals(value) && !"false".equals(value)) {
@@ -588,6 +598,57 @@ public class ConfigService {
                     throw BizException.badRequest("配置项内容过长（最多 500 字符）：" + key);
                 }
             }
+        }
+    }
+
+    private static final String SCS_WARN_M = "scs.collision.distance.warningThresholdM";
+    private static final String SCS_SEVERE_M = "scs.collision.distance.severeThresholdM";
+    private static final String SCS_URGENT_M = "scs.collision.distance.urgentThresholdM";
+    private static final String SCS_SEVERE_ALERT_M = "scs.collision.distance.severeAlertThresholdM";
+    private static final String SCS_POS_TTL = "scs.personnel.position.ttlSeconds";
+
+    private static void validateKnownNumberRange(String key, String label, double n) {
+        if (key == null) return;
+        if (SCS_SEVERE_ALERT_M.equals(key) && (n < 0.5 || n > 50.0)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 0.5~50.0 米范围内");
+        }
+        if ((SCS_WARN_M.equals(key) || SCS_SEVERE_M.equals(key) || SCS_URGENT_M.equals(key)) && (n < 0.5 || n > 100.0)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 0.5~100.0 米范围内");
+        }
+        if (SCS_POS_TTL.equals(key) && (n < 5.0 || n > 300.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 5~300 秒整数");
+        }
+    }
+
+    /** 校验 SCS 防碰撞三级距离阈值单调关系：urgentThresholdM < severeThresholdM <= warningThresholdM。 */
+    private void validateScsCollisionOrdering(String scopeKind, String p, String r, String s, Map<String, String> overrides) {
+        if (overrides == null || overrides.isEmpty()) return;
+        boolean touchesCollision = overrides.containsKey(SCS_WARN_M)
+                || overrides.containsKey(SCS_SEVERE_M)
+                || overrides.containsKey(SCS_URGENT_M);
+        if (!touchesCollision) return;
+
+        Map<String, String> merged = new HashMap<>();
+        List<SysConfigItem> baseItems = ("GLOBAL".equals(scopeKind) || db == null)
+                ? list()
+                : listEffective(p, r, s != null ? s : "SCS");
+        for (SysConfigItem it : baseItems) {
+            if (it.getKey() != null && it.getValue() != null) merged.put(it.getKey(), it.getValue());
+        }
+        merged.putAll(overrides);
+        if (!merged.containsKey(SCS_WARN_M) || !merged.containsKey(SCS_SEVERE_M) || !merged.containsKey(SCS_URGENT_M)) {
+            return;
+        }
+        try {
+            double warn = Double.parseDouble(merged.get(SCS_WARN_M).trim());
+            double severe = Double.parseDouble(merged.get(SCS_SEVERE_M).trim());
+            double urgent = Double.parseDouble(merged.get(SCS_URGENT_M).trim());
+            if (!(urgent < severe && severe <= warn)) {
+                throw BizException.badRequest(
+                        "SCS 防碰撞距离阈值须满足 urgentThresholdM(" + urgent + ") < severeThresholdM(" + severe + ") <= warningThresholdM(" + warn + ")");
+            }
+        } catch (NumberFormatException ignored) {
+            // 数值格式已在 validateConfigValue 中拦截
         }
     }
 

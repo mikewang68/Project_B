@@ -18,9 +18,14 @@ FROM (VALUES
 ('cfg-biz-001-wms', 'wms.steel.spanCount', '钢材跨数量（跨位数）', '13', 'number', '仓储参数(WMS)', NULL, '跨', '一期默认13跨（REBAR-BAY-01..13）；跨/库位主数据安全调整由WMS确认后执行，不自动物理删库位', 10, 'SYS'),
 ('cfg-biz-002-wms', 'wms.steel.slotsPerSpan', '每跨标准库位数量', '10', 'number', '仓储参数(WMS)', NULL, '个/跨', '默认每跨10个存储位；有库存或流水的库位只停用不物理删除', 11, 'SYS'),
 ('cfg-biz-003-wms', 'wms.inventory.alertExpireDays', '物料超期存放告警阈值天数', '30', 'number', '仓储参数(WMS)', NULL, '天', '钢材及散料库存超期预警阈值，对应规格书库存阈值告警', 12, 'SYS'),
-('cfg-biz-004-scs', 'scs.alarm.pushMinLevel', 'SCS告警推送/联动最低级别', 'WARNING', 'select', '安全参数(SCS)', '["INFO","WARNING","SERIOUS","CRITICAL"]', NULL, '对应SCS DB severity枚举；SYS展示映射 INFO=一般提示/WARNING=一般/SERIOUS=重要/CRITICAL=紧急（词表映射由敬昌隆确认）', 20, 'SYS'),
+('cfg-biz-004-scs', 'scs.alarm.pushMinLevel', 'SCS告警推送/联动最低级别', 'WARNING', 'select', '安全参数(SCS)', '["INFO","WARNING","SERIOUS","CRITICAL"]', NULL, '已与SCS确认映射：INFO=提示(low)/WARNING=一般(medium)/SERIOUS=重要(high)/CRITICAL=紧急(critical)；SCS消费端1:1兼容safety_alert的NORMAL/WARNING/SEVERE/URGENT', 20, 'SYS'),
 ('cfg-biz-005-scs', 'scs.dts.pushMinLevel', '推送DTS三维弹窗最低告警级别', 'WARNING', 'select', '安全参数(SCS)', '["INFO","WARNING","SERIOUS","CRITICAL"]', NULL, '低于该级别只记录列表不触发三维大屏强制弹窗', 21, 'SYS'),
-('cfg-biz-006-dts', 'dts.realtime.pollIntervalMs', 'DTS只读数据轮询间隔', '5000', 'number', '孪生参数(DTS)', NULL, '毫秒', '建议现场局域网5000ms；若启用WebSocket/SSE刷新可下调（≤2s指标需上游≤1s推送前提）', 25, 'SYS'),
+('cfg-biz-026-scs', 'scs.collision.distance.warningThresholdM', '防碰撞预警距离阈值', '10.0', 'number', '安全参数(SCS)', NULL, '米', '范围 0.5~100m，须满足 urgent < severe <= warning', 22, 'SYS'),
+('cfg-biz-027-scs', 'scs.collision.distance.severeThresholdM', '防碰撞严重距离阈值', '6.0', 'number', '安全参数(SCS)', NULL, '米', '范围 0.5~100m，须满足 urgent < severe <= warning', 23, 'SYS'),
+('cfg-biz-028-scs', 'scs.collision.distance.urgentThresholdM', '防碰撞紧急距离阈值', '3.0', 'number', '安全参数(SCS)', NULL, '米', '范围 0.5~100m，须满足 urgent < severe <= warning', 24, 'SYS'),
+('cfg-biz-029-scs', 'scs.collision.distance.severeAlertThresholdM', '防碰撞严重告警触发距离', '5.4', 'number', '安全参数(SCS)', NULL, '米', '范围 0.5~50m（支持小数）', 25, 'SYS'),
+('cfg-biz-030-scs', 'scs.personnel.position.ttlSeconds', '人员定位状态有效时长 TTL', '30', 'number', '安全参数(SCS)', NULL, '秒', '范围 5~300s，超期判定定位点位失效/离线', 26, 'SYS'),
+('cfg-biz-006-dts', 'dts.realtime.pollIntervalMs', 'DTS只读数据轮询间隔', '5000', 'number', '孪生参数(DTS)', NULL, '毫秒', '建议现场局域网5000ms；若启用WebSocket/SSE刷新可下调（≤2s指标需上游≤1s推送前提）', 28, 'SYS'),
 ('cfg-biz-007-ai', 'ai.llm.baseUrl', '本地AI大模型推理服务地址', 'http://llm.bpoc.internal:8000/v1', 'string', '大模型参数(AI)', NULL, NULL, '非密占位地址；上线后在 SYS 界面改为本地 AI 服务器实际 OpenAI 兼容内网端点（禁外网 API）', 30, 'SYS'),
 ('cfg-biz-008-ai', 'ai.llm.model', '本地AI大模型模型标识', 'qwen-local', 'string', '大模型参数(AI)', NULL, NULL, '模型名称/模型别名，具体值以本地推理服务注册名为准', 31, 'SYS'),
 ('cfg-biz-009-ai', 'ai.llm.temperature', '大模型采样温度 temperature', '0.2', 'number', '大模型参数(AI)', NULL, NULL, '范围 0.0~2.0，工业诊断建议偏低保证输出稳定', 32, 'SYS'),
@@ -46,7 +51,7 @@ WHERE NOT EXISTS (
     WHERE c.config_key = v.config_key AND c.scope_kind = 'GLOBAL' AND c.project_id IS NULL AND c.region_id IS NULL
 );
 
--- 自检：查看本次预置业务参数（预期 25 行）
+-- 自检：查看本次预置业务参数（预期 30 行）
 SELECT config_key, config_value, config_type, config_group FROM sys.sys_config
 WHERE config_group IN ('仓储参数(WMS)', '安全参数(SCS)', '工艺参数(PSMS)', '设备参数(EHMS)', '孪生参数(DTS)', '大模型参数(AI)', '视频监控参数(VIDEO)')
 ORDER BY sort_order, config_key;

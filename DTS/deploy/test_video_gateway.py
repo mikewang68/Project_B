@@ -125,6 +125,16 @@ class DtsVideoGatewayServiceTest(unittest.TestCase):
         filtered = self.svc.list_cameras(_sample_safety_cameras(), system_code="WMS", area_code="SILO_LOADING")
         self.assertEqual([c["cameraCode"] for c in filtered["cameras"]], ["CAM-09"])
 
+        # deviceCode 匹配就近区域摄像头（契约三 2.1）
+        by_dev = self.svc.list_cameras(_sample_safety_cameras(), system_code="DTS", device_code="SILO-09")
+        self.assertEqual(by_dev["deviceCode"], "SILO-09")
+        self.assertEqual(by_dev["matchedAreaCode"], "SILO_LOADING")
+        self.assertEqual([c["cameraCode"] for c in by_dev["cameras"]], ["CAM-09"])
+
+        by_crane = self.svc.list_cameras(_sample_safety_cameras(), system_code="WMS", device_code="CR-02")
+        self.assertEqual(by_crane["matchedAreaCode"], "REBAR_HANDOVER")
+        self.assertTrue(all(c["areaCode"] == "REBAR_HANDOVER" for c in by_crane["cameras"]))
+
     def test_3_live_url_returns_bound_stream_or_honest_unbound_and_redacts_creds(self):
         cams = _sample_safety_cameras()
         st1, b1 = self.svc.get_live_url(cams, system_code="DTS", camera_code="CAM-01", profile="MAIN", protocol="HLS")

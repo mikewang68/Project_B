@@ -82,6 +82,9 @@ export interface NumberBounds {
 export function numberBoundsForConfig(item: Pick<SysConfigItem, 'key'>): NumberBounds {
   const key = (item.key || '').toLowerCase()
   if (key.includes('temperature')) return { min: 0, max: 2, precision: 2, step: 0.1 }
+  if (key.includes('severealertthresholdm')) return { min: 0.5, max: 50, precision: 1, step: 0.5 }
+  if (key.endsWith('thresholdm')) return { min: 0.5, max: 100, precision: 1, step: 0.5 }
+  if (key.includes('ttlseconds')) return { min: 5, max: 300, precision: 0, step: 1 }
   if (key.includes('spancount') || key.includes('slotsperspan')) {
     return { min: 1, max: 30, precision: 0, step: 1 }
   }
@@ -136,8 +139,13 @@ export const PRESET_TEMPLATES_BY_TAB: Record<string, ConfigPresetTemplate[]> = {
     { key: 'wms.inventory.alertExpireDays', label: '物料超期存放告警阈值天数', group: '仓储参数(WMS)', type: 'number', value: '30', unit: '天', remark: '钢材及散料库存超期预警阈值' },
   ],
   SCS: [
-    { key: 'scs.alarm.pushMinLevel', label: 'SCS告警推送最低级别', group: '安全参数(SCS)', type: 'select', value: 'WARNING', options: ['INFO', 'WARNING', 'SERIOUS', 'CRITICAL'], remark: '映射建议：INFO=提示、WARNING=一般、SERIOUS=重要、CRITICAL=紧急（待敬昌隆确认）' },
+    { key: 'scs.alarm.pushMinLevel', label: 'SCS告警推送最低级别', group: '安全参数(SCS)', type: 'select', value: 'WARNING', options: ['INFO', 'WARNING', 'SERIOUS', 'CRITICAL'], remark: '已确认映射：INFO=提示(low)/WARNING=一般(medium)/SERIOUS=重要(high)/CRITICAL=紧急(critical)；SCS消费侧兼容NORMAL/WARNING/SEVERE/URGENT' },
     { key: 'scs.dts.pushMinLevel', label: '推送DTS三维弹窗最低告警级别', group: '安全参数(SCS)', type: 'select', value: 'WARNING', options: ['INFO', 'WARNING', 'SERIOUS', 'CRITICAL'], remark: '低于该级别只记录列表不触发三维大屏强制弹窗' },
+    { key: 'scs.collision.distance.warningThresholdM', label: '防碰撞预警距离阈值', group: '安全参数(SCS)', type: 'number', value: '10.0', unit: '米', remark: '范围 0.5~100m，须满足 urgent < severe <= warning' },
+    { key: 'scs.collision.distance.severeThresholdM', label: '防碰撞严重距离阈值', group: '安全参数(SCS)', type: 'number', value: '6.0', unit: '米', remark: '范围 0.5~100m，须满足 urgent < severe <= warning' },
+    { key: 'scs.collision.distance.urgentThresholdM', label: '防碰撞紧急距离阈值', group: '安全参数(SCS)', type: 'number', value: '3.0', unit: '米', remark: '范围 0.5~100m，须满足 urgent < severe <= warning' },
+    { key: 'scs.collision.distance.severeAlertThresholdM', label: '防碰撞严重告警触发距离', group: '安全参数(SCS)', type: 'number', value: '5.4', unit: '米', remark: '范围 0.5~50m（支持小数）' },
+    { key: 'scs.personnel.position.ttlSeconds', label: '人员定位状态有效时长 TTL', group: '安全参数(SCS)', type: 'number', value: '30', unit: '秒', remark: '范围 5~300s，超期判定定位点位失效/离线' },
   ],
   PSMS: [
     { key: 'psms.plan.defaultDispatchMode', label: '工艺任务默认派发模式', group: '工艺参数(PSMS)', type: 'select', value: 'AUTO_SPLIT', options: ['AUTO_SPLIT', 'MANUAL_CONFIRM'], remark: '默认工序分解派发方式（供 PSMS 后端按需拉取）' },

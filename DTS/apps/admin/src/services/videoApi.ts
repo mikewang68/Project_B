@@ -163,9 +163,9 @@ function resolveFetch(opts?: VideoApiOptions): typeof fetch {
   return opts?.fetchImpl ?? fetch
 }
 
-/** 1. 获取点位元数据列表（SYS-E-12: CAM_META） */
+/** 1. 获取点位元数据列表（SYS-E-12: CAM_META；支持按 areaCode 或 deviceCode 匹配就近摄像头） */
 export async function fetchVideoCameras(
-  query: { systemCode: string; projectId?: string; regionId?: string; areaCode?: string },
+  query: { systemCode: string; projectId?: string; regionId?: string; areaCode?: string; deviceCode?: string },
   opts?: VideoApiOptions,
 ): Promise<VideoCameraListResult> {
   const qs = new URLSearchParams()
@@ -173,6 +173,7 @@ export async function fetchVideoCameras(
   if (query.projectId) qs.set('projectId', query.projectId)
   if (query.regionId) qs.set('regionId', query.regionId)
   if (query.areaCode) qs.set('areaCode', query.areaCode)
+  if (query.deviceCode) qs.set('deviceCode', query.deviceCode)
   const url = `${resolveApiBase(opts)}/cameras?${qs.toString()}`
 
   const resp = await resolveFetch(opts)(url, {

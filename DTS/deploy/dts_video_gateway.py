@@ -186,6 +186,21 @@ class VideoGatewayService:
             "latestAiEvent": cam.get("latestAiEvent"),
         }
 
+    @staticmethod
+    def _infer_area_from_device(device_code: str) -> str:
+        d = (device_code or "").strip().upper()
+        if not d:
+            return ""
+        if d.startswith(("TIPPER", "CR-BULK", "BULK-")):
+            return "TIPPER_WORKZONE"
+        if d.startswith(("SILO", "LOADER", "ELEV")):
+            return "SILO_LOADING"
+        if d.startswith(("CR-", "BC-", "REBAR", "LOCO-STEEL")):
+            return "REBAR_HANDOVER"
+        if d.startswith(("WB-", "GATE")):
+            return "EAST_GATE"
+        return ""
+
     def list_cameras(
         self,
         safety_cameras: list[dict[str, Any]],
@@ -193,9 +208,12 @@ class VideoGatewayService:
         project_id: str = "",
         region_id: str = "",
         area_code: str = "",
+        device_code: str = "",
     ) -> dict[str, Any]:
         cfg = self.get_video_config(project_id=project_id, region_id=region_id)
         area_filter = (area_code or "").strip().upper()
+        dev_filter = (device_code or "").strip().upper()[:64]
+        inferred_area = self._infer_area_from_device(dev_filter) if (dev_filter and not area_filter) else ""
         items: list[dict[str, Any]] = []
         for raw in safety_cameras or []:
             if not isinstance(raw, dict):
@@ -206,12 +224,18 @@ class VideoGatewayService:
             if area_filter and item["areaCode"].upper() != area_filter:
                 continue
             items.append(item)
+        if inferred_area:
+            matched = [it for it in items if it["areaCode"].upper() == inferred_area]
+            if matched:
+                items = matched
         return {
             "ok": True,
             "contract": "SYS-E-12:CAM_META",
             "systemCode": (system_code or "DTS").strip().upper()[:32],
             "projectId": project_id or None,
             "regionId": region_id or None,
+            "deviceCode": dev_filter or None,
+            "matchedAreaCode": inferred_area or area_filter or None,
             "count": len(items),
             "cameras": items,
             "videoConfig": cfg,

@@ -474,4 +474,31 @@ class SysParamMvpV23Test {
         SysConfigItem updated = service.updateItemValueById("ov-direct-3", "200");
         assertThat(updated.getValue()).isEqualTo("200");
     }
+
+    @Test
+    void scsCollisionDistanceThresholdsValidateRangeAndMonotonicOrder() {
+        InMemoryHolder store = new InMemoryHolder();
+        LocalDateTime now = LocalDateTime.now();
+        store.addRow("cfg-biz-026-scs", "scs.collision.distance.warningThresholdM", "10.0", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-027-scs", "scs.collision.distance.severeThresholdM", "6.0", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-028-scs", "scs.collision.distance.urgentThresholdM", "3.0", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-029-scs", "scs.collision.distance.severeAlertThresholdM", "5.4", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-030-scs", "scs.personnel.position.ttlSeconds", "30", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
+        ConfigService service = buildService(store);
+
+        // 合法小数更新通过
+        assertThat(service.updateItemValueById("cfg-biz-029-scs", "4.8").getValue()).isEqualTo("4.8");
+        // urgent >= severe 必须拒绝
+        assertThatThrownBy(() -> service.updateItemValueById("cfg-biz-028-scs", "6.0"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("urgentThresholdM");
+        // severeAlertThresholdM 超出 50m 必须拒绝
+        assertThatThrownBy(() -> service.updateItemValueById("cfg-biz-029-scs", "55.0"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("50.0");
+        // ttlSeconds 非整数或越界必须拒绝
+        assertThatThrownBy(() -> service.updateItemValueById("cfg-biz-030-scs", "3.5"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("5~300");
+    }
 }
