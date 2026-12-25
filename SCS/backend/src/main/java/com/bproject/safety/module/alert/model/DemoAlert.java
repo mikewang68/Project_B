@@ -166,6 +166,16 @@ public class DemoAlert {
         return RiskLevels.label(upgradedFromCode);
     }
 
+    /**
+     * 关联工单号（TaskID）派生只读字段：不新增数据库列、不参与落库，仅在返回 JSON 中透出。
+     * 由现有字段（去重键 / 标题 / 规则编码 / 时间线首条文本 / 联动步骤 / 设备）兼容解析，
+     * 解析不到时为 null，不臆造工单号。
+     */
+    @com.fasterxml.jackson.annotation.JsonProperty("taskId")
+    public String getTaskId() {
+        return TaskIdResolver.resolve(this).orElse(null);
+    }
+
     public DemoAlert copy() {
         DemoAlert a = new DemoAlert();
         a.id = id;

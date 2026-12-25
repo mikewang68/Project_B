@@ -438,6 +438,7 @@ onBeforeUnmount(() => {
     <div class="alert-page-toolbar">
       <el-button v-permission="{permission:'safety:module:alert:export',menu:'SCS:alarms',action:'EXPORT'}"
         :loading="exporting" @click="exportLedger">导出台账</el-button>
+      <RouterLink class="alert-review-link" to="/operations/task-review">任务主线复盘（TaskID）↗</RouterLink>
     </div>
 
     <div v-if="deepLinkError" class="dashboard-card alert-list-error" role="alert">

@@ -10,8 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -25,7 +23,6 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "app.psms-integration.enabled", havingValue = "true")
 public class PsmsReviewContextSource implements ContextSource {
 
-    private static final Pattern TASK_ID_PATTERN = Pattern.compile("(?:TASK:|\\b)(TL-GY[A-Za-z0-9_-]{2,64}|WO-[A-Za-z0-9_-]{2,64})");
 
     private final PsmsActiveOrderService activeOrders;
 
@@ -71,19 +68,7 @@ public class PsmsReviewContextSource implements ContextSource {
     }
 
     static Optional<String> extractTaskId(DemoAlert alert) {
-        String firstDetail = alert.timeline != null && !alert.timeline.isEmpty()
-                ? nonNull(alert.timeline.get(0).text()) : "";
-        for (String candidate : List.of(
-                nonNull(alert.dedupKey),
-                nonNull(alert.title),
-                nonNull(alert.ruleId),
-                firstDetail)) {
-            Matcher matcher = TASK_ID_PATTERN.matcher(candidate);
-            if (matcher.find()) {
-                return Optional.of(matcher.group(1));
-            }
-        }
-        return Optional.empty();
+        return com.bproject.safety.module.alert.model.TaskIdResolver.resolve(alert);
     }
 
     private static String nonNull(String value) {
