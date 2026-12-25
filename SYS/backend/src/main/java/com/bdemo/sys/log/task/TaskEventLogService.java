@@ -5,6 +5,8 @@ import com.bdemo.sys.log.task.dto.TaskEventBatchRequest;
 import com.bdemo.sys.log.task.dto.TaskEventItemRequest;
 import com.bdemo.sys.security.JwtAuthFilter;
 import com.bdemo.sys.security.LoginUser;
+import com.bproject.iam.context.ScopeSql;
+import com.bproject.iam.context.ScopeTriple;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -13,11 +15,13 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +32,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 全系统基于 TaskID 的操作日志汇聚与查询服务（只追加表 sys.sys_task_event_log）。
@@ -48,6 +53,9 @@ public class TaskEventLogService {
     private static final List<String> SENSITIVE_SUBSTRINGS = List.of(
             "password", "passwd", "token", "secret", "apikey", "api_key", "cookie", "session", "authorization", "credential", "privatekey", "private_key");
     private static final String ZERO_HASH = "0".repeat(64);
+    private static final DateTimeFormatter HASH_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS");
+    private static final Object LOCAL_CHAIN_LOCK = new Object();
+    private static final long ADVISORY_LOCK_KEY = 742819203L;
 
     private static final String SELECT_COLS =
             "id, client_event_id, task_id, root_task_id, trace_id, session_id, event_time, received_at, "
@@ -74,14 +82,21 @@ public class TaskEventLogService {
      * taskId 采用当日参数变更批次号 SYS-CFG-yyyyMMdd，支持在任务时间轴中一键查看并跳转回放；写入失败不影响主流程。
      */
     public void recordSysConfigAudit(String actionCode, String paramKey, String summary, String userId, String username) {
+        recordSysConfigAudit(actionCode, paramKey, summary, userId, username, null, null);
+    }
+
+    public void recordSysConfigAudit(String actionCode, String paramKey, String summary,
+                                     String userId, String username, String projectId, String regionId) {
         if (db == null) return;
         try {
             String datePart = LocalDateTime.now().toString().substring(0, 10).replace("-", "");
             String taskId = "SYS-CFG-" + datePart;
             TaskEventItemRequest e = new TaskEventItemRequest();
-            e.setClientEventId("sys-cfg-" + datePart + "-" + UUID.randomUUID().toString().substring(0, 8));
+            e.setClientEventId("sys-cfg-" + datePart + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
             e.setTaskId(taskId);
             e.setEventTime(OffsetDateTime.now().toString());
+            e.setProjectId(projectId);
+            e.setRegionId(regionId);
             e.setSubsystemCode("SYS");
             e.setActionType("BIZ_STEP");
             e.setActionCode("PARAM_" + (actionCode == null ? "EDIT" : actionCode.toUpperCase(Locale.ROOT)));
@@ -95,11 +110,13 @@ public class TaskEventLogService {
             Map<String, Object> p = new HashMap<>();
             p.put("configAction", actionCode);
             p.put("paramKey", paramKey);
+            if (projectId != null && !projectId.isBlank()) p.put("projectId", projectId);
+            if (regionId != null && !regionId.isBlank()) p.put("regionId", regionId);
             e.setParams(p);
 
             TaskEventBatchRequest batch = new TaskEventBatchRequest();
             batch.setEvents(List.of(e));
-            ingestBatch(batch, null);
+            ingestBatch(batch, null, null);
         } catch (Exception ex) {
             // 桥接审计失败不影响原有业务操作与 sys_operation_log
             org.slf4j.LoggerFactory.getLogger(TaskEventLogService.class)
@@ -107,13 +124,31 @@ public class TaskEventLogService {
         }
     }
 
+    private record ValidatedEvent(
+            String cid, String taskId, String rootTaskId, String traceId, String sessionId,
+            LocalDateTime eventTime, String actorUserId, String username, String roleCode,
+            String projectId, String regionId, String subsystemCode, String actionType, String actionCode,
+            String menuKey, Integer stepSeq, String objectType, String objectId,
+            String deviceCode, String locationCode, String targetLocationCode,
+            String cargoInfo, String statusCode, String outcomeSummary, Integer durationMs,
+            String paramsJson, String sourceKind) {}
+
     /**
-     * 批量写入任务日志事件。
+     * 批量写入任务日志事件（机器服务调用或内部桥接入口）。
      *
      * @param batch              上报请求体
      * @param boundSubsystemCode 服务端令牌绑定的子系统代号（平台级令牌传 null，兼容跨系统统一网关代报）
      */
+    @Transactional
     public Map<String, Object> ingestBatch(TaskEventBatchRequest batch, String boundSubsystemCode) {
+        return ingestBatch(batch, boundSubsystemCode, null);
+    }
+
+    /**
+     * 批量写入任务日志事件（支持区分登录用户调用与机器令牌调用，防审计主体伪造与哈希链断裂/分叉）。
+     */
+    @Transactional
+    public Map<String, Object> ingestBatch(TaskEventBatchRequest batch, String boundSubsystemCode, LoginUser caller) {
         if (db == null) throw BizException.badRequest("数据库服务不可用");
         if (batch == null || batch.getEvents() == null || batch.getEvents().isEmpty()) {
             throw BizException.badRequest("事件列表不能为空");
@@ -122,12 +157,21 @@ public class TaskEventLogService {
             throw BizException.badRequest("单批次上报事件数不能超过 100 条");
         }
 
+        if (caller != null) {
+            if (caller.isReadOnly()) {
+                throw BizException.forbidden("只读账号无权写入任务操作日志");
+            }
+            var ctx = caller.getUserContext();
+            if (ctx != null && !ctx.global() && !caller.isSuperAdmin() && ctx.scopeMode() == ScopeSql.Mode.DENY) {
+                throw BizException.forbidden("当前账号无有效数据作用域，禁止写入任务日志");
+            }
+        }
+
         String boundRaw = normalizeNullable(boundSubsystemCode, 32);
         String bound = boundRaw == null ? null : boundRaw.toUpperCase(Locale.ROOT);
-        List<Object[]> validParams = new ArrayList<>();
-        String lastHash = latestRecordHash();
+        List<ValidatedEvent> validated = new ArrayList<>();
 
-        // 先全部校验通过再写入，杜绝一批数据写了一半才发现后半段非法
+        // Phase 1：先全量校验并归一化（杜绝一批写一半才发现后半段非法），此时不推进哈希链
         for (TaskEventItemRequest e : batch.getEvents()) {
             if (e == null) throw BizException.badRequest("事件对象不能为空");
             String cid = normalizeRequired(e.getClientEventId(), 128, "clientEventId");
@@ -141,6 +185,7 @@ public class TaskEventLogService {
 
             String actionType = normalizeRequired(e.getActionType(), 16, "actionType").toUpperCase(Locale.ROOT);
             if (!VALID_ACTION_TYPES.contains(actionType)) throw BizException.badRequest("不支持的 actionType：" + actionType);
+            String actionCode = normalizeRequired(e.getActionCode(), 64, "actionCode");
 
             String taskId = normalizeNullable(e.getTaskId(), 128);
             if (taskId != null && !taskId.matches("^[A-Za-z0-9_.:\\-]{1,128}$")) throw BizException.badRequest("taskId 格式无效");
@@ -149,27 +194,61 @@ public class TaskEventLogService {
             String paramsJson = sanitizeAndSerializeParams(e.getParams());
             String statusCode = normalizeNullable(e.getStatusCode(), 32);
             if (statusCode == null) statusCode = "EXCEPTION".equals(actionType) ? "EXCEPTION" : "SUCCESS";
+
+            String actorUserId = normalizeNullable(e.getActorUserId(), 64);
+            String username = normalizeNullable(e.getUsername(), 64);
+            String roleCode = normalizeNullable(e.getRoleCode(), 64);
+            String projectId = normalizeScope(e.getProjectId());
+            String regionId = normalizeScope(e.getRegionId());
             String sourceKind = normalizeNullable(e.getSourceKind(), 32);
             if (sourceKind == null) sourceKind = "BIZ_BACKEND";
 
-            String recHash = sha256Hex(cid + "|" + (taskId == null ? "" : taskId) + "|" + eventTime + "|" + actionType + "|" + e.getActionCode() + "|" + paramsJson + "|" + lastHash);
+            // 登录用户通过浏览器/会话上报时，强制绑定服务端真实身份、来源与作用域，严禁伪造管理员名义或冒充 BIZ_BACKEND
+            if (caller != null) {
+                actorUserId = normalizeNullable(caller.getUserId(), 64);
+                username = normalizeNullable(caller.getUsername(), 64);
+                sourceKind = "UI_REPORT";
+                var ctx = caller.getUserContext();
+                if (ctx != null) {
+                    if (ctx.adminLevel() != null && !ctx.adminLevel().isBlank()) {
+                        roleCode = normalizeNullable(ctx.adminLevel(), 64);
+                    }
+                    if (!ctx.global() && !caller.isSuperAdmin()) {
+                        Set<String> allowedProjects = extractAllowedProjects(ctx);
+                        if (!allowedProjects.isEmpty()) {
+                            if (projectId == null && allowedProjects.size() == 1) {
+                                projectId = allowedProjects.iterator().next();
+                            } else if (projectId == null || !allowedProjects.contains(projectId)) {
+                                throw BizException.forbidden("无权向非授权项目写入任务日志");
+                            }
+                        }
+                        Set<String> allowedRegions = extractAllowedRegions(ctx);
+                        if (!allowedRegions.isEmpty()) {
+                            if (regionId == null && allowedRegions.size() == 1) {
+                                regionId = allowedRegions.iterator().next();
+                            } else if (regionId == null || !allowedRegions.contains(regionId)) {
+                                throw BizException.forbidden("无权向非授权区域写入任务日志");
+                            }
+                        }
+                        if (ctx.subsystemCode() != null && !ctx.subsystemCode().isBlank()
+                                && !"SYS".equalsIgnoreCase(ctx.subsystemCode())
+                                && !ctx.subsystemCode().equalsIgnoreCase(sub)) {
+                            throw BizException.forbidden("无权向非授权子系统写入任务日志");
+                        }
+                    }
+                }
+            }
 
-            Object[] rowArgs = new Object[]{
-                "te-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20),
+            validated.add(new ValidatedEvent(
                 cid, taskId, normalizeNullable(e.getRootTaskId(), 128),
                 normalizeNullable(e.getTraceId(), 128), normalizeNullable(e.getSessionId(), 128),
-                Timestamp.valueOf(eventTime),
-                normalizeNullable(e.getActorUserId(), 64), normalizeNullable(e.getUsername(), 64), normalizeNullable(e.getRoleCode(), 64),
-                normalizeScope(e.getProjectId()), normalizeScope(e.getRegionId()), sub,
-                actionType, normalizeRequired(e.getActionCode(), 64, "actionCode"),
-                normalizeNullable(e.getMenuKey(), 128), e.getStepSeq(),
+                eventTime, actorUserId, username, roleCode, projectId, regionId, sub,
+                actionType, actionCode, normalizeNullable(e.getMenuKey(), 128), e.getStepSeq(),
                 normalizeNullable(e.getObjectType(), 64), normalizeNullable(e.getObjectId(), 128),
                 normalizeNullable(e.getDeviceCode(), 64), normalizeNullable(e.getLocationCode(), 64), normalizeNullable(e.getTargetLocationCode(), 64),
                 normalizeNullable(e.getCargoInfo(), 255), statusCode, normalizeNullable(e.getOutcomeSummary(), 512), e.getDurationMs(),
-                paramsJson, sourceKind, lastHash, recHash
-            };
-            validParams.add(rowArgs);
-            lastHash = recHash;
+                paramsJson, sourceKind
+            ));
         }
 
         int inserted = 0;
@@ -181,23 +260,64 @@ public class TaskEventLogService {
             + "cargo_info, status_code, outcome_summary, duration_ms, params_json, source_kind, prev_hash, record_hash"
             + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
-        for (Object[] args : validParams) {
-            Integer exists = db.queryForObject("SELECT count(*) FROM " + table() + " WHERE client_event_id=?", Integer.class, args[1]);
-            if (exists != null && exists > 0) {
-                duplicated++;
-                continue;
-            }
-            try {
-                int n = db.update(sql, args);
-                if (n > 0) inserted++; else duplicated++;
-            } catch (DuplicateKeyException dup) {
-                duplicated++;
+        // Phase 2：事务级串行锁（openGauss pg_advisory_xact_lock + JVM 锁）保障多 Pod 并发写不分叉，
+        // 且严格先判重跳过、仅对真实落库行计算并推进哈希链，杜绝重复事件打断链条！
+        synchronized (LOCAL_CHAIN_LOCK) {
+            acquireChainLock();
+            String lastHash = latestRecordHash();
+            Set<String> seenInBatch = new LinkedHashSet<>();
+
+            for (ValidatedEvent ev : validated) {
+                if (!seenInBatch.add(ev.cid)) {
+                    duplicated++;
+                    continue;
+                }
+                Integer exists = db.queryForObject("SELECT count(*) FROM " + table() + " WHERE client_event_id=?", Integer.class, ev.cid);
+                if (exists != null && exists > 0) {
+                    duplicated++;
+                    continue;
+                }
+                String canonicalTime = ev.eventTime.format(HASH_TIME_FMT);
+                String recHash = sha256Hex(
+                        ev.cid + "|" + (ev.taskId == null ? "" : ev.taskId) + "|" + canonicalTime
+                        + "|" + ev.actionType + "|" + ev.actionCode
+                        + "|" + (ev.paramsJson == null ? "" : ev.paramsJson) + "|" + lastHash);
+                Object[] args = new Object[]{
+                    "te-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20),
+                    ev.cid, ev.taskId, ev.rootTaskId, ev.traceId, ev.sessionId,
+                    Timestamp.valueOf(ev.eventTime),
+                    ev.actorUserId, ev.username, ev.roleCode,
+                    ev.projectId, ev.regionId, ev.subsystemCode,
+                    ev.actionType, ev.actionCode, ev.menuKey, ev.stepSeq,
+                    ev.objectType, ev.objectId, ev.deviceCode, ev.locationCode, ev.targetLocationCode,
+                    ev.cargoInfo, ev.statusCode, ev.outcomeSummary, ev.durationMs,
+                    ev.paramsJson, ev.sourceKind, lastHash, recHash
+                };
+                try {
+                    int n = db.update(sql, args);
+                    if (n > 0) {
+                        inserted++;
+                        lastHash = recHash;
+                    } else {
+                        duplicated++;
+                    }
+                } catch (DuplicateKeyException dup) {
+                    duplicated++;
+                }
             }
         }
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("inserted", inserted);
         res.put("duplicated", duplicated);
         return res;
+    }
+
+    private void acquireChainLock() {
+        try {
+            db.query("SELECT pg_advisory_xact_lock(" + ADVISORY_LOCK_KEY + ")", rs -> null);
+        } catch (Exception ignored) {
+            // 内存单测桩等非 PG 驱动降级仅用 LOCAL_CHAIN_LOCK；真实 openGauss/PG 持事务级排他锁
+        }
     }
 
     /** 按 TaskID 查询完整时序步骤（登录用户按 UserContext 范围过滤）。 */
@@ -228,11 +348,18 @@ public class TaskEventLogService {
         StringBuilder sql = new StringBuilder(
             "SELECT task_id, COUNT(*) AS step_count, MIN(event_time) AS started_at, MAX(event_time) AS last_event_at, "
             + "MAX(CASE WHEN action_type='EXCEPTION' OR status_code='EXCEPTION' THEN 1 ELSE 0 END) AS has_exception, "
-            + "MIN(subsystem_code) AS sample_subsystem, MIN(source_kind) AS source_kind "
+            + "COALESCE("
+            + "  MIN(CASE WHEN action_type='BIZ_STEP' AND subsystem_code='PSMS' THEN 'PSMS' END),"
+            + "  MIN(CASE WHEN action_type='BIZ_STEP' THEN subsystem_code END),"
+            + "  MIN(subsystem_code)"
+            + ") AS sample_subsystem, "
+            + "COALESCE(MIN(CASE WHEN action_type='BIZ_STEP' THEN source_kind END), MIN(source_kind)) AS source_kind "
             + "FROM " + table() + " WHERE task_id IS NOT NULL " + sf.whereSql);
         List<Object> args = new ArrayList<>(sf.args);
         if (kw != null) {
-            sql.append(" AND task_id LIKE ?");
+            sql.append(" AND (task_id LIKE ? OR COALESCE(object_id,'') LIKE ? OR COALESCE(device_code,'') LIKE ?)");
+            args.add(kw);
+            args.add(kw);
             args.add(kw);
         }
         sql.append(" GROUP BY task_id ORDER BY MAX(event_time) DESC LIMIT ?");
@@ -267,39 +394,117 @@ public class TaskEventLogService {
         String p = normalizeScope(projectId);
         String r = normalizeScope(regionId);
         String s = normalizeNullable(subsystemCode, 32);
+        String sUpper = s == null ? null : s.toUpperCase(Locale.ROOT);
 
-        if (user != null && user.getUserContext() != null && !user.getUserContext().global()) {
+        if (user != null && user.getUserContext() != null && !user.getUserContext().global()
+                && !user.isSuperAdmin() && !user.isGlobalRead()) {
             var ctx = user.getUserContext();
-            if (ctx.projectId() != null) {
-                w.append(" AND project_id = ?");
-                args.add(ctx.projectId());
+            if (ctx.scopeMode() == ScopeSql.Mode.DENY) {
+                return new ScopeFilter(" AND 1=0", List.of());
             }
-            if (ctx.regionId() != null) {
+            Set<String> allowedProjects = extractAllowedProjects(ctx);
+            Set<String> allowedRegions = extractAllowedRegions(ctx);
+            String fixedSub = (ctx.subsystemCode() != null && !ctx.subsystemCode().isBlank()
+                    && !"SYS".equalsIgnoreCase(ctx.subsystemCode()))
+                    ? ctx.subsystemCode().toUpperCase(Locale.ROOT)
+                    : null;
+
+            // Fail-Closed：非全局账号没有任何有效授权范围时，严禁返回全库日志
+            if (allowedProjects.isEmpty() && allowedRegions.isEmpty() && fixedSub == null) {
+                return new ScopeFilter(" AND 1=0", List.of());
+            }
+
+            if (!allowedProjects.isEmpty()) {
+                if (p != null) {
+                    if (!allowedProjects.contains(p)) return new ScopeFilter(" AND 1=0", List.of());
+                    w.append(" AND project_id = ?");
+                    args.add(p);
+                } else {
+                    appendInClause(w, args, "project_id", allowedProjects);
+                }
+            } else if (p != null) {
+                w.append(" AND project_id = ?");
+                args.add(p);
+            }
+
+            if (!allowedRegions.isEmpty()) {
+                if (r != null) {
+                    if (!allowedRegions.contains(r)) return new ScopeFilter(" AND 1=0", List.of());
+                    w.append(" AND region_id = ?");
+                    args.add(r);
+                } else {
+                    appendInClause(w, args, "region_id", allowedRegions);
+                }
+            } else if (r != null) {
                 w.append(" AND region_id = ?");
-                args.add(ctx.regionId());
+                args.add(r);
             }
-            if (ctx.subsystemCode() != null && !ctx.subsystemCode().equals("SYS")) {
+
+            if (fixedSub != null) {
+                if (sUpper != null && !fixedSub.equals(sUpper)) return new ScopeFilter(" AND 1=0", List.of());
                 w.append(" AND subsystem_code = ?");
-                args.add(ctx.subsystemCode());
-            }
-            if (ctx.projectId() == null && ctx.regionId() == null && ctx.subsystemCode() != null && !ctx.subsystemCode().equals("SYS")) {
-                // 已按 subsystem 限制
-            } else if (!ctx.global() && ctx.activeScope() != null && !ctx.activeScope().isEmpty()) {
-                var active = ctx.activeScope().get(0);
-                w.append(" AND project_id = ?");
-                args.add(active.projectId());
+                args.add(fixedSub);
+            } else if (sUpper != null) {
+                w.append(" AND subsystem_code = ?");
+                args.add(sUpper);
             }
         } else {
             if (p != null) { w.append(" AND project_id = ?"); args.add(p); }
             if (r != null) { w.append(" AND region_id = ?"); args.add(r); }
-            if (s != null) { w.append(" AND subsystem_code = ?"); args.add(s.toUpperCase(Locale.ROOT)); }
+            if (sUpper != null) { w.append(" AND subsystem_code = ?"); args.add(sUpper); }
         }
         return new ScopeFilter(w.toString(), args);
     }
 
+    private static Set<String> extractAllowedProjects(com.bproject.iam.context.UserContext ctx) {
+        Set<String> out = new LinkedHashSet<>();
+        if (ctx.projectId() != null && !ctx.projectId().isBlank()) out.add(ctx.projectId().trim());
+        if (ctx.activeScope() != null) {
+            for (ScopeTriple st : ctx.activeScope()) {
+                if (st != null && st.projectId() != null && !st.projectId().isBlank()) out.add(st.projectId().trim());
+            }
+        }
+        return out;
+    }
+
+    private static Set<String> extractAllowedRegions(com.bproject.iam.context.UserContext ctx) {
+        Set<String> out = new LinkedHashSet<>();
+        if (ctx.regionId() != null && !ctx.regionId().isBlank()) out.add(ctx.regionId().trim());
+        if (ctx.activeScope() != null && !ctx.activeScope().isEmpty()) {
+            boolean allScoped = true;
+            Set<String> fromScope = new LinkedHashSet<>();
+            for (ScopeTriple st : ctx.activeScope()) {
+                if (st == null || st.regionId() == null || st.regionId().isBlank()) {
+                    allScoped = false;
+                    break;
+                }
+                fromScope.add(st.regionId().trim());
+            }
+            if (allScoped) out.addAll(fromScope);
+        }
+        return out;
+    }
+
+    private static void appendInClause(StringBuilder w, List<Object> args, String col, Set<String> values) {
+        if (values.size() == 1) {
+            w.append(" AND ").append(col).append(" = ?");
+            args.add(values.iterator().next());
+            return;
+        }
+        w.append(" AND ").append(col).append(" IN (");
+        boolean first = true;
+        for (String v : values) {
+            if (!first) w.append(',');
+            w.append('?');
+            args.add(v);
+            first = false;
+        }
+        w.append(')');
+    }
+
     private String latestRecordHash() {
         try {
-            List<String> list = db.queryForList("SELECT record_hash FROM " + table() + " ORDER BY received_at DESC LIMIT 1", String.class);
+            List<String> list = db.queryForList("SELECT record_hash FROM " + table() + " ORDER BY received_at DESC, id DESC LIMIT 1", String.class);
             if (!list.isEmpty() && list.get(0) != null && list.get(0).length() == 64) return list.get(0);
         } catch (Exception ignored) {
             // 空表时查询返回空列表或子查询兼容异常则返回零哈希起点
@@ -357,8 +562,13 @@ public class TaskEventLogService {
         Map<String, Object> clean = deepSanitize(params);
         try {
             String s = JSON.writeValueAsString(clean);
-            if (s.length() > 4000) s = s.substring(0, 4000);
-            return s;
+            if (s.length() <= 4000) return s;
+            // 超长时构造结构化合法 JSON 摘要，绝不暴力 substring 截断产生非法 JSON
+            Map<String, Object> wrapped = new LinkedHashMap<>();
+            wrapped.put("_truncated", true);
+            wrapped.put("_originalLength", s.length());
+            wrapped.put("preview", s.substring(0, Math.min(3400, s.length())));
+            return JSON.writeValueAsString(wrapped);
         } catch (Exception e) {
             return null;
         }

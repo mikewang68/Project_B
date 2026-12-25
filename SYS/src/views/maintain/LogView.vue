@@ -179,7 +179,7 @@ function sevLabel(s: DiagSeverity) {
 // ============================================================================
 // TaskID 任务追溯与三维回放联查（V23）
 // ============================================================================
-const taskQuery = ref({ taskId: '', projectId: 'PROJECT_B', subsystemCode: '' })
+const taskQuery = ref({ taskId: '', projectId: '', subsystemCode: '' })
 const taskList = ref<TaskSummaryItem[]>([])
 const taskListLoading = ref(false)
 const timelineLoading = ref(false)
@@ -278,7 +278,7 @@ async function exportTaskCsvDownload() {
           <el-input v-model="taskQuery.taskId" placeholder="如 TL-GY000001" clearable style="width:210px" @keyup.enter="queryTaskTimeline()" />
         </el-form-item>
         <el-form-item label="项目">
-          <el-input v-model="taskQuery.projectId" placeholder="PROJECT_B" clearable style="width:140px" />
+          <el-input v-model="taskQuery.projectId" placeholder="不限（如 PROJECT_B）" clearable style="width:165px" />
         </el-form-item>
         <el-form-item label="子系统">
           <el-select v-model="taskQuery.subsystemCode" placeholder="全部" clearable style="width:140px">
@@ -287,6 +287,7 @@ async function exportTaskCsvDownload() {
             <el-option label="SCS 安全" value="SCS" />
             <el-option label="EHMS 健康" value="EHMS" />
             <el-option label="DTS 孪生" value="DTS" />
+            <el-option label="SYS 系统管理" value="SYS" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -330,7 +331,13 @@ async function exportTaskCsvDownload() {
         <el-tag size="small" effect="plain">数据源：{{ timelineSummary.sourceKinds.join(', ') }}</el-tag>
         <div class="timeline-actions">
           <el-button size="small" type="primary" :icon="'VideoPlay'" @click="openDtsReplay">去 DTS 三维回放</el-button>
-          <el-button size="small" :icon="'Download'" :disabled="timelineSummary.count === 0" @click="exportTaskCsvDownload">导出 CSV</el-button>
+          <el-button
+            v-if="can('sys:log:list:export') && auth.hasOperation('SYS:logs','EXPORT')"
+            size="small"
+            :icon="'Download'"
+            :disabled="timelineSummary.count === 0"
+            @click="exportTaskCsvDownload"
+          >导出 CSV</el-button>
         </div>
       </div>
 

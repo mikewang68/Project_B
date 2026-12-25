@@ -149,7 +149,7 @@ _STEEL_SAMPLE_SPEC = [
     ("WMS", "BIZ_STEP", "GANTRY_PLACE_APRON", "门吊将钢材平稳落放至月台交接位 ±0.000 并解锁", "CR-02", "APRON-BAY07", "钢材32.4t", "REBAR-BAY-07", None, 480, "bridge"),
     ("WMS", "BIZ_STEP", "BRIDGE_TRANSFER", "室内桥吊 BC-07 外伸接驳月台钢材并转运入 07 跨专用库位", "BC-07", "REBAR-BAY-07", "钢材32.4t", "REBAR-BAY-07", None, 600, "bridge"),
     ("WMS", "BIZ_STEP", "TRUCK_LOAD_BIND", "出库配载：平板车入场装车加固，完成 07 跨出库绑定", "BC-07", "REBAR-BAY-07", "钢材22.0t", "WB-TRUCK-01", None, 750, "truck"),
-    ("WMS", "BIZ_STEP", "STOCK_IN_POST", "钢材入库过账完成：库存台账入账 32.4t，生成正式入库单号 RK-20261226-001", None, "REBAR-BAY-07", "入库32.4t", None, None, 840, "weigh_exit"),
+    ("WMS", "BIZ_STEP", "STOCK_IN_POST", "钢材入库过账完成：库存台账入账 32.4t，生成正式入库单号 RK-20261225-001", None, "REBAR-BAY-07", "入库32.4t", None, None, 840, "weigh_exit"),
     ("SCS", "BIZ_STEP", "PERMIT_CLOSE", "SCS 撤除作业临时联锁并归档作业安全许可", "CR-02", "FENCE-BAY07", None, None, None, 900, "weigh_exit"),
     ("PSMS", "BIZ_STEP", "TASK_COMPLETE", "PSMS 归档作业任务完成：回执单闭环，TaskID 全流程结束", None, "REBAR-BAY-07", "全流程完成", None, None, 960, "weigh_exit"),
 ]
@@ -242,6 +242,7 @@ class ReplayGatewayService:
         self._clock = clock
         self._ui_lock = threading.Lock()
         self._ui_queue: list[dict[str, Any]] = []
+        self._dropped_ui_events = 0
         self._flush_thread: Optional[threading.Thread] = None
         self._flush_stop = threading.Event()
         # 测试时可设为 True 关闭后台自动上报线程（仅手动调 flush_ui_events_once），默认 False 生产开启后台上报
@@ -300,7 +301,8 @@ class ReplayGatewayService:
                     if not isinstance(t, dict) or not t.get("taskId"):
                         continue
                     sub = str(t.get("sampleSubsystem") or "").upper()
-                    pk = "bulk" if sub in ("BULK",) else None
+                    tid_u = str(t.get("taskId") or "").upper()
+                    pk = "bulk" if ("BULK" in tid_u or "FY-GY" in tid_u) else None
                     real_tasks.append({
                         "taskId": str(t.get("taskId")),
                         "stepCount": int(t.get("stepCount") or 0),
@@ -395,6 +397,12 @@ class ReplayGatewayService:
         det = (detail or "").strip()[:160]
         if det and _UI_DETAIL_BAD_KEY_RE.search(det):
             det = "[已按脱敏规则隐藏摘要]"
+        if act in ("open_video", "video_grid", "video_zoom", "video_playback"):
+            action_category = "视频监控交互"
+        elif act in ("select_device", "select_task", "jump_wms", "jump_scs", "jump_psms", "jump_ehms"):
+            action_category = "数字孪生交互"
+        else:
+            action_category = "三维回放控制"
         ev = {
             "clientEventId": f"DTS-UI-{int(_time.time() * 1000)}-{threading.get_ident()}-{abs(hash((uname, tid, act, det))) % 1000000:06d}",
             "taskId": tid or None,
@@ -403,7 +411,7 @@ class ReplayGatewayService:
             "actionType": "CLICK",
             "actionCode": UI_ACTION_MAP[act],
             "statusCode": "SUCCESS",
-            "outcomeSummary": (f"三维回放控制[{act}]" + (f"：{det}" if det else ""))[:480],
+            "outcomeSummary": (f"{action_category}[{act}]" + (f"：{det}" if det else ""))[:480],
             "username": uname,
             "projectId": (project_id or "").strip()[:64] or None,
             "regionId": (region_id or "").strip()[:64] or None,
@@ -445,13 +453,32 @@ class ReplayGatewayService:
             with self.opener.open(req, timeout=self.timeout_sec) as resp:
                 st = int(getattr(resp, "status", 200))
                 body = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+        except urllib.error.HTTPError as e:
+            st = int(getattr(e, "code", 500))
+            try:
+                e.read()
+            except Exception:
+                pass
+            # 400/422 为客户端载荷格式错误：丢弃坏批次避免队头死锁堵死后续全部合法埋点；
+            # 401/403/429/5xx 为鉴权或服务端瞬时故障：按上限保留队列等待后续重试
+            if st in (400, 422):
+                with self._ui_lock:
+                    self._dropped_ui_events += len(batch)
+                return 0
+            with self._ui_lock:
+                self._ui_queue = (batch + self._ui_queue)[:2000]
+            return 0
         except Exception:
             with self._ui_lock:
-                self._ui_queue = batch + self._ui_queue
+                self._ui_queue = (batch + self._ui_queue)[:2000]
+            return 0
+        if st in (400, 422):
+            with self._ui_lock:
+                self._dropped_ui_events += len(batch)
             return 0
         if st != 200 or not isinstance(body, dict) or body.get("code") != 0:
             with self._ui_lock:
-                self._ui_queue = batch + self._ui_queue
+                self._ui_queue = (batch + self._ui_queue)[:2000]
             return 0
         return len(batch)
 

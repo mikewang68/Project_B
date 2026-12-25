@@ -50,6 +50,7 @@ class TaskEventLogSecurityChainTest {
         TaskEventLogService taskEventLogService() {
             TaskEventLogService mock = mock(TaskEventLogService.class);
             when(mock.ingestBatch(any(), any())).thenReturn(Map.of("inserted", 1, "duplicated", 0));
+            when(mock.ingestBatch(any(), any(), any())).thenReturn(Map.of("inserted", 1, "duplicated", 0));
             when(mock.queryTimeline(eq("TL-GY000001"), any(), any(), any())).thenReturn(List.of(Map.of("taskId", "TL-GY000001", "stepSeq", 1)));
             when(mock.queryTasks(any(), any(), any(), any(), anyInt())).thenReturn(List.of(Map.of("taskId", "TL-GY000001", "stepCount", 1)));
             return mock;

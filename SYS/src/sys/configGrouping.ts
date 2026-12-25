@@ -69,7 +69,7 @@ export function filterConfigsForTab<T extends Pick<SysConfigItem, 'key' | 'group
 export function isLongTextConfig(item: Pick<SysConfigItem, 'key' | 'type' | 'group'>): boolean {
   if (item.type === ('textarea' as ConfigType)) return true
   const key = (item.key || '').toLowerCase()
-  return key.includes('prompt') || key.endsWith('remarkTemplate')
+  return key.includes('prompt') || key.endsWith('remarktemplate')
 }
 
 export interface NumberBounds {
@@ -105,8 +105,11 @@ export function validateConfigDraftValue(item: SysConfigItem, value: string): st
     if (b.precision === 0 && !Number.isInteger(n)) return `「${item.label}」必须为整数`
     if (n < b.min || n > b.max) return `「${item.label}」建议在 ${b.min}~${b.max} 范围内`
   }
-  if ((item.type === 'textarea' && value.length > 4000) || (item.type === 'string' && value.length > 4000)) {
-    return `「${item.label}」文本长度不能超过 4000 字符`
+  if (item.type === 'textarea' && value.length > 4000) {
+    return `「${item.label}」长文本长度不能超过 4000 字符`
+  }
+  if (item.type === 'string' && value.length > 500) {
+    return `「${item.label}」文本长度不能超过 500 字符`
   }
   if (item.type === 'select' && item.options && item.options.length > 0 && !item.options.includes(value)) {
     return `「${item.label}」取值不在允许选项内`
@@ -158,7 +161,7 @@ export const PRESET_TEMPLATES_BY_TAB: Record<string, ConfigPresetTemplate[]> = {
     { key: 'video.record.postEventSec', label: '事件后录像持续窗口', group: '视频监控参数(VIDEO)', type: 'number', value: '30', unit: '秒', remark: '复用SCS复盘窗口后30秒' },
   ],
   AI: [
-    { key: 'ai.llm.baseUrl', label: '本地AI大模型推理服务地址', group: '大模型参数(AI)', type: 'string', value: 'http://192.168.101.50:8000/v1', remark: '非密地址；以本地推理服务实际OpenAI兼容端点为准' },
+    { key: 'ai.llm.baseUrl', label: '本地AI大模型推理服务地址', group: '大模型参数(AI)', type: 'string', value: 'http://llm.bpoc.internal:8000/v1', remark: '非密占位地址；上线后请改为本地推理服务实际 OpenAI 兼容内网端点' },
     { key: 'ai.llm.model', label: '本地AI大模型模型标识', group: '大模型参数(AI)', type: 'string', value: 'qwen-local', remark: '模型名称/别名，以本地推理服务注册名为准' },
     { key: 'ai.llm.temperature', label: '大模型采样温度 temperature', group: '大模型参数(AI)', type: 'number', value: '0.2', remark: '范围 0.0~2.0，工业诊断建议偏低' },
     { key: 'ai.llm.maxTokens', label: '大模型最大输出 Token 数', group: '大模型参数(AI)', type: 'number', value: '1000', unit: 'tokens', remark: '建议 256~8192；调大时需同步放大超时' },

@@ -70,15 +70,23 @@ public class ConfigService {
             merged.put(item.getKey(), item);
         }
         if (p != null) {
-            for (SysConfigItem ov : queryByScope("PROJECT", p, null, null)) {
-                String os = ov.getSubsystemCode();
-                // 最小侵入隔离：仅当覆盖行【显式指定了 subsystem_code】时，按查询子系统隔离（不同子系统互不串台）。
-                // 线上既有 subsystem_code 为 NULL 的通用项目覆盖行行为与原来完全一致，不影响 SCS 现有拉取。
-                if (s != null && os != null && !s.equalsIgnoreCase(os)) {
-                    continue;
+            List<SysConfigItem> projRows = queryByScope("PROJECT", p, null, null);
+            // 先合入通用项目覆盖（subsystem_code 为 NULL），再合入匹配当前子系统的专属项目覆盖；
+            // 当未指定 subsystemCode 时不合入任意子系统专属行，避免同 key 下不同子系统互相覆盖。
+            for (SysConfigItem ov : projRows) {
+                if (ov.getSubsystemCode() == null || ov.getSubsystemCode().isBlank()) {
+                    ov.setInherited(r != null && s != null);
+                    merged.put(ov.getKey(), ov);
                 }
-                ov.setInherited(r != null && s != null);
-                merged.put(ov.getKey(), ov);
+            }
+            if (s != null) {
+                for (SysConfigItem ov : projRows) {
+                    String os = ov.getSubsystemCode();
+                    if (os != null && !os.isBlank() && s.equalsIgnoreCase(os)) {
+                        ov.setInherited(r != null);
+                        merged.put(ov.getKey(), ov);
+                    }
+                }
             }
         }
         if (p != null && r != null && s != null) {
@@ -124,26 +132,25 @@ public class ConfigService {
         return out;
     }
 
-    private static boolean isCommonPlatformKey(String key) {
-        return key != null && (key.startsWith("security.") || key.startsWith("session.")
-                || key.startsWith("sys.") || key.startsWith("monitor."));
-    }
-
     private static boolean keyVisibleToSubsystem(String key, String upperSubsystem) {
         if (key == null) return false;
-        for (String common : COMMON_BUSINESS_PREFIXES) {
-            if (key.startsWith(common)) return true;
+        String lower = key.toLowerCase(Locale.ROOT);
+        // 平台安全、会话与 SYS 自身基础设置不向业务子系统专口暴露
+        if (lower.startsWith("security.") || lower.startsWith("session.") || lower.startsWith("sys.")) {
+            return false;
         }
-        if (isCommonPlatformKey(key)) return true;
-        // 业务前缀键（wms. / scs. / psms. / ehms. / dts.）：只允许属于自身子系统前缀，或不含任何其他子系统专属前缀
+        for (String common : COMMON_BUSINESS_PREFIXES) {
+            if (lower.startsWith(common)) return true;
+        }
+        // 业务前缀键（wms. / scs. / psms. / ehms. / dts.）：只允许自身子系统前缀，拒绝其他子系统前缀（大小写不敏感）
         List<String> ownPrefixes = SUBSYSTEM_KEY_PREFIXES.get(upperSubsystem);
         if (ownPrefixes != null) {
-            for (String op : ownPrefixes) if (key.startsWith(op)) return true;
+            for (String op : ownPrefixes) if (lower.startsWith(op)) return true;
         }
         for (Map.Entry<String, List<String>> e : SUBSYSTEM_KEY_PREFIXES.entrySet()) {
             if (e.getKey().equals(upperSubsystem)) continue;
             for (String other : e.getValue()) {
-                if (key.startsWith(other)) return false;
+                if (lower.startsWith(other)) return false;
             }
         }
         return true;
@@ -233,7 +240,8 @@ public class ConfigService {
         if (dup != null && dup > 0) throw BizException.conflict("该作用域下配置键已存在：" + key);
 
         Integer nextSort = db.queryForObject("SELECT COALESCE(max(sort_order), 20) + 1 FROM sys_config", Integer.class);
-        String id = "cfg-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        // 用户动态创建的自定义参数使用 ucfg- 前缀，与内置受保护种子行 cfg-* 清晰区分
+        String id = "ucfg-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         LocalDateTime now = LocalDateTime.now();
         db.update(
             "INSERT INTO sys_config(id,config_key,config_name,config_value,config_type,config_group,"
@@ -335,16 +343,18 @@ public class ConfigService {
         return result;
     }
 
-    /** 供删除审计日志读取参数行摘要（key/label/scopeKind），只读且不含敏感值。 */
+    /** 供删除审计日志读取参数行摘要（key/label/scopeKind/projectId/regionId），只读且不含敏感值。 */
     public Map<String, String> describeConfigRowForAudit(String id) {
         if (db == null || id == null || id.isBlank()) return null;
-        var rows = db.queryForList("SELECT config_key, config_name, scope_kind FROM sys_config WHERE id=?", id.trim());
+        var rows = db.queryForList("SELECT config_key, config_name, scope_kind, project_id, region_id FROM sys_config WHERE id=?", id.trim());
         if (rows.isEmpty()) return null;
         Map<String, Object> m = rows.get(0);
         Map<String, String> out = new LinkedHashMap<>();
         out.put("key", m.get("config_key") == null ? id : String.valueOf(m.get("config_key")));
         out.put("label", m.get("config_name") == null ? out.get("key") : String.valueOf(m.get("config_name")));
         out.put("scopeKind", m.get("scope_kind") == null ? "GLOBAL" : String.valueOf(m.get("scope_kind")));
+        if (m.get("project_id") != null) out.put("projectId", String.valueOf(m.get("project_id")));
+        if (m.get("region_id") != null) out.put("regionId", String.valueOf(m.get("region_id")));
         return out;
     }
 
@@ -515,16 +525,20 @@ public class ConfigService {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
-    /** 明文密钥硬防呆：禁止密码类键，密钥本体必须改用 *apiKeyRef / *KeyRef 引用名。 */
+    /** 明文密钥硬防呆：禁止密码/私钥/明文密钥/令牌类键，密钥本体必须改用 *apiKeyRef / *KeyRef 引用名（放行 maxTokens 等非敏感数值键）。 */
     private static void rejectPlainSecretKey(String key) {
         if (key == null) return;
         String k = key.toLowerCase(Locale.ROOT);
-        if (k.contains("password") || k.contains("passwd") || k.contains("passwd")) {
-            throw BizException.badRequest("安全规范禁止在系统参数表存明文密码，请使用 K8s Secret 引用");
+        if (k.contains("password") || k.contains("passwd")
+                || k.contains("privatekey") || k.contains("private_key") || k.contains("private.key")) {
+            throw BizException.badRequest("安全规范禁止在系统参数表存明文密码或私钥，请使用 K8s Secret 引用");
         }
-        if ((k.endsWith("apikey") || k.endsWith("api.key") || k.endsWith("secretkey") || k.endsWith("accesskey"))
-                && !k.endsWith("ref")) {
-            throw BizException.badRequest("安全规范禁止在系统参数表存 API 密钥本体，请使用密钥引用键（如 ai.llm.apiKeyRef）");
+        if (!k.endsWith("ref") && (k.endsWith("apikey") || k.endsWith("api_key") || k.endsWith("api.key")
+                || k.endsWith("secret") || k.endsWith("secretkey") || k.endsWith("secret_key")
+                || k.endsWith("accesskey") || k.endsWith("access_key")
+                || k.endsWith("authtoken") || k.endsWith("accesstoken") || k.endsWith("access_token")
+                || k.endsWith(".token") || k.endsWith("_token"))) {
+            throw BizException.badRequest("安全规范禁止在系统参数表存 API 密钥或令牌本体，请使用密钥引用键（如 ai.llm.apiKeyRef）");
         }
     }
 

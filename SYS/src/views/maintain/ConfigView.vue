@@ -305,7 +305,7 @@ function openCreate(presetKeyPrefix?: string) {
   const tabSub = TAB_SUBSYSTEM_CODE[activeTab.value]
   let defaultGroup = '业务参数'
   if (activeTab.value !== 'ALL' && activeTab.value !== 'PLATFORM') {
-    defaultGroup = currentTabDef.value.label.includes(' ') ? currentTabDef.value.label : currentTabDef.value.label
+    defaultGroup = currentTabDef.value.label
     if (activeTab.value === 'VIDEO') defaultGroup = '视频监控参数(VIDEO)'
     if (activeTab.value === 'AI') defaultGroup = '大模型参数(AI)'
   }
@@ -395,8 +395,11 @@ function removeOrRevert(c: SysConfigItem) {
 function canRemoveRow(c: SysConfigItem): boolean {
   if (!canEdit.value) return false
   if (scopeMode.value !== 'GLOBAL') return !c.inherited && (c.scopeKind || '') !== 'GLOBAL'
-  return !c.id.startsWith('cfg-') && !['sys.name', 'sys.version', 'sys.footer'].includes(c.key)
-    && !c.key.startsWith('security.') && !c.key.startsWith('session.') && !c.key.startsWith('monitor.')
+  // 与后端 ConfigService.deleteConfig 保护口径保持一致：仅保护内置核心全局配置，允许删除用户新增的自定义全局参数
+  const isProtectedCoreKey = ['sys.name', 'sys.version', 'sys.footer'].includes(c.key)
+    || c.key.startsWith('security.') || c.key.startsWith('session.') || c.key.startsWith('monitor.')
+  if (isProtectedCoreKey) return false
+  return !c.id.startsWith('cfg-biz-')
 }
 
 function selectPlaceholder(): string {

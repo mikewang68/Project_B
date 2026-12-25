@@ -317,7 +317,10 @@ class SysParamMvpV23Test {
         Map<String, String> scsVals = (Map<String, String>) service.effectiveBundle("PROJECT_B", null, "SCS").get("values");
         assertThat(scsVals.get("wms.steel.spanCount")).isEqualTo("99");
 
-        assertThat(service.effectiveBundle("PROJECT_B", null, null).get("values")).isInstanceOf(Map.class);
+        // 不传 subsystemCode 时只合入通用项目覆盖（monitor.*），不让任意子系统专属覆盖互相踩踏
+        Map<String, String> genericVals = (Map<String, String>) service.effectiveBundle("PROJECT_B", null, null).get("values");
+        assertThat(genericVals).containsEntry("monitor.refresh.intervalMs", "18000")
+                .containsEntry("wms.steel.spanCount", "13");
     }
 
     @Test
@@ -349,12 +352,14 @@ class SysParamMvpV23Test {
         store.addRow("5", "scs.alarm.pushMinLevel", "WARNING", "select", "安全参数(SCS)", "[\"INFO\",\"WARNING\"]", "GLOBAL", null, null, null, now);
         store.addRow("6", "video.stream.subBitrateMbps", "2", "number", "视频监控参数(VIDEO)", null, "GLOBAL", null, null, null, now);
         store.addRow("7", "ai.llm.temperature", "0.2", "number", "大模型参数(AI)", null, "GLOBAL", null, null, null, now);
+        store.addRow("8", "sys.name", "平台名", "string", "基础设置", null, "GLOBAL", null, null, null, now);
+        store.addRow("9", "SCS.upper.key", "1", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
 
         Map<String, Object> wmsView = service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "WMS");
         Map<String, String> wmsVals = (Map<String, String>) wmsView.get("values");
         assertThat(wmsVals).containsKeys("wms.steel.spanCount", "monitor.heartbeat.intervalMs",
                         "video.stream.subBitrateMbps", "ai.llm.temperature")
-                .doesNotContainKeys("scs.alarm.pushMinLevel", "security.pwdMinLen", "session.timeout");
+                .doesNotContainKeys("scs.alarm.pushMinLevel", "SCS.upper.key", "security.pwdMinLen", "session.timeout", "sys.name");
 
         assertThatThrownBy(() -> service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "   "))
                 .isInstanceOf(BizException.class);
@@ -404,6 +409,18 @@ class SysParamMvpV23Test {
                 null, null, null, "GLOBAL", null, null, null);
         SysConfigItem ok = service.createConfig(refReq);
         assertThat(ok.getKey()).isEqualTo("ai.llm.apiKeyRef");
+        assertThat(ok.getId()).startsWith("ucfg-");
+
+        // ai.llm.maxTokens 属于合法数值键，不应被 token 密钥规则误拦截；但 webhook.secret / auth_token 必须拒绝
+        var maxTokReq = new ConfigService.CreateConfigRequest(
+                "ai.llm.maxTokens", "最大Token", "大模型参数(AI)", "number", "1000",
+                null, null, null, "GLOBAL", null, null, null);
+        assertThat(service.createConfig(maxTokReq).getKey()).isEqualTo("ai.llm.maxTokens");
+
+        var secretReq = new ConfigService.CreateConfigRequest(
+                "scs.webhook.secret", "回调密钥", "安全参数(SCS)", "string", "plain-sec",
+                null, null, null, "GLOBAL", null, null, null);
+        assertThatThrownBy(() -> service.createConfig(secretReq)).isInstanceOf(BizException.class);
     }
 
     @Test

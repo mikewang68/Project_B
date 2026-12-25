@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -62,6 +63,15 @@ class TaskEventLogServiceTest {
                     new Class<?>[]{Connection.class}, (p, m, a) -> {
                         if ("prepareStatement".equals(m.getName())) {
                             return pstmt(String.valueOf(a[0]), self[0]);
+                        }
+                        if ("createStatement".equals(m.getName())) {
+                            return Proxy.newProxyInstance(java.sql.Statement.class.getClassLoader(),
+                                    new Class<?>[]{java.sql.Statement.class}, (p2, m2, a2) -> {
+                                        if ("executeQuery".equals(m2.getName())) return selectResult(String.valueOf(a2[0]), List.of());
+                                        if ("getConnection".equals(m2.getName())) return self[0];
+                                        if ("getWarnings".equals(m2.getName())) return null;
+                                        return null;
+                                    });
                         }
                         if ("getMetaData".equals(m.getName())) {
                             return Proxy.newProxyInstance(java.sql.DatabaseMetaData.class.getClassLoader(),
@@ -222,6 +232,8 @@ class TaskEventLogServiceTest {
                             return Proxy.newProxyInstance(ResultSetMetaData.class.getClassLoader(),
                                     new Class<?>[]{ResultSetMetaData.class}, (p2, m2, a2) -> {
                                         if ("getColumnCount".equals(m2.getName())) return 1;
+                                        if ("getColumnType".equals(m2.getName())) return java.sql.Types.VARCHAR;
+                                        if ("getColumnLabel".equals(m2.getName()) || "getColumnName".equals(m2.getName())) return "col1";
                                         return null;
                                     });
                         }
@@ -231,7 +243,9 @@ class TaskEventLogServiceTest {
 
         private Object colVal(Map<String, Object> row, Object col) {
             if (col instanceof Integer) {
-                return row.get("step_seq"); // for aggregate COUNT(*) it returns non-zero via getInt override below
+                if (row.containsKey("count")) return row.get("count");
+                if (row.containsKey("record_hash")) return row.get("record_hash");
+                return row.get("step_seq");
             }
             String key = String.valueOf(col).toLowerCase(Locale.ROOT);
             if (row.containsKey(key)) return row.get(key);
@@ -365,13 +379,110 @@ class TaskEventLogServiceTest {
     void recordSysConfigAuditEventWritesBridgeRowToTaskLog() {
         InMemTable store = new InMemTable();
         TaskEventLogService service = newService(store);
-        service.recordSysConfigAudit("edit", "wms.steel.spanCount", "修改参数钢材跨数量为 15", "u-admin", "admin");
+        service.recordSysConfigAudit("edit", "wms.steel.spanCount", "修改参数钢材跨数量为 15", "u-admin", "admin", "PROJECT_B", "SHEN_TIE");
         assertThat(store.rows).hasSize(1);
         Map<String, Object> row = store.rows.get(0);
         assertThat(String.valueOf(row.get("task_id"))).startsWith("SYS-CFG-");
         assertThat(row.get("action_type")).isEqualTo("BIZ_STEP");
         assertThat(row.get("subsystem_code")).isEqualTo("SYS");
+        assertThat(row.get("project_id")).isEqualTo("PROJECT_B");
+        assertThat(row.get("region_id")).isEqualTo("SHEN_TIE");
         assertThat(String.valueOf(row.get("object_id"))).isEqualTo("wms.steel.spanCount");
         assertThat(String.valueOf(row.get("outcome_summary"))).contains("15");
+    }
+
+    @Test
+    void duplicateInMixedBatchNeverBreaksHashChain() {
+        InMemTable store = new InMemTable();
+        TaskEventLogService service = newService(store);
+
+        TaskEventBatchRequest b1 = new TaskEventBatchRequest();
+        TaskEventItemRequest e1 = sampleItem("dup-chain-1", "TL-GY000010", 1, "BIZ_STEP");
+        e1.setEventTime("2026-12-25T10:15:00.000+08:00");
+        b1.setEvents(List.of(e1));
+        service.ingestBatch(b1, "WMS");
+        String h1 = String.valueOf(store.rows.get(0).get("record_hash"));
+
+        // 混合批次：第 1 条重复（已存在），第 2 条同批重复，第 3 条为新事件 -> 第 3 条 prev_hash 必须直连 h1
+        TaskEventBatchRequest b2 = new TaskEventBatchRequest();
+        TaskEventItemRequest e1Dup = sampleItem("dup-chain-1", "TL-GY000010", 1, "BIZ_STEP");
+        e1Dup.setEventTime("2026-12-25T10:15:00.000+08:00");
+        TaskEventItemRequest e2 = sampleItem("dup-chain-2", "TL-GY000010", 2, "BIZ_STEP");
+        e2.setEventTime("2026-12-25T10:16:00.000+08:00");
+        TaskEventItemRequest e2IntraDup = sampleItem("dup-chain-2", "TL-GY000010", 2, "BIZ_STEP");
+        e2IntraDup.setEventTime("2026-12-25T10:16:00.000+08:00");
+        b2.setEvents(List.of(e1Dup, e2, e2IntraDup));
+
+        Map<String, Object> res = service.ingestBatch(b2, "WMS");
+        assertThat(res.get("inserted")).isEqualTo(1);
+        assertThat(res.get("duplicated")).isEqualTo(2);
+        assertThat(store.rows).hasSize(2);
+        assertThat(store.rows.get(1).get("prev_hash")).isEqualTo(h1);
+    }
+
+    @Test
+    void oversizedParamsAlwaysProducesValidJson() throws Exception {
+        Map<String, Object> big = new HashMap<>();
+        for (int i = 0; i < 30; i++) {
+            big.put("field_" + i, "v".repeat(300));
+        }
+        String json = TaskEventLogService.sanitizeAndSerializeParams(big);
+        assertThat(json).isNotNull();
+        assertThat(json.length()).isLessThanOrEqualTo(4000);
+        Map<?, ?> parsed = new com.fasterxml.jackson.databind.ObjectMapper().readValue(json, Map.class);
+        assertThat(parsed.get("_truncated")).isEqualTo(true);
+    }
+
+    @Test
+    void loggedInCallerCannotSpoofAuditIdentityOrReadOnlyWrite() {
+        InMemTable store = new InMemTable();
+        TaskEventLogService service = newService(store);
+
+        com.bdemo.sys.security.LoginUser reader = new com.bdemo.sys.security.LoginUser("u-ro", "reader_user", "只读", false, Set.of("sys:log:list:add"));
+        reader.setReadOnly(true);
+        TaskEventBatchRequest batch = new TaskEventBatchRequest();
+        TaskEventItemRequest forged = sampleItem("forged-1", "TL-GY000011", 1, "BIZ_STEP");
+        forged.setUsername("leiwen_platform_admin");
+        forged.setActorUserId("u-super");
+        forged.setSourceKind("BIZ_BACKEND");
+        batch.setEvents(List.of(forged));
+        assertThatThrownBy(() -> service.ingestBatch(batch, null, reader)).isInstanceOf(BizException.class);
+
+        com.bdemo.sys.security.LoginUser op = new com.bdemo.sys.security.LoginUser("u-op", "normal_op", "操作员", false, Set.of("sys:log:list:add"));
+        service.ingestBatch(batch, null, op);
+        assertThat(store.rows).hasSize(1);
+        assertThat(store.rows.get(0).get("username")).isEqualTo("normal_op");
+        assertThat(store.rows.get(0).get("actor_user_id")).isEqualTo("u-op");
+        assertThat(store.rows.get(0).get("source_kind")).isEqualTo("UI_REPORT");
+    }
+
+    @Test
+    void denyOrEmptyScopeNonGlobalUserFailsClosedOnTimelineQuery() {
+        InMemTable store = new InMemTable();
+        TaskEventLogService service = newService(store);
+        TaskEventBatchRequest b = new TaskEventBatchRequest();
+        b.setEvents(List.of(sampleItem("scope-ev-1", "TL-GY000020", 1, "BIZ_STEP")));
+        service.ingestBatch(b, "WMS");
+
+        try {
+            var denySql = com.bproject.iam.context.ScopeSql.build(com.bproject.iam.context.ScopeSql.Mode.DENY, List.of());
+            var denyCtx = new com.bproject.iam.context.UserContext(
+                    2, "u-deny", "deny_user", "u-deny", "Deny", "L3_SUBSYSTEM", false, "SYS",
+                    null, null, null, com.bproject.iam.context.ScopeSql.Mode.DENY,
+                    List.of(), List.of(), Set.of("r"), Set.of("SYS:logs"), Map.of("SYS:logs", Set.of("VIEW")),
+                    Set.of(), "v1", denySql.my_info(), denySql.my_project_zone_info(),
+                    denySql.my_info_template(), denySql.my_project_zone_info_template(), denySql.scope_params());
+            var denyUser = new com.bdemo.sys.security.LoginUser("u-deny", "deny_user", "Deny", false, Set.of("sys:log:list:view"));
+            denyUser.setUserContext(denyCtx);
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                    new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(denyUser, null, List.of()));
+
+            // 通过 Reflection 调用 buildReadScopeFilter 确认生成的是 AND 1=0（Fail-Closed）而非空 WHERE（Fail-Open）
+            Object sf = ReflectionTestUtils.invokeMethod(service, "buildReadScopeFilter", (Object) null, (Object) null, (Object) null);
+            String whereSql = String.valueOf(ReflectionTestUtils.getField(sf, "whereSql"));
+            assertThat(whereSql).contains("1=0");
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
     }
 }

@@ -44,14 +44,6 @@ public class TaskEventLogController {
         this.logService = logService;
     }
 
-    /** 解析服务令牌：返回绑定子系统代号（未绑定子系统的平台令牌返回 null），无有效令牌返回 null 表示非服务调用。 */
-    private String authorizeMachineIfPresent(String serviceToken) {
-        if (serviceToken == null || serviceToken.isBlank()) return null;
-        if (ssoSessions == null) throw BizException.unauthorized("服务鉴权组件未启用");
-        ssoSessions.authorizeService(serviceToken);
-        return null;
-    }
-
     @PostMapping
     public R<Map<String, Object>> ingest(
             @RequestBody TaskEventBatchRequest body,
@@ -64,12 +56,23 @@ public class TaskEventLogController {
                 throw BizException.unauthorized("上报任务日志需要登录会话或服务令牌");
             }
             ssoSessions.authorizeService(serviceToken);
-        } else if (current.getUserContext() != null && current.getUserContext().subsystemCode() != null
+            return R.ok(taskEventLogService.ingestBatch(body, null));
+        }
+        if (current.isReadOnly()) {
+            throw BizException.forbidden("只读账号无权上报任务日志");
+        }
+        if (!current.isSuperAdmin()
+                && !current.hasPermission("sys:log:list:add")
+                && !current.hasPermission("sys:log:list:edit")) {
+            throw BizException.forbidden("无任务日志写入权限");
+        }
+        if (current.getUserContext() != null && current.getUserContext().subsystemCode() != null
                 && !current.getUserContext().subsystemCode().isBlank()
-                && !current.getUserContext().global()) {
+                && !current.getUserContext().global()
+                && !"SYS".equalsIgnoreCase(current.getUserContext().subsystemCode())) {
             boundSub = current.getUserContext().subsystemCode();
         }
-        Map<String, Object> result = taskEventLogService.ingestBatch(body, boundSub);
+        Map<String, Object> result = taskEventLogService.ingestBatch(body, boundSub, current);
         return R.ok(result);
     }
 
@@ -103,12 +106,7 @@ public class TaskEventLogController {
             @RequestParam(required = false) String regionId,
             @RequestHeader(value = "X-SSO-Service-Token", required = false) String serviceToken,
             HttpServletRequest http) {
-        LoginUser user = JwtAuthFilter.currentUser();
-        if (user == null) {
-            authorizeReadAccess(serviceToken);
-        } else {
-            authorizeReadAccess(serviceToken);
-        }
+        authorizeExportAccess(serviceToken);
         List<Map<String, Object>> timeline = taskEventLogService.queryTimeline(taskId, projectId, regionId, null);
         StringBuilder sb = new StringBuilder("﻿");
         sb.append("序号,任务ID,时间,子系统,类型,动作码,设备编号,位置,目标位置,载荷信息,状态,耗时(ms),操作人,摘要,来源\n");
@@ -152,16 +150,34 @@ public class TaskEventLogController {
         ssoSessions.authorizeService(serviceToken);
     }
 
+    private void authorizeExportAccess(String serviceToken) {
+        LoginUser current = JwtAuthFilter.currentUser();
+        if (current != null) {
+            if (!current.hasPermission("sys:log:list:export") && !current.isSuperAdmin()) {
+                throw BizException.forbidden("无任务日志导出权限（需要 sys:log:list:export）");
+            }
+            return;
+        }
+        if (ssoSessions == null || serviceToken == null || serviceToken.isBlank()) {
+            throw BizException.unauthorized("需要有效会话或内部服务令牌");
+        }
+        ssoSessions.authorizeService(serviceToken);
+    }
+
     private static String str(Object o) {
         return o == null ? "" : String.valueOf(o);
     }
 
     private static String escapeCsv(String s) {
         if (s == null) return "";
-        if (!s.isEmpty()) {
-            char c = s.charAt(0);
-            if (c == '=' || c == '+' || c == '-' || c == '@') s = "'" + s;
+        String cleaned = s.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ');
+        String trimmed = cleaned.stripLeading();
+        if (!trimmed.isEmpty()) {
+            char c = trimmed.charAt(0);
+            if (c == '=' || c == '+' || c == '-' || c == '@' || c == '\t') {
+                cleaned = "'" + cleaned;
+            }
         }
-        return s.replace("\"", "\"\"");
+        return cleaned.replace("\"", "\"\"");
     }
 }

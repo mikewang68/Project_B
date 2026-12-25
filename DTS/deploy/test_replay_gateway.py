@@ -280,7 +280,7 @@ class DtsReplayGatewayServiceTest(unittest.TestCase):
         # Queue drained after success
         self.assertEqual(self.svc.pending_ui_event_count(), 0)
 
-    def test_11_flush_failure_keeps_events_queued_for_retry(self):
+    def test_11_flush_failure_keeps_events_queued_for_retry_but_drops_400_poison_batch(self):
         self.svc.record_ui_event(username="session_admin", action="pause", task_id="TL-GY000001")
         self.opener.post_status = 500
         sent = self.svc.flush_ui_events_once()
@@ -290,6 +290,21 @@ class DtsReplayGatewayServiceTest(unittest.TestCase):
         self.opener.post_status = 200
         self.assertEqual(self.svc.flush_ui_events_once(), 1)
         self.assertEqual(self.svc.pending_ui_event_count(), 0)
+
+        # HTTP 400 poison batch must be dropped instead of permanently blocking subsequent valid telemetry
+        self.svc.record_ui_event(username="session_admin", action="video_zoom", task_id="", detail="CAM-07")
+        self.opener.post_status = 400
+        self.assertEqual(self.svc.flush_ui_events_once(), 0)
+        self.assertEqual(self.svc.pending_ui_event_count(), 0)
+        self.assertGreaterEqual(self.svc._dropped_ui_events, 1)
+
+        # Subsequent valid event flushes cleanly with accurate non-replay category label
+        self.opener.post_status = 200
+        self.svc.record_ui_event(username="session_admin", action="video_zoom", task_id="", detail="CAM-07")
+        self.assertEqual(self.svc.flush_ui_events_once(), 1)
+        ev = json.loads(self.opener.post_calls[-1]["body"])["events"][0]
+        self.assertIn("视频监控交互", ev["outcomeSummary"])
+        self.assertNotIn("三维回放控制", ev["outcomeSummary"])
 
 
 class _FakeSessionVerify:

@@ -75,4 +75,43 @@ class ConfigControllerAuditContractTest {
         controller.saveGroup("仓储参数(WMS)", body, req);
         verify(logService, never()).record(any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
     }
+
+    @Test
+    void scopedUserCannotReadOtherProjectConfigOrGlobalSecurityPolicy() {
+        ConfigService service = mock(ConfigService.class);
+        LogService logService = mock(LogService.class);
+        ConfigController controller = new ConfigController(service, logService);
+
+        var scope = new com.bproject.iam.context.ScopeTriple("PROJECT_B", "SHEN_TIE", "WMS");
+        var sql = com.bproject.iam.context.ScopeSql.build(com.bproject.iam.context.ScopeSql.Mode.SCOPED, List.of(scope));
+        var ctx = new com.bproject.iam.context.UserContext(
+                2, "u-l2", "proj_b_user", "u-l2", "ProjectB", "L2_PROJECT", false, "SYS",
+                "PROJECT_B", null, null, com.bproject.iam.context.ScopeSql.Mode.SCOPED,
+                List.of(scope), List.of(scope), Set.of("r"), Set.of("SYS:config"), Map.of("SYS:config", Set.of("VIEW")),
+                Set.of(), "v1", sql.my_info(), sql.my_project_zone_info(),
+                sql.my_info_template(), sql.my_project_zone_info_template(), sql.scope_params());
+        LoginUser scoped = new LoginUser("u-l2", "proj_b_user", "ProjectB", false, Set.of("sys:config:list:view"));
+        scoped.setUserContext(ctx);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(scoped, null, List.of()));
+
+        assertThrows(com.bdemo.sys.common.BizException.class,
+                () -> controller.effective("PROJECT_C", null, "WMS", null));
+        assertThrows(com.bdemo.sys.common.BizException.class,
+                () -> controller.securityPolicy(null));
+    }
+
+    @Test
+    void exportTaskCsvRequiresExportPermissionNotOnlyView() {
+        var taskSvc = mock(com.bdemo.sys.log.task.TaskEventLogService.class);
+        var logService = mock(LogService.class);
+        var controller = new com.bdemo.sys.log.task.TaskEventLogController(taskSvc, logService);
+        HttpServletRequest req = Mockito.mock(HttpServletRequest.class);
+
+        LoginUser viewOnly = new LoginUser("u-v", "viewer", "查看员", false, Set.of("sys:log:list:view"));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(viewOnly, null, List.of()));
+        assertThrows(com.bdemo.sys.common.BizException.class,
+                () -> controller.exportTaskCsv("SYS-CFG-20261225", null, null, null, req));
+    }
 }
