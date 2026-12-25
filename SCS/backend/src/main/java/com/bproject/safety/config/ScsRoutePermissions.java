@@ -12,7 +12,7 @@ public final class ScsRoutePermissions {
     if(read&&p.matches("interlocks/(overview|lines/[GTBC])"))return "safety:module:ops:view";
     if(p.matches("interlock-nodes(?:/.*)?"))return read?"safety:module:ops:view":"safety:module:ops:execute";
     if(p.matches("edge/reconcile/(?:batches(?:/[^/]+)?|simulate)"))return read?"safety:module:ops:view":"safety:module:ops:execute";
-    if(read&&p.equals("video/segments"))return "safety:module:alert:view";
+    if(read&&p.matches("video/(segments|cameras|live-url|recordings|playback-url)"))return "safety:module:alert:view";
     if(read&&p.matches("review/tasks/[^/]+/(timeline|review-pack)"))return "safety:module:alert:view";
     if(read&&p.equals("ops/audit-logs/export"))return "safety:module:ops:export";
     if(read&&p.matches("psms/(active-orders|site-mappings)"))return "safety:home:map:view";

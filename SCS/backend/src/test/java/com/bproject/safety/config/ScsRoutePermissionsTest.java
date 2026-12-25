@@ -92,6 +92,13 @@ class ScsRoutePermissionsTest {
     assertEquals("safety:person:detail:execute", ScsRoutePermissions.required("POST", "/api/v1/personnel/P-ZHAO/zone-review"));
     assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/safety/dts/alerts"));
     assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/safety/dts/overlay"));
+    assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/video/segments"));
+    assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/video/cameras"));
+    assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/video/live-url"));
+    assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/video/recordings"));
+    assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/video/playback-url"));
+    assertEquals(null, ScsRoutePermissions.required("POST", "/api/v1/video/cameras"));
+    assertEquals(null, ScsRoutePermissions.required("POST", "/api/v1/video/ptz"));
     assertEquals("safety:home:map:view", ScsRoutePermissions.required("GET", "/api/v1/psms/active-orders"));
     assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/psms/work-orders/TL-GY000101/timeline"));
     assertEquals("safety:module:ops:view", ScsRoutePermissions.required("GET", "/api/v1/psms/permits/P-101"));

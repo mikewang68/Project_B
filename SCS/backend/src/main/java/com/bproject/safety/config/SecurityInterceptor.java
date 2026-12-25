@@ -513,7 +513,12 @@ public class SecurityInterceptor implements HandlerInterceptor {
             "/api/v1/cameras",
             "/api/v1/alerts",
             "/api/v1/collision/devices",
-            "/api/v1/collision/pair"
+            "/api/v1/collision/pair",
+            "/api/v1/video/segments",
+            "/api/v1/video/cameras",
+            "/api/v1/video/live-url",
+            "/api/v1/video/recordings",
+            "/api/v1/video/playback-url"
     );
 
     private boolean isDtsReadOnlyRoute(String method, String path) {

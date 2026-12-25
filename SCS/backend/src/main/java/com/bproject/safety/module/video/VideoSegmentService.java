@@ -1,57 +1,81 @@
 package com.bproject.safety.module.video;
 
 import com.bproject.iam.context.ScopeSql;
+import com.bproject.iam.context.ScopeTriple;
+import com.bproject.iam.context.UserContext;
+import com.bproject.safety.common.error.ApiException;
 import com.bproject.safety.config.ScsCentralScope;
 import com.bproject.safety.config.ScsDatabaseSchemas;
 import com.bproject.safety.config.ScsScopedJdbcTemplate;
 import com.bproject.safety.module.collision.repository.CollisionRepository;
+import com.bproject.safety.module.platform.SysEffectiveConfigClient;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * 关联监控片段查询与复盘视频索引适配层（规格书 5.5 / 8.2 / 议题四）。
+ * 关联监控片段查询、SYS-E-12 标准只读视频接口与复盘视频索引适配层（规格书 5.5 / 8.2 / 第 26 次组会契约三）。
  *
- * <p>严格只读：仅执行 SELECT，不下发任何控制指令（★1.3.1）。
- * 现场当前无真实摄像头，本服务如实返回 {@code playbackAvailable=false} 与中文兜底说明，
- * 绝不伪造可播放流。</p>
+ * <p>严格只读：仅执行 SELECT 与短期只读流地址签发，不下发任何云台/PTZ/设备控制指令（★1.3.1）。
+ * 严禁向浏览器返回摄像头明文账号密码或长期密钥；现场未接流时诚实返回 {@code playUrl=null}
+ * 与 {@code protocol="UNBOUND"} / {@code status="RECORDING_GAP"}，绝不伪造可播放流。</p>
  *
- * <p>容错原则：摄像头台账表 / 归属列 / 查询本身任一环节不可用时，
- * 优雅降级为空列表 + warnings，绝不抛 500。</p>
+ * <p>容错原则：摄像头台账表 / 归属列 / 查询本身任一环节不可用时，优雅降级并严格保持租户隔离。</p>
  */
 @Service
 public class VideoSegmentService {
 
     private static final Logger log = LoggerFactory.getLogger(VideoSegmentService.class);
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    private static final String SHEN_TIE_PROJECT = "PROJECT_B";
+    private static final String SHEN_TIE_REGION = "SHEN_TIE";
+    private static final String CODE_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+    private static final String CLIP_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}";
+    private static final Set<String> VALID_PROFILES = Set.of("MAIN", "SUB");
+    private static final Set<String> VALID_PROTOCOLS = Set.of("WEBRTC", "HTTP_FLV", "HLS", "MP4", "MJPEG");
+    private static final Set<String> VALID_RECORDING_TYPES = Set.of("TIMED", "EVENT", "ALL");
+    private static final Set<String> VALID_PLAYBACK_FORMATS = Set.of("HLS", "MP4", "WEBRTC");
+    private static final List<String> DEFAULT_PROFILES = List.of("MAIN", "SUB");
+    private static final List<String> DEFAULT_PROTOCOLS = List.of("WEBRTC", "HTTP_FLV", "HLS", "MP4");
 
     /** 现场未接入真实视频流时的统一中文说明。 */
     public static final String NO_STREAM_HINT = "暂未接入真实视频流（现场摄像头未部署）· 已定位点位与时段";
+    public static final String NO_RECORDING_HINT = "暂未接入现场录像源（NVR/录像网关未配置），当前时段无真实录像分段";
     public static final String SOURCE_ONLINE = "ONLINE";
     public static final String SOURCE_NO_STREAM = "NO_STREAM_CONFIGURED";
     public static final String SOURCE_SIMULATED = "SIMULATED_PLACEHOLDER";
     /** 默认设备编码前缀到区域关键词的可配置兜底映射（优先使用设备台账真实 area，未命中才按此映射）。 */
     private static final String DEFAULT_DEVICE_AREA_PREFIX_MAP =
             "CRANE=GANTRY|REBAR|CRANE|HOIST,CR=GANTRY|REBAR|CRANE|HOIST,RTG=GANTRY|REBAR|CRANE|HOIST,"
-                    + "TIP=TIPPER,VEH=LOADING|VEHICLE|GATE|HANDOVER,BC=LOADING|VEHICLE|GATE|HANDOVER,"
+                    + "TIP=TIPPER,VEH=LOADING|VEHICLE|GATE|HANDOVER,BC=LOADING|VEHICLE|GATE|HANDOVER|REBAR,"
                     + "BS=SILO|LOADING,SILO=SILO|LOADING";
 
     private final JdbcTemplate jdbc;
@@ -62,22 +86,26 @@ public class VideoSegmentService {
     private final long reviewWindowBeforeSeconds;
     private final long reviewWindowAfterSeconds;
     private final Map<String, List<String>> deviceAreaPrefixMap;
-    /** CAD 摄像头锚点（db/interlock/<坐标版本>.json 的 cameras），仅用于复盘兜底展示。 */
+    private final String mediaGatewayBaseUrl;
+    private final long streamUrlTtlSeconds;
+    /** CAD 摄像头锚点（db/interlock/<坐标版本>.json 的 cameras）。 */
     private final JsonNode cadCameras;
+    /** CAD 首联设备映射（用于 deviceCode -> zone_code 反查）。 */
+    private final JsonNode cadDevices;
+    @Autowired(required = false)
+    private SysEffectiveConfigClient sysEffectiveConfigClient;
 
     @Autowired
     public VideoSegmentService(@Autowired(required = false) JdbcTemplate jdbc,
                                ObjectMapper mapper,
                                Clock clock,
-                               @org.springframework.beans.factory.annotation.Value(
-                                       "${app.dts-integration.coordinate-version:CAD-ZSB-V1.1}") String coordinateVersion,
+                               @Value("${app.dts-integration.coordinate-version:CAD-ZSB-V1.1}") String coordinateVersion,
                                @Autowired(required = false) CollisionRepository collisionRepository,
-                               @org.springframework.beans.factory.annotation.Value(
-                                       "${app.video.review-window-before-seconds:15}") long reviewWindowBeforeSeconds,
-                               @org.springframework.beans.factory.annotation.Value(
-                                       "${app.video.review-window-after-seconds:30}") long reviewWindowAfterSeconds,
-                               @org.springframework.beans.factory.annotation.Value(
-                                       "${app.video.device-area-prefix-map:" + DEFAULT_DEVICE_AREA_PREFIX_MAP + "}") String deviceAreaPrefixMapRaw) {
+                               @Value("${app.video.review-window-before-seconds:15}") long reviewWindowBeforeSeconds,
+                               @Value("${app.video.review-window-after-seconds:30}") long reviewWindowAfterSeconds,
+                               @Value("${app.video.device-area-prefix-map:" + DEFAULT_DEVICE_AREA_PREFIX_MAP + "}") String deviceAreaPrefixMapRaw,
+                               @Value("${app.video.media-gateway-base-url:}") String mediaGatewayBaseUrl,
+                               @Value("${app.video.stream-url-ttl-seconds:300}") long streamUrlTtlSeconds) {
         this.jdbc = jdbc;
         this.scopedJdbc = jdbc == null ? null : new ScsScopedJdbcTemplate(new NamedParameterJdbcTemplate(jdbc));
         this.mapper = mapper;
@@ -86,25 +114,39 @@ public class VideoSegmentService {
         this.reviewWindowBeforeSeconds = Math.max(0L, reviewWindowBeforeSeconds);
         this.reviewWindowAfterSeconds = Math.max(0L, reviewWindowAfterSeconds);
         this.deviceAreaPrefixMap = parseDeviceAreaPrefixMap(deviceAreaPrefixMapRaw);
-        JsonNode loaded = null;
+        this.mediaGatewayBaseUrl = sanitizeGatewayBaseUrl(mediaGatewayBaseUrl);
+        this.streamUrlTtlSeconds = Math.max(30L, Math.min(streamUrlTtlSeconds, 3600L));
+        JsonNode loadedCameras = null;
+        JsonNode loadedDevices = null;
         try {
             String version = (coordinateVersion == null || coordinateVersion.isBlank())
                     ? "CAD-ZSB-V1.1" : coordinateVersion.trim();
             try (var input = new ClassPathResource("db/interlock/" + version + ".json").getInputStream()) {
-                loaded = mapper.readTree(input).path("cameras");
+                JsonNode root = mapper.readTree(input);
+                loadedCameras = root.path("cameras");
+                loadedDevices = root.path("pilot_stage1_equipment_and_interlocks").path("devices");
             }
         } catch (Exception ex) {
             log.warn("CAD 摄像头锚点加载失败，复盘兜底将不可用: {}", ex.getMessage());
         }
-        this.cadCameras = loaded == null ? mapper.createArrayNode() : loaded;
+        this.cadCameras = loadedCameras == null ? mapper.createArrayNode() : loadedCameras;
+        this.cadDevices = loadedDevices == null ? mapper.createArrayNode() : loadedDevices;
+    }
+
+    /** 兼容既有 8 参构造。 */
+    public VideoSegmentService(JdbcTemplate jdbc, ObjectMapper mapper, Clock clock, String coordinateVersion,
+                               CollisionRepository collisionRepository, long reviewWindowBeforeSeconds,
+                               long reviewWindowAfterSeconds, String deviceAreaPrefixMapRaw) {
+        this(jdbc, mapper, clock, coordinateVersion, collisionRepository,
+                reviewWindowBeforeSeconds, reviewWindowAfterSeconds, deviceAreaPrefixMapRaw, "", 300L);
     }
 
     /** 兼容既有单元测试的 4 参构造。 */
     public VideoSegmentService(JdbcTemplate jdbc, ObjectMapper mapper, Clock clock, String coordinateVersion) {
-        this(jdbc, mapper, clock, coordinateVersion, null, 15L, 30L, DEFAULT_DEVICE_AREA_PREFIX_MAP);
+        this(jdbc, mapper, clock, coordinateVersion, null, 15L, 30L, DEFAULT_DEVICE_AREA_PREFIX_MAP, "", 300L);
     }
 
-    /** 单个视频片段描述（公共视频函数可直接消费的形状）。 */
+    /** 单个视频片段描述（向后兼容既有 /api/v1/video/segments）。 */
     public record VideoSegment(String systemCode, String cameraCode, String cameraName, String deviceCode,
                                String areaCode, String startTime, String endTime, String streamUrl,
                                boolean playbackAvailable, String sourceStatus, String fallbackHint,
@@ -114,6 +156,101 @@ public class VideoSegmentService {
     public record VideoSegmentResult(List<VideoSegment> segments, long lookupElapsedMs, List<String> warnings,
                                      String systemCode, String queriedAt) {}
 
+    // ==================== 契约三（SYS-E-12）标准只读 DTO ====================
+
+    /** CAM_META：摄像头点位元数据（绝不含明文账密或裸 RTSP 凭据）。 */
+    public record VideoCameraMeta(
+            String cameraId,
+            String cameraCode,
+            String name,
+            String sourceSystem,
+            String externalChannelId,
+            String areaCode,
+            String locationName,
+            boolean online,
+            List<String> supportedProfiles,
+            List<String> supportedProtocols,
+            String codec,
+            Double cadX,
+            Double cadY,
+            Double cadZ,
+            Double headingDeg,
+            Double pitchDeg,
+            Double fovDeg,
+            Double rangeM,
+            boolean attributionFallback) {}
+
+    /** CAM_META 响应包装（同时提供 cameras 与 items，兼容标准调用与通用列表解包）。 */
+    public record VideoCameraListResult(
+            String systemCode,
+            String projectId,
+            String regionId,
+            int total,
+            List<VideoCameraMeta> cameras,
+            List<VideoCameraMeta> items,
+            long lookupElapsedMs,
+            List<String> warnings,
+            String queriedAt) {}
+
+    /** CAM_LINK：实时流地址签发结果（未绑流时 playUrl 显式序列化为 null，protocol="UNBOUND"）。 */
+    public record LiveStreamResult(
+            String systemCode,
+            String cameraCode,
+            @JsonInclude(JsonInclude.Include.ALWAYS) String playUrl,
+            String protocol,
+            String profile,
+            String codec,
+            Integer width,
+            Integer height,
+            Integer bitrateKbps,
+            String expiresAt,
+            String sessionId,
+            String status,
+            String fallbackHint) {}
+
+    /** VIDEO_CLIP：单条录像分段元数据。 */
+    public record RecordingSegment(
+            String cameraId,
+            String clipId,
+            String startTime,
+            String endTime,
+            String profile,
+            String codec,
+            Long sizeBytes,
+            String type) {}
+
+    /** VIDEO_CLIP：历史录像检索结果。 */
+    public record VideoRecordingListResult(
+            String systemCode,
+            String cameraCode,
+            String startTime,
+            String endTime,
+            String streamType,
+            List<RecordingSegment> segments,
+            List<String> warnings,
+            String queriedAt) {}
+
+    /** VIDEO_CLIP：历史回放流签发结果（未接流时 playUrl 显式为 null，status="RECORDING_GAP"）。 */
+    public record PlaybackUrlResult(
+            String playbackId,
+            String systemCode,
+            String cameraCode,
+            @JsonInclude(JsonInclude.Include.ALWAYS) String playUrl,
+            String format,
+            long durationSec,
+            long startOffsetSec,
+            boolean seekable,
+            boolean speedSupported,
+            String expiresAt,
+            String status,
+            String fallbackHint) {}
+
+    private record LedgerLoadOutcome(boolean ledgerAvailable, boolean attributionChecked,
+                                     List<Map<String, Object>> rows) {}
+
+    private record CameraResolution(boolean authorized, VideoCameraMeta meta, boolean hasBoundStream) {}
+
+    // ==================== 既有 /api/v1/video/segments（100% 保留兼容） ====================
 
     /**
      * 按设备编码 / 摄像头编号查询关联摄像头台账并做时间窗重叠过滤（只读）。
@@ -134,6 +271,271 @@ public class VideoSegmentService {
                 query.systemCode(), OffsetDateTime.now(clock.withZone(SHANGHAI)).toString());
     }
 
+    // ==================== 契约三：4 个标准只读接口（SYS-E-12） ====================
+
+    /**
+     * 1. CAM_META：查询摄像头点位元数据，支持按 areaCode 与 deviceCode 反查就近摄像头。
+     * 融合 {@code device_camera}（经 {@link ScsScopedJdbcTemplate} 租户隔离）与 {@code CAD-ZSB-V1.1.json} 三维锚点。
+     */
+    public VideoCameraListResult listCameras(String systemCode, String projectId, String regionId,
+                                             String areaCode, String deviceCode) {
+        long started = System.nanoTime();
+        String sys = validateOptionalCode(systemCode, VideoSegmentQuery.DEFAULT_SYSTEM_CODE, "systemCode");
+        String reqProject = validateOptionalCode(projectId, null, "projectId");
+        String reqRegion = validateOptionalCode(regionId, null, "regionId");
+        String reqArea = validateOptionalCode(areaCode, null, "areaCode");
+        String reqDevice = validateOptionalCode(deviceCode, null, "deviceCode");
+
+        List<String> warnings = new ArrayList<>();
+        UserContext ctx = ScsCentralScope.current();
+        if (hasDeniedOrEmptyScope(ctx)) {
+            return emptyCameraResult(sys, null, null, started, List.of("当前作用域禁止访问监控点位"));
+        }
+
+        // 受限租户校验：不得通过篡改 query projectId/regionId 探测其他租户摄像头
+        if (ctx != null && !ctx.global() && !scopeAllowsRequest(ctx, reqProject, reqRegion)) {
+            return emptyCameraResult(sys, effectiveProject(ctx, null), effectiveRegion(ctx, null),
+                    started, List.of("请求项目/区域不在当前授权作用域内"));
+        }
+
+        String effProject = effectiveProject(ctx, reqProject);
+        String effRegion = effectiveRegion(ctx, reqRegion);
+        boolean shenTie = isShenTieBaseline(ctx, reqProject, reqRegion);
+        Map<String, JsonNode> cadById = (shenTie || ctx == null || ctx.global()) ? cadCameraIndex() : Map.of();
+
+        LedgerLoadOutcome ledger = loadScopedCameraLedger(null, null, reqProject, reqRegion, warnings);
+        String deviceArea = resolveDeviceArea(reqDevice, shenTie);
+        List<VideoCameraMeta> cameras = new ArrayList<>();
+
+        if (ledger.ledgerAvailable()) {
+            for (Map<String, Object> row : ledger.rows()) {
+                String code = col(row, "camera_code");
+                if (isBlank(code)) continue;
+                String rowArea = col(row, "area_code");
+                String rowName = col(row, "camera_name");
+                String edgeCode = col(row, "assigned_edge_code");
+                String rowProject = col(row, "project_id");
+                String rowRegion = col(row, "region_id");
+                boolean rowIsShenTie = ledger.attributionChecked()
+                        ? (SHEN_TIE_PROJECT.equalsIgnoreCase(rowProject) && SHEN_TIE_REGION.equalsIgnoreCase(rowRegion))
+                        : shenTie;
+                JsonNode cad = rowIsShenTie ? cadById.get(code.toUpperCase(Locale.ROOT)) : null;
+                String cadZone = cad == null ? null : blankToNull(cad.path("zone_code").asText(null));
+                String cadName = cad == null ? null : blankToNull(cad.path("name").asText(null));
+                String effectiveArea = !isBlank(rowArea) ? rowArea : cadZone;
+                String effectiveName = !isBlank(rowName) ? rowName : (cadName != null ? cadName : code);
+                if (reqArea != null) {
+                    boolean areaMatch = (effectiveArea != null && effectiveArea.equalsIgnoreCase(reqArea))
+                            || (cadZone != null && cadZone.equalsIgnoreCase(reqArea));
+                    if (!areaMatch) continue;
+                }
+                if (reqDevice != null) {
+                    boolean devMatch = deviceMatches(reqDevice, deviceArea, code, effectiveName, effectiveArea, edgeCode)
+                            || (cadZone != null && deviceMatches(reqDevice, deviceArea, code, cadName, cadZone, edgeCode));
+                    if (!devMatch) continue;
+                }
+                boolean online = "ONLINE".equalsIgnoreCase(col(row, "health_code"));
+                String extChannel = blankToNull(col(row, "external_channel_id"));
+                boolean attributed = ledger.attributionChecked()
+                        && !isBlank(rowProject)
+                        && !isBlank(rowRegion)
+                        && !isBlank(col(row, "subsystem_code"));
+                cameras.add(toCameraMeta(code, effectiveName, sys, extChannel, effectiveArea, online, cad, !attributed));
+            }
+        } else if (shenTie) {
+            // 本地无 DB / 未建表且处于沈铁基线时，以 CAD 三维锚点作为只读兜底点位（标记 attributionFallback=true, online=false）
+            for (JsonNode anchor : cadCameras) {
+                String code = anchor.path("camera_id").asText("");
+                if (isBlank(code)) continue;
+                String zoneCode = blankToNull(anchor.path("zone_code").asText(null));
+                String name = anchor.path("name").asText(code);
+                if (reqArea != null && (zoneCode == null || !zoneCode.equalsIgnoreCase(reqArea))) {
+                    continue;
+                }
+                if (reqDevice != null && !deviceMatches(reqDevice, deviceArea, code, name, zoneCode, null)) {
+                    continue;
+                }
+                cameras.add(toCameraMeta(code, name, sys, null, zoneCode, false, anchor, true));
+            }
+        }
+
+        long elapsedMs = Math.max(0L, (System.nanoTime() - started) / 1_000_000L);
+        List<VideoCameraMeta> immutable = List.copyOf(cameras);
+        return new VideoCameraListResult(sys, effProject, effRegion, immutable.size(),
+                immutable, immutable, elapsedMs, List.copyOf(warnings),
+                OffsetDateTime.now(clock.withZone(SHANGHAI)).toString());
+    }
+
+    /**
+     * 2. CAM_LINK：获取实时流播放地址。
+     * 未配置流媒体网关或点位无真实流时诚实返回 {@code playUrl=null, protocol="UNBOUND"}；
+     * 严禁在返回 URL 中拼接摄像头明文账号密码或长期密钥。
+     */
+    public LiveStreamResult issueLiveUrl(String systemCode, String cameraCode, String profile, String protocol) {
+        String sys = validateOptionalCode(systemCode, VideoSegmentQuery.DEFAULT_SYSTEM_CODE, "systemCode");
+        String cam = validateRequiredCode(cameraCode, "cameraCode");
+
+        UserContext ctx = ScsCentralScope.current();
+        if (hasDeniedOrEmptyScope(ctx)) {
+            throw ApiException.forbidden("FORBIDDEN_SCOPE_MISMATCH", "当前作用域禁止访问监控实时流");
+        }
+        String effProject = effectiveProject(ctx, null);
+        String effRegion = effectiveRegion(ctx, null);
+
+        String resolvedProfile = resolveProfile(profile, effProject, effRegion);
+        String resolvedProtocol = resolveProtocol(protocol, effProject, effRegion);
+
+        CameraResolution resolution = resolveAuthorizedCamera(cam, sys, ctx);
+        if (!resolution.authorized()) {
+            throw ApiException.notFound("摄像头不存在或不在当前授权范围: " + cam);
+        }
+
+        Instant now = clock.instant();
+        Instant expiresAt = now.plusSeconds(streamUrlTtlSeconds);
+        String sessionId = "live-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String expiresIso = OffsetDateTime.ofInstant(expiresAt, SHANGHAI).toString();
+
+        if (!mediaGatewayBaseUrl.isEmpty() && resolution.meta().online() && resolution.hasBoundStream()) {
+            String playUrl = buildGatewayLiveUrl(resolution.meta().cameraCode(), resolvedProfile,
+                    resolvedProtocol, sessionId, expiresAt.getEpochSecond());
+            boolean isMain = "MAIN".equals(resolvedProfile);
+            return new LiveStreamResult(
+                    sys,
+                    resolution.meta().cameraCode(),
+                    playUrl,
+                    resolvedProtocol,
+                    resolvedProfile,
+                    "H264",
+                    isMain ? 1920 : 1280,
+                    isMain ? 1080 : 720,
+                    isMain ? 4000 : 2000,
+                    expiresIso,
+                    sessionId,
+                    "READY",
+                    null);
+        }
+
+        return new LiveStreamResult(
+                sys,
+                resolution.meta().cameraCode(),
+                null,
+                "UNBOUND",
+                resolvedProfile,
+                "H264",
+                null,
+                null,
+                null,
+                expiresIso,
+                sessionId,
+                "UNBOUND",
+                NO_STREAM_HINT);
+    }
+
+    /**
+     * 3. VIDEO_CLIP（检索分段）：按摄像头编号 + 起止时间检索历史录像分段（只读）。
+     * 无真实录像源时诚实返回空分段数组与友好说明，绝不伪造录像段。
+     */
+    public VideoRecordingListResult searchRecordings(String systemCode, String cameraCode,
+                                                     String startTime, String endTime, String streamType) {
+        String sys = validateOptionalCode(systemCode, VideoSegmentQuery.DEFAULT_SYSTEM_CODE, "systemCode");
+        String cam = validateRequiredCode(cameraCode, "cameraCode");
+        OffsetDateTime from = parseRequiredTimestamp(startTime, "startTime");
+        OffsetDateTime to = parseRequiredTimestamp(endTime, "endTime");
+        if (from.isAfter(to)) {
+            throw ApiException.badRequest("开始时间 startTime 不能晚于结束时间 endTime");
+        }
+        String resolvedStreamType = resolveRecordingStreamType(streamType);
+
+        UserContext ctx = ScsCentralScope.current();
+        if (hasDeniedOrEmptyScope(ctx)) {
+            return new VideoRecordingListResult(sys, cam, from.toString(), to.toString(), resolvedStreamType,
+                    List.of(), List.of("当前作用域禁止访问历史录像"),
+                    OffsetDateTime.now(clock.withZone(SHANGHAI)).toString());
+        }
+        CameraResolution resolution = resolveAuthorizedCamera(cam, sys, ctx);
+        if (!resolution.authorized()) {
+            throw ApiException.notFound("摄像头不存在或不在当前授权范围: " + cam);
+        }
+
+        // 当前现场尚未接入真实 NVR / 录像检索网关，诚实返回空分段列表
+        return new VideoRecordingListResult(
+                sys,
+                resolution.meta().cameraCode(),
+                from.toString(),
+                to.toString(),
+                resolvedStreamType,
+                List.of(),
+                List.of(NO_RECORDING_HINT),
+                OffsetDateTime.now(clock.withZone(SHANGHAI)).toString());
+    }
+
+    /**
+     * 4. VIDEO_CLIP（签发回放流）：按摄像头编号 + 起止时间签发短期回放流地址（只读）。
+     * 未接流时诚实返回 {@code playUrl=null, seekable=false, speedSupported=false, status="RECORDING_GAP"}。
+     */
+    public PlaybackUrlResult issuePlaybackUrl(String systemCode, String cameraCode,
+                                              String startTime, String endTime,
+                                              String format, String clipId) {
+        String sys = validateOptionalCode(systemCode, VideoSegmentQuery.DEFAULT_SYSTEM_CODE, "systemCode");
+        String cam = validateRequiredCode(cameraCode, "cameraCode");
+        OffsetDateTime from = parseRequiredTimestamp(startTime, "startTime");
+        OffsetDateTime to = parseRequiredTimestamp(endTime, "endTime");
+        if (from.isAfter(to)) {
+            throw ApiException.badRequest("开始时间 startTime 不能晚于结束时间 endTime");
+        }
+        String resolvedFormat = resolvePlaybackFormat(format);
+        String validClipId = validateOptionalClipId(clipId);
+
+        UserContext ctx = ScsCentralScope.current();
+        if (hasDeniedOrEmptyScope(ctx)) {
+            throw ApiException.forbidden("FORBIDDEN_SCOPE_MISMATCH", "当前作用域禁止访问历史录像回放");
+        }
+        CameraResolution resolution = resolveAuthorizedCamera(cam, sys, ctx);
+        if (!resolution.authorized()) {
+            throw ApiException.notFound("摄像头不存在或不在当前授权范围: " + cam);
+        }
+
+        Instant now = clock.instant();
+        Instant expiresAt = now.plusSeconds(streamUrlTtlSeconds);
+        String playbackId = "pb-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        long durationSec = Math.max(0L, Duration.between(from, to).getSeconds());
+        String expiresIso = OffsetDateTime.ofInstant(expiresAt, SHANGHAI).toString();
+
+        if (!mediaGatewayBaseUrl.isEmpty() && resolution.hasBoundStream() && validClipId != null) {
+            String playUrl = buildGatewayPlaybackUrl(resolution.meta().cameraCode(), validClipId,
+                    resolvedFormat, playbackId, expiresAt.getEpochSecond());
+            return new PlaybackUrlResult(
+                    playbackId,
+                    sys,
+                    resolution.meta().cameraCode(),
+                    playUrl,
+                    resolvedFormat,
+                    durationSec,
+                    0L,
+                    true,
+                    true,
+                    expiresIso,
+                    "READY",
+                    null);
+        }
+
+        return new PlaybackUrlResult(
+                playbackId,
+                sys,
+                resolution.meta().cameraCode(),
+                null,
+                resolvedFormat,
+                durationSec,
+                0L,
+                false,
+                false,
+                expiresIso,
+                "RECORDING_GAP",
+                NO_STREAM_HINT);
+    }
+
+    // ==================== 台账查询与租户隔离内部实现 ====================
+
     /** 台账查询：先探测表与列是否存在，再按实际存在的列通过 ScsScopedJdbcTemplate 执行租户隔离查询。 */
     private List<VideoSegment> fromLedger(VideoSegmentQuery query, List<String> warnings) {
         if (jdbc == null || scopedJdbc == null) {
@@ -141,44 +543,139 @@ public class VideoSegmentService {
             return List.of();
         }
         var ctx = ScsCentralScope.current();
-        if (ctx != null && ctx.scopeMode() == ScopeSql.Mode.DENY) {
+        if (hasDeniedOrEmptyScope(ctx)) {
             return List.of();
+        }
+        LedgerLoadOutcome outcome = loadScopedCameraLedger(query.cameraCode(), query.areaCode(), null, null, warnings);
+        if (!outcome.ledgerAvailable()) {
+            return List.of();
+        }
+        String deviceLedgerArea = resolveDeviceLedgerArea(query.deviceCode());
+        List<VideoSegment> out = new ArrayList<>();
+        for (Map<String, Object> row : outcome.rows()) {
+            String code = col(row, "camera_code");
+            if (code == null || code.isBlank()) continue;
+            String areaCode = col(row, "area_code");
+            String cameraName = col(row, "camera_name");
+            if (query.deviceCode() != null && !deviceMatches(query.deviceCode(), deviceLedgerArea,
+                    code, cameraName, areaCode, col(row, "assigned_edge_code"))) {
+                continue;
+            }
+            boolean attributed = outcome.attributionChecked()
+                    && !isBlank(col(row, "project_id"))
+                    && !isBlank(col(row, "region_id"))
+                    && !isBlank(col(row, "subsystem_code"));
+            String start = query.startTime() == null ? null : query.startTime().toString();
+            String end = query.endTime() == null ? null : query.endTime().toString();
+            String rawRtsp = col(row, "rtsp_url");
+            String safeRtsp = sanitizeLegacySegmentStreamUrl(rawRtsp);
+            if (!isBlank(rawRtsp) && safeRtsp == null) {
+                warnings.add("摄像头 " + code + " 流地址包含明文凭据或格式非法，已屏蔽返回（★安全红线）");
+            }
+            boolean playable = safeRtsp != null;
+            out.add(new VideoSegment(query.systemCode(), code, cameraName,
+                    query.deviceCode(), areaCode, start, end,
+                    safeRtsp, playable,
+                    playable ? SOURCE_ONLINE : SOURCE_NO_STREAM,
+                    playable ? null : NO_STREAM_HINT,
+                    !attributed));
+        }
+        return out;
+    }
+
+    /** 兼容 /segments 流的凭据防护：严禁透出含明文账密（userInfo/@ 或密码参数）或非法格式的 URL。 */
+    static String sanitizeLegacySegmentStreamUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isWhitespace(trimmed.charAt(i)) || Character.isISOControl(trimmed.charAt(i))) {
+                return null;
+            }
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            if (uri.getScheme() == null || uri.getScheme().isBlank()) {
+                return null;
+            }
+            if (uri.getRawUserInfo() != null || uri.getUserInfo() != null) {
+                return null;
+            }
+            String authority = uri.getRawAuthority();
+            if (authority == null || authority.isBlank() || authority.contains("@")) {
+                return null;
+            }
+            String query = uri.getRawQuery();
+            if (query != null) {
+                String lowerQuery = query.toLowerCase(Locale.ROOT);
+                if (lowerQuery.contains("password=") || lowerQuery.contains("passwd=")
+                        || lowerQuery.contains("pwd=") || lowerQuery.contains("token=")
+                        || lowerQuery.contains("secret=")) {
+                    return null;
+                }
+            }
+            return trimmed;
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private LedgerLoadOutcome loadScopedCameraLedger(String cameraCode, String areaCode,
+                                                     String projectId, String regionId,
+                                                     List<String> warnings) {
+        if (jdbc == null || scopedJdbc == null) {
+            warnings.add("未配置数据库连接，摄像头台账不可用，返回空列表");
+            return new LedgerLoadOutcome(false, false, List.of());
+        }
+        var ctx = ScsCentralScope.current();
+        if (hasDeniedOrEmptyScope(ctx)) {
+            return new LedgerLoadOutcome(true, true, List.of());
         }
         String table = ScsDatabaseSchemas.legacyTable("device_camera");
         String schema = ScsDatabaseSchemas.legacy();
         Set<String> columns = existingColumns(schema, "device_camera");
         if (columns.isEmpty()) {
             warnings.add("摄像头台账表 " + table + " 不存在或不可见，返回空列表");
-            return List.of();
+            return new LedgerLoadOutcome(false, false, List.of());
         }
         boolean hasAttribution = columns.contains("project_id")
                 && columns.contains("region_id")
                 && columns.contains("subsystem_code");
-        if (!hasAttribution && ctx != null && !ctx.global()) {
-            warnings.add("摄像头台账缺少归属列（project_id / region_id / subsystem_code），当前租户作用域下拒绝返回未归属摄像头与流地址");
-            return List.of();
+        if (!hasAttribution && ((ctx != null && !ctx.global()) || projectId != null || regionId != null)) {
+            warnings.add("摄像头台账缺少归属列（project_id / region_id / subsystem_code），当前租户或项目区域查询拒绝返回未归属摄像头与流地址");
+            return new LedgerLoadOutcome(true, false, List.of());
         }
         List<String> select = new ArrayList<>();
         for (String candidate : List.of("camera_code", "camera_name", "area_code", "rtsp_url", "health_code",
-                "is_deleted", "project_id", "region_id", "subsystem_code", "assigned_edge_code")) {
+                "is_deleted", "project_id", "region_id", "subsystem_code", "assigned_edge_code",
+                "external_channel_id")) {
             if (columns.contains(candidate)) select.add(candidate);
         }
         if (!select.contains("camera_code")) {
             warnings.add("摄像头台账缺少 camera_code 列，返回空列表");
-            return List.of();
+            return new LedgerLoadOutcome(true, hasAttribution, List.of());
         }
         List<String> predicates = new ArrayList<>();
         Map<String, Object> params = new LinkedHashMap<>();
         if (columns.contains("is_deleted")) {
             predicates.add("COALESCE(is_deleted, false) = false");
         }
-        if (query.cameraCode() != null) {
+        if (cameraCode != null) {
             predicates.add("UPPER(camera_code) = :cameraCode");
-            params.put("cameraCode", query.cameraCode().toUpperCase(Locale.ROOT));
+            params.put("cameraCode", cameraCode.toUpperCase(Locale.ROOT));
         }
-        if (query.areaCode() != null && columns.contains("area_code")) {
+        if (areaCode != null && columns.contains("area_code")) {
             predicates.add("UPPER(area_code) = :areaCode");
-            params.put("areaCode", query.areaCode().toUpperCase(Locale.ROOT));
+            params.put("areaCode", areaCode.toUpperCase(Locale.ROOT));
+        }
+        if (hasAttribution && projectId != null) {
+            predicates.add("UPPER(project_id) = :projectId");
+            params.put("projectId", projectId.toUpperCase(Locale.ROOT));
+        }
+        if (hasAttribution && regionId != null) {
+            predicates.add("UPPER(region_id) = :regionId");
+            params.put("regionId", regionId.toUpperCase(Locale.ROOT));
         }
         String sql = "SELECT " + String.join(", ", select) + " FROM " + table
                 + (predicates.isEmpty() ? "" : " WHERE " + String.join(" AND ", predicates))
@@ -188,38 +685,129 @@ public class VideoSegmentService {
             rows = scopedJdbc.queryForList(sql, params);
         } catch (Exception ex) {
             warnings.add("摄像头台账读取失败，返回空列表：" + ex.getMessage());
-            return List.of();
+            return new LedgerLoadOutcome(true, hasAttribution, List.of());
         }
         if (!hasAttribution) {
             warnings.add("摄像头台账缺少 project_id / region_id / subsystem_code 归属列，已按无归属处理（仅供复盘兜底展示）");
         }
-        String deviceLedgerArea = resolveDeviceLedgerArea(query.deviceCode());
-        List<VideoSegment> out = new ArrayList<>();
-        for (Map<String, Object> row : rows) {
-            String code = col(row, "camera_code");
-            if (code == null || code.isBlank()) continue;
-            String areaCode = col(row, "area_code");
-            String cameraName = col(row, "camera_name");
-            if (query.deviceCode() != null && !deviceMatches(query.deviceCode(), deviceLedgerArea,
-                    code, cameraName, areaCode, col(row, "assigned_edge_code"))) {
-                continue;
-            }
-            boolean attributed = hasAttribution
-                    && !isBlank(col(row, "project_id"))
-                    && !isBlank(col(row, "region_id"))
-                    && !isBlank(col(row, "subsystem_code"));
-            String start = query.startTime() == null ? null : query.startTime().toString();
-            String end = query.endTime() == null ? null : query.endTime().toString();
-            String rtsp = col(row, "rtsp_url");
-            boolean playable = rtsp != null && !rtsp.isBlank();
-            out.add(new VideoSegment(query.systemCode(), code, cameraName,
-                    query.deviceCode(), areaCode, start, end,
-                    playable ? rtsp : null, playable,
-                    playable ? SOURCE_ONLINE : SOURCE_NO_STREAM,
-                    playable ? null : NO_STREAM_HINT,
-                    !attributed));
+        return new LedgerLoadOutcome(true, hasAttribution, rows);
+    }
+
+    private CameraResolution resolveAuthorizedCamera(String cameraCode, String systemCode, UserContext ctx) {
+        if (hasDeniedOrEmptyScope(ctx)) {
+            return new CameraResolution(false, null, false);
         }
-        return out;
+        boolean shenTie = isShenTieBaseline(ctx, null, null);
+        Map<String, JsonNode> cadById = (shenTie || ctx == null || ctx.global()) ? cadCameraIndex() : Map.of();
+
+        List<String> warnings = new ArrayList<>();
+        LedgerLoadOutcome ledger = loadScopedCameraLedger(cameraCode, null, null, null, warnings);
+        if (ledger.ledgerAvailable()) {
+            if (ledger.rows().isEmpty()) {
+                return new CameraResolution(false, null, false);
+            }
+            Map<String, Object> row = ledger.rows().get(0);
+            String code = col(row, "camera_code");
+            String name = col(row, "camera_name");
+            String area = col(row, "area_code");
+            String extChannel = blankToNull(col(row, "external_channel_id"));
+            String rowProject = col(row, "project_id");
+            String rowRegion = col(row, "region_id");
+            boolean online = "ONLINE".equalsIgnoreCase(col(row, "health_code"));
+            boolean hasBoundStream = !isBlank(col(row, "rtsp_url"));
+            boolean attributed = ledger.attributionChecked()
+                    && !isBlank(rowProject)
+                    && !isBlank(rowRegion)
+                    && !isBlank(col(row, "subsystem_code"));
+            boolean rowIsShenTie = ledger.attributionChecked()
+                    ? (SHEN_TIE_PROJECT.equalsIgnoreCase(rowProject) && SHEN_TIE_REGION.equalsIgnoreCase(rowRegion))
+                    : shenTie;
+            JsonNode cad = rowIsShenTie ? cadById.get(code.toUpperCase(Locale.ROOT)) : null;
+            VideoCameraMeta meta = toCameraMeta(code, isBlank(name) ? code : name, systemCode,
+                    extChannel, area, online, cad, !attributed);
+            return new CameraResolution(true, meta, hasBoundStream);
+        }
+        if (shenTie) {
+            JsonNode cad = cadById.get(cameraCode.toUpperCase(Locale.ROOT));
+            if (cad != null) {
+                VideoCameraMeta meta = toCameraMeta(
+                        cad.path("camera_id").asText(cameraCode),
+                        cad.path("name").asText(cameraCode),
+                        systemCode, null,
+                        blankToNull(cad.path("zone_code").asText(null)),
+                        false, cad, true);
+                return new CameraResolution(true, meta, false);
+            }
+        }
+        return new CameraResolution(false, null, false);
+    }
+
+    private VideoCameraMeta toCameraMeta(String code, String name, String sourceSystem,
+                                         String externalChannelId, String areaCode,
+                                         boolean online, JsonNode cad, boolean attributionFallback) {
+        List<String> protocols = DEFAULT_PROTOCOLS;
+        Double cadX = null, cadY = null, cadZ = null;
+        Double headingDeg = null, pitchDeg = null, fovDeg = null, rangeM = null;
+        if (cad != null && cad.isObject()) {
+            JsonNode pose = cad.path("pose");
+            if (pose.isObject()) {
+                if (pose.hasNonNull("x_m")) cadX = pose.path("x_m").asDouble();
+                if (pose.hasNonNull("y_m")) cadY = pose.path("y_m").asDouble();
+                if (pose.hasNonNull("z_m")) cadZ = pose.path("z_m").asDouble();
+            }
+            if (cad.hasNonNull("heading_deg")) headingDeg = cad.path("heading_deg").asDouble();
+            if (cad.hasNonNull("pitch_deg")) pitchDeg = cad.path("pitch_deg").asDouble();
+            if (cad.hasNonNull("fov_deg")) fovDeg = cad.path("fov_deg").asDouble();
+            if (cad.hasNonNull("range_m")) rangeM = cad.path("range_m").asDouble();
+            JsonNode protoNode = cad.path("supported_stream_protocols");
+            if (protoNode.isArray() && !protoNode.isEmpty()) {
+                List<String> parsed = new ArrayList<>();
+                for (JsonNode p : protoNode) {
+                    if (p.isTextual() && !p.asText().isBlank()) {
+                        parsed.add(p.asText().trim().toUpperCase(Locale.ROOT));
+                    }
+                }
+                if (!parsed.isEmpty()) {
+                    protocols = List.copyOf(parsed);
+                }
+            }
+        }
+        return new VideoCameraMeta(
+                code, code, name, sourceSystem, externalChannelId, areaCode,
+                areaCode != null ? areaCode : name,
+                online, DEFAULT_PROFILES, protocols, "H264",
+                cadX, cadY, cadZ, headingDeg, pitchDeg, fovDeg, rangeM, attributionFallback);
+    }
+
+    private Map<String, JsonNode> cadCameraIndex() {
+        Map<String, JsonNode> map = new LinkedHashMap<>();
+        for (JsonNode cam : cadCameras) {
+            String id = cam.path("camera_id").asText("");
+            if (!id.isBlank()) {
+                map.put(id.toUpperCase(Locale.ROOT), cam);
+            }
+        }
+        return map;
+    }
+
+    private String resolveDeviceArea(String deviceCode, boolean shenTie) {
+        if (deviceCode == null || deviceCode.isBlank()) {
+            return null;
+        }
+        String fromLedger = resolveDeviceLedgerArea(deviceCode);
+        if (fromLedger != null) {
+            return fromLedger;
+        }
+        if (shenTie && cadDevices.isArray()) {
+            for (JsonNode d : cadDevices) {
+                if (deviceCode.equalsIgnoreCase(d.path("dts_model_node_id").asText(""))
+                        || deviceCode.equalsIgnoreCase(d.path("provisional_asset_code").asText(""))) {
+                    String z = d.path("zone_code").asText("");
+                    if (!z.isBlank()) return z;
+                }
+            }
+        }
+        return null;
     }
 
     private String resolveDeviceLedgerArea(String deviceCode) {
@@ -272,6 +860,227 @@ public class VideoSegmentService {
         return false;
     }
 
+    private String buildGatewayLiveUrl(String cameraCode, String profile, String protocol,
+                                       String sessionId, long expEpochSec) {
+        String protoPath = switch (protocol) {
+            case "WEBRTC" -> "whep";
+            case "HTTP_FLV" -> "flv";
+            case "HLS" -> "hls";
+            case "MJPEG" -> "mjpeg";
+            default -> "mp4";
+        };
+        return mediaGatewayBaseUrl + "/live/" + protoPath + "/"
+                + URLEncoder.encode(cameraCode, StandardCharsets.UTF_8)
+                + "?profile=" + URLEncoder.encode(profile, StandardCharsets.UTF_8)
+                + "&sessionId=" + URLEncoder.encode(sessionId, StandardCharsets.UTF_8)
+                + "&expires=" + expEpochSec;
+    }
+
+    private String buildGatewayPlaybackUrl(String cameraCode, String clipId, String format,
+                                           String playbackId, long expEpochSec) {
+        return mediaGatewayBaseUrl + "/playback/"
+                + URLEncoder.encode(cameraCode, StandardCharsets.UTF_8)
+                + "?clipId=" + URLEncoder.encode(clipId, StandardCharsets.UTF_8)
+                + "&format=" + URLEncoder.encode(format, StandardCharsets.UTF_8)
+                + "&playbackId=" + URLEncoder.encode(playbackId, StandardCharsets.UTF_8)
+                + "&expires=" + expEpochSec;
+    }
+
+    private static String sanitizeGatewayBaseUrl(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String trimmed = raw.trim().replaceAll("/+$", "");
+        try {
+            URI uri = URI.create(trimmed);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!("http".equals(scheme) || "https".equals(scheme))) {
+                log.warn("忽略非法流媒体网关协议（仅允许 http/https）");
+                return "";
+            }
+            if (uri.getUserInfo() != null && !uri.getUserInfo().isBlank()) {
+                log.warn("拒绝包含明文凭据（userInfo）的流媒体网关地址，自动降级为 UNBOUND");
+                return "";
+            }
+            if (uri.getHost() == null || uri.getHost().isBlank()) {
+                return "";
+            }
+            return trimmed;
+        } catch (IllegalArgumentException ex) {
+            log.warn("忽略非法流媒体网关 URL 配置: {}", ex.getMessage());
+            return "";
+        }
+    }
+
+    private String resolveProfile(String raw, String projectId, String regionId) {
+        if (raw == null || raw.isBlank()) {
+            return sysEffectiveConfigClient != null
+                    ? sysEffectiveConfigClient.videoLiveProfile(projectId, regionId)
+                    : SysEffectiveConfigClient.DEFAULT_VIDEO_LIVE_PROFILE;
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_PROFILES.contains(upper)) {
+            throw ApiException.badRequest("不支持的码流档位 profile（仅允许 MAIN / SUB）: " + raw);
+        }
+        return upper;
+    }
+
+    private String resolveProtocol(String raw, String projectId, String regionId) {
+        if (raw == null || raw.isBlank()) {
+            return sysEffectiveConfigClient != null
+                    ? sysEffectiveConfigClient.videoPreferProtocol(projectId, regionId)
+                    : SysEffectiveConfigClient.DEFAULT_VIDEO_PREFER_PROTOCOL;
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_PROTOCOLS.contains(upper)) {
+            throw ApiException.badRequest("不支持的视频协议 protocol（仅允许 WEBRTC/HTTP_FLV/HLS/MP4/MJPEG）: " + raw);
+        }
+        return upper;
+    }
+
+    private static String resolveRecordingStreamType(String raw) {
+        if (raw == null || raw.isBlank()) return "ALL";
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_RECORDING_TYPES.contains(upper)) {
+            throw ApiException.badRequest("不支持的录像类型 streamType（仅允许 TIMED/EVENT/ALL）: " + raw);
+        }
+        return upper;
+    }
+
+    private static String resolvePlaybackFormat(String raw) {
+        if (raw == null || raw.isBlank()) return "HLS";
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_PLAYBACK_FORMATS.contains(upper)) {
+            throw ApiException.badRequest("不支持的回放格式 format（仅允许 HLS/MP4/WEBRTC）: " + raw);
+        }
+        return upper;
+    }
+
+    private static String validateRequiredCode(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            throw ApiException.badRequest("必填参数缺失: " + field);
+        }
+        String trimmed = raw.trim();
+        if (!trimmed.matches(CODE_PATTERN)) {
+            throw ApiException.badRequest("参数格式非法 " + field + ": " + raw);
+        }
+        return trimmed;
+    }
+
+    private static String validateOptionalCode(String raw, String defaultValue, String field) {
+        if (raw == null || raw.isBlank()) return defaultValue;
+        String trimmed = raw.trim();
+        if (!trimmed.matches(CODE_PATTERN)) {
+            throw ApiException.badRequest("参数格式非法 " + field + ": " + raw);
+        }
+        return trimmed;
+    }
+
+    private static String validateOptionalClipId(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        if (!trimmed.matches(CLIP_PATTERN)) {
+            throw ApiException.badRequest("参数格式非法 clipId: " + raw);
+        }
+        return trimmed;
+    }
+
+    /** 兼容 ISO-8601（带时区偏移）、10~11 位 Unix 秒与 12~16 位 epoch 毫秒时间戳（契约三 2.3 节）。 */
+    private static OffsetDateTime parseRequiredTimestamp(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            throw ApiException.badRequest("必填时间参数缺失: " + field);
+        }
+        String trimmed = raw.trim();
+        if (trimmed.matches("^\\d{10,16}$")) {
+            try {
+                long epoch = Long.parseLong(trimmed);
+                Instant instant = trimmed.length() <= 11
+                        ? Instant.ofEpochSecond(epoch)
+                        : Instant.ofEpochMilli(epoch);
+                return OffsetDateTime.ofInstant(instant, SHANGHAI);
+            } catch (RuntimeException ignored) {
+                throw ApiException.badRequest("时间参数 " + field + " 非法: " + raw);
+            }
+        }
+        try {
+            return OffsetDateTime.parse(trimmed);
+        } catch (DateTimeParseException ex) {
+            throw ApiException.badRequest("时间参数 " + field + " 需为 ISO-8601（带时区）或 epoch 秒/毫秒: " + raw);
+        }
+    }
+
+    private static boolean hasDeniedOrEmptyScope(UserContext ctx) {
+        if (ctx == null) return false;
+        if (ctx.scopeMode() == ScopeSql.Mode.DENY) return true;
+        return !ctx.global() && (ctx.activeScope() == null || ctx.activeScope().isEmpty());
+    }
+
+    private static boolean scopeAllowsRequest(UserContext ctx, String reqProject, String reqRegion) {
+        if (ctx == null || ctx.global()) return true;
+        if (ctx.activeScope() == null || ctx.activeScope().isEmpty()) return false;
+        if (reqProject == null && reqRegion == null) return true;
+        for (ScopeTriple t : ctx.activeScope()) {
+            boolean pOk = reqProject == null || reqProject.equalsIgnoreCase(t.projectId());
+            boolean rOk = reqRegion == null || reqRegion.equalsIgnoreCase(t.regionId());
+            if (pOk && rOk) return true;
+        }
+        return false;
+    }
+
+    private static String effectiveProject(UserContext ctx, String reqProject) {
+        if (ctx != null && !ctx.global()) {
+            if (ctx.activeScope() == null || ctx.activeScope().isEmpty()) {
+                return null;
+            }
+            if (reqProject != null) {
+                for (ScopeTriple t : ctx.activeScope()) {
+                    if (reqProject.equalsIgnoreCase(t.projectId())) return t.projectId();
+                }
+                return null;
+            }
+            return ctx.activeScope().get(0).projectId();
+        }
+        return reqProject != null ? reqProject : (ctx == null ? null : ctx.projectId());
+    }
+
+    private static String effectiveRegion(UserContext ctx, String reqRegion) {
+        if (ctx != null && !ctx.global()) {
+            if (ctx.activeScope() == null || ctx.activeScope().isEmpty()) {
+                return null;
+            }
+            if (reqRegion != null) {
+                for (ScopeTriple t : ctx.activeScope()) {
+                    if (reqRegion.equalsIgnoreCase(t.regionId())) return t.regionId();
+                }
+                return null;
+            }
+            return ctx.activeScope().get(0).regionId();
+        }
+        return reqRegion != null ? reqRegion : (ctx == null ? null : ctx.regionId());
+    }
+
+    private static boolean isShenTieBaseline(UserContext ctx, String reqProject, String reqRegion) {
+        if (hasDeniedOrEmptyScope(ctx)) {
+            return false;
+        }
+        boolean reqMatchesShenTie = (reqProject == null || SHEN_TIE_PROJECT.equalsIgnoreCase(reqProject))
+                && (reqRegion == null || SHEN_TIE_REGION.equalsIgnoreCase(reqRegion));
+        if (!reqMatchesShenTie) {
+            return false;
+        }
+        if (ctx != null && !ctx.global()) {
+            return ctx.activeScope().stream().anyMatch(
+                    t -> SHEN_TIE_PROJECT.equalsIgnoreCase(t.projectId())
+                            && SHEN_TIE_REGION.equalsIgnoreCase(t.regionId()));
+        }
+        return true;
+    }
+
+    private VideoCameraListResult emptyCameraResult(String sys, String projectId, String regionId,
+                                                    long startedNs, List<String> warnings) {
+        long elapsedMs = Math.max(0L, (System.nanoTime() - startedNs) / 1_000_000L);
+        return new VideoCameraListResult(sys, projectId, regionId, 0, List.of(), List.of(),
+                elapsedMs, List.copyOf(warnings), OffsetDateTime.now(clock.withZone(SHANGHAI)).toString());
+    }
+
     private static Map<String, List<String>> parseDeviceAreaPrefixMap(String raw) {
         Map<String, List<String>> map = new LinkedHashMap<>();
         String spec = (raw == null || raw.isBlank()) ? DEFAULT_DEVICE_AREA_PREFIX_MAP : raw;
@@ -321,18 +1130,42 @@ public class VideoSegmentService {
         return s == null || s.isBlank();
     }
 
+    private static String blankToNull(String s) {
+        return isBlank(s) ? null : s.trim();
+    }
+
     private static String asString(Object value) {
         return value == null ? null : String.valueOf(value);
     }
 
+    /** 读取复盘事件前置窗（秒）：SYS {@code video.record.preEventSec} 优先，不可用或未下发时平滑回退本地配置。 */
+    private long effectiveReviewWindowBeforeSeconds() {
+        if (sysEffectiveConfigClient == null || !sysEffectiveConfigClient.isConfigured()) {
+            return reviewWindowBeforeSeconds;
+        }
+        var ctx = ScsCentralScope.current();
+        return sysEffectiveConfigClient.videoRecordPreEventSeconds(
+                effectiveProject(ctx, null),
+                effectiveRegion(ctx, null),
+                reviewWindowBeforeSeconds);
+    }
+
+    /** 读取复盘事件后置窗（秒）：SYS {@code video.record.postEventSec} 优先，不可用或未下发时平滑回退本地配置。 */
+    private long effectiveReviewWindowAfterSeconds() {
+        if (sysEffectiveConfigClient == null || !sysEffectiveConfigClient.isConfigured()) {
+            return reviewWindowAfterSeconds;
+        }
+        var ctx = ScsCentralScope.current();
+        return sysEffectiveConfigClient.videoRecordPostEventSeconds(
+                effectiveProject(ctx, null),
+                effectiveRegion(ctx, null),
+                reviewWindowAfterSeconds);
+    }
 
     /**
      * 向后兼容地增强现有 review-pack 的 videoIndex：在保留原有字段（cameras[].cameraId/clipId/status/from/to/reason、
      * snapshots）的基础上，新增公共视频函数入参所需的统一字段。原有字段一个都不删、不改名、不改语义。
-     *
-     * @param videoIndexData 现有 videoIndex.data（可能是 {cameras,snapshots} 或 {snapshots} 或 null）
-     * @param deviceCode     告警设备编码（可空）
-     * @param occurredAt     告警发生时间，用作默认时段
+     * 复盘前后时段优先消费 SYS {@code video.record.preEventSec / postEventSec}，不可用时平滑回退本地配置。
      */
     public ObjectNode enrichReviewVideoIndex(Object videoIndexData, String deviceCode, OffsetDateTime occurredAt) {
         ObjectNode data;
@@ -342,8 +1175,10 @@ public class VideoSegmentService {
         } catch (Exception ex) {
             data = mapper.createObjectNode();
         }
-        OffsetDateTime start = occurredAt == null ? null : occurredAt.minusSeconds(reviewWindowBeforeSeconds);
-        OffsetDateTime end = occurredAt == null ? null : occurredAt.plusSeconds(reviewWindowAfterSeconds);
+        long preSec = effectiveReviewWindowBeforeSeconds();
+        long postSec = effectiveReviewWindowAfterSeconds();
+        OffsetDateTime start = occurredAt == null ? null : occurredAt.minusSeconds(preSec);
+        OffsetDateTime end = occurredAt == null ? null : occurredAt.plusSeconds(postSec);
         String startIso = start == null ? null : start.toString();
         String endIso = end == null ? null : end.toString();
 
