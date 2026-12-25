@@ -4,7 +4,7 @@
  * - 保留旧 IAM Bearer 登录兼容；退出按实际会话类型选择平台退出端点
  */
 import { createClient } from './request'
-import type { DictItem, DictType, SysConfigItem, SysLog } from '@/sys/types'
+import type { DictItem, DictType, SysConfigItem, SysLog, TaskEventItem, TaskSummaryItem } from '@/sys/types'
 import type {
   DiagQuery,
   LogDiagnosisReport,
@@ -117,7 +117,9 @@ export const sysApi = {
   // ---------------- 系统配置 ----------------
   listConfigs: () => client.request<SysConfigItem[]>('/sys/configs'),
   effectiveConfigs: (params: { projectId?: string; regionId?: string; subsystemCode?: string } = {}) =>
-    client.request<{ projectId?: string | null; regionId?: string | null; subsystemCode?: string | null; count: number; values: Record<string, string>; items: SysConfigItem[] }>('/sys/configs/effective', { query: params }),
+    client.request<{ projectId?: string | null; regionId?: string | null; subsystemCode?: string | null; count: number; values: Record<string, string>; items: SysConfigItem[]; configVersion?: number }>('/sys/configs/effective', { query: params }),
+  businessParams: (params: { projectId?: string; regionId?: string; subsystemCode: string }) =>
+    client.request<{ projectId?: string | null; regionId?: string | null; subsystemCode: string; count: number; values: Record<string, string>; items: SysConfigItem[]; configVersion?: number }>('/sys/configs/business-params', { query: params }),
   createConfig: (payload: {
     key: string
     label: string
@@ -140,6 +142,8 @@ export const sysApi = {
     regionId?: string
     subsystemCode?: string
   }) => client.request<SysConfigItem>('/sys/configs/override', { method: 'PUT', body: payload }),
+  updateConfigItemValue: (id: string, value: string) =>
+    client.request<SysConfigItem>(`/sys/configs/item/${encodeURIComponent(id)}`, { method: 'PUT', body: { value } }),
   deleteConfig: (id: string) =>
     client.request<void>(`/sys/configs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveConfigGroup: (group: string, entries: Array<{ key: string; value: string }>) =>
@@ -147,6 +151,13 @@ export const sysApi = {
       method: 'PUT',
       body: { entries },
     }),
+  // ---------------- TaskID 任务操作日志追溯 ----------------
+  taskEventTasks: (params: { projectId?: string; regionId?: string; subsystemCode?: string; keyword?: string; limit?: number } = {}) =>
+    client.request<TaskSummaryItem[]>('/sys/logs/task-events/tasks', { query: params }),
+  taskEventTimeline: (taskId: string, params: { projectId?: string; regionId?: string; subsystemCode?: string } = {}) =>
+    client.request<TaskEventItem[]>(`/sys/logs/task-events/tasks/${encodeURIComponent(taskId)}/timeline`, { query: params }),
+  exportTaskTimeline: (taskId: string, params: { projectId?: string; regionId?: string } = {}) =>
+    client.request<Response>(`/sys/logs/task-events/tasks/${encodeURIComponent(taskId)}/export`, { query: params, raw: true }),
   listProjectsDirectory: () =>
     client.request<Array<{ projectId: string; projectName: string; status: string; regions: Array<{ regionId: string; regionName: string; status: string }> }>>('/sys/configs/project-directory'),
 }

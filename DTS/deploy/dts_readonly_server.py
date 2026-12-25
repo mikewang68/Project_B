@@ -13,6 +13,7 @@ import datetime
 import http.server
 import json
 import os
+import re
 import signal
 import socketserver
 import sqlite3
@@ -29,6 +30,8 @@ if _DEPLOY_DIR not in sys.path:
 
 from psms_readonly_adapter import PsmsReadonlyAdapter
 from opengauss_readonly_bridge import OpenGaussReadOnlyBridge
+from dts_replay_gateway import ReplayGatewayService
+from dts_video_gateway import VideoGatewayService
 
 
 def _env(name: str, default: str = "") -> str:
@@ -60,11 +63,16 @@ SCS_INBOUND_SERVICE_TOKEN = _env("DTS_SCS_INBOUND_SERVICE_TOKEN") or _env("SCS_D
 WMS_DTS_READONLY_TOKEN = _env("WMS_DTS_READONLY_TOKEN")
 WMS_BALANCES_EX02_PATH = _env("WMS_BALANCES_EX02_PATH", "/api/v1/integrations/dts/inventory-balances")
 WMS_PREFER_EX02 = _env("DTS_WMS_PREFER_EX02", "1") in ("1", "true", "TRUE", "yes")
+# DTS -> SYS 任务日志汇聚只读查询通道（纯 HTTP GET + 服务 Token，绝不在 Python 直连 openGauss）
+SYS_BASE_URL = _env("DTS_UPSTREAM_SYS") or _env("SYS_BASE_URL", "http://127.0.0.1:20982")
+SYS_DTS_READONLY_TOKEN = _env("SYS_DTS_READONLY_TOKEN") or _env("DTS_SYS_INBOUND_TOKEN")
 SCS_READ_TOKEN_HEADER = _env("SCS_READ_TOKEN_HEADER", "Authorization")
 SCS_PREFER_STANDARD = _env("DTS_SCS_PREFER_STANDARD", "1") in ("1", "true", "TRUE", "yes")
 # PilotDtsView 标准接口固定校验的参数（若 SCS 未参数化 site_id/coordinate_version，可用 env 覆盖）
+DEFAULT_PROJECT_ID = _env("DTS_PROJECT_ID", "PROJECT_B")
 SCS_STANDARD_SITE_ID = _env("DTS_SCS_STANDARD_SITE_ID", "")  # 空则按 region 映射 REGION_TO_SITE_ID
-SCS_STANDARD_PROJECT_ID = _env("DTS_SCS_STANDARD_PROJECT_ID", "PROJECT_B")
+SCS_STANDARD_PROJECT_ID = _env("DTS_SCS_STANDARD_PROJECT_ID", "") or DEFAULT_PROJECT_ID
+_SCOPE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 SCS_FALLBACK_PAGE_SIZE = _env("SCS_FALLBACK_PAGE_SIZE", "200")
 SCS_STANDARD_COORD_VERSION = _env("DTS_SCS_STANDARD_COORD_VERSION", "") or _env("DTS_COORDINATE_VERSION", "CAD-ZSB-V1.1")
 SCS_DTS_ALERTS_API_PATH = _env("SCS_DTS_ALERTS_API_PATH", "/api/v1/safety/dts/alerts")
@@ -232,7 +240,7 @@ DEFAULT_CAD_FENCES = [
     },
 ]
 
-# V6 Surveyed CAD Surveillance Cameras (`CAM-01..06`, ready for S4-SCS real HLS/WebRTC/RTSP-Proxy streamUrl binding)
+# V6/V7 Surveyed CAD Surveillance Cameras (`CAM-01..08`, aligned with 8-way wall & SCS CAM-01..08; extra SCS cameras are appended dynamically)
 DEFAULT_CAD_CAMERAS = [
     {"cameraId": "CAM-01", "name": "东大门进出通道全景球机", "cadX": 4570.0, "cadY": 1644.0, "cadZ": 9.2, "headingDeg": 195.0, "pitchDeg": -16.0, "fovDeg": 58.0, "rangeM": 72.0, "zoneCode": "EAST_GATE"},
     {"cameraId": "CAM-02", "name": "1# 移动翻箱卸料室 AI 监控", "cadX": 3798.0, "cadY": 1515.0, "cadZ": 10.5, "headingDeg": 128.0, "pitchDeg": -20.0, "fovDeg": 52.0, "rangeM": 48.0, "zoneCode": "TIPPER_WORKZONE"},
@@ -240,6 +248,8 @@ DEFAULT_CAD_CAMERAS = [
     {"cameraId": "CAM-04", "name": "钢筋库 07 跨装车通道高清监控", "cadX": 3726.0, "cadY": 1720.0, "cadZ": 11.2, "headingDeg": 22.0, "pitchDeg": -18.0, "fovDeg": 56.0, "rangeM": 58.0, "zoneCode": "REBAR_HANDOVER"},
     {"cameraId": "CAM-05", "name": "货4线轨道衡与钢材门吊高位球机", "cadX": 3705.0, "cadY": 1624.0, "cadZ": 16.5, "headingDeg": 32.0, "pitchDeg": -20.0, "fovDeg": 60.0, "rangeM": 80.0, "zoneCode": "REBAR_HANDOVER"},
     {"cameraId": "CAM-06", "name": "综合办公楼广场与汽车衡全景球机", "cadX": 4458.0, "cadY": 1650.0, "cadZ": 12.8, "headingDeg": -42.0, "pitchDeg": -16.0, "fovDeg": 62.0, "rangeM": 76.0, "zoneCode": "EAST_GATE"},
+    {"cameraId": "CAM-07", "name": "2# 散料翻箱棚与斗提机高位监控", "cadX": 3862.0, "cadY": 1528.0, "cadZ": 12.4, "headingDeg": 145.0, "pitchDeg": -22.0, "fovDeg": 54.0, "rangeM": 56.0, "zoneCode": "TIPPER_WORKZONE"},
+    {"cameraId": "CAM-08", "name": "粉煤灰一区筒仓北侧定量装车监控", "cadX": 3816.0, "cadY": 1582.0, "cadZ": 9.6, "headingDeg": -90.0, "pitchDeg": -16.0, "fovDeg": 52.0, "rangeM": 62.0, "zoneCode": "SILO_LOADING"},
 ]
 
 DEFAULT_INTERLOCKS = [
@@ -695,83 +705,111 @@ class ReadonlyAggregator:
         except Exception:
             return None, "INVALID_JSON"
 
-    def build_snapshot(self, region_id: str = "SHEN_TIE") -> dict:
+    def build_snapshot(self, region_id: str = "SHEN_TIE", project_id: str = "") -> dict:
+        norm_project = (project_id or "").strip() or DEFAULT_PROJECT_ID
         norm_region = (region_id or "SHEN_TIE").strip().upper()
-        if norm_region not in ("SHEN_TIE", "XIZANG_TIE", "WUHAN_TIE"):
-            norm_region = "SHEN_TIE"
+        is_active_project = (norm_project == DEFAULT_PROJECT_ID)
+        is_active_region = is_active_project and (norm_region == "SHEN_TIE")
+        iso_tag = "PROJECT_ISOLATED" if not is_active_project else "REGION_ISOLATED"
+        cache_key = (norm_project, norm_region)
         with self._lock:
             now = time.time()
-            cached = self._cached_by_region.get(norm_region)
+            cached = self._cached_by_region.get(cache_key)
             if cached and (now - cached["ts"]) < CACHE_TTL_SEC:
                 return cached["snapshot"]
 
-            inbox = self.read_public_inbox()
-            psms_plans, psms_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/plans")
-            psms_excs, psms_ex_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/exceptions")
-            wms_sum, wms_st = self._get_json("wms", f"{WMS_BASE_URL}/api/v1/dashboard/summary")
-            # WMS-EX02 机器专口优先（项目/区域隔离 + includeZero=true 保证空仓 0 吨可见，不被过滤丢失）
-            wms_ex02_st = "SKIPPED"
-            if WMS_PREFER_EX02 and WMS_DTS_READONLY_TOKEN:
-                wms_bal, wms_ex02_st = self._get_json(
-                    "wms",
-                    f"{WMS_BASE_URL}{WMS_BALANCES_EX02_PATH}?projectId=PROJECT_B&regionId={norm_region}&includeZero=true",
-                )
-            else:
-                wms_bal = None
-            wms_b_st = wms_ex02_st
-            if wms_bal is None:
-                # 回退通用 balances 口（周绪敬未切线上前如实标记 fallback/HTTP_401）
-                wms_bal, wms_b_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_BALANCES_API_PATH}")
-            wms_silos_ext, wms_silo_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_SILO_API_PATH}")
-            ehms_devs, ehms_d_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/devices?projectId=PROJECT_B")
-            ehms_alms, ehms_a_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/alarms?projectId=PROJECT_B")
-            scs_site_id = SCS_STANDARD_SITE_ID or REGION_TO_SITE_ID.get(norm_region, "SITE-01")
+            scs_site_id = SCS_STANDARD_SITE_ID or REGION_TO_SITE_ID.get(norm_region, f"SITE-{norm_region}")
             std_coord = SCS_STANDARD_COORD_VERSION or CAD_COORDINATE_VERSION
-            # 1) 标准 SYS-I-13：/api/v1/safety/dts/alerts + /overlay（参数必须带全 project_id/region_id/site_id/coordinate_version）
-            if SCS_PREFER_STANDARD:
-                scs_dts_alerts, scs_da_st = self._get_json(
-                    "scs",
-                    f"{SCS_BASE_URL}{SCS_DTS_ALERTS_API_PATH}?project_id={SCS_STANDARD_PROJECT_ID}&region_id={norm_region}&site_id={urllib.parse.quote(scs_site_id)}&coordinate_version={urllib.parse.quote(std_coord)}",
-                )
-                scs_dts_overlay, scs_ov_st = self._get_json(
-                    "scs",
-                    f"{SCS_BASE_URL}{SCS_DTS_OVERLAY_API_PATH}?project_id={SCS_STANDARD_PROJECT_ID}&region_id={norm_region}&site_id={urllib.parse.quote(scs_site_id)}&coordinate_version={urllib.parse.quote(std_coord)}",
-                )
-            else:
-                scs_dts_alerts, scs_da_st = None, "SKIPPED"
-                scs_dts_overlay, scs_ov_st = None, "SKIPPED"
 
-            # 2) 回退口（server profile 下通用只读口）：标准口 404/405/401/403/503/超时或返回空体时自动拉取补齐
-            need_alerts_fb = scs_dts_alerts is None
-            scs_alerts_fb, scs_alerts_fb_st = (None, "SKIPPED")
-            if need_alerts_fb or scs_dts_overlay is None:
-                scs_alerts_fb, scs_alerts_fb_st = self._get_json(
-                    "scs", f"{SCS_BASE_URL}/api/v1/alerts?page=1&pageSize={SCS_FALLBACK_PAGE_SIZE}"
-                )
-            scs_fences, scs_f_st = (None, "SKIPPED")
-            scs_cams, scs_c_st = (None, "SKIPPED")
-            if scs_dts_overlay is None:
-                scs_fences, scs_f_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/fences")
-                scs_cams, scs_c_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_CAMERAS_API_PATH}")
-            # AI 事件始终拉取用于摄像头告警叠加（有 Token 时开销低）
-            scs_ai, scs_a_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/ai-events?page=1&pageSize=50")
-            scs_interlocks, scs_i_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_INTERLOCKS_API_PATH}")
-
-            # 3) 归一为统一视图（标准优先，标准缺项回退补齐；前端消费结构不变）
-            norm_std_alerts = [
-                a for a in (_normalize_scs_alert(r, CAD_COORDINATE_VERSION) for r in _extract_list(scs_dts_alerts)) if a
-            ]
-            if norm_std_alerts:
-                scs_alerts_merged = norm_std_alerts
-                scs_mode = "STANDARD_SYS_I_13"
-            elif scs_alerts_fb is not None:
-                scs_alerts_merged = [
-                    a for a in (_normalize_scs_alert(r, CAD_COORDINATE_VERSION) for r in _extract_list(scs_alerts_fb)) if a
-                ]
-                scs_mode = "FALLBACK_ALERTS"
-            else:
+            if not is_active_project:
+                # 跨项目严格隔离：动态新建项目（如 PROJECT_C / PROJECT_D）绝不向默认项目上游拉数或串出 PROJECT_B 任何数据
+                inbox = {"available": False, "eventCount": 0, "lastCommittedMs": 0, "cursor": None, "devices": {}}
+                psms_plans, psms_st = None, "PROJECT_ISOLATED"
+                psms_excs, psms_ex_st = None, "PROJECT_ISOLATED"
+                wms_sum, wms_st = None, "PROJECT_ISOLATED"
+                wms_bal, wms_ex02_st, wms_b_st = None, "PROJECT_ISOLATED", "PROJECT_ISOLATED"
+                wms_silos_ext, wms_silo_st = None, "PROJECT_ISOLATED"
+                ehms_devs, ehms_d_st = None, "PROJECT_ISOLATED"
+                ehms_alms, ehms_a_st = None, "PROJECT_ISOLATED"
+                scs_dts_alerts, scs_da_st = None, "PROJECT_ISOLATED"
+                scs_dts_overlay, scs_ov_st = None, "PROJECT_ISOLATED"
+                scs_alerts_fb, scs_alerts_fb_st = None, "PROJECT_ISOLATED"
+                scs_fences, scs_f_st = None, "PROJECT_ISOLATED"
+                scs_cams, scs_c_st = None, "PROJECT_ISOLATED"
+                scs_ai, scs_a_st = None, "PROJECT_ISOLATED"
+                scs_interlocks, scs_i_st = None, "PROJECT_ISOLATED"
                 scs_alerts_merged = []
-                scs_mode = "UNAVAILABLE"
+                scs_mode = "PROJECT_ISOLATED"
+            else:
+                q_proj = urllib.parse.quote(norm_project, safe="")
+                q_reg = urllib.parse.quote(norm_region, safe="")
+                inbox = self.read_public_inbox()
+                psms_plans, psms_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/plans")
+                psms_excs, psms_ex_st = self._get_json("psms", f"{PSMS_BASE_URL}/api/exceptions")
+                wms_sum, wms_st = self._get_json("wms", f"{WMS_BASE_URL}/api/v1/dashboard/summary")
+                # WMS-EX02 机器专口优先（项目/区域参数化隔离 + includeZero=true 保证空仓 0 吨可见，不被过滤丢失）
+                wms_ex02_st = "SKIPPED"
+                if WMS_PREFER_EX02 and WMS_DTS_READONLY_TOKEN:
+                    wms_bal, wms_ex02_st = self._get_json(
+                        "wms",
+                        f"{WMS_BASE_URL}{WMS_BALANCES_EX02_PATH}?projectId={q_proj}&regionId={q_reg}&includeZero=true",
+                    )
+                else:
+                    wms_bal = None
+                wms_b_st = wms_ex02_st
+                if wms_bal is None:
+                    # 回退通用 balances 口（周绪敬未切线上前如实标记 fallback/HTTP_401）
+                    wms_bal, wms_b_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_BALANCES_API_PATH}")
+                wms_silos_ext, wms_silo_st = self._get_json("wms", f"{WMS_BASE_URL}{WMS_SILO_API_PATH}")
+                ehms_devs, ehms_d_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/devices?projectId={q_proj}")
+                ehms_alms, ehms_a_st = self._get_json("ehms", f"{EHMS_BASE_URL}/api/ehm/v1/alarms?projectId={q_proj}")
+                scs_proj = SCS_STANDARD_PROJECT_ID if norm_project == DEFAULT_PROJECT_ID else norm_project
+                q_scs_proj = urllib.parse.quote(scs_proj, safe="")
+                # 1) 标准 SYS-I-13：/api/v1/safety/dts/alerts + /overlay（参数必须带全 project_id/region_id/site_id/coordinate_version）
+                if SCS_PREFER_STANDARD:
+                    scs_dts_alerts, scs_da_st = self._get_json(
+                        "scs",
+                        f"{SCS_BASE_URL}{SCS_DTS_ALERTS_API_PATH}?project_id={q_scs_proj}&region_id={q_reg}&site_id={urllib.parse.quote(scs_site_id)}&coordinate_version={urllib.parse.quote(std_coord)}",
+                    )
+                    scs_dts_overlay, scs_ov_st = self._get_json(
+                        "scs",
+                        f"{SCS_BASE_URL}{SCS_DTS_OVERLAY_API_PATH}?project_id={q_scs_proj}&region_id={q_reg}&site_id={urllib.parse.quote(scs_site_id)}&coordinate_version={urllib.parse.quote(std_coord)}",
+                    )
+                else:
+                    scs_dts_alerts, scs_da_st = None, "SKIPPED"
+                    scs_dts_overlay, scs_ov_st = None, "SKIPPED"
+
+                # 2) 回退口（server profile 下通用只读口）：标准口 404/405/401/403/503/超时或返回空体时自动拉取补齐
+                need_alerts_fb = scs_dts_alerts is None
+                scs_alerts_fb, scs_alerts_fb_st = (None, "SKIPPED")
+                if need_alerts_fb or scs_dts_overlay is None:
+                    scs_alerts_fb, scs_alerts_fb_st = self._get_json(
+                        "scs", f"{SCS_BASE_URL}/api/v1/alerts?page=1&pageSize={SCS_FALLBACK_PAGE_SIZE}"
+                    )
+                scs_fences, scs_f_st = (None, "SKIPPED")
+                scs_cams, scs_c_st = (None, "SKIPPED")
+                if scs_dts_overlay is None:
+                    scs_fences, scs_f_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/fences")
+                    scs_cams, scs_c_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_CAMERAS_API_PATH}")
+                # AI 事件始终拉取用于摄像头告警叠加（有 Token 时开销低）
+                scs_ai, scs_a_st = self._get_json("scs", f"{SCS_BASE_URL}/api/v1/ai-events?page=1&pageSize=50")
+                scs_interlocks, scs_i_st = self._get_json("scs", f"{SCS_BASE_URL}{SCS_INTERLOCKS_API_PATH}")
+
+                # 3) 归一为统一视图（标准优先，标准缺项回退补齐；前端消费结构不变）
+                norm_std_alerts = [
+                    a for a in (_normalize_scs_alert(r, CAD_COORDINATE_VERSION) for r in _extract_list(scs_dts_alerts)) if a
+                ]
+                if norm_std_alerts:
+                    scs_alerts_merged = norm_std_alerts
+                    scs_mode = "STANDARD_SYS_I_13"
+                elif scs_alerts_fb is not None:
+                    scs_alerts_merged = [
+                        a for a in (_normalize_scs_alert(r, CAD_COORDINATE_VERSION) for r in _extract_list(scs_alerts_fb)) if a
+                    ]
+                    scs_mode = "FALLBACK_ALERTS"
+                else:
+                    scs_alerts_merged = []
+                    scs_mode = "UNAVAILABLE"
 
             # 3-Tier S3 EHMS lookup table: supports list, data.items, Spring PageResult data.content, records
             ehms_by_code = {}
@@ -813,18 +851,21 @@ class ReadonlyAggregator:
             sync_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             all_inbox_devs = list(inbox["devices"].values())
 
-            # Regional isolation: SHEN_TIE is the active joint-debugging baseline;
-            # XIZANG_TIE and WUHAN_TIE strictly isolate regional data without mixing SHEN_TIE events/alerts.
-            is_active_region = norm_region == "SHEN_TIE"
+            # Project & regional isolation: active project + SHEN_TIE is the joint-debugging baseline;
+            # other projects (PROJECT_C / PROJECT_D / ...) and other regions strictly isolate data.
             region_note = (
                 "沈铁联调基线（19台公共协议模拟设备 + S1~S4 实时聚合）"
                 if is_active_region
-                else f"{norm_region} 区域严格隔离视图（未混入沈铁联调数据）"
+                else (
+                    f"{norm_project}/{norm_region} 跨项目严格隔离视图（未混入 {DEFAULT_PROJECT_ID} 联调数据）"
+                    if not is_active_project
+                    else f"{norm_region} 区域严格隔离视图（未混入沈铁联调数据）"
+                )
             )
 
             # EHMS 一期单设备只读健康摘要（生产模式由后台线程异步刷新缓存，保证 API 毫秒响应永不因上游 11s 慢查询阻塞）
             ehms_summaries_by_v4 = {}
-            if norm_region == "SHEN_TIE" and DTS_EHMS_PILOT_DEVICES.strip():
+            if is_active_region and DTS_EHMS_PILOT_DEVICES.strip():
                 pilot_pairs = self._parse_ehms_pilot_pairs()
                 if ALLOW_DIRECT_UPSTREAM and not READER_USERNAME:
                     self._refresh_ehms_summaries_once(pilot_pairs)
@@ -854,11 +895,11 @@ class ReadonlyAggregator:
                         "active_alarm_count": 0,
                         "latest_alarm_no": None,
                         "latest_alarm_summary": None,
-                        "risk_subsystem": f"{norm_region} 区域待接入实测数据",
+                        "risk_subsystem": f"{norm_project}/{norm_region} 待接入实测数据" if not is_active_project else f"{norm_region} 区域待接入实测数据",
                         "predicted_rul_days": None,
-                        "risk_reason": f"[{norm_region} 区域隔离] 严禁混用沈铁(SHEN_TIE)联调测点",
-                        "source_system": f"REGION_ISOLATED_{norm_region}",
-                        "data_source": "REGION_ISOLATED",
+                        "risk_reason": f"[{norm_project}/{norm_region} 跨项目隔离] 严禁混用 {DEFAULT_PROJECT_ID} 联调测点" if not is_active_project else f"[{norm_region} 区域隔离] 严禁混用沈铁(SHEN_TIE)联调测点",
+                        "source_system": f"{iso_tag}_{norm_project}_{norm_region}" if not is_active_project else f"REGION_ISOLATED_{norm_region}",
+                        "data_source": iso_tag,
                         "public_device_id": None,
                         "event_id": None,
                         "wire_sha256": None,
@@ -1235,19 +1276,19 @@ class ReadonlyAggregator:
                         "phase": "PHASE1_ACTIVE",
                         "category": "CEMENT_SILO" if is_cement else "FLYASH_SILO",
                         "materialName": "P·O 42.5 散装水泥" if is_cement else "Ⅰ级散装粉煤灰",
-                        "batchNo": f"{norm_region}-ISOLATED",
+                        "batchNo": f"{norm_project}-{norm_region}-ISOLATED" if not is_active_project else f"{norm_region}-ISOLATED",
                         "availableTon": 0.0,
                         "bookStockTons": 0.0,
                         "capacityTon": 3000.0,
                         "fillRatio": 0.0,
                         "levelMeters": None,
                         "physicalLevelM": None,
-                        "bookDataSource": "REGION_ISOLATED",
-                        "physicalLevelSource": "REGION_ISOLATED",
+                        "bookDataSource": iso_tag,
+                        "physicalLevelSource": iso_tag,
                         "highLevelWarning": False,
                         "lowLevelWarning": False,
-                        "sourceSystem": f"REGION_ISOLATED_{norm_region}",
-                        "dataSource": "REGION_ISOLATED",
+                        "sourceSystem": f"{iso_tag}_{norm_project}" if not is_active_project else f"REGION_ISOLATED_{norm_region}",
+                        "dataSource": iso_tag,
                         "qualityCode": "ISOLATED",
                         "updatedAt": sync_time,
                     })
@@ -1321,20 +1362,20 @@ class ReadonlyAggregator:
                         "phase": "PHASE1_ACTIVE",
                         "category": "STEEL_BAY",
                         "materialName": "盘螺/热轧卷钢 (32t C型钩跨)" if is_chook_bay else "HRB400E 螺纹钢 (20t电磁吸盘跨)",
-                        "batchNo": f"{norm_region}-ISOLATED",
+                        "batchNo": f"{norm_project}-{norm_region}-ISOLATED" if not is_active_project else f"{norm_region}-ISOLATED",
                         "availableTon": 0.0,
                         "bookStockTons": 0.0,
                         "capacityTon": 1800.0,
                         "fillRatio": 0.0,
                         "levelMeters": None,
                         "physicalLevelM": None,
-                        "bookDataSource": "REGION_ISOLATED",
-                        "physicalLevelSource": "REGION_ISOLATED",
+                        "bookDataSource": iso_tag,
+                        "physicalLevelSource": iso_tag,
                         "stackLayers": 0,
                         "highLevelWarning": False,
                         "lowLevelWarning": False,
-                        "sourceSystem": f"REGION_ISOLATED_{norm_region}",
-                        "dataSource": "REGION_ISOLATED",
+                        "sourceSystem": f"{iso_tag}_{norm_project}" if not is_active_project else f"REGION_ISOLATED_{norm_region}",
+                        "dataSource": iso_tag,
                         "qualityCode": "ISOLATED",
                         "updatedAt": sync_time,
                     })
@@ -1439,7 +1480,7 @@ class ReadonlyAggregator:
                         "bufferDistanceM": base_f["bufferDistanceM"],
                         "status": "ARMED",
                         "breachTarget": None,
-                        "dataSource": "REGION_ISOLATED",
+                        "dataSource": iso_tag,
                         "qualityCode": "ISOLATED",
                         "updatedAt": sync_time,
                     })
@@ -1505,7 +1546,7 @@ class ReadonlyAggregator:
                         "streamProtocol": "UNBOUND",
                         "streamUrl": None,
                         "latestAiEvent": None,
-                        "dataSource": "REGION_ISOLATED",
+                        "dataSource": iso_tag,
                     })
                 else:
                     s_url = (live_c or {}).get("streamUrl") or (live_c or {}).get("stream_url") or (live_c or {}).get("hlsUrl") or None
@@ -1556,6 +1597,37 @@ class ReadonlyAggregator:
                         "latestAiEvent": ai_payload,
                         "dataSource": "LIVE_S4_SCS" if (live_c or matched_ai) else "FALLBACK_SIM",
                     })
+            # 合并 SCS 动态扩展的额外摄像头机位（避免超出默认 CAD 列表的 CAM-09+ 被静默丢弃）
+            if is_active_region:
+                seen_cam_ids = {c["cameraId"].upper() for c in safety_cameras}
+                for cid, live_c in cams_by_id.items():
+                    if cid in seen_cam_ids:
+                        continue
+                    s_url = live_c.get("streamUrl") or live_c.get("stream_url") or live_c.get("hlsUrl") or None
+                    raw_proto = live_c.get("streamProtocol") or live_c.get("stream_protocol")
+                    s_proto = str(raw_proto).upper() if raw_proto else ("HLS" if (s_url and ".m3u8" in str(s_url)) else ("MP4" if (s_url and ".mp4" in str(s_url)) else "UNBOUND"))
+                    raw_c_online = live_c.get("online")
+                    c_status = "OFFLINE" if raw_c_online is False else str(live_c.get("status") or live_c.get("state") or "ONLINE").upper()
+                    if c_status in ("NORMAL", "HEALTHY", "RUNNING", "GOOD"):
+                        c_status = "ONLINE"
+                    c_pose = live_c.get("pose") if isinstance(live_c.get("pose"), dict) else {}
+                    safety_cameras.append({
+                        "cameraId": cid,
+                        "name": str(live_c.get("name") or f"现场监控点位 {cid}"),
+                        "cadX": float(live_c.get("cadX") or c_pose.get("x_m") or 3820.0),
+                        "cadY": float(live_c.get("cadY") or c_pose.get("y_m") or 1600.0),
+                        "cadZ": float(live_c.get("cadZ") or c_pose.get("z_m") or 10.0),
+                        "headingDeg": float(live_c.get("headingDeg") or live_c.get("heading_deg") or 0.0),
+                        "pitchDeg": float(live_c.get("pitchDeg") or live_c.get("pitch_deg") or -18.0),
+                        "fovDeg": float(live_c.get("fovDeg") or live_c.get("fov_deg") or 56.0),
+                        "rangeM": float(live_c.get("rangeM") or live_c.get("range_m") or 60.0),
+                        "zoneCode": str(live_c.get("zoneCode") or live_c.get("areaCode") or "GENERAL"),
+                        "status": c_status,
+                        "streamProtocol": s_proto,
+                        "streamUrl": s_url,
+                        "latestAiEvent": None,
+                        "dataSource": "LIVE_S4_SCS",
+                    })
 
             safety_interlocks = []
             ilks_by_id = {}
@@ -1580,7 +1652,7 @@ class ReadonlyAggregator:
                         if live_i is None and (base_ids[0] in pair_ids or base_ids[1] in pair_ids):
                             live_i = cand
                 if not is_active_region:
-                    safety_interlocks.append({**base_i, "state": "SAFE", "dataSource": "REGION_ISOLATED"})
+                    safety_interlocks.append({**base_i, "state": "SAFE", "dataSource": iso_tag})
                 elif live_i is not None and ("riskCode" in live_i or "risk" in live_i) and "distanceM" not in live_i:
                     # 回退碰撞设备行（riskCode: SAFE/WARNING/SEVERE/URGENT）
                     rk = _normalize_severity(live_i.get("riskCode") or live_i.get("risk"))
@@ -1617,6 +1689,8 @@ class ReadonlyAggregator:
                     })
 
             safety_response = {
+                "projectId": norm_project,
+                "projectIsolated": not is_active_project,
                 "regionId": norm_region,
                 "siteId": scs_site_id,
                 "regionIsolated": True,
@@ -1628,12 +1702,14 @@ class ReadonlyAggregator:
                 "fences": safety_fences,
                 "cameras": safety_cameras,
                 "interlocks": safety_interlocks,
-                "source": f"S4-SCS [{scs_mode}] (std={scs_da_st}/{scs_ov_st}, fb={scs_alerts_fb_st}/{scs_f_st}/{scs_c_st}, ai={scs_a_st}, ilk={scs_i_st})" if is_active_region else f"区域隔离({norm_region})",
+                "source": f"S4-SCS [{scs_mode}] (std={scs_da_st}/{scs_ov_st}, fb={scs_alerts_fb_st}/{scs_f_st}/{scs_c_st}, ai={scs_a_st}, ilk={scs_i_st})" if is_active_region else (f"项目隔离({norm_project}/{norm_region})" if not is_active_project else f"区域隔离({norm_region})"),
                 "updatedAt": sync_time,
             }
 
             snapshot = {
                 "generatedAt": sync_time,
+                "projectId": norm_project,
+                "projectIsolated": not is_active_project,
                 "regionId": norm_region,
                 "regionNote": region_note,
                 "readonlyBoundary": "S5 只监不控 · 禁止写回控制指令",
@@ -1643,13 +1719,15 @@ class ReadonlyAggregator:
                 "inboxAvailable": inbox["available"],
                 "publicDeviceCount": len(inbox["devices"]) if is_active_region else 0,
                 "upstreams": {
-                    "publicInbox": f"SQLITE_RO ({inbox['eventCount']} events)" if inbox["available"] else "MISSING",
+                    "publicInbox": ("PROJECT_ISOLATED" if not is_active_project else (f"SQLITE_RO ({inbox['eventCount']} events)" if inbox["available"] else "MISSING")),
                     "psms": f"{psms_st}/{psms_ex_st} ({len(plans_items)} plans, {len(psms_exc_items)} exceptions)",
                     "wms": f"{wms_ex02_st}/{wms_b_st} (wh={wms_data.get('warehouseCount', '-')}, bal={len(wms_bal_items)}, liveLocs={len(live_wms_by_loc)})",
                     "ehms": f"{ehms_d_st}/{ehms_a_st} (dev={len(ehms_by_code)})",
                     "scs": f"{scs_mode} (std={scs_da_st}/{scs_ov_st}, fb={scs_alerts_fb_st}/{scs_f_st}/{scs_c_st})",
                 },
                 "tasksResponse": {
+                    "projectId": norm_project,
+                    "projectIsolated": not is_active_project,
                     "regionId": norm_region,
                     "regionIsolated": True,
                     "requirementCode": "R-D03 / F-D07 (协作 X04)",
@@ -1657,6 +1735,8 @@ class ReadonlyAggregator:
                     "items": task_node_items,
                 },
                 "storageResponse": {
+                    "projectId": norm_project,
+                    "projectIsolated": not is_active_project,
                     "regionId": norm_region,
                     "regionIsolated": True,
                     "requirementCode": "R-D01 & R-D02 / F-D09 (协作 X08/X09)",
@@ -1670,6 +1750,8 @@ class ReadonlyAggregator:
                 },
                 "safetyResponse": safety_response,
                 "devicesResponse": {
+                    "projectId": norm_project,
+                    "projectIsolated": not is_active_project,
                     "regionId": norm_region,
                     "regionIsolated": True,
                     "regionNote": region_note,
@@ -1678,22 +1760,24 @@ class ReadonlyAggregator:
                     "source": (
                         f"Node6只读聚合(SQLite:{inbox['eventCount']}条+S1/S2/S3/S4)"
                         if is_active_region
-                        else f"区域隔离视图({norm_region})"
+                        else (f"跨项目隔离视图({norm_project}/{norm_region})" if not is_active_project else f"区域隔离视图({norm_region})")
                     ),
                     "inboxCount": inbox["eventCount"] if is_active_region else 0,
                     "lastCommittedMs": inbox["lastCommittedMs"] if is_active_region else 0,
                 },
                 "alertsResponse": {
+                    "projectId": norm_project,
+                    "projectIsolated": not is_active_project,
                     "regionId": norm_region,
                     "regionIsolated": True,
                     "regionNote": region_note,
                     "region_note": region_note,
                     "items": alert_items,
-                    "source": "S1-PSMS + S3-EHMS + S4-SCS 只读联动" if is_active_region else f"区域隔离({norm_region}无跨区告警)",
+                    "source": "S1-PSMS + S3-EHMS + S4-SCS 只读联动" if is_active_region else (f"项目隔离({norm_project}/{norm_region}无跨项目告警)" if not is_active_project else f"区域隔离({norm_region}无跨区告警)"),
                 },
                 "inboxStatusResponse": inbox,
             }
-            self._cached_by_region[norm_region] = {"ts": now, "snapshot": snapshot}
+            self._cached_by_region[cache_key] = {"ts": now, "snapshot": snapshot}
             return snapshot
 
 
@@ -1790,6 +1874,10 @@ def _consume_dts_ticket(ticket: str):
     if body.get("code") != 0 or not body.get("data"):
         return False, str(body.get("message") or "票据无效")
     return True, body["data"]
+
+
+REPLAY_SERVICE = ReplayGatewayService(sys_base_url=SYS_BASE_URL, sys_token=SYS_DTS_READONLY_TOKEN)
+VIDEO_SERVICE = VideoGatewayService(sys_base_url=SYS_BASE_URL, sys_token=SYS_DTS_READONLY_TOKEN)
 
 
 class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
@@ -1937,14 +2025,14 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
                 self._reply_json(st_code, {"ok": False, "code": err_code, "message": err_msg})
                 return
             if path == "/api/v1/dts/process/plans":
-                http_st, payload = PSMS_ADAPTER.get_raw_proxy("plans", norm_region, task_id=task_id or None)
+                http_st, payload = PSMS_ADAPTER.get_raw_proxy("plans", norm_region, task_id=task_id or None, project_id=project_id or None)
                 self._reply_json(http_st, payload)
                 return
             if path == "/api/v1/dts/process/executions":
-                http_st, payload = PSMS_ADAPTER.get_raw_proxy("executions", norm_region, task_id=task_id or None)
+                http_st, payload = PSMS_ADAPTER.get_raw_proxy("executions", norm_region, task_id=task_id or None, project_id=project_id or None)
                 self._reply_json(http_st, payload)
                 return
-            payload = PSMS_ADAPTER.get_progress_snapshot(norm_region, task_id=task_id or None)
+            payload = PSMS_ADAPTER.get_progress_snapshot(norm_region, task_id=task_id or None, project_id=project_id or None)
             self._reply_json(200, payload)
             return
 
@@ -1966,12 +2054,31 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/auth/sso/health":
             self._reply_json(200, {"code": 0, "audience": "dts", "configured": bool(DTS_SSO_SERVICE_TOKEN)})
             return
+        if path in (
+            "/health",
+            "/api/v1/dts/health",
+            "/api/v1/dts/devices",
+            "/api/v1/dts/alerts",
+            "/api/v1/dts/tasks",
+            "/api/v1/dts/storage",
+            "/api/v1/dts/safety",
+            "/api/v1/dts/overview",
+            "/api/v1/dts/public-inbox/status",
+        ):
+            clean_pid = (project_id or "").strip()
+            clean_rid = (region_id or "").strip()
+            if (clean_pid and not _SCOPE_ID_RE.match(clean_pid)) or (clean_rid and not _SCOPE_ID_RE.match(clean_rid)):
+                self._reply_json(400, {"ok": False, "code": "INVALID_SCOPE_PARAM", "message": "projectId 或 regionId 参数格式非法"})
+                return
+
         if path in ("/health", "/api/v1/dts/health"):
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             self._reply_json(200, {
                 "ok": True,
                 "readOnly": True,
                 "service": "project-b-unified-dts-readonly",
+                "projectId": snap["projectId"],
+                "projectIsolated": snap["projectIsolated"],
                 "regionId": snap["regionId"],
                 "uptimeSec": round(time.time() - START_TS, 1),
                 "inboxEventCount": snap["inboxEventCount"],
@@ -1981,32 +2088,34 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             })
             return
         if path == "/api/v1/dts/devices":
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             self._reply_json(200, snap["devicesResponse"])
             return
         if path == "/api/v1/dts/alerts":
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             self._reply_json(200, snap["alertsResponse"])
             return
         if path == "/api/v1/dts/tasks":
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             self._reply_json(200, snap["tasksResponse"])
             return
         if path == "/api/v1/dts/storage":
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             resp = dict(snap["storageResponse"])
             if (qs.get("includeReserved") or ["0"])[0] in ("1", "true", "TRUE"):
                 resp["allItemsWithReserved"] = list(resp["items"]) + list(resp["reservedPhase2Silos"])
             self._reply_json(200, resp)
             return
         if path == "/api/v1/dts/safety":
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             self._reply_json(200, snap["safetyResponse"])
             return
         if path == "/api/v1/dts/overview":
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             self._reply_json(200, {
                 "generatedAt": snap["generatedAt"],
+                "projectId": snap["projectId"],
+                "projectIsolated": snap["projectIsolated"],
                 "regionId": snap["regionId"],
                 "regionIsolated": True,
                 "region_note": snap["regionNote"],
@@ -2031,9 +2140,139 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             })
             return
         if path == "/api/v1/dts/public-inbox/status":
-            snap = AGGREGATOR.build_snapshot(region_id)
+            snap = AGGREGATOR.build_snapshot(region_id, project_id=project_id)
             self._reply_json(200, snap["inboxStatusResponse"])
             return
+
+        # ---------------- TaskID 三维纯动画回放只读接口（契约二 4.1）----------------
+        # 仅允许 GET/HEAD（do_PUT/do_PATCH/do_DELETE/do_POST 非认证白名单一律 405）；
+        # 显式校验 Cookie 中的 DTS_SESSION（调用 _verify_dts_session 验签，绝不只查头存在性）。
+        if path in (
+            "/api/v1/dts/replay/tasks",
+            "/api/v1/dts/replay/telemetry",
+        ) or (
+            path.startswith("/api/v1/dts/replay/tasks/") and path.endswith("/timeline")
+        ):
+            ck = http.cookies.SimpleCookie()
+            try:
+                ck.load(self.headers.get("Cookie", ""))
+            except Exception:
+                ck = http.cookies.SimpleCookie()
+            sess_user = None
+            if "DTS_SESSION" in ck:
+                sess_user = _verify_dts_session(ck["DTS_SESSION"].value)
+            if not sess_user:
+                self._reply_json(401, {"ok": False, "code": 40101, "message": "未登录或 DTS_SESSION 会话已过期"})
+                return
+
+            eff_pid = (project_id or "").strip()
+            eff_rid = (qs.get("regionId") or qs.get("region_id") or [""])[0].strip()
+
+            if path == "/api/v1/dts/replay/telemetry":
+                act = (qs.get("action") or [""])[0]
+                tid = (qs.get("taskId") or [""])[0]
+                detail = (qs.get("detail") or [""])[0]
+                queued = REPLAY_SERVICE.record_ui_event(
+                    username=str(sess_user.get("username") or ""),
+                    action=act,
+                    task_id=tid,
+                    project_id=eff_pid,
+                    region_id=eff_rid,
+                    detail=detail,
+                )
+                if not queued:
+                    self._reply_json(400, {"ok": False, "code": "INVALID_TELEMETRY_ACTION", "message": "不支持的回放操作类型或参数无效"})
+                    return
+                self._reply_json(200, {"ok": True, "queued": True})
+                return
+
+            if path == "/api/v1/dts/replay/tasks":
+                kw = (qs.get("keyword") or [""])[0]
+                try:
+                    lim = int((qs.get("limit") or ["50"])[0])
+                except Exception:
+                    lim = 50
+                res = REPLAY_SERVICE.list_tasks(project_id=eff_pid, region_id=eff_rid, keyword=kw, limit=lim)
+                self._reply_json(200, res)
+                return
+
+            raw_tid = path[len("/api/v1/dts/replay/tasks/"):-len("/timeline")]
+            tid = urllib.parse.unquote(raw_tid)
+            st_code, body = REPLAY_SERVICE.get_timeline(tid, project_id=eff_pid, region_id=eff_rid)
+            self._reply_json(st_code, body)
+            return
+
+        # ---------------- 多路视频监控公共只读接口（SYS-E-12 / 契约三）----------------
+        if path in (
+            "/api/v1/dts/video/cameras",
+            "/api/v1/dts/video/live-url",
+            "/api/v1/dts/video/recordings",
+            "/api/v1/dts/video/playback-url",
+            "/api/v1/dts/video/config",
+        ):
+            ck = http.cookies.SimpleCookie()
+            try:
+                ck.load(self.headers.get("Cookie", ""))
+            except Exception:
+                ck = http.cookies.SimpleCookie()
+            sess_user = None
+            if "DTS_SESSION" in ck:
+                sess_user = _verify_dts_session(ck["DTS_SESSION"].value)
+            if not sess_user:
+                self._reply_json(401, {"ok": False, "code": 40101, "message": "未登录或 DTS_SESSION 会话已过期"})
+                return
+
+            eff_pid = (project_id or "").strip()
+            eff_rid = (qs.get("regionId") or qs.get("region_id") or [region_id or "SHEN_TIE"])[0].strip()
+            sys_code = (qs.get("systemCode") or qs.get("system_code") or ["DTS"])[0].strip()
+
+            if path == "/api/v1/dts/video/config":
+                cfg = VIDEO_SERVICE.get_video_config(project_id=eff_pid, region_id=eff_rid)
+                self._reply_json(200, {"ok": True, "videoConfig": cfg})
+                return
+
+            snap = AGGREGATOR.build_snapshot(eff_rid, project_id=eff_pid)
+            cams = (snap.get("safetyResponse") or {}).get("cameras") or []
+
+            if path == "/api/v1/dts/video/cameras":
+                area = (qs.get("areaCode") or qs.get("area_code") or [""])[0]
+                dev = (qs.get("deviceCode") or qs.get("device_code") or [""])[0]
+                res = VIDEO_SERVICE.list_cameras(cams, system_code=sys_code, project_id=eff_pid, region_id=eff_rid, area_code=area, device_code=dev)
+                self._reply_json(200, res)
+                return
+
+            cam_code = (qs.get("cameraCode") or qs.get("cameraId") or [""])[0]
+            task_id_q = (qs.get("taskId") or [""])[0]
+
+            if path == "/api/v1/dts/video/live-url":
+                prof = (qs.get("profile") or [""])[0]
+                proto = (qs.get("protocol") or [""])[0]
+                st_code, body = VIDEO_SERVICE.get_live_url(
+                    cams, system_code=sys_code, camera_code=cam_code, profile=prof, protocol=proto,
+                    task_id=task_id_q, project_id=eff_pid, region_id=eff_rid,
+                )
+                self._reply_json(st_code, body)
+                return
+
+            st_q = (qs.get("startTime") or [""])[0]
+            et_q = (qs.get("endTime") or [""])[0]
+            if path == "/api/v1/dts/video/recordings":
+                stype = (qs.get("streamType") or ["ALL"])[0]
+                st_code, body = VIDEO_SERVICE.search_recordings(
+                    cams, system_code=sys_code, camera_code=cam_code, start_time=st_q, end_time=et_q,
+                    stream_type=stype, project_id=eff_pid, region_id=eff_rid,
+                )
+                self._reply_json(st_code, body)
+                return
+
+            clip_q = (qs.get("clipId") or [""])[0]
+            st_code, body = VIDEO_SERVICE.get_playback_url(
+                cams, system_code=sys_code, camera_code=cam_code, start_time=st_q, end_time=et_q,
+                clip_id=clip_q, task_id=task_id_q, project_id=eff_pid, region_id=eff_rid,
+            )
+            self._reply_json(st_code, body)
+            return
+
         self._reply_json(404, {"code": "NOT_FOUND", "message": f"Unknown DTS endpoint: {path}"})
 
 

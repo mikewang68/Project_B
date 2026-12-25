@@ -32,16 +32,18 @@ function designs():Designs{
 export function saveDemo(area:string,layout:Design){
   sessionStorage.setItem(key,JSON.stringify({...designs(),[area]:layout}))
 }
-export function steelDemo():Board{
+export function steelDemo(target?:{spanCount:number;slotsPerSpan:number}):Board{
   const settings=designs(),places:Place[]=[],layouts:Record<string,Layout>={}
-  for(let span=1;span<=13;span++){
-    const area='SP-'+num(span),d=settings[area]
+  for(let span=1;span<=(target?.spanCount??13);span++){
+    const area='SP-'+num(span),d=target?undefined:settings[area]
     const valid=d&&Array.isArray(d.codes)&&d.codes.length<=60&&Number.isInteger(d.columns)&&d.columns>=1&&d.columns<=6&&Object.hasOwn(flows,d.flow)
     const layout:Layout={columns:valid?d.columns:5,flow:valid?d.flow:'ROW',retired:[],removable:[]}
     for(let pos=1;pos<=63;pos++){
       const p=sample(span,pos)
       const empty=slotStatus(p)==='空位'
-      if(storage(p) && (pos>10 || empty) && !(valid?d.codes.includes(p.code):pos<=10)){
+      const excluded=target ? (pos>13?pos-3:pos)>target.slotsPerSpan :
+        (pos>10 || empty) && !(valid?d.codes.includes(p.code):pos<=10)
+      if(storage(p) && excluded){
         layout.retired.push(p.code)
         continue
       }

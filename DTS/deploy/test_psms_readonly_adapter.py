@@ -510,11 +510,33 @@ class TestPsmsReadonlyAdapter(unittest.TestCase):
         self.assertTrue(body_iso["regionIsolated"])
         self.assertEqual(body_iso["items"], [])
 
-        # 非法项目/区域返回 403
+        # 动态多项目默认模式：新建项目 PROJECT_D / SITE_D1 不再写死 403，返回严格跨项目隔离空视图（零 PROJECT_B 串数）
+        st_pd, body_pd, _ = http_json(self._dts_url("/api/v1/dts/process/progress?projectId=PROJECT_D&regionId=SITE_D1"))
+        self.assertEqual(st_pd, 200)
+        self.assertEqual(body_pd["projectId"], "PROJECT_D")
+        self.assertEqual(body_pd["regionId"], "SITE_D1")
+        self.assertTrue(body_pd["projectIsolated"])
+        self.assertEqual(body_pd["source"], "PROJECT_ISOLATED")
+        self.assertEqual(body_pd["items"], [])
+
+        # 非法语法参数返回 400
+        st_bad_fmt, _, _ = http_json(self._dts_url("/api/v1/dts/process/progress?projectId=../evil"))
+        self.assertEqual(st_bad_fmt, 400)
+
+        # 活跃项目下未授权区域返回 403；显式配置 allowed_projects 白名单时域外项目仍返回 403
         st_bad_r, _, _ = http_json(self._dts_url("/api/v1/dts/process/progress?regionId=UNKNOWN_ZONE"))
         self.assertEqual(st_bad_r, 403)
+        restricted_cfg = PsmsAdapterConfig(
+            enabled=True,
+            base_url=f"http://127.0.0.1:{self.psms_port}",
+            read_token=TEST_READ_TOKEN,
+            project_id="PROJECT_B",
+            allowed_projects=("PROJECT_B", "PROJECT_C"),
+        )
+        dts_srv.PSMS_ADAPTER = PsmsReadonlyAdapter(restricted_cfg)
         st_bad_p, _, _ = http_json(self._dts_url("/api/v1/dts/process/progress?projectId=OTHER_PROJ"))
         self.assertEqual(st_bad_p, 403)
+        dts_srv.PSMS_ADAPTER = PsmsReadonlyAdapter(self.cfg)
 
         # 严禁将孪生副本 5193 作为工艺源
         bad_cfg = PsmsAdapterConfig(enabled=True, base_url="http://127.0.0.1:5193", read_token=TEST_READ_TOKEN)

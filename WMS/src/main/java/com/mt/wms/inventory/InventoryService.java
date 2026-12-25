@@ -14,6 +14,8 @@ import java.util.Set;
 
 @Service
 class InventoryService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.mt.wms.sys.SysEvents sys;
     private static final BigDecimal ZERO = BigDecimal.ZERO;
     private static final Set<String> QUALITY_TYPES = Set.of("ZP", "CC", "DJ", "ZT", "JS", "XS");
     private static final Set<String> SERIAL_SOURCES = Set.of("SYSTEM", "ERP", "IMPORT", "USER");
@@ -225,6 +227,7 @@ class InventoryService {
         repository.transaction(scope.companyId(), scope.warehouseId(), scope.ownerId(), destination.id(), destination.goodId(), destination.locationId(), "MOVE_IN", operationCode,
                 destination.total(), request.quantity(), destination.total().add(request.quantity()), destination.availableQty(), request.quantity(), destinationAvailableAfter,
                 destination.frozenQty(), ZERO, destination.frozenQty(), source.locationId(), request.idempotencyKey() + ":IN", principal.userId(), request.remark());
+        if(sys!=null)sys.record("LOCATION_ADJUST",operationId,null,"MOVE",operationCode,destinationLocationId,request.quantity());
         return new InventoryModels.MoveResult(operationCode,
                 repository.view(source.id(), scope.companyId(), scope.warehouseId(), scope.ownerId()),
                 repository.view(destination.id(), scope.companyId(), scope.warehouseId(), scope.ownerId()));

@@ -479,6 +479,28 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     }
   }
 
+  /**
+   * 供 TaskID 历史回放播放器调用的无副作用纯渲染方法：
+   * 按目标骨架阶段与归一化进度直接渲染机构与吊物姿态，不启动 rAF，不重复触发默认 demo 告警。
+   */
+  renderAt(stepIndex: number, fraction: number) {
+    this.cancelScheduledFrame()
+    this.running = false
+    const target = Math.max(0, Math.min(STEEL_UNLOAD_STEPS.length - 1, Math.floor(stepIndex)))
+    const t = clamp01(fraction)
+    const stepChanged = this.stepIndex !== target || this.elapsedMs === 0
+    this.stepIndex = target
+    const step = STEEL_UNLOAD_STEPS[target]
+    this.elapsedMs = Math.round(step.durationMs * t)
+    this.completed = target === STEEL_UNLOAD_STEPS.length - 1 && t >= 1
+    if (stepChanged) {
+      this.resetSceneBaseline()
+    }
+    this.apply(step, t)
+    this.emitState(t)
+    this.runtime.requestRender()
+  }
+
   prevStep(autoPlay = true) {
     this.jumpToStep(Math.max(0, this.stepIndex - 1), autoPlay)
   }

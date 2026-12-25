@@ -4,7 +4,10 @@ import { useRouter } from 'vue-router'
 import * as Cesium from 'cesium'
 import CesiumViewer from '@/components/cesium/CesiumViewer.vue'
 import PsmsProcessProgressPanel from '@/components/PsmsProcessProgressPanel.vue'
+import ReplayTimelinePanel from '@/components/ReplayTimelinePanel.vue'
 import VideoStreamModal from '@/components/VideoStreamModal.vue'
+import { useReplayPlayer } from '@/composables/useReplayPlayer'
+import { sendDtsClickTelemetry } from '@/services/replayApi'
 import type { LightingPreset } from '@/components/cesium/cesiumInit'
 import { setupCameraInteraction } from '@/components/cesium/cameraControl'
 import { filterByCategory } from '@/components/cesium/layerManager'
@@ -291,6 +294,88 @@ const selectedStorageSummary = computed(() =>
 )
 
 const resolvedPsmsPageBaseUrl = computed(() => psmsProgressState.psmsPageBaseUrl || s1DispatchUrl)
+
+const replayPlayer = useReplayPlayer({
+  getRegionId: () => activeRegion.value,
+  onEnterReplay: () => {
+    stopCinemaTour()
+    dataService?.stop()
+    stopPsmsPoller()
+    stopPhase6Simulation()
+    stopAnim()
+    animRunning.value = false
+    simRunning.value = false
+    demoController?.pause()
+    twin3d?.setVehicleRouteAnimation(false)
+    panelOpen.left = false
+    panelOpen.device = false
+    panelOpen.stock = false
+  },
+  onExitReplay: () => {
+    if (dataMode.value === 'realtime_readonly') {
+      simRunning.value = true
+      twin3d?.setVehicleRouteAnimation(true)
+      dataService?.start('realtime_readonly', 5000)
+      ensurePsmsPollerStarted()
+    } else {
+      simRunning.value = true
+      twin3d?.setVehicleRouteAnimation(true)
+      dataService?.start(dataMode.value, 5000)
+    }
+  },
+  onRenderFrame: (plan, frame) => {
+    if (activeProcess.value !== plan.processKind || !demoController || demoController.kind !== plan.processKind) {
+      activeProcess.value = plan.processKind
+      rebuildDemoController(plan.processKind)
+    }
+    demoController?.renderAt?.(frame.stageIndex, frame.stageFraction)
+    if (frame.step) {
+      demoState.title = `[历史回放 ${plan.taskId}] ${frame.step.stageTitle}`
+      demoState.narration = frame.step.outcomeSummary || frame.step.actionCode
+      if (frame.step.isException && frame.step.deviceCode && deviceStore.devices[frame.step.deviceCode]) {
+        deviceStore.updateDevice(frame.step.deviceCode, 'fault')
+      }
+    }
+  },
+  onExceptionTriggered: (plan, exc) => {
+    const devId = exc.deviceCode || (plan.processKind === 'bulk' ? 'TIPPER-02' : 'CR-02')
+    if (deviceStore.devices[devId]) {
+      deviceStore.updateDevice(devId, 'fault')
+    }
+    alertStore.addAlert({
+      id: `REPLAY-${plan.taskId}-${exc.eventId}`,
+      level: 'critical',
+      targetId: devId,
+      targetName: `${devId}（历史回放异常节点）`,
+      message: `[历史回放 REPLAY · 纯动画] ${exc.message || exc.actionCode || '异常暂停'}`,
+    })
+  },
+})
+
+function onToggleReplayPanel() {
+  if (replayPlayer.active.value) {
+    replayPlayer.exitReplay()
+  } else {
+    void replayPlayer.enterReplay()
+  }
+}
+
+function trackCrossJump(sysKey: string, detail?: string) {
+  const actMap: Record<string, 'jump_psms' | 'jump_wms' | 'jump_ehms' | 'jump_scs'> = {
+    S1: 'jump_psms',
+    S2: 'jump_wms',
+    S3: 'jump_ehms',
+    S4: 'jump_scs',
+  }
+  const act = actMap[sysKey]
+  if (!act) return
+  sendDtsClickTelemetry({
+    action: act,
+    taskId: replayPlayer.activeTaskId.value || activePsmsTaskId.value || undefined,
+    regionId: activeRegion.value,
+    detail: detail || `外跳 ${sysKey}`,
+  })
+}
 const selectedPsmsUrl = computed(() =>
   buildPsmsTaskUrl(resolvedPsmsPageBaseUrl.value, {
     taskId:
@@ -450,6 +535,7 @@ function focusCadExtent(v: Cesium.Viewer) {
 
 function applyUrlDeepLinkParams() {
   const sp = new URL(window.location.href).searchParams
+  const replayParam = sp.get('replay')
   const processParam = sp.get('process')
   const subParam = sp.get('sub')
   const stepParam = sp.get('step')
@@ -461,7 +547,14 @@ function applyUrlDeepLinkParams() {
     sp.get('siloId') ||
     sp.get('locationCode')
   const taskParam = sp.get('taskId') || sp.get('planNo')
+  const projectParam = sp.get('projectId') || ''
   const fnParam = sp.get('fn')
+
+  // 契约二 4.2：?replay=1 优先进入三维纯动画回放隔离模式，绝不启动 PSMS 实时轮询
+  if (replayParam === '1' || replayParam === 'true') {
+    void replayPlayer.enterReplay(taskParam || '', projectParam)
+    return
+  }
 
   if (processParam === 'bulk' || processParam === 'steel') {
     activeProcess.value = processParam
@@ -616,8 +709,11 @@ function onViewerReady(v: Cesium.Viewer) {
       activeRegion.value,
     )
     activeRegion.value = dataService.getRegionId()
-    twin3d?.setVehicleRouteAnimation(true)
-    dataService.start(dataMode.value, 5000)
+    const isReplayDeepLink = sp.get('replay') === '1' || sp.get('replay') === 'true'
+    if (!isReplayDeepLink) {
+      twin3d?.setVehicleRouteAnimation(true)
+      dataService.start(dataMode.value, 5000)
+    }
   }
 
   applyUrlDeepLinkParams()
@@ -894,6 +990,12 @@ function selectDeviceFromList(id: string) {
   if (info) {
     Object.assign(selectedInfo, info)
     detailVisible.value = true
+    sendDtsClickTelemetry({
+      action: 'select_device',
+      taskId: replayPlayer.activeTaskId.value || activePsmsTaskId.value || undefined,
+      regionId: activeRegion.value,
+      detail: `选中设备/库位 ${id}`,
+    })
   }
 }
 
@@ -1031,6 +1133,12 @@ function toggleCinemaTour() {
 
 function openCameraModal(cam: SurveillanceCameraStateV6) {
   activeCamera.value = cam
+  sendDtsClickTelemetry({
+    action: 'open_video',
+    taskId: replayPlayer.activeTaskId.value || activePsmsTaskId.value || undefined,
+    regionId: activeRegion.value,
+    detail: `核查监控点位 ${cam.cameraId}`,
+  })
   if (viewer) {
     focusCadPoint(viewer, { cadX: cam.cadX, cadY: cam.cadY, cadZ: cam.cadZ, headingDeg: -cam.headingDeg + 90, pitchDeg: -24, range: 78, durationSec: 1.1 })
   }
@@ -1075,12 +1183,13 @@ function closeDetail() {
 
 onMounted(() => {
   const sp = new URL(window.location.href).searchParams
+  const isReplayDeepLink = sp.get('replay') === '1' || sp.get('replay') === 'true'
   if (sp.get('panel') === 'stock') {
     panelOpen.stock = true
   } else if (sp.get('panel') === 'left') {
     panelOpen.left = true
   }
-  if (dataMode.value === 'realtime_readonly' || sp.get('taskId') || sp.get('fn')?.toUpperCase() === 'F-D07') {
+  if (!isReplayDeepLink && (dataMode.value === 'realtime_readonly' || sp.get('taskId') || sp.get('fn')?.toUpperCase() === 'F-D07')) {
     if (sp.get('taskId') || sp.get('fn')?.toUpperCase() === 'F-D07') {
       processTrackMode.value = 'f_d07_live'
     }
@@ -1122,6 +1231,23 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
+          class="mode-pill replay-entry-btn"
+          :class="{ active: replayPlayer.active.value }"
+          title="基于 SYS TaskID 任务日志的三维纯动画历史回放（不触发任何硬件控制指令）"
+          @click="onToggleReplayPanel"
+        >
+          {{ replayPlayer.active.value ? '⏹ 退出回放' : '🎞 任务回放' }}
+        </button>
+        <RouterLink
+          to="/video-wall"
+          class="mode-pill video-wall-link"
+          title="8路同屏监控墙、双击放大与按时间段录像回放（SYS-E-12 公共组件）"
+          @click="sendDtsClickTelemetry({ action: 'open_video', regionId: activeRegion, detail: '进入8路多路监控墙' })"
+        >
+          📹 8路监控墙
+        </RouterLink>
+        <button
+          type="button"
           class="mode-pill tour-btn"
           :class="{ active: cinemaTourRunning }"
           title="一键自动巡游全站五大核心汇报视点，鼠标拖拽/滚轮可随时自由接管"
@@ -1153,6 +1279,7 @@ onBeforeUnmount(() => {
           rel="noopener noreferrer"
           class="sys-jump"
           :title="link.name"
+          @click="trackCrossJump(link.key, `顶栏外跳 ${link.name}`)"
         >
           {{ link.key }}
         </a>
@@ -1166,6 +1293,12 @@ onBeforeUnmount(() => {
 
     <main class="scene-area">
       <CesiumViewer @viewer-ready="onViewerReady" @lighting-change="onLightingChange" />
+      <!-- 契约二 4.2 视觉与标识层：历史回放常驻顶部醒目横幅 -->
+      <div v-if="replayPlayer.active.value" class="replay-mode-banner" role="status">
+        <span class="replay-dot"></span>
+        <span>历史回放 REPLAY · TaskID: {{ replayPlayer.activeTaskId.value || '待选择' }} · 纯动画演示 · 不控设备</span>
+        <button type="button" class="replay-exit-chip" @click="replayPlayer.exitReplay()">退出回放</button>
+      </div>
       <div v-if="cinemaTourRunning && cinemaTourLabel" class="cinema-tour-banner">
         <span class="tour-dot"></span>
         <span>自动汇报巡游中 · {{ cinemaTourLabel }}</span>
@@ -1487,10 +1620,10 @@ onBeforeUnmount(() => {
           </template>
           <!-- F-D05: 跨系统带参一键联查按钮组 -->
           <div class="hud-cross-jumps">
-            <a :href="selectedPsmsUrl" target="_blank" rel="noopener noreferrer" title="协作X04：带参跳转 S1 工艺管理">S1 工序(X04)</a>
-            <a :href="selectedWmsUrl" target="_blank" rel="noopener noreferrer" title="协作X08：带参跳转 S2 仓储管理">S2 仓位(X08)</a>
-            <a :href="selectedEhmsUrl" target="_blank" rel="noopener noreferrer" title="协作X03：带参跳转 S3 设备健康">S3 健康(X03)</a>
-            <a :href="selectedScsUrl" target="_blank" rel="noopener noreferrer" title="协作X05：带参跳转 S4 安全联锁">S4 安全(X05)</a>
+            <a :href="selectedPsmsUrl" target="_blank" rel="noopener noreferrer" title="协作X04：带参跳转 S1 工艺管理" @click="trackCrossJump('S1', `设备联查 ${selectedInfo.id}`)">S1 工序(X04)</a>
+            <a :href="selectedWmsUrl" target="_blank" rel="noopener noreferrer" title="协作X08：带参跳转 S2 仓储管理" @click="trackCrossJump('S2', `仓位联查 ${selectedInfo.id}`)">S2 仓位(X08)</a>
+            <a :href="selectedEhmsUrl" target="_blank" rel="noopener noreferrer" title="协作X03：带参跳转 S3 设备健康" @click="trackCrossJump('S3', `健康联查 ${selectedInfo.id}`)">S3 健康(X03)</a>
+            <a :href="selectedScsUrl" target="_blank" rel="noopener noreferrer" title="协作X05：带参跳转 S4 安全联锁" @click="trackCrossJump('S4', `安全联查 ${selectedInfo.id}`)">S4 安全(X05)</a>
           </div>
         </div>
       </div>
@@ -1744,6 +1877,40 @@ onBeforeUnmount(() => {
       </section>
       </transition>
 
+      <!-- TaskID 三维纯动画历史回放播放器面板（契约二 4.2，纯 GET 隔离） -->
+      <ReplayTimelinePanel
+        v-if="replayPlayer.active.value"
+        :tasks="replayPlayer.tasks.value"
+        :loading-tasks="replayPlayer.loadingTasks.value"
+        :loading-timeline="replayPlayer.loadingTimeline.value"
+        :unauthorized="replayPlayer.unauthorized.value"
+        :sys-reachable="replayPlayer.sysReachable.value"
+        :sys-error="replayPlayer.sysError.value"
+        :timeline-error="replayPlayer.timelineError.value"
+        :search-keyword="replayPlayer.searchKeyword.value"
+        :project-filter="replayPlayer.projectFilter.value"
+        :active-task-id="replayPlayer.activeTaskId.value"
+        :plan="replayPlayer.currentPlan.value"
+        :frame="replayPlayer.currentFrame.value"
+        :state="replayPlayer.state"
+        :active-exception="replayPlayer.activeExceptionBanner.value"
+        :sso-login-url="replayPlayer.ssoLoginUrl.value"
+        :rates="replayPlayer.rates"
+        @update:search-keyword="replayPlayer.searchKeyword.value = $event"
+        @update:project-filter="replayPlayer.projectFilter.value = $event"
+        @refresh-tasks="replayPlayer.refreshTaskList()"
+        @select-task="replayPlayer.loadTask($event)"
+        @toggle-play="replayPlayer.togglePlay()"
+        @set-rate="replayPlayer.setRate($event)"
+        @seek="replayPlayer.seekTo($event)"
+        @step-prev="replayPlayer.stepPrev()"
+        @step-next="replayPlayer.stepNext()"
+        @jump-step="replayPlayer.jumpToStep($event)"
+        @locate-exception="replayPlayer.locateException($event)"
+        @retry-all-projects="replayPlayer.retryWithoutProjectFilter()"
+        @exit="replayPlayer.exitReplay()"
+      />
+
       <!-- V6.1 共享 S4-SCS 多协议监控视频核查弹窗（hls.js 真流支持 + 未绑定诚实占位） -->
       <VideoStreamModal
         :camera="activeCamera"
@@ -1808,6 +1975,16 @@ onBeforeUnmount(() => {
           background: rgba(14, 116, 144, 0.24);
           &:hover { background: rgba(14, 116, 144, 0.45); color: #ffffff; }
           &.clean { border-color: rgba(52, 211, 153, 0.65); color: #6ee7b7; background: rgba(16, 185, 129, 0.16); }
+        }
+        &.replay-entry-btn {
+          border-color: rgba(245, 158, 11, 0.72); color: #fde68a; font-weight: 700;
+          background: rgba(180, 83, 9, 0.28);
+          &.active { border-color: #ef4444; color: #fecaca; background: rgba(185, 28, 28, 0.42); }
+        }
+        &.video-wall-link {
+          text-decoration: none; border-color: rgba(56, 189, 248, 0.65); color: #7dd3fc; font-weight: 700;
+          background: rgba(6, 90, 130, 0.34);
+          &:hover { background: rgba(6, 90, 130, 0.62); color: #ffffff; }
         }
         &.tour-btn {
           border-color: rgba(245, 184, 76, 0.62); color: #fde68a; font-weight: 600;
@@ -2158,6 +2335,21 @@ onBeforeUnmount(() => {
         padding: 1px 5px; border-radius: 99px; font-weight: 600;
         background: rgba(56, 189, 248, 0.14); color: #7dd3fc;
         &.live { background: rgba(16, 185, 129, 0.24); color: #6ee7b7; }
+      }
+    }
+
+    .replay-mode-banner {
+      position: absolute; top: 54px; left: 50%; transform: translateX(-50%);
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 16px; border-radius: 99px; z-index: 18;
+      background: rgba(127, 29, 29, 0.92); border: 1.5px solid #f59e0b;
+      color: #fef3c7; font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); white-space: nowrap;
+      .replay-dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+      .replay-exit-chip {
+        padding: 2px 9px; border-radius: 99px; border: 1px solid rgba(254, 243, 199, 0.65);
+        background: rgba(7, 18, 40, 0.55); color: #fef3c7; font-size: 11px; cursor: pointer;
+        &:hover { background: rgba(7, 18, 40, 0.85); color: #ffffff; }
       }
     }
 

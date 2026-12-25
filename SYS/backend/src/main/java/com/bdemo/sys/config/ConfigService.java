@@ -21,8 +21,19 @@ public class ConfigService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<String>> LIST_STR = new TypeReference<>() {};
-    private static final Set<String> ALLOWED_TYPES = Set.of("string", "number", "boolean", "select");
+    private static final Set<String> ALLOWED_TYPES = Set.of("string", "textarea", "number", "boolean", "select");
     private static final Set<String> CORE_PROTECTED_PREFIXES = Set.of("security.", "session.", "monitor.");
+
+    /** 业务子系统代号 -> 参数归属 key 前缀（不含 SYSTEM/平台管理底座）。 */
+    private static final Map<String, List<String>> SUBSYSTEM_KEY_PREFIXES = Map.of(
+            "WMS", List.of("wms."),
+            "SCS", List.of("scs."),
+            "PSMS", List.of("psms."),
+            "EHMS", List.of("ehms."),
+            "DTS", List.of("dts.")
+    );
+    /** 对所有业务子系统开放的公共参数命名空间。 */
+    private static final List<String> COMMON_BUSINESS_PREFIXES = List.of("monitor.", "video.", "ai.llm.", "public.");
 
     private final ConfigMapper mapper;
     @Autowired(required = false)
@@ -59,9 +70,23 @@ public class ConfigService {
             merged.put(item.getKey(), item);
         }
         if (p != null) {
-            for (SysConfigItem ov : queryByScope("PROJECT", p, null, null)) {
-                ov.setInherited(r != null && s != null);
-                merged.put(ov.getKey(), ov);
+            List<SysConfigItem> projRows = queryByScope("PROJECT", p, null, null);
+            // 先合入通用项目覆盖（subsystem_code 为 NULL），再合入匹配当前子系统的专属项目覆盖；
+            // 当未指定 subsystemCode 时不合入任意子系统专属行，避免同 key 下不同子系统互相覆盖。
+            for (SysConfigItem ov : projRows) {
+                if (ov.getSubsystemCode() == null || ov.getSubsystemCode().isBlank()) {
+                    ov.setInherited(r != null && s != null);
+                    merged.put(ov.getKey(), ov);
+                }
+            }
+            if (s != null) {
+                for (SysConfigItem ov : projRows) {
+                    String os = ov.getSubsystemCode();
+                    if (os != null && !os.isBlank() && s.equalsIgnoreCase(os)) {
+                        ov.setInherited(r != null);
+                        merged.put(ov.getKey(), ov);
+                    }
+                }
             }
         }
         if (p != null && r != null && s != null) {
@@ -71,6 +96,64 @@ public class ConfigService {
             }
         }
         return new ArrayList<>(merged.values());
+    }
+
+    /** 面向业务子系统的参数拉取视图（按归属前缀裁剪并剔除平台安全策略）。 */
+    public Map<String, Object> subsystemEffectiveBundle(String projectId, String regionId, String subsystemCode) {
+        String s = cleanId(subsystemCode);
+        if (s == null || !SUBSYSTEM_KEY_PREFIXES.containsKey(s.toUpperCase(Locale.ROOT))) {
+            throw BizException.badRequest("业务参数拉取必须指定有效的 subsystemCode（支持 WMS/SCS/PSMS/EHMS/DTS）");
+        }
+        String upper = s.toUpperCase(Locale.ROOT);
+        List<SysConfigItem> base = listEffective(projectId, regionId, upper);
+        List<SysConfigItem> filtered = new ArrayList<>();
+        Map<String, String> values = new LinkedHashMap<>();
+        long maxVersion = 0L;
+        for (SysConfigItem item : base) {
+            String key = item.getKey();
+            if (key == null) continue;
+            if (!keyVisibleToSubsystem(key, upper)) continue;
+            if (key.startsWith("security.") || key.startsWith("session.")) continue;
+            filtered.add(item);
+            values.put(key, item.getValue());
+            if (item.getUpdatedAt() != null) {
+                long ts = item.getUpdatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+                if (ts > maxVersion) maxVersion = ts;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("projectId", cleanId(projectId));
+        out.put("regionId", cleanId(regionId));
+        out.put("subsystemCode", upper);
+        out.put("count", filtered.size());
+        out.put("values", values);
+        out.put("items", filtered);
+        out.put("configVersion", maxVersion);
+        return out;
+    }
+
+    private static boolean keyVisibleToSubsystem(String key, String upperSubsystem) {
+        if (key == null) return false;
+        String lower = key.toLowerCase(Locale.ROOT);
+        // 平台安全、会话与 SYS 自身基础设置不向业务子系统专口暴露
+        if (lower.startsWith("security.") || lower.startsWith("session.") || lower.startsWith("sys.")) {
+            return false;
+        }
+        for (String common : COMMON_BUSINESS_PREFIXES) {
+            if (lower.startsWith(common)) return true;
+        }
+        // 业务前缀键（wms. / scs. / psms. / ehms. / dts.）：只允许自身子系统前缀，拒绝其他子系统前缀（大小写不敏感）
+        List<String> ownPrefixes = SUBSYSTEM_KEY_PREFIXES.get(upperSubsystem);
+        if (ownPrefixes != null) {
+            for (String op : ownPrefixes) if (lower.startsWith(op)) return true;
+        }
+        for (Map.Entry<String, List<String>> e : SUBSYSTEM_KEY_PREFIXES.entrySet()) {
+            if (e.getKey().equals(upperSubsystem)) continue;
+            for (String other : e.getValue()) {
+                if (lower.startsWith(other)) return false;
+            }
+        }
+        return true;
     }
 
     /** 返回合并后的 key -> value 扁平映射，供各子系统与门户一键读取。 */
@@ -87,6 +170,14 @@ public class ConfigService {
         out.put("count", items.size());
         out.put("values", values);
         out.put("items", items);
+        long maxVersion = 0L;
+        for (SysConfigItem item : items) {
+            if (item.getUpdatedAt() != null) {
+                long ts = item.getUpdatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+                if (ts > maxVersion) maxVersion = ts;
+            }
+        }
+        out.put("configVersion", maxVersion);
         return out;
     }
 
@@ -120,7 +211,8 @@ public class ConfigService {
         String group = req.group() == null ? "" : req.group().trim();
         if (group.isBlank() || group.length() > 64) throw BizException.badRequest("配置分组不能为空且不超过64字");
         String type = req.type() == null || req.type().isBlank() ? "string" : req.type().trim().toLowerCase(Locale.ROOT);
-        if (!ALLOWED_TYPES.contains(type)) throw BizException.badRequest("配置类型仅支持 string/number/boolean/select");
+        if (!ALLOWED_TYPES.contains(type)) throw BizException.badRequest("配置类型仅支持 string/textarea/number/boolean/select");
+        rejectPlainSecretKey(key);
         String scopeKind = normalizeScopeKind(req.scopeKind());
         String p = cleanId(req.projectId());
         String r = cleanId(req.regionId());
@@ -139,6 +231,7 @@ public class ConfigService {
         tmp.setOptionsJson(optionsJson);
         String val = req.value() == null ? "" : req.value().trim();
         validateConfigValue(tmp, val);
+        validateScsCollisionOrdering(scopeKind, p, r, s, Map.of(key, val));
 
         Integer dup = db.queryForObject(
             "SELECT count(*) FROM sys_config WHERE config_key=? AND scope_kind=?"
@@ -148,7 +241,8 @@ public class ConfigService {
         if (dup != null && dup > 0) throw BizException.conflict("该作用域下配置键已存在：" + key);
 
         Integer nextSort = db.queryForObject("SELECT COALESCE(max(sort_order), 20) + 1 FROM sys_config", Integer.class);
-        String id = "cfg-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        // 用户动态创建的自定义参数使用 ucfg- 前缀，与内置受保护种子行 cfg-* 清晰区分
+        String id = "ucfg-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         LocalDateTime now = LocalDateTime.now();
         db.update(
             "INSERT INTO sys_config(id,config_key,config_name,config_value,config_type,config_group,"
@@ -187,16 +281,28 @@ public class ConfigService {
         validateScopeShape(scopeKind, p, r, s);
 
         SysConfigItem base = mapper.selectByKey(key);
-        if (base == null) {
+        if (base == null || !key.equals(base.getKey()) || base.getType() == null) {
             var globals = queryByScope("GLOBAL", null, null, null);
-            base = globals.stream().filter(c -> key.equals(c.getKey())).findFirst().orElse(null);
+            base = globals.stream().filter(c -> key.equals(c.getKey())).findFirst().orElse(base);
         }
-        if (base == null) throw BizException.notFound("基础全局配置项不存在：" + key);
+        String val = req.value() == null ? "" : req.value().trim();
+        if (base == null) {
+            // 兼容在 PROJECT / REGION_SYSTEM 下直接新增的专属配置行（无同名 GLOBAL 基础行）：存在则直接原地更新
+            var directRows = db.queryForList(
+                "SELECT id FROM sys_config WHERE config_key=? AND scope_kind=?"
+                    + " AND COALESCE(project_id,'')=COALESCE(?,'') AND COALESCE(region_id,'')=COALESCE(?,'')"
+                    + " AND COALESCE(subsystem_code,'')=COALESCE(?,'')",
+                key, scopeKind, p, r, s);
+            if (!directRows.isEmpty()) {
+                return updateItemValueById(String.valueOf(directRows.get(0).get("id")), val);
+            }
+            throw BizException.notFound("基础全局配置项不存在且当前作用域未创建该专属参数：" + key);
+        }
         if (base.getEditable() != null && base.getEditable() != 1) {
             throw BizException.forbidden("只读配置项不可覆盖：" + key);
         }
-        String val = req.value() == null ? "" : req.value().trim();
         validateConfigValue(base, val);
+        validateScsCollisionOrdering(scopeKind, p, r, s, Map.of(key, val));
 
         var existing = db.queryForList(
             "SELECT id FROM sys_config WHERE config_key=? AND scope_kind=?"
@@ -239,6 +345,64 @@ public class ConfigService {
         return result;
     }
 
+    /** 供删除审计日志读取参数行摘要（key/label/scopeKind/projectId/regionId），只读且不含敏感值。 */
+    public Map<String, String> describeConfigRowForAudit(String id) {
+        if (db == null || id == null || id.isBlank()) return null;
+        var rows = db.queryForList("SELECT config_key, config_name, scope_kind, project_id, region_id FROM sys_config WHERE id=?", id.trim());
+        if (rows.isEmpty()) return null;
+        Map<String, Object> m = rows.get(0);
+        Map<String, String> out = new LinkedHashMap<>();
+        out.put("key", m.get("config_key") == null ? id : String.valueOf(m.get("config_key")));
+        out.put("label", m.get("config_name") == null ? out.get("key") : String.valueOf(m.get("config_name")));
+        out.put("scopeKind", m.get("scope_kind") == null ? "GLOBAL" : String.valueOf(m.get("scope_kind")));
+        if (m.get("project_id") != null) out.put("projectId", String.valueOf(m.get("project_id")));
+        if (m.get("region_id") != null) out.put("regionId", String.valueOf(m.get("region_id")));
+        return out;
+    }
+
+    /** 按行 ID 直接更新配置值（支持直接创建在 PROJECT / REGION_SYSTEM 下的专属参数行与 GLOBAL 行）。 */
+    @Transactional
+    public SysConfigItem updateItemValueById(String id, String rawValue) {
+        if (db == null) throw BizException.badRequest("当前运行模式不支持直接更新配置");
+        String cleanIdVal = id == null ? "" : id.trim();
+        if (cleanIdVal.isBlank()) throw BizException.badRequest("配置 ID 不能为空");
+        String value = rawValue == null ? "" : rawValue.trim();
+
+        var rows = db.queryForList(
+            "SELECT id, config_key, config_name, config_value, config_type, config_group, options_json, unit, remark, editable, scope_kind, project_id, region_id, subsystem_code FROM sys_config WHERE id=?",
+            cleanIdVal);
+        if (rows.isEmpty()) throw BizException.notFound("配置项不存在：" + cleanIdVal);
+        Map<String, Object> m = rows.get(0);
+        if (m.get("editable") != null && ((Number) m.get("editable")).intValue() != 1) {
+            throw BizException.forbidden("配置项只读，不可修改");
+        }
+        SysConfigItem item = new SysConfigItem();
+        item.setId(String.valueOf(m.get("id")));
+        item.setKey(String.valueOf(m.get("config_key")));
+        item.setLabel(String.valueOf(m.get("config_name")));
+        item.setValue(String.valueOf(m.get("config_value")));
+        item.setType(m.get("config_type") == null ? "string" : String.valueOf(m.get("config_type")));
+        item.setGroup(m.get("config_group") == null ? "业务参数" : String.valueOf(m.get("config_group")));
+        item.setOptionsJson(m.get("options_json") == null ? null : String.valueOf(m.get("options_json")));
+        item.setOptions(parseOptions(item.getOptionsJson()));
+        item.setUnit(m.get("unit") == null ? null : String.valueOf(m.get("unit")));
+        item.setRemark(m.get("remark") == null ? null : String.valueOf(m.get("remark")));
+        item.setScopeKind(m.get("scope_kind") == null ? "GLOBAL" : String.valueOf(m.get("scope_kind")));
+        item.setProjectId(m.get("project_id") == null ? null : String.valueOf(m.get("project_id")));
+        item.setRegionId(m.get("region_id") == null ? null : String.valueOf(m.get("region_id")));
+        item.setSubsystemCode(m.get("subsystem_code") == null ? null : String.valueOf(m.get("subsystem_code")));
+        item.setInherited(false);
+        item.setEditable(1);
+
+        validateConfigValue(item, value);
+        validateScsCollisionOrdering(item.getScopeKind(), item.getProjectId(), item.getRegionId(), item.getSubsystemCode(), Map.of(item.getKey(), value));
+        LocalDateTime now = LocalDateTime.now();
+        db.update("UPDATE sys_config SET config_value=?, updated_at=? WHERE id=?", value, Timestamp.valueOf(now), cleanIdVal);
+        item.setValue(value);
+        item.setUpdatedAt(now);
+        return item;
+    }
+
     /** 删除自定义配置项或移除某项目的覆盖配置（恢复继承全局默认）；保护内置核心全局项。 */
     @Transactional
     public void deleteConfig(String id) {
@@ -268,7 +432,7 @@ public class ConfigService {
                 .filter(c -> c.getScopeKind() == null || "GLOBAL".equals(c.getScopeKind()) || "LEGACY".equals(c.getScopeKind()))
                 .collect(Collectors.toMap(SysConfigItem::getKey, Function.identity(), (a, b) -> a));
         LocalDateTime now = LocalDateTime.now();
-        int changed = 0;
+        Map<String, String> pendingChanges = new LinkedHashMap<>();
         for (ConfigGroupRequest.Entry e : request.getEntries()) {
             SysConfigItem item = byKey.get(e.getKey());
             if (item == null) {
@@ -283,11 +447,16 @@ public class ConfigService {
             String newValue = e.getValue() == null ? "" : e.getValue();
             if (!newValue.equals(item.getValue())) {
                 validateConfigValue(item, newValue);
-                mapper.updateValue(e.getKey(), newValue, now);
-                changed++;
+                pendingChanges.put(e.getKey(), newValue);
             }
         }
-        return changed;
+        if (!pendingChanges.isEmpty()) {
+            validateScsCollisionOrdering("GLOBAL", null, null, null, pendingChanges);
+            for (Map.Entry<String, String> ch : pendingChanges.entrySet()) {
+                mapper.updateValue(ch.getKey(), ch.getValue(), now);
+            }
+        }
+        return pendingChanges.size();
     }
 
     private List<SysConfigItem> queryByScope(String scopeKind, String p, String r, String s) {
@@ -364,22 +533,49 @@ public class ConfigService {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
+    /** 明文密钥硬防呆：禁止密码/私钥/明文密钥/令牌类键，密钥本体必须改用 *apiKeyRef / *KeyRef 引用名（放行 maxTokens 等非敏感数值键）。 */
+    private static void rejectPlainSecretKey(String key) {
+        if (key == null) return;
+        String k = key.toLowerCase(Locale.ROOT);
+        if (k.contains("password") || k.contains("passwd")
+                || k.contains("privatekey") || k.contains("private_key") || k.contains("private.key")) {
+            throw BizException.badRequest("安全规范禁止在系统参数表存明文密码或私钥，请使用 K8s Secret 引用");
+        }
+        if (!k.endsWith("ref") && (k.endsWith("apikey") || k.endsWith("api_key") || k.endsWith("api.key")
+                || k.endsWith("secret") || k.endsWith("secretkey") || k.endsWith("secret_key")
+                || k.endsWith("accesskey") || k.endsWith("access_key")
+                || k.endsWith("authtoken") || k.endsWith("accesstoken") || k.endsWith("access_token")
+                || k.endsWith(".token") || k.endsWith("_token"))) {
+            throw BizException.badRequest("安全规范禁止在系统参数表存 API 密钥或令牌本体，请使用密钥引用键（如 ai.llm.apiKeyRef）");
+        }
+    }
+
     private void validateConfigValue(SysConfigItem item, String value) {
         String key = item.getKey();
         if (value == null || value.isBlank()) {
             throw BizException.badRequest("配置项不能为空：" + key);
         }
+        rejectPlainSecretKey(key);
+        if ("string".equals(item.getType()) || "textarea".equals(item.getType())) {
+            String low = value.trim().toLowerCase(Locale.ROOT);
+            if ((key != null && key.toLowerCase(Locale.ROOT).endsWith("apikeyref") || key != null && key.toLowerCase(Locale.ROOT).endsWith("keyref"))
+                    && (low.startsWith("sk-") || low.startsWith("bearer ") || value.trim().length() > 120)) {
+                throw BizException.badRequest("密钥引用项「" + key + "」只接受环境变量名或 Secret 键名（如 ENV_AI_API_KEY），严禁填入密钥本体");
+            }
+        }
         String type = item.getType() == null ? "string" : item.getType();
         switch (type) {
             case "number" -> {
+                double n;
                 try {
-                    double n = Double.parseDouble(value.trim());
+                    n = Double.parseDouble(value.trim());
                     if (Double.isNaN(n) || Double.isInfinite(n)) {
                         throw new NumberFormatException();
                     }
                 } catch (NumberFormatException ex) {
                     throw BizException.badRequest("配置项「" + item.getLabel() + "」必须是数字");
                 }
+                validateKnownNumberRange(key, item.getLabel(), n);
             }
             case "boolean" -> {
                 if (!"true".equals(value) && !"false".equals(value)) {
@@ -392,11 +588,67 @@ public class ConfigService {
                     throw BizException.badRequest("配置项「" + item.getLabel() + "」取值不在允许范围内");
                 }
             }
+            case "textarea" -> {
+                if (value.length() > 4000) {
+                    throw BizException.badRequest("配置项内容过长（textarea 最多 4000 字符）：" + key);
+                }
+            }
             default -> {
                 if (value.length() > 500) {
                     throw BizException.badRequest("配置项内容过长（最多 500 字符）：" + key);
                 }
             }
+        }
+    }
+
+    private static final String SCS_WARN_M = "scs.collision.distance.warningThresholdM";
+    private static final String SCS_SEVERE_M = "scs.collision.distance.severeThresholdM";
+    private static final String SCS_URGENT_M = "scs.collision.distance.urgentThresholdM";
+    private static final String SCS_SEVERE_ALERT_M = "scs.collision.distance.severeAlertThresholdM";
+    private static final String SCS_POS_TTL = "scs.personnel.position.ttlSeconds";
+
+    private static void validateKnownNumberRange(String key, String label, double n) {
+        if (key == null) return;
+        if (SCS_SEVERE_ALERT_M.equals(key) && (n < 0.5 || n > 50.0)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 0.5~50.0 米范围内");
+        }
+        if ((SCS_WARN_M.equals(key) || SCS_SEVERE_M.equals(key) || SCS_URGENT_M.equals(key)) && (n < 0.5 || n > 100.0)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 0.5~100.0 米范围内");
+        }
+        if (SCS_POS_TTL.equals(key) && (n < 5.0 || n > 300.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 5~300 秒整数");
+        }
+    }
+
+    /** 校验 SCS 防碰撞三级距离阈值单调关系：urgentThresholdM < severeThresholdM <= warningThresholdM。 */
+    private void validateScsCollisionOrdering(String scopeKind, String p, String r, String s, Map<String, String> overrides) {
+        if (overrides == null || overrides.isEmpty()) return;
+        boolean touchesCollision = overrides.containsKey(SCS_WARN_M)
+                || overrides.containsKey(SCS_SEVERE_M)
+                || overrides.containsKey(SCS_URGENT_M);
+        if (!touchesCollision) return;
+
+        Map<String, String> merged = new HashMap<>();
+        List<SysConfigItem> baseItems = ("GLOBAL".equals(scopeKind) || db == null)
+                ? list()
+                : listEffective(p, r, s != null ? s : "SCS");
+        for (SysConfigItem it : baseItems) {
+            if (it.getKey() != null && it.getValue() != null) merged.put(it.getKey(), it.getValue());
+        }
+        merged.putAll(overrides);
+        if (!merged.containsKey(SCS_WARN_M) || !merged.containsKey(SCS_SEVERE_M) || !merged.containsKey(SCS_URGENT_M)) {
+            return;
+        }
+        try {
+            double warn = Double.parseDouble(merged.get(SCS_WARN_M).trim());
+            double severe = Double.parseDouble(merged.get(SCS_SEVERE_M).trim());
+            double urgent = Double.parseDouble(merged.get(SCS_URGENT_M).trim());
+            if (!(urgent < severe && severe <= warn)) {
+                throw BizException.badRequest(
+                        "SCS 防碰撞距离阈值须满足 urgentThresholdM(" + urgent + ") < severeThresholdM(" + severe + ") <= warningThresholdM(" + warn + ")");
+            }
+        } catch (NumberFormatException ignored) {
+            // 数值格式已在 validateConfigValue 中拦截
         }
     }
 

@@ -32,6 +32,7 @@ const navMenu: NavItem[] = [
     children: [
       { id: 'dt-home', label: '三维作业台', icon: 'Monitor', path: '/' },
       { id: 'dt-screen', label: '综合态势大屏', icon: 'DataBoard', path: '/bigscreen' },
+      { id: 'dt-video', label: '多路视频监控墙', icon: 'VideoCamera', path: '/video-wall' },
       { id: 'dt-calib', label: '落位校核', icon: 'Aim', path: '/calibration' },
     ],
   },

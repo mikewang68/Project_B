@@ -4,7 +4,15 @@ import { ElMessage } from 'element-plus'
 import { useSysStore } from '@/stores/sys'
 import { useAuthStore } from '@/stores/auth'
 import { sysApi } from '@/api/sys'
-import type { LogKind } from '@/sys/types'
+import type { LogKind, TaskEventItem, TaskSummaryItem } from '@/sys/types'
+import {
+  actionTypeLabel,
+  buildDtsReplaySsoUrl,
+  computeTotalDurationMs,
+  hasExceptionStep,
+  isValidTaskIdInput,
+  summarizeStepTagType,
+} from '@/sys/taskTimeline'
 import type {
   DiagQuery,
   DiagSeverity,
@@ -167,10 +175,205 @@ function sevType(s: DiagSeverity): 'danger' | 'warning' | 'info' | 'success' {
 function sevLabel(s: DiagSeverity) {
   return s === 'HIGH' ? '高' : s === 'MEDIUM' ? '中' : s === 'LOW' ? '低' : '信息'
 }
+
+// ============================================================================
+// TaskID 任务追溯与三维回放联查（V23）
+// ============================================================================
+const taskQuery = ref({ taskId: '', projectId: '', subsystemCode: '' })
+const taskList = ref<TaskSummaryItem[]>([])
+const taskListLoading = ref(false)
+const timelineLoading = ref(false)
+const activeTaskId = ref('')
+const timelineItems = ref<TaskEventItem[]>([])
+const timelineDrawer = ref(false)
+
+async function loadTaskIndex() {
+  taskListLoading.value = true
+  try {
+    taskList.value = await sysApi.taskEventTasks({
+      projectId: taskQuery.value.projectId || undefined,
+      subsystemCode: taskQuery.value.subsystemCode || undefined,
+      keyword: taskQuery.value.taskId || undefined,
+      limit: 30,
+    })
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '任务索引加载失败')
+  } finally {
+    taskListLoading.value = false
+  }
+}
+
+async function queryTaskTimeline(tidInput?: string) {
+  const tid = (tidInput || taskQuery.value.taskId || '').trim()
+  if (!tid) {
+    ElMessage.warning('请输入任务编号 TaskID（如 TL-GY000001）或从下方任务列表选择')
+    return
+  }
+  if (!isValidTaskIdInput(tid)) {
+    ElMessage.warning('TaskID 格式无效（仅支持字母、数字、- _ . :）')
+    return
+  }
+  activeTaskId.value = tid
+  timelineLoading.value = true
+  timelineDrawer.value = true
+  try {
+    timelineItems.value = await sysApi.taskEventTimeline(tid, {
+      projectId: taskQuery.value.projectId || undefined,
+      subsystemCode: taskQuery.value.subsystemCode || undefined,
+    })
+  } catch (e) {
+    timelineItems.value = []
+    ElMessage.error(e instanceof Error ? e.message : '时间轴查询失败')
+  } finally {
+    timelineLoading.value = false
+  }
+}
+
+const timelineSummary = computed(() => ({
+  count: timelineItems.value.length,
+  hasException: hasExceptionStep(timelineItems.value),
+  totalMs: computeTotalDurationMs(timelineItems.value),
+  sourceKinds: [...new Set(timelineItems.value.map((x) => x.sourceKind || 'BIZ_BACKEND'))],
+}))
+
+function openDtsReplay() {
+  if (!activeTaskId.value) return
+  const url = buildDtsReplaySsoUrl(activeTaskId.value, taskQuery.value.projectId || undefined)
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+async function exportTaskCsvDownload() {
+  if (!activeTaskId.value) return
+  try {
+    const resp = await sysApi.exportTaskTimeline(activeTaskId.value, { projectId: taskQuery.value.projectId || undefined })
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `Task轨迹_${activeTaskId.value}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('任务轨迹 CSV 已导出（已记录导出审计日志）')
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '导出失败')
+  }
+}
 </script>
 
 <template>
   <div class="log-page">
+    <!-- TaskID 全链路操作日志追溯（V23 新增） -->
+    <el-card shadow="never" class="task-trace-card">
+      <template #header>
+        <div class="task-trace-head">
+          <div>
+            <span class="panel-title">按 TaskID 全流程追溯与纯动画复现联查</span>
+            <el-tag size="small" type="success" effect="plain" style="margin-left:8px">只追加 · 防篡改审计</el-tag>
+          </div>
+          <span class="task-hint">输入任务编号检索跨子系统全流程步骤（PSMS / WMS / SCS / EHMS / DTS），可一键跳转 DTS 三维回放</span>
+        </div>
+      </template>
+      <el-form :inline="true" size="default" @submit.prevent>
+        <el-form-item label="任务编号 TaskID">
+          <el-input v-model="taskQuery.taskId" placeholder="如 TL-GY000001" clearable style="width:210px" @keyup.enter="queryTaskTimeline()" />
+        </el-form-item>
+        <el-form-item label="项目">
+          <el-input v-model="taskQuery.projectId" placeholder="不限（如 PROJECT_B）" clearable style="width:165px" />
+        </el-form-item>
+        <el-form-item label="子系统">
+          <el-select v-model="taskQuery.subsystemCode" placeholder="全部" clearable style="width:140px">
+            <el-option label="PSMS 工艺" value="PSMS" />
+            <el-option label="WMS 仓储" value="WMS" />
+            <el-option label="SCS 安全" value="SCS" />
+            <el-option label="EHMS 健康" value="EHMS" />
+            <el-option label="DTS 孪生" value="DTS" />
+            <el-option label="SYS 系统管理" value="SYS" />
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :icon="'Search'" :loading="timelineLoading" @click="queryTaskTimeline()">查询 TaskID 时间轴</el-button>
+          <el-button :icon="'Refresh'" :loading="taskListLoading" @click="loadTaskIndex">拉取可回放任务列表</el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-table v-if="taskList.length > 0" :data="taskList" size="small" border style="margin-top:10px" v-loading="taskListLoading">
+        <el-table-column prop="taskId" label="任务编号 TaskID" min-width="160" />
+        <el-table-column prop="sampleSubsystem" label="代表子系统" width="110" />
+        <el-table-column prop="stepCount" label="步骤数" width="80" align="center" />
+        <el-table-column label="开始时间" min-width="165">
+          <template #default="{ row }">{{ fmtTime(row.startedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="最近活跃" min-width="165">
+          <template #default="{ row }">{{ fmtTime(row.lastEventAt) }}</template>
+        </el-table-column>
+        <el-table-column label="异常" width="80" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.hasException ? 'danger' : 'success'" size="small">{{ row.hasException ? '含异常' : '正常' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="来源" width="120">
+          <template #default="{ row }">{{ row.sourceKind || 'BIZ_BACKEND' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="130" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="taskQuery.taskId = row.taskId; queryTaskTimeline(row.taskId)">时间轴</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <!-- 时间轴详情抽屉（不新增前端路由，避免路由白名单限制） -->
+    <el-drawer v-model="timelineDrawer" :title="'任务全流程时间轴 · ' + activeTaskId" size="min(860px, 94vw)">
+      <div class="timeline-summary-bar" v-if="activeTaskId">
+        <el-tag type="info">步骤总数：{{ timelineSummary.count }}</el-tag>
+        <el-tag :type="timelineSummary.hasException ? 'danger' : 'success'">{{ timelineSummary.hasException ? '含异常事件' : '流程正常' }}</el-tag>
+        <el-tag type="primary">跨度：{{ (timelineSummary.totalMs / 1000).toFixed(1) }}s</el-tag>
+        <el-tag size="small" effect="plain">数据源：{{ timelineSummary.sourceKinds.join(', ') }}</el-tag>
+        <div class="timeline-actions">
+          <el-button size="small" type="primary" :icon="'VideoPlay'" @click="openDtsReplay">去 DTS 三维回放</el-button>
+          <el-button
+            v-if="can('sys:log:list:export') && auth.hasOperation('SYS:logs','EXPORT')"
+            size="small"
+            :icon="'Download'"
+            :disabled="timelineSummary.count === 0"
+            @click="exportTaskCsvDownload"
+          >导出 CSV</el-button>
+        </div>
+      </div>
+
+      <div v-loading="timelineLoading" style="min-height:180px">
+        <el-empty v-if="!timelineLoading && timelineItems.length === 0" description="未查询到该 TaskID 的操作日志步骤（请确认业务系统已按契约上报或尝试切换项目/去掉子系统过滤）" />
+        <el-timeline v-else style="padding-left:6px;margin-top:14px">
+          <el-timeline-item
+            v-for="(it, idx) in timelineItems"
+            :key="it.id || idx"
+            :type="summarizeStepTagType(it)"
+            :hollow="it.actionType === 'CLICK'"
+            :timestamp="fmtTime(it.eventTime) + ' · ' + it.subsystemCode"
+            placement="top"
+          >
+            <el-card shadow="hover" size="small" class="step-card" :class="{ 'step-error': it.statusCode === 'EXCEPTION' || it.actionType === 'EXCEPTION' }">
+              <div class="step-title-row">
+                <el-tag size="small" :type="summarizeStepTagType(it)">{{ actionTypeLabel(it.actionType) }}</el-tag>
+                <b style="margin-left:6px">{{ it.actionCode }}</b>
+                <span v-if="it.stepSeq != null" class="step-seq">#步骤 {{ it.stepSeq }}</span>
+                <el-tag v-if="it.statusCode" size="small" effect="plain" style="margin-left:auto">{{ it.statusCode }}</el-tag>
+              </div>
+              <div v-if="it.outcomeSummary" class="step-desc">{{ it.outcomeSummary }}</div>
+              <div class="step-meta">
+                <span v-if="it.deviceCode">设备：{{ it.deviceCode }}</span>
+                <span v-if="it.locationCode">库位：{{ it.locationCode }}</span>
+                <span v-if="it.targetLocationCode">目标：{{ it.targetLocationCode }}</span>
+                <span v-if="it.cargoInfo">物料：{{ it.cargoInfo }}</span>
+                <span v-if="it.username">操作人：{{ it.username }}</span>
+                <span v-if="it.durationMs != null">耗时：{{ it.durationMs }}ms</span>
+                <span>来源：{{ it.sourceKind }}</span>
+              </div>
+            </el-card>
+          </el-timeline-item>
+        </el-timeline>
+      </div>
+    </el-drawer>
     <el-card shadow="never" class="filter-card">
       <el-form :inline="true" size="default">
         <el-form-item label="类别">
@@ -502,4 +705,15 @@ function sevLabel(s: DiagSeverity) {
   font-size: 12.5px;
   color: var(--iam-text-muted);
 }
+
+.task-trace-card { border-color: #c7d9ff; background: linear-gradient(180deg, #fbfdff 0%, #ffffff 100%); }
+.task-trace-head { display: flex; flex-direction: column; gap: 4px; }
+.task-hint { font-size: 12px; color: var(--iam-text-muted); font-weight: normal; }
+.timeline-summary-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid #eef1f6; }
+.timeline-actions { margin-left: auto; display: flex; gap: 8px; }
+.step-title-row { display: flex; align-items: center; flex-wrap: wrap; }
+.step-seq { margin-left: 10px; font-size: 12px; color: #909399; }
+.step-desc { margin-top: 6px; font-size: 13px; color: #2c3e50; }
+.step-meta { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #6b778c; }
+.step-error { border-left: 3px solid #f56c6c; }
 </style>

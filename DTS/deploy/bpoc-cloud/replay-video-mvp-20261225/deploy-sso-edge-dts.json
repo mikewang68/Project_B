@@ -1,0 +1,231 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "annotations": {
+      "deployment.kubernetes.io/revision": "6"
+    },
+    "labels": {
+      "app": "sso-edge-dts"
+    },
+    "name": "sso-edge-dts",
+    "namespace": "bpoc-cloud"
+  },
+  "spec": {
+    "progressDeadlineSeconds": 600,
+    "replicas": 1,
+    "revisionHistoryLimit": 10,
+    "selector": {
+      "matchLabels": {
+        "app": "sso-edge-dts"
+      }
+    },
+    "strategy": {
+      "type": "Recreate"
+    },
+    "template": {
+      "metadata": {
+        "annotations": {
+          "dts-ops/deep-link-mounted-at": "20261225_121409",
+          "kubectl.kubernetes.io/restartedAt": "2026-12-25T12:09:05+08:00"
+        },
+        "labels": {
+          "app": "sso-edge-dts"
+        }
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "/usr/bin/python3",
+              "/app_sso/dts_readonly_server.py"
+            ],
+            "env": [
+              {
+                "name": "DTS_BIND",
+                "value": "0.0.0.0"
+              },
+              {
+                "name": "DTS_PORT",
+                "value": "20989"
+              },
+              {
+                "name": "DTS_INBOX_DB",
+                "value": "/tmp/nonexist.sqlite"
+              },
+              {
+                "name": "DTS_SSO_IAM_BASE_URL",
+                "value": "http://iam-browser-fixed.bpoc-cloud.svc.cluster.local:8009"
+              },
+              {
+                "name": "PYTHONPATH",
+                "value": "/app_sso"
+              },
+              {
+                "name": "DTS_SSO_SERVICE_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "token",
+                    "name": "dts-sso-svc-credentials"
+                  }
+                }
+              }
+            ],
+            "image": "harbor.bpoc.internal/bpoc/dts-api-status@sha256:a77d709594dd4438484dd8cc3b4c7c6f0761f10fb48201f2d6a0664bec3decf8",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "api",
+            "ports": [
+              {
+                "containerPort": 20989,
+                "protocol": "TCP"
+              }
+            ],
+            "resources": {},
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/app_sso",
+                "name": "sso-code",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/tmp",
+                "name": "tmp-api"
+              }
+            ]
+          },
+          {
+            "command": [
+              "python3",
+              "/etc/sso-launcher/start_edge.py"
+            ],
+            "env": [
+              {
+                "name": "SSO_EDGE_CONFIG",
+                "value": "/etc/edge/edge.json"
+              },
+              {
+                "name": "PYTHONPATH",
+                "value": "/app"
+              }
+            ],
+            "image": "harbor.bpoc.internal/bpoc/portal-bff@sha256:2889b3032e593adda036f8473658a2d266e3ee04c26fd032eb7667df8d3aff61",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "edge",
+            "ports": [
+              {
+                "containerPort": 8009,
+                "name": "http",
+                "protocol": "TCP"
+              }
+            ],
+            "resources": {},
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/etc/edge",
+                "name": "edgecfg",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/etc/sso-launcher",
+                "name": "launcher",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/tmp",
+                "name": "tmp-edge"
+              },
+              {
+                "mountPath": "/app/cross_domain_sso.py",
+                "name": "sso-deep-link-code",
+                "readOnly": true,
+                "subPath": "cross_domain_sso.py"
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "imagePullSecrets": [
+          {
+            "name": "bpoc-harbor-pull-20261217"
+          }
+        ],
+        "nodeName": "bpoc-node4",
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "fsGroup": 65532,
+          "runAsGroup": 65532,
+          "runAsUser": 65532,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "terminationGracePeriodSeconds": 30,
+        "volumes": [
+          {
+            "configMap": {
+              "defaultMode": 292,
+              "name": "dts-sso-gateway-code"
+            },
+            "name": "sso-code"
+          },
+          {
+            "name": "edgecfg",
+            "secret": {
+              "defaultMode": 272,
+              "secretName": "sso-edge-dts-runtime"
+            }
+          },
+          {
+            "configMap": {
+              "defaultMode": 272,
+              "name": "sso-portal-launcher"
+            },
+            "name": "launcher"
+          },
+          {
+            "emptyDir": {
+              "sizeLimit": "32Mi"
+            },
+            "name": "tmp-api"
+          },
+          {
+            "emptyDir": {
+              "sizeLimit": "16Mi"
+            },
+            "name": "tmp-edge"
+          },
+          {
+            "configMap": {
+              "defaultMode": 420,
+              "name": "sso-cross-domain-deep-link"
+            },
+            "name": "sso-deep-link-code"
+          }
+        ]
+      }
+    }
+  }
+}

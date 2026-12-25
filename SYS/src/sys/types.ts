@@ -117,7 +117,7 @@ export interface SysLog {
 // 系统配置
 // ============================================================================
 
-export type ConfigType = 'string' | 'number' | 'boolean' | 'select'
+export type ConfigType = 'string' | 'textarea' | 'number' | 'boolean' | 'select'
 
 /** 系统配置项（分组键值参数） */
 export interface SysConfigItem {
@@ -140,4 +140,52 @@ export interface SysConfigItem {
   subsystemCode?: string
   inherited?: boolean
   updatedAt: string
+}
+
+
+// ============================================================================
+// TaskID 任务操作日志与追溯（V23）
+// ============================================================================
+
+export interface TaskEventItem {
+  id?: string
+  clientEventId?: string
+  taskId: string
+  rootTaskId?: string
+  traceId?: string
+  sessionId?: string
+  eventTime: string
+  receivedAt?: string
+  actorUserId?: string
+  username?: string
+  roleCode?: string
+  projectId?: string
+  regionId?: string
+  subsystemCode: string
+  actionType: 'CLICK' | 'BIZ_STEP' | 'EXCEPTION' | 'AUTH' | string
+  actionCode: string
+  menuKey?: string
+  stepSeq?: number
+  objectType?: string
+  objectId?: string
+  deviceCode?: string
+  locationCode?: string
+  targetLocationCode?: string
+  cargoInfo?: string
+  statusCode?: string
+  outcomeSummary?: string
+  durationMs?: number
+  sourceKind?: string
+  recordHash?: string
+  params?: Record<string, unknown>
+}
+
+export interface TaskSummaryItem {
+  taskId: string
+  stepCount: number
+  startedAt: string
+  lastEventAt: string
+  hasException: boolean
+  sampleSubsystem: string
+  sourceKind?: string
 }

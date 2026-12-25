@@ -28,3 +28,13 @@ it('共享演示按标签页独立配置，不请求业务写入，不污染实�
   post.mockRestore()
   sessionStorage.clear()
 })
+
+it('SYS 布局预览支持扩缩，保留 11～13 功能位，不污染原布局',()=>{
+  for(const [spanCount,slotsPerSpan] of [[15,12],[10,3],[1,60]] as const){
+    const p=steelDemo({spanCount,slotsPerSpan}).places
+    expect(p.filter(storage)).toHaveLength(spanCount*slotsPerSpan)
+    expect(p.filter(x=>!storage(x))).toHaveLength(spanCount*3)
+    expect(p.filter(storage).every(x=>x.pos<11||x.pos>13)).toBe(true)
+  }
+  expect(steelDemo().places.filter(storage)).toHaveLength(130)
+})

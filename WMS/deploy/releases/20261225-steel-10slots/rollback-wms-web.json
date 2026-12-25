@@ -1,0 +1,5 @@
+[
+  {"op":"test","path":"/spec/template/spec/containers/0/name","value":"web"},
+  {"op":"test","path":"/spec/template/spec/containers/0/image","value":"harbor.bpoc.internal/bpoc/wms-web@sha256:6fc3e1c24a7ad8a45db282374848bed3fd7763019b02e0bb1d8c5676322fda14"},
+  {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"harbor.bpoc.internal/bpoc/wms-web@sha256:43cb119937ff110aeac11279a70d4e27d7fab16ec27a34d54e996fe6c4b0010b"}
+]

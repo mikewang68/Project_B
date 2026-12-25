@@ -90,3 +90,14 @@ $K rollout status deployment/dts-web --timeout=120s
   - HAProxy `dts.bpoc.internal` 增加 `/sso/*` → `sso_edge_dts_backend`（位于 `/api/` 路由之前）。
 
 - **真实浏览器验收**：从统一门户点击“进入项目 → DTS 综合态势大屏 / 三维作业台 → 进入功能”全部直达 `https://dts.bpoc.internal/dts/bigscreen` / `/dts/`，`passwordInputs=0`；SCS、WMS 同样免登直达正常。
+
+## 7. TaskID 三维纯动画回放播放器 + 8 路视频监控公共中心 MVP 上线（2026-12-25 12:16 CST）
+
+- **交付归档**：`DTS/deploy/bpoc-cloud/replay-video-mvp-20261225/`（含脱敏清单与完整回退指引）。
+- **核心变更（Harbor 保持 `harbor-registry` 只读模式不变）**：
+  - SYS 侧增量配置 DTS 只读入站令牌（`Secret/dts-sys-integration-token` + `Secret/sys-runtime` 追加）、增量 `NetworkPolicy/dts-to-sys-ingress` 与本地路由 `Service/dts-sys-local`（`internalTrafficPolicy: Local`），滚动 `deploy/sys` 后已重钉 `endpoints/sys-browser-fixed` 至 node4 Ready Pod。
+  - `ConfigMap/dts-sso-gateway-code` 更新 `dts_readonly_server.py` 并新增 `dts_replay_gateway.py`、`dts_video_gateway.py`；放开 6 路摄像头截断至 8 路（`CAM-01..08`）并动态保留 SCS 扩展点位；按严格 RWO 串行纪律（`scale 0 → 等 2 块 PV VolumeAttachment 清零 → patch env 保留 http:20989 → scale 1 Ready → scale 2 Ready`）升级 `StatefulSet/dts-api`，原 `inbox.sqlite` 579 条记录完好，`dts-api-0`（node5）与 `dts-api-1`（node4）双副本均直连本节点 SYS 200。
+  - `Deployment/sso-edge-dts` 补挂 `ConfigMap/sso-cross-domain-deep-link`（`/app/cross_domain_sso.py`），修复从 SYS 跳转 DTS 时 `next` 深链参数（`?taskId=...&replay=1`）透传。
+  - `Deployment/dts-web` 在实验室 `bpoc-node6` 以 `VITE_DEFAULT_DATA_MODE=realtime_readonly` 构建，采用 `nginx gzip_static + gunzip` 将全部新增/变更资产合入 `ConfigMap/dts-web-sso-assets-20261224` 滚动上线（24 项前端资产与 4 个入口路由全部 200）。
+- **验收**：后端 51/51、前端 26/26、`vue-tsc` 0 错；真实 Edge 全链路 A~E 验收全部通过（SYS → DTS 零密码直达 `SYS-CFG-20261225` 定位耗时 250ms、回放期非 GET 请求 = 0、12 条 DTS 点击/视频埋点带 64 位 SHA-256 哈希落入 openGauss `sys.sys_task_event_log`、8 路监控墙/双击放大/时间段回放/`?embed=1` 无边框嵌入、405/401/WMS 53/53/SCS SYS-I-13/默认实时只读/西藏隔离零回归）。
+

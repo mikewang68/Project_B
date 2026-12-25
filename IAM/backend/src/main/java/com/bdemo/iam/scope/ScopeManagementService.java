@@ -12,6 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ScopeManagementService {
   private final JdbcTemplate db;private final ScopeContextService contexts;private final ScopeProvisioning provisioning;
+  private com.bdemo.iam.security.SodPolicyValidator sodPolicy = new com.bdemo.iam.security.SodPolicyValidator();
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setSodPolicy(com.bdemo.iam.security.SodPolicyValidator sodPolicy) {
+    if (sodPolicy != null) this.sodPolicy = sodPolicy;
+  }
   public ScopeManagementService(JdbcTemplate db,ScopeContextService contexts,ScopeProvisioning provisioning){this.db=db;this.contexts=contexts;this.provisioning=provisioning;}
   private static boolean l1(UserContext c){return Set.of("L1_SUPER","L1_READONLY").contains(c.adminLevel());}
   private UserContext configure(){var c=contexts.requireManager(true);if(!c.managementCapabilities().contains("CONFIGURE_PLATFORM"))throw BizException.forbidden("全局配置仅限L1");return c;}
@@ -88,6 +93,7 @@ public class ScopeManagementService {
     var requested=input.operations()==null?List.<Action>of():input.operations().stream().distinct().toList();
     var allowed=roleOptions();
     for(var action:requested)if(allowed.stream().noneMatch(a->Objects.equals(action.menuKey(),a.get("menuKey"))&&Objects.equals(action.action(),a.get("action"))))throw BizException.forbidden("岗位动作超出上级授权");
+    sodPolicy.assertV2RoleActionsSafeForExistingUsers(id, requested);
     String roleId=id==null?UUID.randomUUID().toString().replace("-",""):id;
     if(id==null) {
       db.update("INSERT INTO iam.iam_role(id,role_code,role_name,status,role_scope,project_id,region_id,subsystem_code,business_role_code) VALUES(?,?,?,?,?,?,?,?,?)",roleId,"BR_"+roleId,input.name().trim(),input.status(),projectRole?"PROJECT":global?"GLOBAL":"REGION_SYSTEM",roleProject,c.regionId(),c.subsystemCode(),input.code());

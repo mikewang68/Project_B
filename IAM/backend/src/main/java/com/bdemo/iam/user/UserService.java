@@ -61,6 +61,15 @@ public class UserService implements LoginUserLoader {
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   private com.bdemo.iam.directory.PersonnelProfileService personnelProfiles;
 
+  private com.bdemo.iam.security.SodPolicyValidator sodPolicy = new com.bdemo.iam.security.SodPolicyValidator();
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setSodPolicy(com.bdemo.iam.security.SodPolicyValidator sodPolicy) {
+    if (sodPolicy != null) {
+      this.sodPolicy = sodPolicy;
+    }
+  }
+
   private void validateRawPassword(String rawPassword) {
     if (securityPolicy != null) {
       securityPolicy.validatePassword(rawPassword);
@@ -201,7 +210,7 @@ public class UserService implements LoginUserLoader {
     if (userMapper.countByUsername(username) > 0) {
       throw new UsernameConflictException();
     }
-    if(plan==null)validateRoles(roleIds);else scopeProvisioning.validateRoles(plan,roleIds);
+    if(plan==null)validateRoles(roleIds);else {scopeProvisioning.validateRoles(plan,roleIds);sodPolicy.assertNoUserRoleCombinationConflict(roleIds,roleMapper,username);}
     OrgService.OrgResolveResult org = orgService.resolve(orgCodes);
     identities.validateOrganization(org.companyCode);
     LocalDateTime now = LocalDateTime.now();
@@ -503,6 +512,7 @@ public class UserService implements LoginUserLoader {
         throw BizException.forbidden("仅系统管理员可授予管理员角色");
       seen.add(rid);
     }
+    sodPolicy.assertNoUserRoleCombinationConflict(roleIds, roleMapper, null);
   }
 
   private String emptyToNull(String s) {

@@ -1,0 +1,429 @@
+[
+  {
+    "kind": "Deployment",
+    "name": "dts-web",
+    "containers": [
+      {
+        "name": "web",
+        "command": null,
+        "volumeMounts": [
+          {
+            "mountPath": "/etc/dts-web-assets",
+            "name": "web-assets",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/nginx/conf.d/default.conf",
+            "name": "web-assets",
+            "readOnly": true,
+            "subPath": "default.conf"
+          }
+        ],
+        "envNames": []
+      }
+    ],
+    "nonTmpVolumes": [
+      {
+        "name": "web-assets",
+        "configMap": {
+          "name": "dts-web-sso-assets-20261224"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "Deployment",
+    "name": "sso-central-portal",
+    "containers": [
+      {
+        "name": "bff",
+        "command": [
+          "python3",
+          "/etc/sso-launcher/start_portal.py"
+        ],
+        "volumeMounts": [
+          {
+            "mountPath": "/etc/portal-frontend",
+            "name": "frontend",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/sso-launcher",
+            "name": "launcher",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/sso-registry",
+            "name": "registry",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/var/lib/bff",
+            "name": "runtime"
+          }
+        ],
+        "envNames": [
+          "BASE_DIR",
+          "BFF_BIND",
+          "BFF_PORT",
+          "BFF_PUBLIC_ORIGIN",
+          "BFF_SESSION_COOKIE_NAME",
+          "BFF_SESSION_COOKIE_SECURE",
+          "CSRF_EXTRA_ORIGINS",
+          "EHMS_BASE_URL",
+          "IAM_BASE_URL",
+          "IAM_PORT",
+          "PSMS_API_BASE_URL",
+          "PSMS_FE_BASE_URL",
+          "PYTHONPATH",
+          "SCS_API_BASE_URL",
+          "SCS_FE_BASE_URL",
+          "SSO_APPLICATIONS_FILE",
+          "SYS_PORT",
+          "WMS_BASE_URL"
+        ]
+      }
+    ],
+    "nonTmpVolumes": [
+      {
+        "name": "frontend",
+        "configMap": {
+          "name": "sso-portal-frontend"
+        }
+      },
+      {
+        "name": "launcher",
+        "configMap": {
+          "name": "sso-portal-launcher"
+        }
+      },
+      {
+        "name": "registry",
+        "secret": {
+          "secretName": "sso-central-portal-registry"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "Deployment",
+    "name": "sso-edge-dts",
+    "containers": [
+      {
+        "name": "api",
+        "command": [
+          "/usr/bin/python3",
+          "/app_sso/dts_readonly_server.py"
+        ],
+        "volumeMounts": [
+          {
+            "mountPath": "/app_sso",
+            "name": "sso-code",
+            "readOnly": true
+          }
+        ],
+        "envNames": [
+          "DTS_BIND",
+          "DTS_INBOX_DB",
+          "DTS_PORT",
+          "DTS_SSO_IAM_BASE_URL",
+          "DTS_SSO_SERVICE_TOKEN",
+          "PYTHONPATH"
+        ]
+      },
+      {
+        "name": "edge",
+        "command": [
+          "python3",
+          "/etc/sso-launcher/start_edge.py"
+        ],
+        "volumeMounts": [
+          {
+            "mountPath": "/etc/edge",
+            "name": "edgecfg",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/sso-launcher",
+            "name": "launcher",
+            "readOnly": true
+          }
+        ],
+        "envNames": [
+          "PYTHONPATH",
+          "SSO_EDGE_CONFIG"
+        ]
+      }
+    ],
+    "nonTmpVolumes": [
+      {
+        "name": "sso-code",
+        "configMap": {
+          "name": "dts-sso-gateway-code"
+        }
+      },
+      {
+        "name": "edgecfg",
+        "secret": {
+          "secretName": "sso-edge-dts-runtime"
+        }
+      },
+      {
+        "name": "launcher",
+        "configMap": {
+          "name": "sso-portal-launcher"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "Deployment",
+    "name": "sso-edge-iam",
+    "containers": [
+      {
+        "name": "edge",
+        "command": [
+          "python3",
+          "/etc/sso-launcher/start_edge.py"
+        ],
+        "volumeMounts": [
+          {
+            "mountPath": "/etc/edge",
+            "name": "edgecfg",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/sso-launcher",
+            "name": "launcher",
+            "readOnly": true
+          }
+        ],
+        "envNames": [
+          "PYTHONPATH",
+          "SSO_EDGE_CONFIG"
+        ]
+      }
+    ],
+    "nonTmpVolumes": [
+      {
+        "name": "edgecfg",
+        "secret": {
+          "secretName": "sso-edge-iam-runtime"
+        }
+      },
+      {
+        "name": "launcher",
+        "configMap": {
+          "name": "sso-portal-launcher"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "Deployment",
+    "name": "sso-edge-scs",
+    "containers": [
+      {
+        "name": "edge",
+        "command": [
+          "python3",
+          "/etc/sso-launcher/start_edge.py"
+        ],
+        "volumeMounts": [
+          {
+            "mountPath": "/etc/edge",
+            "name": "edgecfg",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/sso-launcher",
+            "name": "launcher",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/app/cross_domain_sso.py",
+            "name": "sso-deep-link-code",
+            "readOnly": true,
+            "subPath": "cross_domain_sso.py"
+          }
+        ],
+        "envNames": [
+          "PYTHONPATH",
+          "SSO_EDGE_CONFIG"
+        ]
+      }
+    ],
+    "nonTmpVolumes": [
+      {
+        "name": "edgecfg",
+        "secret": {
+          "secretName": "sso-edge-scs-runtime"
+        }
+      },
+      {
+        "name": "launcher",
+        "configMap": {
+          "name": "sso-portal-launcher"
+        }
+      },
+      {
+        "name": "sso-deep-link-code",
+        "configMap": {
+          "name": "sso-cross-domain-deep-link"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "Deployment",
+    "name": "sso-edge-sys",
+    "containers": [
+      {
+        "name": "edge",
+        "command": [
+          "python3",
+          "/etc/sso-launcher/start_edge.py"
+        ],
+        "volumeMounts": [
+          {
+            "mountPath": "/etc/edge",
+            "name": "edgecfg",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/sso-launcher",
+            "name": "launcher",
+            "readOnly": true
+          }
+        ],
+        "envNames": [
+          "PYTHONPATH",
+          "SSO_EDGE_CONFIG"
+        ]
+      }
+    ],
+    "nonTmpVolumes": [
+      {
+        "name": "edgecfg",
+        "secret": {
+          "secretName": "sso-edge-sys-runtime"
+        }
+      },
+      {
+        "name": "launcher",
+        "configMap": {
+          "name": "sso-portal-launcher"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "Deployment",
+    "name": "sso-edge-wms",
+    "containers": [
+      {
+        "name": "edge",
+        "command": [
+          "python3",
+          "/etc/sso-launcher/start_edge.py"
+        ],
+        "volumeMounts": [
+          {
+            "mountPath": "/etc/edge",
+            "name": "edgecfg",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/etc/sso-launcher",
+            "name": "launcher",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/app/cross_domain_sso.py",
+            "name": "sso-deep-link-code",
+            "readOnly": true,
+            "subPath": "cross_domain_sso.py"
+          }
+        ],
+        "envNames": [
+          "PYTHONPATH",
+          "SSO_EDGE_CONFIG"
+        ]
+      }
+    ],
+    "nonTmpVolumes": [
+      {
+        "name": "edgecfg",
+        "secret": {
+          "secretName": "sso-edge-wms-runtime"
+        }
+      },
+      {
+        "name": "launcher",
+        "configMap": {
+          "name": "sso-portal-launcher"
+        }
+      },
+      {
+        "name": "sso-deep-link-code",
+        "configMap": {
+          "name": "sso-cross-domain-deep-link"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "StatefulSet",
+    "name": "dts-api",
+    "container": "api",
+    "command": [
+      "/usr/bin/python3",
+      "/app_sso/dts_readonly_server.py"
+    ],
+    "volumeMounts": [
+      {
+        "mountPath": "/inbox",
+        "name": "inbox",
+        "readOnly": true
+      },
+      {
+        "mountPath": "/app_sso",
+        "name": "sso-code",
+        "readOnly": true
+      }
+    ],
+    "envNames": [
+      "DTS_BIND",
+      "DTS_COORDINATE_VERSION",
+      "DTS_INBOX_DB",
+      "DTS_PORT",
+      "DTS_SCS_INBOUND_SERVICE_TOKEN",
+      "DTS_SSO_IAM_BASE_URL",
+      "DTS_SSO_SERVICE_TOKEN",
+      "DTS_UPSTREAM_SCS",
+      "DTS_UPSTREAM_WMS",
+      "EHMS_BASE_URL",
+      "IAM_BASE_URL",
+      "PORTAL_BASE_URL",
+      "PSMS_BASE_URL",
+      "PYTHONPATH",
+      "SCS_BASE_URL",
+      "WMS_BALANCES_API_PATH",
+      "WMS_BASE_URL",
+      "WMS_DTS_READONLY_TOKEN"
+    ]
+  },
+  {
+    "kind": "StatefulSet",
+    "name": "dts-api",
+    "volumes_non_tmp": [
+      {
+        "name": "sso-code",
+        "configMap": {
+          "name": "dts-sso-gateway-code"
+        }
+      }
+    ],
+    "podManagementPolicy": "Parallel"
+  }
+]

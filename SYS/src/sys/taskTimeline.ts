@@ -1,0 +1,80 @@
+/**
+ * TaskID 任务追溯与 DTS 三维回放深链工具（纯函数，无框架依赖，可单测）
+ */
+import type { TaskEventItem, TaskSummaryItem } from './types'
+
+export function isValidTaskIdInput(raw: string): boolean {
+  const v = (raw || '').trim()
+  return /^[A-Za-z0-9_.:\-]{1,128}$/.test(v)
+}
+
+/**
+ * 构建跳转 DTS 三维回放的统一 SSO 免登地址：
+ * 走 https://dts.bpoc.internal/sso/start?page=DTS:home&next=/dts/?taskId=...&replay=1&projectId=...
+ * 遵循 cross_domain_sso.py deep_link_next 安全约束（同源相对路径、禁止 token/ticket/password/session 参数）。
+ */
+export function buildDtsReplaySsoUrl(taskId: string, projectId?: string, dtsOrigin = 'https://dts.bpoc.internal'): string {
+  const nextParams = new URLSearchParams()
+  nextParams.set('taskId', taskId.trim())
+  nextParams.set('replay', '1')
+  if (projectId && projectId.trim()) nextParams.set('projectId', projectId.trim())
+  const next = `/dts/?${nextParams.toString()}`
+
+  const params = new URLSearchParams()
+  params.set('page', 'DTS:home')
+  params.set('next', next)
+  const origin = (dtsOrigin || 'https://dts.bpoc.internal').replace(/\/+$/, '')
+  return `${origin}/sso/start?${params.toString()}`
+}
+
+export interface TimelineStageGroup {
+  key: string
+  title: string
+  subsystemCode: string
+  items: TaskEventItem[]
+}
+
+export function groupTimelineByStage(items: TaskEventItem[]): TimelineStageGroup[] {
+  const groups: TimelineStageGroup[] = []
+  let cur: TimelineStageGroup | null = null
+  for (const it of items || []) {
+    const sub = it.subsystemCode || 'UNKNOWN'
+    if (!cur || cur.subsystemCode !== sub) {
+      cur = { key: `${sub}-${groups.length}`, title: `${sub} · 业务操作`, subsystemCode: sub, items: [] }
+      groups.push(cur)
+    }
+    cur.items.push(it)
+  }
+  return groups
+}
+
+export function hasExceptionStep(items: Array<Pick<TaskEventItem, 'statusCode' | 'actionType'>>): boolean {
+  return (items || []).some((x) => x.statusCode === 'EXCEPTION' || x.actionType === 'EXCEPTION')
+}
+
+export function summarizeStepTagType(it: Pick<TaskEventItem, 'statusCode' | 'actionType'>): 'success' | 'danger' | 'info' | 'warning' | 'primary' {
+  if (it.statusCode === 'EXCEPTION' || it.actionType === 'EXCEPTION') return 'danger'
+  if (it.actionType === 'CLICK') return 'info'
+  if (it.actionType === 'AUTH') return 'primary'
+  return 'success'
+}
+
+export function computeTotalDurationMs(items: Array<Pick<TaskEventItem, 'eventTime'>>): number {
+  if (!items || items.length === 0) return 0
+  const first = new Date(items[0].eventTime).getTime()
+  const last = new Date(items[items.length - 1].eventTime).getTime()
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return 0
+  return last - first
+}
+
+export function actionTypeLabel(t: string): string {
+  switch (t) {
+    case 'BIZ_STEP': return '业务步骤'
+    case 'CLICK': return '界面点击'
+    case 'EXCEPTION': return '异常告警'
+    case 'AUTH': return '权限认证'
+    default: return t || '-'
+  }
+}
+
+export type { TaskEventItem, TaskSummaryItem }

@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "labels": {
+      "app": "sys",
+      "managed-by": "leiwen-dts-replay-20261225"
+    },
+    "name": "dts-sys-local",
+    "namespace": "bpoc-cloud"
+  },
+  "spec": {
+    "internalTrafficPolicy": "Local",
+    "ipFamilies": [
+      "IPv4"
+    ],
+    "ipFamilyPolicy": "SingleStack",
+    "ports": [
+      {
+        "name": "http",
+        "port": 20982,
+        "protocol": "TCP",
+        "targetPort": 20982
+      }
+    ],
+    "selector": {
+      "app": "sys"
+    },
+    "sessionAffinity": "None",
+    "type": "ClusterIP"
+  }
+}

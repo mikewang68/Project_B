@@ -1,0 +1,91 @@
+/**
+ * SYS 五大业务系统统一参数配置前端分类与模板契约单测（TDD）
+ * 运行：node --test tests/configGrouping.test.mjs
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  CONFIG_TABS,
+  classifyConfigTab,
+  filterConfigsForTab,
+  isLongTextConfig,
+  numberBoundsForConfig,
+  PRESET_TEMPLATES_BY_TAB,
+} from '../src/sys/configGrouping.ts'
+
+function c(key, group, type = 'string', value = '1') {
+  return {
+    id: 'cfg-' + key,
+    key,
+    label: key,
+    group,
+    value,
+    type,
+    scopeKind: 'GLOBAL',
+    editable: 1,
+  }
+}
+
+test('分类 Tab 覆盖五大业务系统（WMS/SCS/PSMS/EHMS/DTS）+ 视频监控 + 大模型 + 平台基础', () => {
+  const values = CONFIG_TABS.map((t) => t.value)
+  for (const v of ['ALL', 'WMS', 'SCS', 'PSMS', 'EHMS', 'DTS', 'VIDEO', 'AI', 'PLATFORM']) {
+    assert.ok(values.includes(v), `缺少 Tab: ${v}`)
+  }
+})
+
+test('参数键与分组正确归入对应子系统 Tab，各子系统互不串台', () => {
+  assert.equal(classifyConfigTab(c('wms.steel.spanCount', '仓储参数(WMS)')), 'WMS')
+  assert.equal(classifyConfigTab(c('scs.alarm.pushMinLevel', '安全参数(SCS)', 'select', 'WARNING')), 'SCS')
+  assert.equal(classifyConfigTab(c('ehms.check.cycleDays', '设备参数(EHMS)', 'number', '7')), 'EHMS')
+  assert.equal(classifyConfigTab(c('psms.plan.batchSize', '工艺参数(PSMS)', 'number', '4')), 'PSMS')
+  assert.equal(classifyConfigTab(c('dts.realtime.pollIntervalMs', '孪生参数(DTS)', 'number', '5000')), 'DTS')
+  assert.equal(classifyConfigTab(c('video.stream.subBitrateMbps', '视频监控参数(VIDEO)', 'number', '2')), 'VIDEO')
+  assert.equal(classifyConfigTab(c('ai.llm.temperature', '大模型参数(AI)', 'number', '0.2')), 'AI')
+  assert.equal(classifyConfigTab(c('security.pwdMinLen', '安全策略', 'number', '8')), 'PLATFORM')
+  assert.equal(classifyConfigTab(c('monitor.heartbeat.intervalMs', '运行监测', 'number', '5000')), 'PLATFORM')
+  assert.equal(classifyConfigTab(c('sys.name', '基础设置', 'string', '智慧平台')), 'PLATFORM')
+})
+
+test('filterConfigsForTab 按 Tab 精准过滤，ALL 返回全部', () => {
+  const items = [
+    c('wms.steel.spanCount', '仓储参数(WMS)', 'number', '13'),
+    c('scs.alarm.pushMinLevel', '安全参数(SCS)', 'select', 'WARNING'),
+    c('ai.llm.model', '大模型参数(AI)'),
+  ]
+  assert.equal(filterConfigsForTab(items, 'ALL').length, 3)
+  assert.equal(filterConfigsForTab(items, 'WMS').length, 1)
+  assert.equal(filterConfigsForTab(items, 'WMS')[0].key, 'wms.steel.spanCount')
+  assert.equal(filterConfigsForTab(items, 'SCS').length, 1)
+  assert.equal(filterConfigsForTab(items, 'AI').length, 1)
+})
+
+test('五大业务系统预置模板齐全（含默认 23 项中各系统专属项），且不含明文密码/apiKey 键', () => {
+  for (const tab of ['WMS', 'SCS', 'DTS', 'AI', 'VIDEO']) {
+    const tpl = PRESET_TEMPLATES_BY_TAB[tab]
+    assert.ok(Array.isArray(tpl) && tpl.length >= 1, `${tab} 缺少预置模板`)
+    for (const item of tpl) {
+      assert.ok(!/password/i.test(item.key), `禁止预置密码键 ${item.key}`)
+      assert.ok(!/apiKey$/i.test(item.key), `禁止预置 apiKey 本体键 ${item.key}`)
+      assert.ok(item.group && item.label && item.key && item.value !== '')
+    }
+  }
+})
+
+test('长文本提示词判定与数值范围约束元数据合理', () => {
+  assert.equal(isLongTextConfig(c('ai.llm.systemPrompt', '大模型参数(AI)', 'string', '你是助手')), true)
+  assert.equal(isLongTextConfig(c('custom.promptTemplate', '大模型参数(AI)', 'textarea', '模板')), true)
+  assert.equal(isLongTextConfig(c('wms.steel.spanCount', '仓储参数(WMS)', 'number', '13')), false)
+
+  const spanBounds = numberBoundsForConfig(c('wms.steel.spanCount', '仓储参数(WMS)', 'number', '13'))
+  assert.equal(spanBounds.min, 1)
+  assert.ok(spanBounds.max >= 15)
+  assert.equal(spanBounds.precision, 0)
+
+  const slotsBounds = numberBoundsForConfig(c('wms.steel.slotsPerSpan', '仓储参数(WMS)', 'number', '10'))
+  assert.equal(slotsBounds.min, 1)
+
+  const tempBounds = numberBoundsForConfig(c('ai.llm.temperature', '大模型参数(AI)', 'number', '0.2'))
+  assert.equal(tempBounds.min, 0)
+  assert.equal(tempBounds.max, 2)
+})
