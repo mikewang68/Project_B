@@ -41,6 +41,9 @@ CRANE_DIR = {0: "停止", 1: "向东", 2: "向西"}
 # 本文件保持单文件可拷贝，站场窗口的常量抄自 common/site_window.py，由 verify/test_site_window.py 对账。
 CRANE_RAIL_X0, CRANE_RAIL_X1, CRANE_RAIL_Y = 3511.65, 4074.65, 1648.045
 SITE_X_MIN, SITE_Y_MAX, SITE_WIDTH, SITE_HEIGHT = 3300.0, 1890.0, 1330.0, 420.0
+# CAD-ZSB-V1.1 命名锚点：tipper-unit-02 / main-road-silo
+TIPPER_ANCHOR_XY = (41.732, 86.5)
+VEH08_ANCHOR_XY = (52.0, 65.1)
 _crane = {"x": (CRANE_RAIL_X0 + CRANE_RAIL_X1) / 2.0, "t": None}
 TIPPER_STAGE = {0: "待机", 1: "箱体就位", 2: "举升中", 3: "倾卸中", 4: "回落", 5: "故障"}
 HEALTH_TEXT = {0: "正常", 1: "数据异常", 2: "数据中断"}
@@ -151,9 +154,50 @@ def tipper_state(host: str, port: int, latency_ms: int) -> dict:
         "status": TIPPER_STAGE.get(stage, "未知"),
         "speed": 0.0,
         "direction": "固定工位",
+        "x": TIPPER_ANCHOR_XY[0],
+        "y": TIPPER_ANCHOR_XY[1],
         "controlStatus": "PLC 联锁可用" if interlock else "PLC 联锁不可用",
         "communication": f"在线 · {latency_ms}ms",
         "radarStatus": HEALTH_TEXT.get(health, "数据异常"),
+    }
+
+
+def veh07_state(reading: dict) -> dict:
+    """转运车 VEH-07 沿 TIP-02 正北进料通道行驶，位置与雷达测距严格一致。"""
+    dist_m = max(3.0, min(60.0, float(reading.get("distance", 12.0))))
+    rel_speed = float(reading.get("relSpeed") or 0.0)
+    tip_x_m = SITE_X_MIN + TIPPER_ANCHOR_XY[0] / 100.0 * SITE_WIDTH
+    tip_y_m = SITE_Y_MAX - TIPPER_ANCHOR_XY[1] / 100.0 * SITE_HEIGHT
+    x_pct, y_pct = to_percent(tip_x_m, tip_y_m + dist_m)
+    moving = abs(rel_speed) > 0.05
+    direction = "正南" if rel_speed > 0.05 else ("正北" if rel_speed < -0.05 else "停止")
+    health = str(reading.get("health", "NORMAL")).upper()
+    radar_status = "数据中断" if health in ("DOWN", "RADAR_DOWN") else ("数据异常" if health in ("DEGRADED", "UNCERTAIN") else "正常")
+    return {
+        "code": "VEH-07",
+        "status": "运行中" if moving else "待机",
+        "speed": round(abs(rel_speed) * 3.6, 2),
+        "direction": direction,
+        "x": round(x_pct, 3),
+        "y": round(y_pct, 3),
+        "controlStatus": "自动控制可用",
+        "communication": "在线",
+        "radarStatus": radar_status,
+    }
+
+
+def veh08_state() -> dict:
+    """转运车 VEH-08 在主干道待命锚点（避免坐标为 NULL 落到左上角原点）。"""
+    return {
+        "code": "VEH-08",
+        "status": "待机",
+        "speed": 0.0,
+        "direction": "正东",
+        "x": VEH08_ANCHOR_XY[0],
+        "y": VEH08_ANCHOR_XY[1],
+        "controlStatus": "自动控制可用",
+        "communication": "在线",
+        "radarStatus": "正常",
     }
 
 
@@ -269,6 +313,7 @@ def main():
                 devices.append(fn(host, port, int((time.time() - t0) * 1000) or 1))
             except Exception as e:
                 errors.append(f"{code}: {e}")
+        devices.append(veh08_state())
         for code, fn, host, port in (("LOADING-A", limit_switch_state, sh, int(sp)),
                                      ("LOADING-B", position_sensor_state, ph, int(pp))):
             try:
@@ -285,13 +330,19 @@ def main():
 
         ok = True
         if readings:
+            for r in readings:
+                if r.get("pairDevice") == "VEH-07":
+                    devices.append(veh07_state(r))
             status, text = push(a.scs, radar_api_key, "/api/v1/ingest/radar",
                                 {"source": "device-sim/bridge", "readings": readings}, radar_source_id)
             print(f"[bridge] push {len(readings)} radar  -> HTTP {status} {text[:120]}")
             ok = ok and status == 200
         if devices:
-            status, text = push(a.scs, legacy_api_key, "/api/v1/ingest/device-state",
-                                {"source": "device-sim/bridge", "devices": devices})
+            # 防碰撞设备台账在启用命名来源后归属该来源（带 project/region 戳的行拒绝 legacy key 写入）
+            dev_key = radar_api_key if radar_source_id else legacy_api_key
+            dev_src = radar_source_id
+            status, text = push(a.scs, dev_key, "/api/v1/ingest/device-state",
+                                {"source": "device-sim/bridge", "devices": devices}, dev_src)
             print(f"[bridge] push {len(devices)} device(s) -> HTTP {status} {text[:120]}")
             ok = ok and status == 200
         if zones:

@@ -11,6 +11,7 @@ Modbus TCP slave，寄存器语义见 docs/02-毫米波测距雷达资料卡.md�
 from __future__ import annotations
 
 import argparse
+import math
 import struct
 import sys
 import threading
@@ -29,7 +30,7 @@ REG_SCENARIO = 0x0100
 
 HEALTH_NORMAL, HEALTH_DEGRADED, HEALTH_DOWN = 0, 1, 2
 
-SCENARIOS = ["approach", "recede", "static", "blind", "fault"]
+SCENARIOS = ["approach", "recede", "static", "patrol", "blind", "fault"]
 
 
 class RadarSim:
@@ -61,6 +62,20 @@ class RadarSim:
             v, strength, health = -40, 280, HEALTH_NORMAL
         elif s == "static":
             d, v, strength, health = 8.0, 0, 320, HEALTH_NORMAL
+        elif s == "patrol":
+            # 40s 平滑巡逻周期：0-20s 9.6->6.6m 持续接近预警，20-30s 退离到 15.2m 安全，30-40s 接近回 9.6m
+            # 全程最低 6.6m，高于 6m 严重线与 5.4m 规则阈值，不触发严重碰撞告警
+            u = t % 40.0
+            if u < 20.0:
+                d = 8.1 + 1.5 * math.cos(math.pi * u / 20.0)
+                dd_dt = -1.5 * (math.pi / 20.0) * math.sin(math.pi * u / 20.0)
+            elif u < 30.0:
+                d = 10.9 - 4.3 * math.cos(math.pi * (u - 20.0) / 10.0)
+                dd_dt = 4.3 * (math.pi / 10.0) * math.sin(math.pi * (u - 20.0) / 10.0)
+            else:
+                d = 12.4 + 2.8 * math.cos(math.pi * (u - 30.0) / 10.0)
+                dd_dt = -2.8 * (math.pi / 10.0) * math.sin(math.pi * (u - 30.0) / 10.0)
+            v, strength, health = int(round(-dd_dt * 100)), 320, HEALTH_NORMAL
         elif s == "blind":
             d, v, strength, health = 181.0, 0, 35, HEALTH_DEGRADED  # 强度<40：超量程
         else:  # fault
