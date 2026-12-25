@@ -4,8 +4,10 @@ import com.bproject.safety.common.realtime.LiveEvent;
 import com.bproject.safety.common.realtime.LiveEventGate;
 import com.bproject.safety.common.realtime.LiveEventTypes;
 import com.bproject.safety.common.realtime.WebSocketSessionRegistry;
+import com.bproject.safety.infrastructure.mqtt.CorefluxMqttGateway;
 import com.bproject.safety.module.ai.model.DemoAiEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -13,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 
@@ -30,13 +34,22 @@ public class WebSocketAiChangeNotifier implements AiChangeNotifier {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final LiveEventGate gate;
+    @Nullable
+    private final CorefluxMqttGateway mqttGateway;
 
     public WebSocketAiChangeNotifier(WebSocketSessionRegistry registry, ObjectMapper objectMapper, Clock clock,
                                      LiveEventGate gate) {
+        this(registry, objectMapper, clock, gate, null);
+    }
+
+    @Autowired
+    public WebSocketAiChangeNotifier(WebSocketSessionRegistry registry, ObjectMapper objectMapper, Clock clock,
+                                     LiveEventGate gate, @Nullable CorefluxMqttGateway mqttGateway) {
         this.registry = registry;
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.gate = gate;
+        this.mqttGateway = mqttGateway;
     }
 
     @Override
@@ -65,12 +78,36 @@ public class WebSocketAiChangeNotifier implements AiChangeNotifier {
                     data.put("linkedAlertId", after.linkedAlertId);
                 }
                 LiveEvent event = LiveEvent.of(type, OffsetDateTime.now(clock.withZone(ZONE)).toString(), null, data);
-                registry.broadcast(new TextMessage(objectMapper.writeValueAsString(event)));
+                String json = objectMapper.writeValueAsString(event);
+                registry.broadcast(new TextMessage(json));
+                relayToCoreflux(event.eventId(), json);
             } catch (RuntimeException ex) {
                 log.warn("publish ai live event failed op={} id={}: {}", op, after.id, ex.getMessage());
             } catch (Exception ex) {
                 log.warn("serialize ai live event failed op={} id={}: {}", op, after.id, ex.getMessage());
             }
         });
+    }
+
+    private void relayToCoreflux(@Nullable String eventId, String liveEventJson) {
+        if (mqttGateway == null || !mqttGateway.isEnabled() || !mqttGateway.properties().liveBroadcastEnabled()) {
+            return;
+        }
+        try {
+            Map<String, Object> env = new LinkedHashMap<>();
+            env.put("originClientId", mqttGateway.clientId());
+            if (eventId != null && !eventId.isBlank()) {
+                env.put("eventId", eventId);
+            }
+            env.put("payload", liveEventJson);
+            String envelope = objectMapper.writeValueAsString(env);
+            mqttGateway.publish(
+                    mqttGateway.properties().liveBroadcastTopic(),
+                    envelope.getBytes(StandardCharsets.UTF_8),
+                    0,
+                    false);
+        } catch (Exception ex) {
+            log.debug("relay ai live event to Coreflux MQTT failed: {}", ex.getMessage());
+        }
     }
 }

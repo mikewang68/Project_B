@@ -5,11 +5,13 @@ import com.bproject.safety.common.realtime.LiveEventGate;
 import com.bproject.safety.common.realtime.LiveEventTypes;
 import com.bproject.safety.common.realtime.WebSocketSessionRegistry;
 import com.bproject.safety.config.ScsCentralScope;
+import com.bproject.safety.infrastructure.mqtt.CorefluxMqttGateway;
 import com.bproject.safety.module.alert.model.DemoAlert;
 import com.bproject.safety.module.alert.service.AlertChangeNotifier;
 import com.bproject.safety.module.platform.AlertLevelCompat;
 import com.bproject.safety.module.platform.SysEffectiveConfigClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -18,6 +20,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 
@@ -37,15 +40,24 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final LiveEventGate gate;
+    @Nullable
+    private final CorefluxMqttGateway mqttGateway;
     @Autowired(required = false)
     private SysEffectiveConfigClient sysEffectiveConfigClient;
 
     public WebSocketAlertChangeNotifier(WebSocketSessionRegistry registry, ObjectMapper objectMapper, Clock clock,
                                         LiveEventGate gate) {
+        this(registry, objectMapper, clock, gate, null);
+    }
+
+    @Autowired
+    public WebSocketAlertChangeNotifier(WebSocketSessionRegistry registry, ObjectMapper objectMapper, Clock clock,
+                                        LiveEventGate gate, @Nullable CorefluxMqttGateway mqttGateway) {
         this.registry = registry;
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.gate = gate;
+        this.mqttGateway = mqttGateway;
     }
 
     @Override
@@ -91,8 +103,10 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
                     data.put("mobileStage", after.mobileStage);
                 }
                 LiveEvent event = LiveEvent.of(type, OffsetDateTime.now(clock.withZone(ZONE)).toString(), null, data);
+                String json = objectMapper.writeValueAsString(event);
                 long pushStartMs = System.currentTimeMillis();
-                registry.broadcast(new TextMessage(objectMapper.writeValueAsString(event)));
+                registry.broadcast(new TextMessage(json));
+                relayToCoreflux(event.eventId(), json);
                 long pushEndMs = System.currentTimeMillis();
                 perfLog.info("op=alert.push traceId={} alertId={} eventType={} occurredMs={} startMs={} endMs={} durationMs={} fromOccurredMs={} online={}",
                         traceId, after.id, type, occurredMs, pushStartMs, pushEndMs,
@@ -104,6 +118,28 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
                 log.warn("serialize alert live event failed op={} id={}: {}", op, after.id, ex.getMessage());
             }
         });
+    }
+
+    private void relayToCoreflux(@Nullable String eventId, String liveEventJson) {
+        if (mqttGateway == null || !mqttGateway.isEnabled() || !mqttGateway.properties().liveBroadcastEnabled()) {
+            return;
+        }
+        try {
+            Map<String, Object> env = new LinkedHashMap<>();
+            env.put("originClientId", mqttGateway.clientId());
+            if (eventId != null && !eventId.isBlank()) {
+                env.put("eventId", eventId);
+            }
+            env.put("payload", liveEventJson);
+            String envelope = objectMapper.writeValueAsString(env);
+            mqttGateway.publish(
+                    mqttGateway.properties().liveBroadcastTopic(),
+                    envelope.getBytes(StandardCharsets.UTF_8),
+                    0,
+                    false);
+        } catch (Exception ex) {
+            log.debug("relay alert live event to Coreflux MQTT failed: {}", ex.getMessage());
+        }
     }
 
     /** 后端内部操作名 → 对外 LiveEvent.type */

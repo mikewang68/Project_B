@@ -96,4 +96,38 @@ class LiveEventGateTransactionTest {
         gate.emit(counter::incrementAndGet);
         assertThat(counter.get()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("未开启 buffer 但处于活跃事务：emit 自动延迟到 afterCommit 触发（提交前不发、提交后触发）")
+    void testUnbufferedEmitInTransactionDefersUntilAfterCommit() {
+        AtomicInteger counter = new AtomicInteger(0);
+
+        transactionTemplate.execute(status -> {
+            gate.emit(counter::incrementAndGet);
+            // 事务尚未提交，严禁提前广播（防止 2-Pod 对端副本查不到未提交新行）
+            assertThat(counter.get()).isZero();
+            return null;
+        });
+
+        // 事务提交后自动触发
+        assertThat(counter.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("未开启 buffer 但处于活跃事务：事务回滚时 emit 自动丢弃，绝不产生幽灵广播")
+    void testUnbufferedEmitInRolledBackTransactionDiscardsBroadcast() {
+        AtomicBoolean eventFired = new AtomicBoolean(false);
+
+        try {
+            transactionTemplate.execute(status -> {
+                gate.emit(() -> eventFired.set(true));
+                assertThat(eventFired.get()).isFalse();
+                throw new RuntimeException("Simulated rollback without explicit gate.buffer");
+            });
+        } catch (RuntimeException ignored) {
+            // Expected
+        }
+
+        assertThat(eventFired.get()).isFalse();
+    }
 }

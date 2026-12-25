@@ -29,12 +29,21 @@ public class DomainLivePublisher {
     private static final Logger log = LoggerFactory.getLogger(DomainLivePublisher.class);
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
+    private static final int MAX_RECENT_EVENT_IDS = 2048;
+
     private final WebSocketSessionRegistry registry;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final LiveEventGate gate;
     @Nullable
     private final CorefluxMqttGateway mqttGateway;
+    private final java.util.Set<String> seenRemoteEventKeys = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new java.util.LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > MAX_RECENT_EVENT_IDS;
+                }
+            }));
 
     public DomainLivePublisher(WebSocketSessionRegistry registry, ObjectMapper objectMapper, Clock clock,
                                LiveEventGate gate) {
@@ -68,21 +77,25 @@ public class DomainLivePublisher {
                 LiveEvent event = LiveEvent.of(type, ts, null, data);
                 String json = objectMapper.writeValueAsString(event);
                 registry.broadcast(new TextMessage(json));
-                relayToCoreflux(json);
+                relayToCoreflux(event.eventId(), json);
             } catch (Exception ex) {
                 log.warn("publish domain live event failed type={}: {}", type, ex.getMessage());
             }
         });
     }
 
-    private void relayToCoreflux(String liveEventJson) {
+    public void relayToCoreflux(@Nullable String eventId, String liveEventJson) {
         if (mqttGateway == null || !mqttGateway.isEnabled() || !mqttGateway.properties().liveBroadcastEnabled()) {
             return;
         }
         try {
-            String envelope = objectMapper.writeValueAsString(Map.of(
-                    "originClientId", mqttGateway.clientId(),
-                    "payload", liveEventJson));
+            Map<String, Object> env = new java.util.LinkedHashMap<>();
+            env.put("originClientId", mqttGateway.clientId());
+            if (eventId != null && !eventId.isBlank()) {
+                env.put("eventId", eventId);
+            }
+            env.put("payload", liveEventJson);
+            String envelope = objectMapper.writeValueAsString(env);
             mqttGateway.publish(
                     mqttGateway.properties().liveBroadcastTopic(),
                     envelope.getBytes(StandardCharsets.UTF_8),
@@ -104,9 +117,20 @@ public class DomainLivePublisher {
                 return;
             }
             String payload = node.path("payload").asText("");
-            if (!payload.isBlank()) {
-                registry.broadcast(new TextMessage(payload));
+            if (payload.isBlank()) {
+                return;
             }
+            String eventId = node.path("eventId").asText("");
+            if (eventId.isBlank()) {
+                try {
+                    eventId = objectMapper.readTree(payload).path("eventId").asText("");
+                } catch (Exception ignored) {
+                }
+            }
+            if (!eventId.isBlank() && !seenRemoteEventKeys.add(origin + ":" + eventId)) {
+                return;
+            }
+            registry.broadcast(new TextMessage(payload));
         } catch (Exception ex) {
             log.debug("ignore malformed Coreflux live broadcast on {}: {}", topic, ex.getMessage());
         }

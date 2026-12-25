@@ -27,8 +27,8 @@ public class ScopedLiveEventPolicy {
     if(type.startsWith("alert."))return List.of(new View("SCS:alarms","safety:module:alert:view"),new View("SCS:mobile-alerts","safety:mobile:view"),new View("SCS:mobile-home","safety:mobile:view"),new View("SCS:overview","safety:home:map:view"),new View("SCS:safety-screen","safety:screen:view"),new View("SCS:analytics","safety:module:stat:view"));
     if(type.startsWith("ai."))return List.of(new View("SCS:ai","safety:module:ai:view"));
     if(type.startsWith("person."))return List.of(new View("SCS:people","safety:person:map:view"),new View("SCS:overview","safety:home:map:view"),new View("SCS:safety-screen","safety:screen:view"));
-    if(type.startsWith("fence."))return List.of(new View("SCS:fences","safety:fence:list:view"));
-    if(type.startsWith("collision."))return List.of(new View("SCS:devices","safety:module:collision:view"));
+    if(type.startsWith("fence."))return List.of(new View("SCS:fences","safety:fence:list:view"),new View("SCS:overview","safety:home:map:view"),new View("SCS:safety-screen","safety:screen:view"));
+    if(type.startsWith("collision."))return List.of(new View("SCS:devices","safety:module:collision:view"),new View("SCS:overview","safety:home:map:view"),new View("SCS:safety-screen","safety:screen:view"));
     if(type.startsWith("rule."))return List.of(new View("SCS:rules","safety:module:rule:view"));
     if(type.startsWith("ops.")||type.startsWith("interlock."))return List.of(new View("SCS:operations","safety:module:ops:view"));
     if(type.startsWith("zone."))return List.of(new View("SCS:overview","safety:home:map:view"),new View("SCS:people","safety:person:map:view"),new View("SCS:safety-screen","safety:screen:view"));
@@ -60,15 +60,22 @@ public class ScopedLiveEventPolicy {
     if(type.startsWith("alert.")){table="safety_alert";key="alert_no";fields=List.of("alertId");}
     else if(type.startsWith("ai.")){table="ai_event";key="event_no";fields=List.of("aiEventId");}
     else if(type.startsWith("person.")){table="safety_personnel";key="personnel_code";fields=List.of("personnelId","personnelIds","personId");}
-    else if(type.startsWith("fence.")){table="safety_fence";key="fence_code";fields=List.of("fenceId");}
+    else if(type.startsWith("fence.")){table="safety_fence";key="fence_code";fields=List.of("fenceId","fenceIds");}
     else if(type.startsWith("collision.")){table="collision_device";key="device_code";fields=List.of("deviceId","relatedDeviceId","deviceIds");}
     else if(type.startsWith("rule.")){table="safety_rule";key="rule_code";fields=List.of("ruleId");}
     else if(type.startsWith("ops.")){table="edge_node";key="node_code";fields=List.of("nodeId");}
     else if(type.startsWith("interlock.")){table="collision_device";key="device_code";fields=List.of("deviceCode","deviceCodes");}
     else if(type.startsWith("zone.")){table="safety_area";key="area_code";fields=List.of("code");}
     else return Audience.denied();
-    Set<String> ids=new LinkedHashSet<>();
-    for(String field:fields){var value=data.path(field);if(value.isArray())value.forEach(v->{if(v.isTextual())ids.add(v.asText());});else if(value.isTextual())ids.add(value.asText());}
+    Set<String> ids=extractIds(data,fields);
+    if(ids.isEmpty()&&type.startsWith("fence.")){
+      Set<String> fallbackDeviceIds=extractIds(data,List.of("deviceId","deviceIds"));
+      if(!fallbackDeviceIds.isEmpty()){
+        table="collision_device";
+        key="device_code";
+        ids=fallbackDeviceIds;
+      }
+    }
     if(ids.size()>1000||ids.stream().anyMatch(s->s.isBlank()||s.length()>128))return Audience.denied();
     if(ids.isEmpty()){
       // Some existing aggregate notifications omit identifiers. Only a trusted, single write
@@ -93,5 +100,16 @@ public class ScopedLiveEventPolicy {
       if(legacy>0)return legacy==rows.size()?Audience.verifiedLegacy():Audience.denied();
       return new Audience(scopes,false,true);
     }catch(Exception unavailable){return Audience.denied();}
+  }
+
+  private static Set<String> extractIds(JsonNode data,List<String> fields){
+    if(data==null||data.isMissingNode()||data.isNull())return Set.of();
+    Set<String> ids=new LinkedHashSet<>();
+    for(String field:fields){
+      var value=data.path(field);
+      if(value.isArray())value.forEach(v->{if(v.isTextual())ids.add(v.asText());});
+      else if(value.isTextual())ids.add(value.asText());
+    }
+    return ids;
   }
 }

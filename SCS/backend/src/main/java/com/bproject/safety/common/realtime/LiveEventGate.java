@@ -44,6 +44,7 @@ public class LiveEventGate {
 
     private final ThreadLocal<Context> contextHolder = new ThreadLocal<>();
     private final ThreadLocal<Deque<Context>> suspendedHolder = ThreadLocal.withInitial(ArrayDeque::new);
+    private final ThreadLocal<Boolean> inAfterCommit = new ThreadLocal<>();
 
     /** 当前线程是否处于缓冲区间。 */
     public boolean isBuffering() {
@@ -52,15 +53,44 @@ public class LiveEventGate {
     }
 
     /**
-     * 广播出口统一入口：缓冲时入队（不执行），否则立即执行。
+     * 广播出口统一入口：缓冲时入队（不执行）；未开启显式缓冲但当前存在活跃 Spring 事务时，
+     * 自动注册 {@code afterCommit} 延迟发送（事务回滚则丢弃），避免跨副本广播早于 DB 提交导致对端副本查不到新行；
+     * 无事务（或已处于 {@code afterCommit} 回调内）则立即执行。
      * 广播本身保持 best-effort（具体出口内部已吞掉发送异常）。
      */
     public void emit(Runnable broadcast) {
         Context ctx = contextHolder.get();
         if (ctx == null || ctx.depth <= 0) {
-            broadcast.run();
+            if (!Boolean.TRUE.equals(inAfterCommit.get())
+                    && TransactionSynchronizationManager.isSynchronizationActive()
+                    && TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        runInAfterCommit(broadcast, "deferred live event broadcast failed: {}");
+                    }
+                });
+            } else {
+                broadcast.run();
+            }
         } else if (!ctx.failed) {
             ctx.queue.add(broadcast);
+        }
+    }
+
+    private void runInAfterCommit(Runnable broadcast, String warnTemplate) {
+        boolean prev = Boolean.TRUE.equals(inAfterCommit.get());
+        inAfterCommit.set(Boolean.TRUE);
+        try {
+            broadcast.run();
+        } catch (RuntimeException ex) {
+            log.warn(warnTemplate, ex.getMessage());
+        } finally {
+            if (prev) {
+                inAfterCommit.set(Boolean.TRUE);
+            } else {
+                inAfterCommit.remove();
+            }
         }
     }
 
@@ -102,11 +132,7 @@ public class LiveEventGate {
                 if (!ctx.failed && ctx.flushed) {
                     List<Runnable> pending = new ArrayList<>(ctx.queue);
                     for (Runnable broadcast : pending) {
-                        try {
-                            broadcast.run();
-                        } catch (RuntimeException ex) {
-                            log.warn("buffered live event broadcast failed: {}", ex.getMessage());
-                        }
+                        runInAfterCommit(broadcast, "buffered live event broadcast failed: {}");
                     }
                 }
             }
