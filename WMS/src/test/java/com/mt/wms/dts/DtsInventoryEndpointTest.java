@@ -195,4 +195,34 @@ class DtsInventoryEndpointTest {
         // Piece unit without serial weight returns 0 ton (never conflates 12 bundles with 12 tons)
         assertEquals(BigDecimal.ZERO, DtsInventoryModels.toTons(new BigDecimal("12"), "捆", BigDecimal.ZERO));
     }
+
+    @Test
+    void repositoryQueryAggregatesSteelSpansByWorkAreaWithoutDuplicatingBays() {
+        String fullSql = DtsInventoryRepository.buildQuerySql(false, false, true);
+        assertTrue(fullSql.contains("WITH slot_bal AS"));
+        assertTrue(fullSql.contains("a.area_kind = 'STEEL_SPAN'"));
+        assertTrue(fullSql.contains("a.code AS location_code"));
+        assertTrue(fullSql.contains("SUM(COALESCE(l.max_weight_kg, 0))"));
+        assertTrue(fullSql.contains("GROUP BY w.id, w.code, a.id, a.code, a.status, a.updated_at"));
+        assertFalse(fullSql.contains("HAVING"));
+
+        String filteredSql = DtsInventoryRepository.buildQuerySql(true, true, false);
+        assertTrue(filteredSql.contains("w.code = :warehouseCode"));
+        assertTrue(filteredSql.contains("a.code IN (:locationCodes)"));
+        assertTrue(filteredSql.contains("NOT (COALESCE(a.area_kind, '') = 'STEEL_SPAN' AND l.code = a.code)"));
+        assertTrue(filteredSql.contains("HAVING (COALESCE(SUM(sb.available_qty), 0)"));
+
+        // Mixed steel span aggregated row maps cleanly to bay capacity and summed serial weight
+        Instant now = Instant.parse("2026-12-25T06:00:00Z");
+        var aggregatedBay = DtsInventoryModels.fromRow(
+                new DtsInventoryModels.BalanceRow("default", "REBAR-BAY-01", "STEEL_STORAGE", "ENABLED",
+                        new BigDecimal("400000"), null, "STEEL-MIX", "螺纹钢/盘条", "捆",
+                        new BigDecimal("78"), new BigDecimal("1"), new BigDecimal("2"), new BigDecimal("165797"), now),
+                "PROJECT_B", "SHEN_TIE", now);
+        assertEquals("REBAR-BAY-01", aggregatedBay.locationCode());
+        assertEquals(0, new BigDecimal("400").compareTo(aggregatedBay.capacityTon()));
+        assertEquals(0, new BigDecimal("165.797").compareTo(aggregatedBay.totalTon()));
+        assertNull(aggregatedBay.batchNo());
+        assertNull(aggregatedBay.physicalLevelM());
+    }
 }

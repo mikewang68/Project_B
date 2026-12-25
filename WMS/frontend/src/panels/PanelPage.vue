@@ -118,7 +118,7 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
       <div class="lab-actions">
         <RouterLink to="/inventory" class="el-button">库存中心</RouterLink>
         <el-button v-if="localDevices && board?.revision" @click="devices=true">设备模拟</el-button>
-        <el-button v-if="isLive && !silo && board?.revision" type="primary" plain @click="toggleDemo">{{ preview?'返回实时台账':'模拟演示' }}</el-button>
+        <el-button v-if="isLive && !silo && board?.revision" type="primary" @click="toggleDemo">{{ preview?'返回实时台账':'模拟演示' }}</el-button>
         <el-button v-if="!preview" :loading="busy" @click="refresh">刷新</el-button>
         <el-button v-if="!isLive" :disabled="!board?.revision" @click="history=true">试算记录</el-button>
         <template v-if="writable && board?.revision">
