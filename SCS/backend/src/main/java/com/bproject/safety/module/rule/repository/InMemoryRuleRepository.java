@@ -59,6 +59,17 @@ public class InMemoryRuleRepository implements RuleRepository, DemoClearableStor
     @Override
     public DemoRule save(DemoRule rule) {
         DemoRule persisted = rule.copy();
+        if (persisted.scope() == null) {
+            var ctx = com.bproject.safety.config.ScsCentralScope.current();
+            if (ctx != null && !ctx.global()
+                    && ctx.scopeMode() == com.bproject.iam.context.ScopeSql.Mode.SCOPED
+                    && ctx.activeScope() != null && ctx.activeScope().size() == 1) {
+                var tuple = ctx.activeScope().get(0);
+                persisted.projectId = tuple.projectId();
+                persisted.regionId = tuple.regionId();
+                persisted.subsystemCode = tuple.subsystemCode();
+            }
+        }
         store.put(rule.id, persisted);
         return persisted.copy();
     }

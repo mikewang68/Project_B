@@ -126,6 +126,10 @@ class PersonnelPositionStabilityTest {
         assertThat(expired.positionSource).isEqualTo("expired");
         assertThat(expired.getX()).isEqualTo(41.732);
         assertThat(expired.getY()).isEqualTo(86.5);
-        assertThat(service.get("P-1001")).isNull();
+        // P2-02：只读 overlay 不再移除过期缓存，连续两次 GET 均稳定返回 expired 而非跳变回 snapshot
+        DemoPersonnel expiredAgain = service.overlay(repository.findById("P-1001").orElseThrow());
+        assertThat(expiredAgain.positionSource).isEqualTo("expired");
+        assertThat(service.get("P-1001")).isNotNull();
+        assertThat(service.get("P-1001").x()).isEqualTo(60.0);
     }
 }

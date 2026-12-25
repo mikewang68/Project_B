@@ -107,9 +107,9 @@ class RuleModuleIntegrationTest {
     void highRiskRequiresConfirm() throws Exception {
         // RULE-DEV-003 已生效，先以新建版本方式改回草稿再提交评审；这里直接对已提交待评审的高危规则校验
         // RULE-PER-003 为待评审但非高危；改用新建高危草稿链路
-        String body = "{\"name\":\"高危停机规则\",\"category\":\"联动策略\",\"areas\":[\"全部区域\"],"
+        String body = "{\"name\":\"高危防护规则\",\"category\":\"联动策略\",\"areas\":[\"全部区域\"],"
                 + "\"risk\":\"紧急\",\"owner\":\"安全员 王建国\",\"highRisk\":true,\"submitReview\":true,"
-                + "\"params\":[{\"label\":\"设备停机\",\"value\":\"自动执行\",\"danger\":true}],\"actions\":[\"PLC 联动\"]}";
+                + "\"params\":[{\"label\":\"紧急防护通知\",\"value\":\"自动推送（非停机指令）\",\"danger\":true}],\"actions\":[\"等待本地 PLC 本体保护回执\"]}";
         String resp = mvc.perform(post("/api/v1/rules").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String id = resp.replaceAll(".*\"id\":\"(RULE-[A-Z]+-\\d+)\".*", "$1");
@@ -155,14 +155,14 @@ class RuleModuleIntegrationTest {
     }
 
     @Test
-    @DisplayName("仿真：距离 2.8m + 晴 → 紧急风险并建议设备停机")
+    @DisplayName("仿真：距离 2.8m + 晴 → 紧急风险并推送紧急防护告警通知（非停机指令）")
     void simulate() throws Exception {
         String body = "{\"ruleId\":\"RULE-DEV-003\",\"distance\":2.8,\"relSpeed\":1.8,\"direction\":\"接近\","
                 + "\"radarQuality\":97,\"weather\":\"晴\"}";
         mvc.perform(post("/api/v1/rules/simulate").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.level", is("紧急风险")))
-                .andExpect(jsonPath("$.actions[0]", is("设备停机")));
+                .andExpect(jsonPath("$.actions[0]", is("推送紧急防护告警通知（非停机指令）")));
     }
 
     @Test

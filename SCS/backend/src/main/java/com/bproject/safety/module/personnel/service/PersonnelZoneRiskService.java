@@ -87,6 +87,7 @@ public class PersonnelZoneRiskService implements AlertClosureListener {
 
     private static final class Track {
         Zone lastZone = Zone.NONE;
+        Instant enteredDangerAt;
         boolean reviewRequired;
         String reviewFenceName;
         Instant bufferLeftAt;
@@ -160,7 +161,34 @@ public class PersonnelZoneRiskService implements AlertClosureListener {
         return new Transition(prev[0], out[0], hit == null ? null : hit.fence());
     }
 
-    /** 把位置风险投影写到人员副本上；离线人员保持离线灰色。 */
+    /**
+     * 纯函数只读查询：仅计算当前坐标几何命中并结合既有 Track 只读生成投影，
+     * 绝不写入或推进 {@code tracks} 状态机，杜绝 GET 查询静默吞掉后续真实定位上报的边沿告警（P1-04）。
+     */
+    public ZoneView peek(String personId, double x, double y, boolean positionMissing) {
+        return peek(personId, x, y, positionMissing, currentFences());
+    }
+
+    public ZoneView peek(String personId, double x, double y, boolean positionMissing, List<DemoFence> fences) {
+        if (personId == null) {
+            return normalView();
+        }
+        Hit hit = positionMissing || !validPoint(x, y) ? null : locate(x, y, fences);
+        Track t = tracks.get(personId);
+        return peekView(t, hit, clock.instant());
+    }
+
+    /** 只读把位置风险投影装饰到人员副本上（供所有 GET 接口调用，零状态机副作用）。 */
+    public DemoPersonnel peekApply(DemoPersonnel p, List<DemoFence> fences) {
+        if (p == null) {
+            return null;
+        }
+        ZoneView v = peek(p.id, p.x, p.y, p.missingPosition, fences);
+        decorate(p, v);
+        return p;
+    }
+
+    /** 把位置风险投影写到人员副本上（带状态推进，仅供模拟等显式写路径调用）；离线人员保持离线灰色。 */
     public DemoPersonnel apply(DemoPersonnel p, List<DemoFence> fences) {
         if (p == null) {
             return null;
@@ -185,10 +213,10 @@ public class PersonnelZoneRiskService implements AlertClosureListener {
         p.state = v.state();
     }
 
-    /** 值班员复核解除：仍在危险区或缓冲区内、或已处于正常状态时拒绝（不空写复核记录）。 */
+    /** 值班员复核解除：仍在危险区或缓冲区内、或已处于正常状态时拒绝（先只读判定，拒绝时不空写或推进状态机）。 */
     public ReviewResult review(String personId, double x, double y, boolean positionMissing,
                                String operator, String note) {
-        ZoneView current = evaluate(personId, x, y, positionMissing);
+        ZoneView current = peek(personId, x, y, positionMissing);
         if (IN_DANGER.equals(current.status()) || IN_BUFFER.equals(current.status())) {
             throw ApiException.unprocessable("人员仍在" + (IN_DANGER.equals(current.status()) ? "危险区" : "缓冲区")
                     + "内，离开后才能复核解除");
@@ -199,6 +227,8 @@ public class PersonnelZoneRiskService implements AlertClosureListener {
         OffsetDateTime at = OffsetDateTime.now(clock);
         tracks.compute(personId, (id, existing) -> {
             Track t = existing == null ? new Track() : existing;
+            t.lastZone = Zone.NONE;
+            t.enteredDangerAt = null;
             t.reviewRequired = false;
             t.reviewFenceName = null;
             t.bufferLeftAt = null;
@@ -241,6 +271,7 @@ public class PersonnelZoneRiskService implements AlertClosureListener {
         tracks.computeIfPresent(personId, (id, t) -> {
             boolean changed = false;
             if (isIntrusion && t.reviewRequired && t.lastZone != Zone.DANGER) {
+                t.enteredDangerAt = null;
                 t.reviewRequired = false;
                 t.reviewFenceName = null;
                 t.bufferLeftAt = null;
@@ -266,21 +297,61 @@ public class PersonnelZoneRiskService implements AlertClosureListener {
     private void advance(Track t, Hit hit, Instant now) {
         switch (hit.zone()) {
             case DANGER -> {
+                if (t.lastZone != Zone.DANGER || t.enteredDangerAt == null) {
+                    t.enteredDangerAt = now;
+                }
                 t.reviewRequired = true;
                 t.reviewFenceName = hit.fence().name;
                 t.bufferLeftAt = null;
             }
             case BUFFER -> {
+                t.enteredDangerAt = null;
                 t.bufferLeftAt = null;
                 t.bufferFenceName = hit.fence().name;
             }
             case NONE -> {
+                t.enteredDangerAt = null;
                 if (t.lastZone == Zone.BUFFER) {
                     t.bufferLeftAt = now;
                 }
             }
         }
         t.lastZone = hit.zone();
+    }
+
+    private ZoneView peekView(Track t, Hit hit, Instant now) {
+        Zone zone = hit != null ? hit.zone() : (t != null ? t.lastZone : Zone.NONE);
+        String lastReviewBy = t != null ? t.lastReviewBy : null;
+        String reviewAt = (t != null && t.lastReviewAt != null) ? t.lastReviewAt.toString() : null;
+        if (zone == Zone.DANGER) {
+            String fence = (hit != null && hit.fence() != null)
+                    ? hit.fence().name
+                    : (t != null ? t.reviewFenceName : null);
+            return new ZoneView(IN_DANGER, "危险区内", fence, null, true, lastReviewBy, reviewAt);
+        }
+        if (zone == Zone.BUFFER) {
+            String fence = (hit != null && hit.fence() != null)
+                    ? hit.fence().name
+                    : (t != null ? t.bufferFenceName : null);
+            return new ZoneView(IN_BUFFER, "缓冲区内", fence, null, t != null && t.reviewRequired, lastReviewBy, reviewAt);
+        }
+        if (t != null && t.reviewRequired) {
+            return new ZoneView(PENDING_REVIEW, "离开危险区 · 待复核", t.reviewFenceName, null, true,
+                    lastReviewBy, reviewAt);
+        }
+        if (t != null && t.bufferLeftAt != null) {
+            long elapsed = Duration.between(t.bufferLeftAt, now).toSeconds();
+            if (elapsed < recoverSeconds) {
+                int remaining = (int) (recoverSeconds - elapsed);
+                return new ZoneView(BUFFER_RECOVERING, "离开缓冲区 · " + remaining + " 秒后恢复",
+                        t.bufferFenceName, remaining, false, lastReviewBy, reviewAt);
+            }
+        } else if (t != null && t.lastZone == Zone.BUFFER && recoverSeconds > 0) {
+            int remaining = (int) recoverSeconds;
+            return new ZoneView(BUFFER_RECOVERING, "离开缓冲区 · " + remaining + " 秒后恢复",
+                    t.bufferFenceName, remaining, false, lastReviewBy, reviewAt);
+        }
+        return new ZoneView(NORMAL, "正常", null, null, false, lastReviewBy, reviewAt);
     }
 
     private ZoneView view(Track t, Hit hit, Instant now) {

@@ -487,14 +487,16 @@ public class SysEffectiveConfigClient {
         return new double[]{warning, severe, urgent};
     }
 
-    /** 读取防撞严重告警兜底距离阈值（米），默认 5.4（优先 scs.*，兼容旧无前缀键）。 */
+    /** 读取防撞严重告警兜底距离阈值（米），默认 5.4（优先 scs.*，兼容旧无前缀键），并联合钳制在 [urgentM, severeM] 区间内。 */
     public double collisionSevereAlertThresholdM(String projectId, String regionId) {
+        double[] d = collisionDistanceThresholds(projectId, regionId);
         EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
         Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
         Set<String> remote = remoteKeysFor(projectId, regionId);
-        return parseBoundedDouble(
+        double raw = parseBoundedDouble(
                 lookupValue(v, remote, KEY_SCS_COLLISION_SEVERE_ALERT_M, KEY_COLLISION_SEVERE_ALERT_M),
-                DEFAULT_COLLISION_SEVERE_ALERT_M, 0.5, 50.0);
+                DEFAULT_COLLISION_SEVERE_ALERT_M, 0.5, 100.0);
+        return Math.max(d[2], Math.min(d[1], raw));
     }
 
     /** 读取人员位置有效期（秒），默认 30，允许范围 5~300 秒。 */

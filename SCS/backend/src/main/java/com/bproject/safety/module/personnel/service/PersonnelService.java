@@ -188,7 +188,7 @@ public class PersonnelService {
         if (!hits.isEmpty()) {
             p.activeAlertIds = hits.stream().map(a -> a.id).toList();
         }
-        return zoneRisk.apply(p, fences);
+        return zoneRisk.peekApply(p, fences);
     }
 
     private static boolean matchesPersonAlert(DemoAlert a, DemoPersonnel p) {
@@ -228,7 +228,7 @@ public class PersonnelService {
                 .map(positions::overlay)
                 .filter(p -> PersonStatuses.ONLINE.equals(p.statusCode) && !p.missingPosition)
                 .filter(p -> area == null || area.isBlank() || area.equals(p.area))
-                .map(p -> zoneRisk.apply(p, fences))
+                .map(p -> zoneRisk.peekApply(p, fences))
                 .map(p -> new LivePosition(p.id, p.x, p.y, p.area, p.battery, p.getRisk(), p.state,
                         OffsetDateTime.now(clock).toString()))
                 .toList();
@@ -285,7 +285,7 @@ public class PersonnelService {
                 }
             }
         }
-        zoneRisk.apply(p, fenceRepository.findAll());
+        zoneRisk.peekApply(p, fenceRepository.findAll());
         publishMoved(p);
         return new ZoneReviewResult(result.personnelId(), result.status(), result.reviewedBy(),
                 result.reviewedAt(), result.note(), closedAlertIds);

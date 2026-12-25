@@ -223,25 +223,37 @@ public class InMemoryFenceRepository implements FenceRepository, DemoResettableS
 
     @Override
     public DemoFence save(DemoFence fence) {
+        DemoFence incoming = fence.copy();
+        if (incoming.scope() == null) {
+            var ctx = com.bproject.safety.config.ScsCentralScope.current();
+            if (ctx != null && !ctx.global()
+                    && ctx.scopeMode() == com.bproject.iam.context.ScopeSql.Mode.SCOPED
+                    && ctx.activeScope() != null && ctx.activeScope().size() == 1) {
+                var tuple = ctx.activeScope().get(0);
+                incoming.projectId = tuple.projectId();
+                incoming.regionId = tuple.regionId();
+                incoming.subsystemCode = tuple.subsystemCode();
+            }
+        }
         // 复查-D1：已生效/版本异常围栏编辑进入 TO_REVIEW 时，生效版本保持运行，
         // 新几何进草稿仓；发布（EFFECTIVE）时整体替换并清草稿（指针切换语义）
-        DemoFence current = store.get(fence.id);
+        DemoFence current = store.get(incoming.id);
         if (current != null
                 && ("EFFECTIVE".equals(current.statusCode) || "MISMATCH".equals(current.statusCode))
-                && "TO_REVIEW".equals(fence.statusCode)) {
+                && "TO_REVIEW".equals(incoming.statusCode)) {
             DemoFence governing = current.copy();
-            governing.statusCode = fence.statusCode;
-            governing.approver = fence.approver;
-            governing.updatedAt = fence.updatedAt;
+            governing.statusCode = incoming.statusCode;
+            governing.approver = incoming.approver;
+            governing.updatedAt = incoming.updatedAt;
             store.put(governing.id, governing);
-            draftStore.put(fence.id, fence.copy());
+            draftStore.put(incoming.id, incoming.copy());
             return governing.copy();
         }
-        if ("EFFECTIVE".equals(fence.statusCode)) {
-            draftStore.remove(fence.id);
+        if ("EFFECTIVE".equals(incoming.statusCode)) {
+            draftStore.remove(incoming.id);
         }
-        store.put(fence.id, fence.copy());
-        return fence.copy();
+        store.put(incoming.id, incoming.copy());
+        return incoming.copy();
     }
 
     @Override

@@ -45,18 +45,27 @@ import org.springframework.stereotype.Repository;
 @Repository
 @Profile("server")
 public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
-    private static String centralScope(){return com.bproject.safety.config.ScsCentralScope.predicate(com.bproject.safety.config.ScsCentralScope.Root.RULE,"safety_rule");}
 
     private static final Logger log = LoggerFactory.getLogger(JdbcRuleRepository.class);
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter DT_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-    private static final String BASE_SELECT = """
+    private static final String BASE_SELECT_WITH_SCOPE = """
             SELECT id, rule_code, rule_name, category, rule_type, scope_desc,
                    active_version, platform_version, risk_level_code, status_code,
                    high_risk, owner_name_snapshot, approver_name_snapshot,
-                   effective_at, description, related_modules, is_deleted, created_at, updated_at
+                   effective_at, description, related_modules, is_deleted, created_at, updated_at,
+                   project_id, region_id, subsystem_code
+            FROM safety.safety_rule
+            """;
+
+    private static final String BASE_SELECT_WITHOUT_SCOPE = """
+            SELECT id, rule_code, rule_name, category, rule_type, scope_desc,
+                   active_version, platform_version, risk_level_code, status_code,
+                   high_risk, owner_name_snapshot, approver_name_snapshot,
+                   effective_at, description, related_modules, is_deleted, created_at, updated_at,
+                   CAST(NULL AS varchar) AS project_id, CAST(NULL AS varchar) AS region_id, CAST(NULL AS varchar) AS subsystem_code
             FROM safety.safety_rule
             """;
 
@@ -68,6 +77,8 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final RowMapper<RuleRowDto> rowMapper;
+    private volatile Boolean scopeColumnsAvailable;
+    private volatile String probedSchema;
 
     public JdbcRuleRepository(NamedParameterJdbcTemplate jdbcTemplate,
                               ObjectMapper objectMapper,
@@ -82,16 +93,67 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
         return com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(raw);
     }
 
+    private boolean hasScopeColumns() {
+        var ops = jdbcTemplate.getJdbcOperations();
+        if (ops == null) {
+            return true;
+        }
+        String schema = com.bproject.safety.config.ScsDatabaseSchemas.legacy();
+        Boolean cached = this.scopeColumnsAvailable;
+        if (cached != null && schema.equals(this.probedSchema)) {
+            return cached;
+        }
+        boolean available = false;
+        try {
+            List<String> cols = ops.queryForList(
+                    "SELECT column_name FROM information_schema.columns WHERE LOWER(table_schema) = LOWER(?) AND LOWER(table_name) = LOWER(?)",
+                    String.class, schema, "safety_rule");
+            if (cols != null) {
+                java.util.Set<String> lower = new java.util.HashSet<>();
+                for (String c : cols) {
+                    if (c != null) {
+                        lower.add(c.toLowerCase(java.util.Locale.ROOT));
+                    }
+                }
+                available = lower.contains("project_id")
+                        && lower.contains("region_id")
+                        && lower.contains("subsystem_code");
+            }
+        } catch (Exception ex) {
+            log.warn("探测 {}.safety_rule 作用域列失败，按无列安全降级: {}", schema, ex.getMessage());
+            available = false;
+        }
+        this.probedSchema = schema;
+        this.scopeColumnsAvailable = available;
+        return available;
+    }
+
+    private String baseSelect() {
+        return hasScopeColumns() ? BASE_SELECT_WITH_SCOPE : BASE_SELECT_WITHOUT_SCOPE;
+    }
+
+    private String centralScope() {
+        if (!hasScopeColumns()) {
+            var ctx = com.bproject.safety.config.ScsCentralScope.current();
+            if (ctx == null || (ctx.global() && ctx.scopeMode() != com.bproject.iam.context.ScopeSql.Mode.DENY)) {
+                return "";
+            }
+            return " AND 1=0 ";
+        }
+        return com.bproject.safety.config.ScsCentralScope.predicate(
+                com.bproject.safety.config.ScsCentralScope.Root.RULE, "safety_rule");
+    }
+
     @Override
     public List<DemoRule> findAll() {
-        String sql = sql(BASE_SELECT + " WHERE is_deleted = false"+centralScope()+" ORDER BY updated_at DESC NULLS LAST, rule_code ASC");
+        String sql = sql(baseSelect() + " WHERE is_deleted = false"+centralScope()+" ORDER BY updated_at DESC NULLS LAST, rule_code ASC");
         List<RuleRowDto> dtos = jdbcTemplate.query(sql, Collections.emptyMap(), rowMapper);
         return dtos.stream().map(this::toDemoRule).sorted(ORDER).toList();
     }
 
     @Override
     public List<DemoRule> filter(RuleQuery q) {
-        StringBuilder sql = new StringBuilder(BASE_SELECT).append(" WHERE is_deleted = false").append(centralScope());
+        StringBuilder sql = new StringBuilder(baseSelect()).append(" WHERE is_deleted = false").append(centralScope());
         MapSqlParameterSource params = new MapSqlParameterSource();
 
         if (q.category() != null && !q.category().isBlank()) {
@@ -132,7 +194,7 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
             return Optional.empty();
         }
         try {
-            String sql = sql(BASE_SELECT + " WHERE rule_code = :ruleCode AND is_deleted = false"+centralScope());
+            String sql = sql(baseSelect() + " WHERE rule_code = :ruleCode AND is_deleted = false"+centralScope());
             RuleRowDto dto = jdbcTemplate.queryForObject(
                     sql,
                     Map.of("ruleCode", id.trim()),
@@ -440,6 +502,9 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
         r.description = dto.description;
         r.createdTime = dto.createdAt;
         r.isDeleted = dto.isDeleted;
+        r.projectId = dto.projectId;
+        r.regionId = dto.regionId;
+        r.subsystemCode = dto.subsystemCode;
 
         // Parse relatedModules
         if (dto.relatedModulesJson != null && !dto.relatedModulesJson.isBlank()) {
@@ -613,6 +678,9 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
         boolean isDeleted;
         OffsetDateTime createdAt;
         Timestamp updatedAt;
+        String projectId;
+        String regionId;
+        String subsystemCode;
     }
 
     private static class VersionRowDto {
@@ -654,6 +722,9 @@ public class JdbcRuleRepository implements RuleRepository, DemoClearableStore {
                 d.createdAt = createdTs.toInstant().atZone(ZONE).toOffsetDateTime();
             }
             d.updatedAt = rs.getTimestamp("updated_at");
+            d.projectId = rs.getString("project_id");
+            d.regionId = rs.getString("region_id");
+            d.subsystemCode = rs.getString("subsystem_code");
             return d;
         }
     }

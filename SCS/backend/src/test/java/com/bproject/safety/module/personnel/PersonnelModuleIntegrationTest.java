@@ -137,6 +137,8 @@ class PersonnelModuleIntegrationTest {
         person.riskCode = "NORMAL";
         person.state = "normal";
         personnelRepository.save(person);
+        // P1-04：GET 只读绝不推进状态机，人员进入危险区由真实 UWB 上报写路径 evaluateTransition 推进
+        zoneRiskService.evaluate("P-ZHAO", insideX, insideY, false);
         mvc.perform(get("/api/v1/personnel").param("keyword", "赵磊"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.list[0].risk", is("高风险")))
@@ -152,6 +154,7 @@ class PersonnelModuleIntegrationTest {
         person.x = 95.0;
         person.y = 5.0;
         personnelRepository.save(person);
+        zoneRiskService.evaluate("P-ZHAO", 95.0, 5.0, false);
         mvc.perform(get("/api/v1/personnel").param("keyword", "赵磊"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.list[0].risk", is("关注")))

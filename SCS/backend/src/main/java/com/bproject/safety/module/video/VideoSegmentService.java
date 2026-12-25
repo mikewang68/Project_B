@@ -58,7 +58,14 @@ public class VideoSegmentService {
     private static final String SHEN_TIE_PROJECT = "PROJECT_B";
     private static final String SHEN_TIE_REGION = "SHEN_TIE";
     private static final String CODE_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+    private static final String AREA_PATTERN = "[A-Za-z0-9\\u4e00-\\u9fa5][A-Za-z0-9\\u4e00-\\u9fa5 #_.:/-]{0,63}";
     private static final String CLIP_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}";
+    public static final Duration MAX_RECORDING_QUERY_SPAN = Duration.ofHours(24);
+    private static final java.util.regex.Pattern SENSITIVE_QUERY_PARAM = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[&;?])(?:[^=&;]*(?:password|passwd|pwd|token|secret|signature|credential|ticket|jwt|api[_-]?key|access[_-]?key|auth)[^=&;]*"
+                    + "|key|sig|sign|ak|sk)(?:=|[&;]|$)");
+    private static final Set<String> ALLOWED_STREAM_SCHEMES = Set.of("http", "https", "rtsp", "rtsps", "webrtc");
+    private static final Set<String> BROWSER_PLAYABLE_SCHEMES = Set.of("http", "https");
     private static final Set<String> VALID_PROFILES = Set.of("MAIN", "SUB");
     private static final Set<String> VALID_PROTOCOLS = Set.of("WEBRTC", "HTTP_FLV", "HLS", "MP4", "MJPEG");
     private static final Set<String> VALID_RECORDING_TYPES = Set.of("TIMED", "EVENT", "ALL");
@@ -68,6 +75,7 @@ public class VideoSegmentService {
 
     /** 现场未接入真实视频流时的统一中文说明。 */
     public static final String NO_STREAM_HINT = "暂未接入真实视频流（现场摄像头未部署）· 已定位点位与时段";
+    public static final String RTSP_NOT_BROWSER_PLAYABLE_HINT = "已登记 RTSP 源流，需经流媒体网关转封装 HTTP/HTTPS/WebRTC 后方可浏览器直接播放";
     public static final String NO_RECORDING_HINT = "暂未接入现场录像源（NVR/录像网关未配置），当前时段无真实录像分段";
     public static final String SOURCE_ONLINE = "ONLINE";
     public static final String SOURCE_NO_STREAM = "NO_STREAM_CONFIGURED";
@@ -283,7 +291,8 @@ public class VideoSegmentService {
         String sys = validateOptionalCode(systemCode, VideoSegmentQuery.DEFAULT_SYSTEM_CODE, "systemCode");
         String reqProject = validateOptionalCode(projectId, null, "projectId");
         String reqRegion = validateOptionalCode(regionId, null, "regionId");
-        String reqArea = validateOptionalCode(areaCode, null, "areaCode");
+        String reqArea = validateOptionalAreaCode(areaCode);
+        String mappedReqArea = mapChineseAreaToCode(reqArea);
         String reqDevice = validateOptionalCode(deviceCode, null, "deviceCode");
 
         List<String> warnings = new ArrayList<>();
@@ -325,8 +334,7 @@ public class VideoSegmentService {
                 String effectiveArea = !isBlank(rowArea) ? rowArea : cadZone;
                 String effectiveName = !isBlank(rowName) ? rowName : (cadName != null ? cadName : code);
                 if (reqArea != null) {
-                    boolean areaMatch = (effectiveArea != null && effectiveArea.equalsIgnoreCase(reqArea))
-                            || (cadZone != null && cadZone.equalsIgnoreCase(reqArea));
+                    boolean areaMatch = areaMatchesFilter(reqArea, mappedReqArea, effectiveArea, cadZone, effectiveName);
                     if (!areaMatch) continue;
                 }
                 if (reqDevice != null) {
@@ -349,7 +357,7 @@ public class VideoSegmentService {
                 if (isBlank(code)) continue;
                 String zoneCode = blankToNull(anchor.path("zone_code").asText(null));
                 String name = anchor.path("name").asText(code);
-                if (reqArea != null && (zoneCode == null || !zoneCode.equalsIgnoreCase(reqArea))) {
+                if (reqArea != null && !areaMatchesFilter(reqArea, mappedReqArea, zoneCode, zoneCode, name)) {
                     continue;
                 }
                 if (reqDevice != null && !deviceMatches(reqDevice, deviceArea, code, name, zoneCode, null)) {
@@ -444,6 +452,9 @@ public class VideoSegmentService {
         if (from.isAfter(to)) {
             throw ApiException.badRequest("开始时间 startTime 不能晚于结束时间 endTime");
         }
+        if (Duration.between(from, to).compareTo(MAX_RECORDING_QUERY_SPAN) > 0) {
+            throw ApiException.badRequest("单次历史录像查询时间跨度不能超过 24 小时");
+        }
         String resolvedStreamType = resolveRecordingStreamType(streamType);
 
         UserContext ctx = ScsCentralScope.current();
@@ -482,6 +493,9 @@ public class VideoSegmentService {
         OffsetDateTime to = parseRequiredTimestamp(endTime, "endTime");
         if (from.isAfter(to)) {
             throw ApiException.badRequest("开始时间 startTime 不能晚于结束时间 endTime");
+        }
+        if (Duration.between(from, to).compareTo(MAX_RECORDING_QUERY_SPAN) > 0) {
+            throw ApiException.badRequest("单次历史回放签发时间跨度不能超过 24 小时");
         }
         String resolvedFormat = resolvePlaybackFormat(format);
         String validClipId = validateOptionalClipId(clipId);
@@ -572,18 +586,20 @@ public class VideoSegmentService {
             if (!isBlank(rawRtsp) && safeRtsp == null) {
                 warnings.add("摄像头 " + code + " 流地址包含明文凭据或格式非法，已屏蔽返回（★安全红线）");
             }
-            boolean playable = safeRtsp != null;
+            boolean playable = isBrowserPlayableStreamUrl(safeRtsp);
+            String sourceStatus = safeRtsp != null ? SOURCE_ONLINE : SOURCE_NO_STREAM;
+            String fallbackHint = playable ? null : (safeRtsp != null ? RTSP_NOT_BROWSER_PLAYABLE_HINT : NO_STREAM_HINT);
             out.add(new VideoSegment(query.systemCode(), code, cameraName,
                     query.deviceCode(), areaCode, start, end,
                     safeRtsp, playable,
-                    playable ? SOURCE_ONLINE : SOURCE_NO_STREAM,
-                    playable ? null : NO_STREAM_HINT,
+                    sourceStatus,
+                    fallbackHint,
                     !attributed));
         }
         return out;
     }
 
-    /** 兼容 /segments 流的凭据防护：严禁透出含明文账密（userInfo/@ 或密码参数）或非法格式的 URL。 */
+    /** 兼容 /segments 与复盘流的凭据防护：严禁透出含明文账密（userInfo/@ 或敏感查询参数）或非法协议的 URL。 */
     static String sanitizeLegacySegmentStreamUrl(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -594,9 +610,23 @@ public class VideoSegmentService {
                 return null;
             }
         }
+        if (trimmed.startsWith("/")) {
+            if (trimmed.startsWith("//") || trimmed.contains("..") || trimmed.contains("@") || trimmed.contains("\\")) {
+                return null;
+            }
+            int qIdx = trimmed.indexOf('?');
+            if (qIdx >= 0) {
+                String query = trimmed.substring(qIdx + 1);
+                if (SENSITIVE_QUERY_PARAM.matcher(query).find()) {
+                    return null;
+                }
+            }
+            return trimmed;
+        }
         try {
             URI uri = URI.create(trimmed);
-            if (uri.getScheme() == null || uri.getScheme().isBlank()) {
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!ALLOWED_STREAM_SCHEMES.contains(scheme)) {
                 return null;
             }
             if (uri.getRawUserInfo() != null || uri.getUserInfo() != null) {
@@ -606,18 +636,33 @@ public class VideoSegmentService {
             if (authority == null || authority.isBlank() || authority.contains("@")) {
                 return null;
             }
-            String query = uri.getRawQuery();
-            if (query != null) {
-                String lowerQuery = query.toLowerCase(Locale.ROOT);
-                if (lowerQuery.contains("password=") || lowerQuery.contains("passwd=")
-                        || lowerQuery.contains("pwd=") || lowerQuery.contains("token=")
-                        || lowerQuery.contains("secret=")) {
-                    return null;
-                }
+            String rawQuery = uri.getRawQuery();
+            String decodedQuery = uri.getQuery();
+            if ((rawQuery != null && SENSITIVE_QUERY_PARAM.matcher(rawQuery).find())
+                    || (decodedQuery != null && SENSITIVE_QUERY_PARAM.matcher(decodedQuery).find())
+                    || (uri.getFragment() != null && SENSITIVE_QUERY_PARAM.matcher(uri.getFragment()).find())) {
+                return null;
             }
             return trimmed;
         } catch (IllegalArgumentException ex) {
             return null;
+        }
+    }
+
+    /** 仅 http://、https:// 或站内安全相对路径（/...）可由浏览器 <video> / H5 播放器直接拉流。 */
+    static boolean isBrowserPlayableStreamUrl(String sanitizedUrl) {
+        if (sanitizedUrl == null || sanitizedUrl.isBlank()) {
+            return false;
+        }
+        if (sanitizedUrl.startsWith("/")) {
+            return !sanitizedUrl.startsWith("//");
+        }
+        try {
+            URI uri = URI.create(sanitizedUrl);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            return BROWSER_PLAYABLE_SCHEMES.contains(scheme);
+        } catch (IllegalArgumentException ex) {
+            return false;
         }
     }
 
@@ -666,8 +711,15 @@ public class VideoSegmentService {
             params.put("cameraCode", cameraCode.toUpperCase(Locale.ROOT));
         }
         if (areaCode != null && columns.contains("area_code")) {
-            predicates.add("UPPER(area_code) = :areaCode");
-            params.put("areaCode", areaCode.toUpperCase(Locale.ROOT));
+            String mappedArea = mapChineseAreaToCode(areaCode);
+            if (mappedArea != null && !mappedArea.equalsIgnoreCase(areaCode)) {
+                predicates.add("(UPPER(area_code) = :areaCode OR UPPER(area_code) = :mappedAreaCode)");
+                params.put("areaCode", areaCode.toUpperCase(Locale.ROOT));
+                params.put("mappedAreaCode", mappedArea.toUpperCase(Locale.ROOT));
+            } else {
+                predicates.add("UPPER(area_code) = :areaCode");
+                params.put("areaCode", areaCode.toUpperCase(Locale.ROOT));
+            }
         }
         if (hasAttribution && projectId != null) {
             predicates.add("UPPER(project_id) = :projectId");
@@ -974,6 +1026,44 @@ public class VideoSegmentService {
         return trimmed;
     }
 
+    private static String validateOptionalAreaCode(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        if (!trimmed.matches(AREA_PATTERN)) {
+            throw ApiException.badRequest("参数格式非法 areaCode: " + raw);
+        }
+        return trimmed;
+    }
+
+    private static String mapChineseAreaToCode(String area) {
+        if (area == null || area.isBlank()) return null;
+        String norm = area.trim();
+        if (norm.contains("翻箱") || norm.contains("卸料室")) return "TIPPER_WORKZONE";
+        if (norm.contains("钢筋") || norm.contains("门吊") || norm.contains("龙门吊") || norm.contains("交接区")) return "REBAR_HANDOVER";
+        if (norm.contains("筒仓") || norm.contains("散装水泥")) return "SILO_LOADING";
+        if (norm.contains("东门") || norm.contains("卡口")) return "EAST_GATE";
+        if ("装卸区 A".equalsIgnoreCase(norm) || "装卸区A".equalsIgnoreCase(norm)) return "LOADING_AREA_A";
+        if ("装卸区 B".equalsIgnoreCase(norm) || "装卸区B".equalsIgnoreCase(norm)) return "LOADING_AREA_B";
+        if ("车辆通道".equals(norm)) return "VEHICLE_LANE";
+        return norm;
+    }
+
+    private static boolean areaMatchesFilter(String reqArea, String mappedReqArea,
+                                             String effectiveArea, String cadZone, String effectiveName) {
+        if (effectiveArea != null && (effectiveArea.equalsIgnoreCase(reqArea)
+                || (mappedReqArea != null && effectiveArea.equalsIgnoreCase(mappedReqArea)))) {
+            return true;
+        }
+        if (cadZone != null && (cadZone.equalsIgnoreCase(reqArea)
+                || (mappedReqArea != null && cadZone.equalsIgnoreCase(mappedReqArea)))) {
+            return true;
+        }
+        if (effectiveName != null && effectiveName.toUpperCase(Locale.ROOT).contains(reqArea.toUpperCase(Locale.ROOT))) {
+            return true;
+        }
+        return false;
+    }
+
     private static String validateOptionalClipId(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String trimmed = raw.trim();
@@ -1188,51 +1278,68 @@ public class VideoSegmentService {
                 if (!(cam instanceof ObjectNode node)) continue;
                 String clipId = node.path("clipId").asText("");
                 String status = node.path("status").asText("");
-                boolean playable = !clipId.isBlank() && "AVAILABLE".equalsIgnoreCase(status);
+                boolean hasClip = !clipId.isBlank() && "AVAILABLE".equalsIgnoreCase(status);
+                String rawStreamUrl = node.hasNonNull("streamUrl") ? node.path("streamUrl").asText(null) : null;
+                String safeStreamUrl = hasClip ? sanitizeLegacySegmentStreamUrl(rawStreamUrl) : null;
+                boolean browserPlayable = hasClip && isBrowserPlayableStreamUrl(safeStreamUrl);
                 node.put("systemCode", VideoSegmentQuery.DEFAULT_SYSTEM_CODE);
                 node.put("cameraCode", node.path("cameraId").asText(""));
                 if (!node.has("from") || node.path("from").isNull()) node.put("from", startIso);
                 if (!node.has("to") || node.path("to").isNull()) node.put("to", endIso);
                 node.put("startTime", node.path("from").asText(startIso));
                 node.put("endTime", node.path("to").asText(endIso));
-                if (playable) {
-                    node.put("streamUrl", node.path("streamUrl").asText(null));
-                    node.put("playbackAvailable", true);
-                    node.put("sourceStatus", SOURCE_SIMULATED);
-                    node.putNull("fallbackHint");
+                if (safeStreamUrl != null) {
+                    node.put("streamUrl", safeStreamUrl);
                 } else {
                     node.putNull("streamUrl");
-                    node.put("playbackAvailable", false);
+                }
+                node.put("playbackAvailable", browserPlayable);
+                if (browserPlayable) {
+                    node.put("sourceStatus", SOURCE_ONLINE);
+                    node.putNull("fallbackHint");
+                } else if (hasClip && rawStreamUrl == null) {
+                    node.put("sourceStatus", SOURCE_SIMULATED);
+                    node.put("fallbackHint", NO_STREAM_HINT);
+                } else if (safeStreamUrl != null) {
+                    node.put("sourceStatus", SOURCE_ONLINE);
+                    node.put("fallbackHint", RTSP_NOT_BROWSER_PLAYABLE_HINT);
+                } else {
                     node.put("sourceStatus", SOURCE_NO_STREAM);
                     node.put("fallbackHint", NO_STREAM_HINT);
                 }
                 node.put("attributionFallback", false);
             }
         } else {
-            // 无现成片段：仅在复盘场景把未标归属的默认 CAD 锚点相机作为兜底返回，并明确标记 attributionFallback。
+            // 无现成片段：仅在允许沈铁基线的作用域内用默认 CAD 锚点相机作为兜底返回，严禁向非沈铁或 DENY 作用域泄露沈铁点位。
+            UserContext ctx = ScsCentralScope.current();
+            boolean allowShenTieFallback = !hasDeniedOrEmptyScope(ctx) && isShenTieBaseline(ctx, null, null);
             ArrayNode fallback = data.putArray("cameras");
-            for (JsonNode anchor : cadCameras) {
-                String code = anchor.path("camera_id").asText("");
-                if (code.isBlank()) continue;
-                ObjectNode node = fallback.addObject();
-                node.put("cameraId", code);
-                node.put("cameraName", anchor.path("name").asText(""));
-                node.put("zoneCode", anchor.path("zone_code").asText(""));
-                node.put("status", "UNAVAILABLE");
-                node.put("reason", NO_STREAM_HINT);
-                node.put("from", startIso);
-                node.put("to", endIso);
-                node.put("systemCode", VideoSegmentQuery.DEFAULT_SYSTEM_CODE);
-                node.put("cameraCode", code);
-                node.put("startTime", startIso);
-                node.put("endTime", endIso);
-                node.putNull("streamUrl");
-                node.put("playbackAvailable", false);
-                node.put("sourceStatus", SOURCE_NO_STREAM);
-                node.put("fallbackHint", NO_STREAM_HINT);
-                node.put("attributionFallback", true);
+            if (allowShenTieFallback) {
+                for (JsonNode anchor : cadCameras) {
+                    String code = anchor.path("camera_id").asText("");
+                    if (code.isBlank()) continue;
+                    ObjectNode node = fallback.addObject();
+                    node.put("cameraId", code);
+                    node.put("cameraName", anchor.path("name").asText(""));
+                    node.put("zoneCode", anchor.path("zone_code").asText(""));
+                    node.put("status", "UNAVAILABLE");
+                    node.put("reason", NO_STREAM_HINT);
+                    node.put("from", startIso);
+                    node.put("to", endIso);
+                    node.put("systemCode", VideoSegmentQuery.DEFAULT_SYSTEM_CODE);
+                    node.put("cameraCode", code);
+                    node.put("startTime", startIso);
+                    node.put("endTime", endIso);
+                    node.putNull("streamUrl");
+                    node.put("playbackAvailable", false);
+                    node.put("sourceStatus", SOURCE_NO_STREAM);
+                    node.put("fallbackHint", NO_STREAM_HINT);
+                    node.put("attributionFallback", true);
+                }
+                data.put("attributionFallback", true);
+            } else {
+                data.put("attributionFallback", false);
             }
-            data.put("attributionFallback", true);
         }
         data.put("systemCode", VideoSegmentQuery.DEFAULT_SYSTEM_CODE);
         return data;

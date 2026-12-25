@@ -455,7 +455,7 @@ public class RuleService {
         if (distance <= emergency) {
             levelCode = com.bproject.safety.module.collision.model.CollisionRiskLevels.URGENT;
             level = "紧急风险";
-            actions = List.of("设备停机", "PLC 联动", "通知司机", "通知安全员");
+            actions = List.of("推送紧急防护告警通知（非停机指令）", "等待本地 PLC 本体保护回执", "通知司机", "通知安全员");
         } else if (distance <= severe) {
             levelCode = com.bproject.safety.module.collision.model.CollisionRiskLevels.SEVERE;
             level = "严重风险";

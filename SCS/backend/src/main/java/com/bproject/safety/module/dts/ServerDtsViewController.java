@@ -162,7 +162,7 @@ public class ServerDtsViewController {
         ObjectNode result = envelope(scope);
         result.set("fences", buildOverlayFences(liveFences, liveAlerts, shenTie));
         result.set("cameras", buildOverlayCameras(liveCameras, shenTie));
-        ArrayNode pairs = buildOverlayPairs(liveDevices, liveAlerts, shenTie);
+        ArrayNode pairs = buildOverlayPairs(liveDevices, liveAlerts, scope, shenTie);
         result.set("anti_collision_pairs", pairs);
         // 兼容 DTS 现有 overlay 解包键（interlocks / anti_collision_pairs）
         result.set("interlocks", pairs.deepCopy());
@@ -406,9 +406,18 @@ public class ServerDtsViewController {
     }
 
     private ArrayNode buildOverlayPairs(List<DemoCollisionDevice> liveDevices, List<DemoAlert> liveAlerts,
-                                        boolean shenTie) {
+                                        ResolvedScope scope, boolean shenTie) {
         ArrayNode array = mapper.createArrayNode();
         Set<String> emittedIds = new LinkedHashSet<>();
+        double[] thresholds = sysEffectiveConfigClient != null
+                ? sysEffectiveConfigClient.collisionDistanceThresholds(scope.projectId(), scope.regionId())
+                : new double[]{
+                        SysEffectiveConfigClient.DEFAULT_COLLISION_WARNING_M,
+                        SysEffectiveConfigClient.DEFAULT_COLLISION_SEVERE_M,
+                        SysEffectiveConfigClient.DEFAULT_COLLISION_URGENT_M
+                };
+        double warnThresholdM = thresholds[0];
+        double stopThresholdM = thresholds[1];
 
         Set<String> visibleIds = liveDevices.stream()
                 .map(d -> d.id)
@@ -426,8 +435,8 @@ public class ServerDtsViewController {
                 pair.put("distance_m", snap.distance());
                 pair.put("distanceM", snap.distance());
             }
-            pair.put("warn_threshold_m", 10.0);
-            pair.put("stop_threshold_m", 6.0);
+            pair.put("warn_threshold_m", warnThresholdM);
+            pair.put("stop_threshold_m", stopThresholdM);
             pair.put("state", mapPairState(snap.riskCode(), snap.state()));
             if (snap.riskCode() != null) {
                 pair.put("severity", mapSeverity(snap.riskCode()));
@@ -449,6 +458,10 @@ public class ServerDtsViewController {
                 pair.put("pairId", pairId);
                 pair.put("deviceA", item.path("device_a").asText(""));
                 pair.put("deviceB", item.path("device_b").asText(""));
+                if (sysEffectiveConfigClient != null && sysEffectiveConfigClient.isConfigured()) {
+                    pair.put("warn_threshold_m", warnThresholdM);
+                    pair.put("stop_threshold_m", stopThresholdM);
+                }
                 var latest = liveAlerts.stream()
                         .filter(a -> DecisionSources.COLLISION.equals(a.decisionSourceType)
                                 && pairId.equals(a.decisionSourceCode))
@@ -473,23 +486,45 @@ public class ServerDtsViewController {
             throw ApiException.badRequest("坐标版本不匹配，当前仅支持 " + coordinateVersion);
         }
 
+        String reqProject = firstNonBlank(projectSnake, projectCamel);
+        String reqRegion = firstNonBlank(regionSnake, regionCamel);
+        if (reqProject != null) {
+            validateIdentifier("project_id", reqProject);
+        }
+        if (reqRegion != null) {
+            validateIdentifier("region_id", reqRegion);
+        }
+
         var ctx = ScsCentralScope.current();
-        String project = firstNonBlank(projectSnake, projectCamel);
-        String region = firstNonBlank(regionSnake, regionCamel);
-        if (ctx != null && !ctx.activeScope().isEmpty()) {
-            if (project == null) {
-                project = ctx.activeScope().get(0).projectId();
+        if (ctx != null) {
+            if (ctx.scopeMode() == com.bproject.iam.context.ScopeSql.Mode.DENY
+                    || (!ctx.global() && (ctx.activeScope() == null || ctx.activeScope().isEmpty()))) {
+                throw ApiException.forbidden("FORBIDDEN_SCOPE_MISMATCH", "当前账号无有效项目/区域授权范围");
             }
-            if (region == null) {
-                region = ctx.activeScope().get(0).regionId();
+            if (!ctx.global()) {
+                com.bproject.iam.context.ScopeTriple matched = null;
+                for (com.bproject.iam.context.ScopeTriple t : ctx.activeScope()) {
+                    boolean pOk = reqProject == null || reqProject.equalsIgnoreCase(t.projectId());
+                    boolean rOk = reqRegion == null || reqRegion.equalsIgnoreCase(t.regionId());
+                    if (pOk && rOk) {
+                        matched = t;
+                        break;
+                    }
+                }
+                if (matched == null) {
+                    throw ApiException.forbidden("FORBIDDEN_SCOPE_MISMATCH", "请求的项目或区域不在当前授权作用域内");
+                }
+                reqProject = matched.projectId();
+                reqRegion = matched.regionId();
             }
         }
-        if (project == null) {
-            project = defaultProjectId;
-        }
-        if (region == null) {
-            region = defaultRegionId;
-        }
+
+        String project = reqProject != null
+                ? reqProject
+                : (ctx != null && isConcreteScopeId(ctx.projectId()) ? ctx.projectId().trim() : defaultProjectId);
+        String region = reqRegion != null
+                ? reqRegion
+                : (ctx != null && isConcreteScopeId(ctx.regionId()) ? ctx.regionId().trim() : defaultRegionId);
         validateIdentifier("project_id", project);
         validateIdentifier("region_id", region);
 
@@ -500,6 +535,17 @@ public class ServerDtsViewController {
             validateIdentifier("site_id", site);
         }
         return new ResolvedScope(project, region, site, coordinateVersion);
+    }
+
+    private static boolean isConcreteScopeId(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        String v = value.trim();
+        return !"LEGACY".equalsIgnoreCase(v)
+                && !"UNASSIGNED".equalsIgnoreCase(v)
+                && !"*".equals(v)
+                && v.matches("[A-Za-z0-9_-]{1,64}");
     }
 
     private ObjectNode envelope(ResolvedScope scope) {

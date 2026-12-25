@@ -384,14 +384,8 @@ public class PersonnelPositionService {
         DemoPersonnel copy = person.copy();
         LivePosition live = get(person.id);
         if (live != null && clock.millis() - live.receivedAtMs() >= ttlMs) {
-            // 上报已过期：不再拿旧内存位置覆盖台账，回到台账基准坐标并标记 expired（前端不计入实时在场）
-            synchronized (positions) {
-                if (positions.get(person.id) == live) {
-                    positions.remove(person.id);
-                    lastObservedAtMs.remove(person.id);
-                }
-            }
-            live = null;
+            // P2-02：只读 GET 查询不得移除缓存条目（防止连续两次 GET 由 expired 跳变回 snapshot），
+            // 仅回退台账基准坐标并稳定标记 expired，直到该人员下次真实定位上报刷新或服务重置。
             copy.reportedAt = null;
             copy.missingPosition |= !validPoint(copy.x, copy.y);
             copy.positionSource = copy.missingPosition ? "unknown" : "expired";

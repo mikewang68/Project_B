@@ -46,6 +46,21 @@ public class DemoRule {
     public boolean isDeleted = false;
     /** 版本 → 参数快照（Backend Demo 回滚还原用；前端不消费该字段）。 */
     public java.util.Map<String, List<Param>> versionSnapshots;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String projectId;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String regionId;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String subsystemCode;
+
+    public com.bproject.iam.context.ScopeTriple scope() {
+        if (projectId == null || projectId.isBlank()
+                || regionId == null || regionId.isBlank()
+                || subsystemCode == null || subsystemCode.isBlank()) {
+            return null;
+        }
+        return new com.bproject.iam.context.ScopeTriple(projectId, regionId, subsystemCode);
+    }
 
     /** 风险等级中文标签（由 riskCode 派生，API 兼容）。 */
     @com.fasterxml.jackson.annotation.JsonProperty("risk")
@@ -87,6 +102,9 @@ public class DemoRule {
         r.isDeleted = isDeleted;
         r.versionSnapshots = versionSnapshots == null ? null
                 : new java.util.LinkedHashMap<>(versionSnapshots);
+        r.projectId = projectId;
+        r.regionId = regionId;
+        r.subsystemCode = subsystemCode;
         return r;
     }
 

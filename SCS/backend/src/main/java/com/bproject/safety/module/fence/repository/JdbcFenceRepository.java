@@ -44,31 +44,40 @@ import org.springframework.stereotype.Repository;
 @Repository
 @Profile("server")
 public class JdbcFenceRepository implements FenceRepository {
-    private static String centralScope(String alias){return com.bproject.safety.config.ScsCentralScope.predicate(com.bproject.safety.config.ScsCentralScope.Root.FENCE,alias);}
 
     private static final Logger log = LoggerFactory.getLogger(JdbcFenceRepository.class);
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter DT_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    private static final String BASE_SELECT = """
+    private static final String BASE_SELECT_WITH_SCOPE = """
             SELECT f.id, f.fence_code, f.fence_name, f.fence_kind, f.tone, f.area_code, f.active_version,
                    f.status_code, f.effective_at, f.expires_at, f.approver_name_snapshot,
                    f.buffer_distance, f.is_deleted, f.created_at, f.updated_at,
+                   f.project_id, f.region_id, f.subsystem_code,
                    v.risk_level_code, v.polygon, v.team_scope
             FROM safety.safety_fence f
             LEFT JOIN safety.safety_fence_version v
                    ON v.fence_id = f.id AND v.version_no = f.active_version
             """;
 
-    private static final String SELECT_ALL = BASE_SELECT + " WHERE f.is_deleted = false ORDER BY f.fence_code ASC";
-
-    private static final String SELECT_BY_CODE = BASE_SELECT + " WHERE f.fence_code = :fenceCode AND f.is_deleted = false";
+    private static final String BASE_SELECT_WITHOUT_SCOPE = """
+            SELECT f.id, f.fence_code, f.fence_name, f.fence_kind, f.tone, f.area_code, f.active_version,
+                   f.status_code, f.effective_at, f.expires_at, f.approver_name_snapshot,
+                   f.buffer_distance, f.is_deleted, f.created_at, f.updated_at,
+                   CAST(NULL AS varchar) AS project_id, CAST(NULL AS varchar) AS region_id, CAST(NULL AS varchar) AS subsystem_code,
+                   v.risk_level_code, v.polygon, v.team_scope
+            FROM safety.safety_fence f
+            LEFT JOIN safety.safety_fence_version v
+                   ON v.fence_id = f.id AND v.version_no = f.active_version
+            """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final DemoMasterData masterData;
     private final Clock clock;
     private final RowMapper<FenceRowDto> rowMapper;
+    private volatile Boolean scopeColumnsAvailable;
+    private volatile String probedSchema;
 
     public JdbcFenceRepository(NamedParameterJdbcTemplate jdbcTemplate,
                                ObjectMapper objectMapper,
@@ -85,9 +94,60 @@ public class JdbcFenceRepository implements FenceRepository {
         return com.bproject.safety.config.ScsDatabaseSchemas.qualifyLegacySql(raw);
     }
 
+    private boolean hasScopeColumns() {
+        var ops = jdbcTemplate.getJdbcOperations();
+        if (ops == null) {
+            return true;
+        }
+        String schema = com.bproject.safety.config.ScsDatabaseSchemas.legacy();
+        Boolean cached = this.scopeColumnsAvailable;
+        if (cached != null && schema.equals(this.probedSchema)) {
+            return cached;
+        }
+        boolean available = false;
+        try {
+            List<String> cols = ops.queryForList(
+                    "SELECT column_name FROM information_schema.columns WHERE LOWER(table_schema) = LOWER(?) AND LOWER(table_name) = LOWER(?)",
+                    String.class, schema, "safety_fence");
+            if (cols != null) {
+                java.util.Set<String> lower = new java.util.HashSet<>();
+                for (String c : cols) {
+                    if (c != null) {
+                        lower.add(c.toLowerCase(java.util.Locale.ROOT));
+                    }
+                }
+                available = lower.contains("project_id")
+                        && lower.contains("region_id")
+                        && lower.contains("subsystem_code");
+            }
+        } catch (Exception ex) {
+            log.warn("探测 {}.safety_fence 作用域列失败，按无列安全降级: {}", schema, ex.getMessage());
+            available = false;
+        }
+        this.probedSchema = schema;
+        this.scopeColumnsAvailable = available;
+        return available;
+    }
+
+    private String baseSelect() {
+        return hasScopeColumns() ? BASE_SELECT_WITH_SCOPE : BASE_SELECT_WITHOUT_SCOPE;
+    }
+
+    private String centralScope(String alias) {
+        if (!hasScopeColumns()) {
+            var ctx = com.bproject.safety.config.ScsCentralScope.current();
+            if (ctx == null || (ctx.global() && ctx.scopeMode() != com.bproject.iam.context.ScopeSql.Mode.DENY)) {
+                return "";
+            }
+            return " AND 1=0 ";
+        }
+        return com.bproject.safety.config.ScsCentralScope.predicate(
+                com.bproject.safety.config.ScsCentralScope.Root.FENCE, alias);
+    }
+
     @Override
     public List<DemoFence> findAll() {
-        List<FenceRowDto> dtos = jdbcTemplate.query(sql(BASE_SELECT+" WHERE f.is_deleted=false"+centralScope("f")+" ORDER BY f.fence_code ASC"), Collections.emptyMap(), rowMapper);
+        List<FenceRowDto> dtos = jdbcTemplate.query(sql(baseSelect()+" WHERE f.is_deleted=false"+centralScope("f")+" ORDER BY f.fence_code ASC"), Collections.emptyMap(), rowMapper);
         return dtos.stream().map(this::toDemoFence).toList();
     }
 
@@ -98,7 +158,7 @@ public class JdbcFenceRepository implements FenceRepository {
         }
         try {
             FenceRowDto dto = jdbcTemplate.queryForObject(
-                    sql(SELECT_BY_CODE+centralScope("f")),
+                    sql(baseSelect() + " WHERE f.fence_code = :fenceCode AND f.is_deleted = false" + centralScope("f")),
                     Map.of("fenceCode", id.trim()),
                     rowMapper
             );
@@ -158,7 +218,7 @@ public class JdbcFenceRepository implements FenceRepository {
             return java.util.Optional.empty();
         }
         List<FenceRowDto> rows = jdbcTemplate.query(
-                sql(BASE_SELECT.replace("f.active_version,", "v.version_no AS active_version,")
+                sql(baseSelect().replace("f.active_version,", "v.version_no AS active_version,")
                         .replace("f.buffer_distance,", "v.buffer_distance,")
                         .replace("v.version_no = f.active_version", "v.version_no <> f.active_version")
                         + " WHERE f.fence_code = :code AND f.is_deleted = false "
@@ -380,6 +440,9 @@ public class JdbcFenceRepository implements FenceRepository {
         f.isDeleted = dto.isDeleted;
         f.createdAt = dto.createdAt;
         f.updatedAt = dto.updatedAt;
+        f.projectId = dto.projectId;
+        f.regionId = dto.regionId;
+        f.subsystemCode = dto.subsystemCode;
 
         // Parse polygon
         if (dto.polygonJson != null && !dto.polygonJson.isBlank()) {
@@ -503,6 +566,9 @@ public class JdbcFenceRepository implements FenceRepository {
         boolean isDeleted;
         OffsetDateTime createdAt;
         OffsetDateTime updatedAt;
+        String projectId;
+        String regionId;
+        String subsystemCode;
         String riskLevelCode;
         String polygonJson;
         String teamScopeJson;
@@ -538,6 +604,9 @@ public class JdbcFenceRepository implements FenceRepository {
             d.riskLevelCode = rs.getString("risk_level_code");
             d.polygonJson = rs.getString("polygon");
             d.teamScopeJson = rs.getString("team_scope");
+            d.projectId = rs.getString("project_id");
+            d.regionId = rs.getString("region_id");
+            d.subsystemCode = rs.getString("subsystem_code");
             return d;
         }
     }

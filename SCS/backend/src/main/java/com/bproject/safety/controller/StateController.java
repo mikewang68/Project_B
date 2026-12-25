@@ -406,7 +406,7 @@ public class StateController {
 
     private List<Map<String, Object>> defaultAlarms(String now) {
         return List.of(
-                alarm("ALM-20260826-1008", "翻箱机碰撞距离低于停机阈值", "2#翻箱机", "翻箱机南侧", "紧急", "设备防碰撞", "待接单", "B区安全员", now, 82, "tr-8f2f01"),
+                alarm("ALM-20260826-1008", "翻箱机碰撞距离低于紧急告警阈值", "2#翻箱机", "翻箱机南侧", "紧急", "设备防碰撞", "待接单", "B区安全员", now, 82, "tr-8f2f01"),
                 alarm("ALM-20260826-1007", "人员进入龙门吊运行禁区", "赵敏", "龙门吊运行区", "严重", "电子围栏", "处理中", "李娜", now, 226, "tr-8f2d92"),
                 alarm("ALM-20260826-1006", "外协手环电量低于 30%", "陈晨", "装卸作业线 B", "一般", "人员定位", "已派单", "王强", now, 416, "tr-8f2c43")
         );
@@ -425,7 +425,7 @@ public class StateController {
         return List.of(
                 Map.of("id", "person_intrusion", "name", "外协人员闯入禁区", "domain", "人员安全", "level", "严重", "duration", "约 10 秒", "description", "触发围栏、声光、大屏与派单，展示人员安全闭环。"),
                 Map.of("id", "group_intrusion", "name", "多人同时进入危险区", "domain", "人员安全", "level", "紧急", "duration", "约 15 秒", "description", "展示多人事件聚合、并行通知与升级处置。"),
-                Map.of("id", "device_collision", "name", "设备红色碰撞风险", "domain", "设备安全", "level", "紧急", "duration", "约 12 秒", "description", "距离降至 3.2m，触发停机接口与回执。"),
+                Map.of("id", "device_collision", "name", "设备红色碰撞风险", "domain", "设备安全", "level", "紧急", "duration", "约 12 秒", "description", "距离降至 3.2m，推送紧急防护告警通知（非停机指令）并等待本地 PLC 本体保护回执。"),
                 Map.of("id", "ai_ppe", "name", "AI 未佩戴安全帽", "domain", "AI违规", "level", "一般", "duration", "约 8 秒", "description", "生成高置信度事件并进入人工复核。"),
                 Map.of("id", "linkage_failure", "name", "紧急联动失败", "domain", "告警联动", "level", "紧急", "duration", "约 15 秒", "description", "模拟接口回执超时、自动升级和人工接管。"),
                 Map.of("id", "network_offline", "name", "云边断网自治", "domain", "运维", "level", "提示", "duration", "约 10 秒", "description", "边缘规则继续运行，恢复后补传缓存事件。")

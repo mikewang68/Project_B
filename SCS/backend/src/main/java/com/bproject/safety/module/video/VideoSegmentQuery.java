@@ -1,6 +1,7 @@
 package com.bproject.safety.module.video;
 
 import com.bproject.safety.common.error.ApiException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 
@@ -15,7 +16,9 @@ public record VideoSegmentQuery(String systemCode, String cameraCode, String dev
 
     /** SCS 侧默认系统码。 */
     public static final String DEFAULT_SYSTEM_CODE = "SCS";
+    public static final Duration MAX_QUERY_SPAN = Duration.ofHours(24);
     private static final String CODE_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+    private static final String AREA_PATTERN = "[A-Za-z0-9\\u4e00-\\u9fa5][A-Za-z0-9\\u4e00-\\u9fa5 #_.:/-]{0,63}";
 
     /** 由原始字符串构造；cameraCode 与 deviceCode 至少要有一个。 */
     public static VideoSegmentQuery of(String systemCode, String cameraCode, String deviceCode, String areaCode,
@@ -36,13 +39,18 @@ public record VideoSegmentQuery(String systemCode, String cameraCode, String dev
         if (device != null && !device.matches(CODE_PATTERN)) {
             throw ApiException.badRequest("设备编码格式不合法: " + deviceCode);
         }
-        if (area != null && !area.matches(CODE_PATTERN)) {
+        if (area != null && !area.matches(AREA_PATTERN)) {
             throw ApiException.badRequest("区域编码格式不合法: " + areaCode);
         }
         OffsetDateTime from = parse(startTime, "startTime");
         OffsetDateTime to = parse(endTime, "endTime");
-        if (from != null && to != null && from.isAfter(to)) {
-            throw ApiException.badRequest("开始时间 startTime 不能晚于结束时间 endTime");
+        if (from != null && to != null) {
+            if (from.isAfter(to)) {
+                throw ApiException.badRequest("开始时间 startTime 不能晚于结束时间 endTime");
+            }
+            if (Duration.between(from, to).compareTo(MAX_QUERY_SPAN) > 0) {
+                throw ApiException.badRequest("单次查询时间跨度不能超过 24 小时");
+            }
         }
         return new VideoSegmentQuery(sys, camera, device, area, from, to);
     }

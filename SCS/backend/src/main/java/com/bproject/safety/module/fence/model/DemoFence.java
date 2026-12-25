@@ -48,6 +48,21 @@ public class DemoFence {
     public OffsetDateTime updatedAt;
     /** 逻辑删除标记（true 为已删除，查询统一过滤）。 */
     public boolean isDeleted = false;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String projectId;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String regionId;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String subsystemCode;
+
+    public com.bproject.iam.context.ScopeTriple scope() {
+        if (projectId == null || projectId.isBlank()
+                || regionId == null || regionId.isBlank()
+                || subsystemCode == null || subsystemCode.isBlank()) {
+            return null;
+        }
+        return new com.bproject.iam.context.ScopeTriple(projectId, regionId, subsystemCode);
+    }
 
     /** 风险等级中文标签（由 riskCode 派生，API 兼容）。 */
     @com.fasterxml.jackson.annotation.JsonProperty("riskLevel")
@@ -118,6 +133,9 @@ public class DemoFence {
         f.createdAt = createdAt;
         f.updatedAt = updatedAt;
         f.isDeleted = isDeleted;
+        f.projectId = projectId;
+        f.regionId = regionId;
+        f.subsystemCode = subsystemCode;
         return f;
     }
 }

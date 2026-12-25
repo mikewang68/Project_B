@@ -269,7 +269,8 @@ class VideoSegmentServiceTest {
             assertThat(ownCam.segments()).hasSize(1);
             assertThat(ownCam.segments().get(0).cameraCode()).isEqualTo("CAM-C1");
             assertThat(ownCam.segments().get(0).streamUrl()).isEqualTo("rtsp://project-c/cam1");
-            assertThat(ownCam.segments().get(0).playbackAvailable()).isTrue();
+            // P1-08：裸 rtsp:// 不可在浏览器 <video> 直接播放，必须标为 playbackAvailable=false 并给出转封装提示
+            assertThat(ownCam.segments().get(0).playbackAvailable()).isFalse();
             assertThat(ownCam.segments().get(0).sourceStatus()).isEqualTo("ONLINE");
 
             // 2) PROJECT_C 按 deviceCode + areaCode 查询（验证 :areaCode 绑定不崩）

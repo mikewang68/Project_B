@@ -507,7 +507,8 @@ class VideoContract3SecurityIntegrationTest {
 
         var cleanSeg = res.segments().stream().filter(s -> "CAM-CLEAN".equals(s.cameraCode())).findFirst().orElseThrow();
         assertThat(cleanSeg.streamUrl()).isEqualTo("rtsp://media.local/cam-clean");
-        assertThat(cleanSeg.playbackAvailable()).isTrue();
+        // P1-08：裸 rtsp:// 不可直接由浏览器播放，仅 http/https 或站内 / 路径标 playbackAvailable=true
+        assertThat(cleanSeg.playbackAvailable()).isFalse();
         assertThat(cleanSeg.sourceStatus()).isEqualTo(VideoSegmentService.SOURCE_ONLINE);
 
         assertThat(res.warnings()).anyMatch(w -> w.contains("明文凭据"));
