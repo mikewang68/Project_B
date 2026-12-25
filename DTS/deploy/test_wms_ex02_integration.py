@@ -107,6 +107,29 @@ class DtsWmsEx02Test(unittest.TestCase):
                 self.assertNotEqual(item.get("dataSource"), "LIVE_S2_WMS")
         self.assertNotIn(WMS_TOK, json.dumps(snap, ensure_ascii=False))
 
+    def test_dynamic_project_isolation_never_leaks_project_b_or_coerces_region(self):
+        STATE["ex02_ready"] = True
+        # 1) 活跃项目 PROJECT_B/SHEN_TIE 正常参数化透传并命中实时库存
+        snap_b = self.dts.AGGREGATOR.build_snapshot("SHEN_TIE", project_id="PROJECT_B")
+        self.assertEqual(snap_b["projectId"], "PROJECT_B")
+        self.assertFalse(snap_b["projectIsolated"])
+        self.assertGreater(snap_b["storageResponse"]["liveMatchedCount"], 0)
+
+        # 2) 动态新建项目 PROJECT_D / SITE_D1：不被强改回 SHEN_TIE，不请求 PROJECT_B 上游，不串出 PROJECT_B 任何实时库存/告警
+        STATE["requests"].clear()
+        snap_d = self.dts.AGGREGATOR.build_snapshot("SITE_D1", project_id="PROJECT_D")
+        self.assertEqual(snap_d["projectId"], "PROJECT_D")
+        self.assertEqual(snap_d["regionId"], "SITE_D1")
+        self.assertTrue(snap_d["projectIsolated"])
+        self.assertEqual(snap_d["storageResponse"]["liveMatchedCount"], 0)
+        self.assertEqual(snap_d["alertsResponse"]["items"], [])
+        self.assertEqual(snap_d["tasksResponse"]["items"], [])
+        self.assertEqual(snap_d["inboxEventCount"], 0)
+        self.assertEqual(STATE["requests"], [], "非活跃项目隔离视图不应向默认 PROJECT_B 上游拉取数据")
+        for item in snap_d["storageResponse"]["items"]:
+            self.assertEqual(item.get("dataSource"), "PROJECT_ISOLATED")
+            self.assertEqual(item.get("bookStockTons"), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

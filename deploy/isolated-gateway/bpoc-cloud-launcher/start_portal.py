@@ -17,6 +17,8 @@ code = code.replace("127.0.0.1:{IAM_PORT}", iam_hostport)
 code = code.replace("127.0.0.1:{SYS_PORT}", sys_hostport)
 code = code.replace('"entryBaseUrl": base_url,', '"entryBaseUrl": "https://dts.bpoc.internal/dts/",')  # DTS SSO HARDEN
 code = code.replace('"ssoEnabled": False,', '"ssoEnabled": True,')  # DTS SSO HARDEN
+code = code.replace('"stableMenuKey": "DTS:workbench",', '"stableMenuKey": "DTS:home",')  # DTS MENU KEY ALIGN
+code = code.replace('"dts:workbench:view"', '"dts:scene:view"')  # DTS PERM CODE ALIGN
 
 g = {"__name__": "__main__", "__file__": src_path}
 exec(compile(code, src_path, "exec"), g)

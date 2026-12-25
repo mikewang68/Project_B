@@ -30,7 +30,12 @@ class PortalLauncherTests(unittest.TestCase):
             '                    "entryBasePath": "/dts/",\n'
             '                    "entryBaseUrl": base_url,\n'
             '                    "ssoEnabled": False,\n'
-            '                    "children": [],\n'
+            '                    "children": [\n'
+            '                        {\n'
+            '                            "stableMenuKey": "DTS:workbench",\n'
+            '                        },\n'
+            '                    ],\n'
+            '                op_perms["DTS"] = ["dts:workbench:view", "dts:bigscreen:view", "dts:calibration:view"]\n'
             'IAM = "http://127.0.0.1:{IAM_PORT}"\n'
             'SYS = "http://127.0.0.1:{SYS_PORT}"\n'
         )
@@ -64,6 +69,10 @@ class PortalLauncherTests(unittest.TestCase):
         self.assertIn('"entryBaseUrl": "https://dts.bpoc.internal/dts/",', code_text)
         self.assertIn('"ssoEnabled": True,', code_text)
         self.assertNotIn('"ssoEnabled": False,', code_text)
+        self.assertIn('"stableMenuKey": "DTS:home",', code_text)
+        self.assertNotIn('"stableMenuKey": "DTS:workbench",', code_text)
+        self.assertIn('"dts:scene:view"', code_text)
+        self.assertNotIn('"dts:workbench:view"', code_text)
         self.assertIn('iam.bpoc-cloud.svc.cluster.local:28184', code_text)
         self.assertIn('sys.bpoc-cloud.svc.cluster.local:20982', code_text)
         self.assertEqual(captured['symlink'], ('/etc/portal-frontend', mock.ANY if False else captured['symlink'][1]))

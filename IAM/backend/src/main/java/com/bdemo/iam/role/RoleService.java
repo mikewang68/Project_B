@@ -31,6 +31,14 @@ public class RoleService {
   @org.springframework.beans.factory.annotation.Autowired
   private com.bdemo.iam.provisioning.IdentityTasks identities;
   @org.springframework.beans.factory.annotation.Autowired private com.bdemo.iam.security.AppScopePolicy appScopes;
+  private com.bdemo.iam.security.SodPolicyValidator sodPolicy = new com.bdemo.iam.security.SodPolicyValidator();
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setSodPolicy(com.bdemo.iam.security.SodPolicyValidator sodPolicy) {
+    if (sodPolicy != null) {
+      this.sodPolicy = sodPolicy;
+    }
+  }
 
   public List<Role> list() {
     List<Role> roles = new java.util.ArrayList<>(roleMapper.selectAll());
@@ -62,6 +70,7 @@ public class RoleService {
       throw BizException.conflict("角色编码已存在：" + code);
     }
     validatePermCodes(permCodes);
+    sodPolicy.assertNoRolePermissionConflict(permCodes);
     LocalDateTime now = LocalDateTime.now();
     String id = "r" + System.currentTimeMillis() + ThreadLocalRandom.current().nextInt(10, 99);
     identities.audit(id, "ROLE_CREATED");
@@ -119,6 +128,7 @@ public class RoleService {
       throw BizException.badRequest("内置管理员角色权限由系统内置，不允许修改");
     }
     validatePermCodes(permCodes);
+    sodPolicy.assertRolePermissionsSafeForExistingUsers(roleId, permCodes, roleMapper, userMapper);
     List<String> codes =
         permCodes == null ? List.of() : permCodes.stream().distinct().sorted().toList();
     identities.audit(roleId, "ROLE_PERMISSIONS");

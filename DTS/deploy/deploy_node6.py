@@ -327,7 +327,7 @@ def patch_e21_bff():
                     "ssoEnabled": False,
                     "children": [
                         {
-                            "stableMenuKey": "DTS:workbench",
+                            "stableMenuKey": "DTS:home",
                             "hierarchyCode": "DTS-01",
                             "menuName": "三维作业台",
                             "nodeType": "PAGE",
@@ -363,7 +363,7 @@ def patch_e21_bff():
                 })
             op_perms = data.setdefault("operationPermissions", {})
             if isinstance(op_perms, dict) and "DTS" not in op_perms:
-                op_perms["DTS"] = ["dts:workbench:view", "dts:bigscreen:view", "dts:calibration:view"]
+                op_perms["DTS"] = ["dts:scene:view", "dts:bigscreen:view", "dts:calibration:view"]
             return json.dumps(payload, ensure_ascii=False).encode("utf-8"), True
         except Exception:
             return resp_data, False

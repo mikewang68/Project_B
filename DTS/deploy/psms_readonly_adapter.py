@@ -15,6 +15,7 @@ import copy
 import datetime
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -22,6 +23,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
+
+
+_SCOPE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 ARCHIVED_STATUS_SET = {
@@ -416,6 +420,7 @@ class PsmsAdapterConfig:
         page_base_url: str = "",
         snapshot_max_retries: int = 2,
         project_id: str = "PROJECT_B",
+        allowed_projects: Optional[Tuple[str, ...]] = None,
         allowed_regions: Tuple[str, ...] = ("SHEN_TIE", "XIZANG_TIE", "WUHAN_TIE"),
         active_region: str = "SHEN_TIE",
         require_client_auth: bool = False,
@@ -430,6 +435,7 @@ class PsmsAdapterConfig:
         self.page_base_url = (page_base_url or "").rstrip("/")
         self.snapshot_max_retries = snapshot_max_retries
         self.project_id = (project_id or "PROJECT_B").strip()
+        self.allowed_projects = tuple(p.strip() for p in (allowed_projects or ()) if p and p.strip())
         self.allowed_regions = tuple(r.strip().upper() for r in allowed_regions if r.strip()) or ("SHEN_TIE",)
         self.active_region = (active_region or "SHEN_TIE").strip().upper()
         self.require_client_auth = require_client_auth
@@ -445,6 +451,8 @@ class PsmsAdapterConfig:
         )
         regions_raw = _env("DTS_ALLOWED_REGIONS", "SHEN_TIE,XIZANG_TIE,WUHAN_TIE")
         regions = tuple(x.strip().upper() for x in regions_raw.split(",") if x.strip())
+        projects_raw = _env("DTS_ALLOWED_PROJECTS", "")
+        projects = tuple(x.strip() for x in projects_raw.split(",") if x.strip()) if projects_raw else ()
         return cls(
             enabled=_parse_bool(_env("DTS_PSMS_ENABLED", "0"), False),
             base_url=base_url,
@@ -456,6 +464,7 @@ class PsmsAdapterConfig:
             page_base_url=_env("DTS_PSMS_PAGE_BASE_URL", ""),
             snapshot_max_retries=_parse_int(_env("DTS_PSMS_SNAPSHOT_MAX_RETRIES", "2"), 2, 0, 5),
             project_id=_env("DTS_PROJECT_ID", "PROJECT_B"),
+            allowed_projects=projects or None,
             allowed_regions=regions or ("SHEN_TIE",),
             active_region=_env("DTS_ACTIVE_REGION", "SHEN_TIE"),
             require_client_auth=_parse_bool(_env("DTS_REQUIRE_CLIENT_AUTH", "0"), False),
@@ -500,7 +509,7 @@ class PsmsReadonlyAdapter:
         headers: Optional[Dict[str, str]] = None,
     ) -> Tuple[bool, int, str, str, str]:
         """
-        按项目、区域及业务权限校验客户端请求。
+        按项目、区域及业务权限校验客户端请求（兼容动态新建项目 PROJECT_C / PROJECT_D 等，不再写死拒绝非 PROJECT_B）。
         返回: (allowed, http_status, error_code, error_message, normalized_region)
         """
         if self.config.require_client_auth:
@@ -515,12 +524,22 @@ class PsmsReadonlyAdapter:
                 return False, 401, "DTS_AUTH_REQUIRED", "缺少 DTS 门户/网关身份认证上下文", ""
 
         req_proj = (project_id or "").strip()
-        if req_proj and req_proj != self.config.project_id:
-            return False, 403, "PROJECT_SCOPE_FORBIDDEN", f"未授权的项目范围: {req_proj}", ""
+        if req_proj and not _SCOPE_ID_RE.match(req_proj):
+            return False, 400, "INVALID_PROJECT_ID", f"非法项目编码格式: {req_proj}", ""
+        norm_proj = req_proj or self.config.project_id
+        if self.config.allowed_projects and "*" not in self.config.allowed_projects:
+            if norm_proj not in self.config.allowed_projects:
+                return False, 403, "PROJECT_SCOPE_FORBIDDEN", f"未授权的项目范围: {norm_proj}", ""
 
-        norm_region = (region_id or self.config.active_region).strip().upper()
-        if norm_region not in self.config.allowed_regions:
-            return False, 403, "REGION_SCOPE_FORBIDDEN", f"未授权的区域范围: {norm_region}", ""
+        raw_reg = (region_id or "").strip()
+        if raw_reg and not _SCOPE_ID_RE.match(raw_reg):
+            return False, 400, "INVALID_REGION_ID", f"非法区域编码格式: {raw_reg}", ""
+        norm_region = (raw_reg or self.config.active_region).upper()
+        # 仅当请求落在默认活跃项目且未放开全区域时，校验该项目的区域白名单；
+        # 动态新项目（如 PROJECT_C / PROJECT_D）允许携带自有区域编码并在下游严格空数据隔离。
+        if norm_proj == self.config.project_id and "*" not in self.config.allowed_regions:
+            if norm_region not in self.config.allowed_regions:
+                return False, 403, "REGION_SCOPE_FORBIDDEN", f"未授权的区域范围: {norm_region}", ""
 
         return True, 200, "", "", norm_region
 
@@ -622,11 +641,14 @@ class PsmsReadonlyAdapter:
         endpoint_kind: str,
         region_id: str,
         task_id: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> Tuple[int, Dict[str, Any]]:
         """
         单路受控只读代理（/api/v1/dts/process/plans 或 /api/v1/dts/process/executions）。
         不暴露 GY_DTS_READ_TOKEN，空列表诚实返回，失败返回结构化错误（HTTP 502）且绝不切回模拟值。
         """
+        norm_proj = (project_id or "").strip() or self.config.project_id
+        is_proj_isolated = norm_proj != self.config.project_id
         norm_region = (region_id or self.config.active_region).strip().upper()
         tid = _clean_str(task_id)
 
@@ -634,8 +656,10 @@ class PsmsReadonlyAdapter:
             return 200, {
                 "ok": False,
                 "enabled": False,
+                "projectId": norm_proj,
+                "projectIsolated": is_proj_isolated,
                 "regionId": norm_region,
-                "regionIsolated": norm_region != self.config.active_region,
+                "regionIsolated": is_proj_isolated or norm_region != self.config.active_region,
                 "revision": None,
                 "data": [],
                 "stale": False,
@@ -646,12 +670,14 @@ class PsmsReadonlyAdapter:
                 "errorMessage": "S1 工艺只读适配器已通过开关 DTS_PSMS_ENABLED=0 关闭",
             }
 
-        if norm_region != self.config.active_region:
+        if is_proj_isolated or norm_region != self.config.active_region:
             return 200, {
                 "ok": True,
                 "enabled": True,
+                "projectId": norm_proj,
+                "projectIsolated": is_proj_isolated,
                 "regionId": norm_region,
-                "regionIsolated": True,
+                "regionIsolated": is_proj_isolated or norm_region != self.config.active_region,
                 "revision": 0,
                 "data": [],
                 "stale": False,
@@ -663,7 +689,7 @@ class PsmsReadonlyAdapter:
             }
 
         ok, up_st, payload, err_code, err_msg = self._fetch_get_json(endpoint_kind, norm_region, task_id=tid)
-        cache_key = (endpoint_kind, norm_region, tid or "*")
+        cache_key = (endpoint_kind, norm_proj, norm_region, tid or "*")
         if ok and payload is not None:
             now_iso = _now_iso()
             with self._lock:
@@ -675,6 +701,8 @@ class PsmsReadonlyAdapter:
             return 200, {
                 "ok": True,
                 "enabled": True,
+                "projectId": norm_proj,
+                "projectIsolated": False,
                 "regionId": norm_region,
                 "regionIsolated": False,
                 "upstreamStatus": up_st,
@@ -693,6 +721,8 @@ class PsmsReadonlyAdapter:
         return 502, {
             "ok": False,
             "enabled": True,
+            "projectId": norm_proj,
+            "projectIsolated": False,
             "regionId": norm_region,
             "regionIsolated": False,
             "upstreamStatus": up_st,
@@ -759,12 +789,15 @@ class PsmsReadonlyAdapter:
         self,
         region_id: str,
         task_id: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         核心一致性合并接口：并发读取 plans + executions，仅当外层 revision 一致时按 taskId 组合展示；
         不一致自动重读；持续不一致或上游故障/超时/403 时保留上次完整快照并标注 stale 与 lastSuccessAt，
-        严禁自动切回模拟值。
+        严禁自动切回模拟值。支持跨项目参数化隔离（非默认活跃项目直接返回空隔离视图，不串出 PROJECT_B 数据）。
         """
+        norm_proj = (project_id or "").strip() or self.config.project_id
+        is_proj_isolated = norm_proj != self.config.project_id
         norm_region = (region_id or self.config.active_region).strip().upper()
         tid = _clean_str(task_id)
 
@@ -773,9 +806,10 @@ class PsmsReadonlyAdapter:
                 "ok": False,
                 "enabled": False,
                 "source": "S1_PSMS_DISABLED",
-                "projectId": self.config.project_id,
+                "projectId": norm_proj,
+                "projectIsolated": is_proj_isolated,
                 "regionId": norm_region,
-                "regionIsolated": norm_region != self.config.active_region,
+                "regionIsolated": is_proj_isolated or norm_region != self.config.active_region,
                 "revision": None,
                 "stale": False,
                 "lastSuccessAt": None,
@@ -792,13 +826,14 @@ class PsmsReadonlyAdapter:
                 "counts": {"total": 0, "active": 0, "archived": 0, "blocked": 0, "withException": 0},
             }
 
-        if norm_region != self.config.active_region:
+        if is_proj_isolated:
             now_iso = _now_iso()
             return {
                 "ok": True,
                 "enabled": True,
-                "source": "REGION_ISOLATED",
-                "projectId": self.config.project_id,
+                "source": "PROJECT_ISOLATED",
+                "projectId": norm_proj,
+                "projectIsolated": True,
                 "regionId": norm_region,
                 "regionIsolated": True,
                 "revision": 0,
@@ -817,7 +852,33 @@ class PsmsReadonlyAdapter:
                 "counts": {"total": 0, "active": 0, "archived": 0, "blocked": 0, "withException": 0},
             }
 
-        cache_key = (norm_region, tid or "*")
+        if norm_region != self.config.active_region:
+            now_iso = _now_iso()
+            return {
+                "ok": True,
+                "enabled": True,
+                "source": "REGION_ISOLATED",
+                "projectId": norm_proj,
+                "projectIsolated": False,
+                "regionId": norm_region,
+                "regionIsolated": True,
+                "revision": 0,
+                "stale": False,
+                "lastSuccessAt": now_iso,
+                "refreshIntervalMs": self.config.refresh_interval_ms,
+                "psmsPageBaseUrl": self.config.page_base_url,
+                "upstreamStatus": 200,
+                "attempts": 0,
+                "errorCode": "",
+                "errorMessage": "",
+                "items": [],
+                "activeItems": [],
+                "archivedItems": [],
+                "observedExceptions": [],
+                "counts": {"total": 0, "active": 0, "archived": 0, "blocked": 0, "withException": 0},
+            }
+
+        cache_key = (norm_proj, norm_region, tid or "*")
         max_attempts = 1 + self.config.snapshot_max_retries
         last_err_code = ""
         last_err_msg = ""
@@ -869,7 +930,8 @@ class PsmsReadonlyAdapter:
                     "ok": True,
                     "enabled": True,
                     "source": "LIVE_S1_PSMS",
-                    "projectId": self.config.project_id,
+                    "projectId": norm_proj,
+                    "projectIsolated": False,
                     "regionId": norm_region,
                     "regionIsolated": False,
                     "revision": rev,
@@ -937,7 +999,8 @@ class PsmsReadonlyAdapter:
             "ok": False,
             "enabled": True,
             "source": "LIVE_S1_PSMS",
-            "projectId": self.config.project_id,
+            "projectId": norm_proj,
+            "projectIsolated": False,
             "regionId": norm_region,
             "regionIsolated": False,
             "revision": None,
@@ -965,6 +1028,8 @@ class PsmsReadonlyAdapter:
         summary["refreshIntervalMs"] = self.config.refresh_interval_ms
         summary["psmsPageBaseUrl"] = self.config.page_base_url
         summary["projectId"] = self.config.project_id
+        summary["allowedProjects"] = list(self.config.allowed_projects)
+        summary["dynamicProjectIsolation"] = not bool(self.config.allowed_projects and "*" not in self.config.allowed_projects)
         summary["allowedRegions"] = list(self.config.allowed_regions)
         # 严格不输出任何 token 或密码内容
         return summary

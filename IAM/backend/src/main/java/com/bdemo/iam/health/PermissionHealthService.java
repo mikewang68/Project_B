@@ -36,6 +36,8 @@ public class PermissionHealthService {
             List.of(":delete", "permission", ":role:add", ":role:edit", ":role:perm",
                     ":user:add", ":user:edit", "config:list:edit");
     private static final int EVIDENCE_LIMIT = 30;
+    private static final com.bdemo.iam.security.SodPolicyValidator SOD_VALIDATOR =
+            new com.bdemo.iam.security.SodPolicyValidator();
 
     private final RoleMapper roleMapper;
     private final UserMapper userMapper;
@@ -106,6 +108,7 @@ public class PermissionHealthService {
         ruleEmptyRole(roles, usersByRole, findings);
         ruleUnusedPermission(buttons, referencedCodes, findings);
         ruleReadOnlyConflict(roles, permsByRole, findings);
+        ruleSodConflict(roles, users, rolesByUser, roleById, permsByRole, findings);
         ruleHighRisk(roles, permsByRole, findings);
         ruleOverlapAndDuplicate(users, rolesByUser, roleById, permsByRole, findings);
 
@@ -181,6 +184,78 @@ public class PermissionHealthService {
                         "角色 " + r.getCode() + " 命名呈只读语义，却包含 " + writes.size() + " 个写权限。",
                         evidence,
                         "核对角色定位，移除写权限或调整角色命名，避免权限语义冲突。"));
+            }
+        }
+    }
+
+    // ---- IAM-007 职责分离(SoD)互斥校验 [★2.5.1] ----
+    private void ruleSodConflict(List<Role> roles, List<User> users,
+                                 Map<String, List<String>> rolesByUser,
+                                 Map<String, Role> roleById,
+                                 Map<String, List<String>> permsByRole,
+                                 List<HealthFinding> findings) {
+        for (Role r : roles) {
+            if (!"active".equals(r.getStatus()) || "super_admin".equalsIgnoreCase(r.getCode())) {
+                continue;
+            }
+            List<String> perms = permsByRole.get(r.getId());
+            List<String> remoteOps = SOD_VALIDATOR.findRemoteOperationPermissions(perms);
+            List<String> auditDeletes = SOD_VALIDATOR.findAuditLogDeletePermissions(perms);
+            if (!remoteOps.isEmpty() && !auditDeletes.isEmpty()) {
+                List<String> evidence = new ArrayList<>();
+                evidence.add("role:" + r.getCode());
+                evidence.addAll(remoteOps);
+                evidence.addAll(auditDeletes);
+                findings.add(new HealthFinding(
+                        "IAM-007", "HIGH", "SOD_CONFLICT", "违反职责分离(SoD)策略[★2.5.1]",
+                        "角色 " + r.getCode() + "（" + nz(r.getName()) + "）同时具备远程操作权限与审计日志删除权限。",
+                        evidence,
+                        "按 ★2.5.1 职责分离要求拆分角色权限，确保远程操作权与审计日志删除权严格互斥。"));
+            }
+        }
+        for (User u : users) {
+            if (!"active".equals(u.getStatus())) {
+                continue;
+            }
+            List<String> rids = rolesByUser.get(u.getId());
+            if (rids == null || rids.isEmpty()) {
+                continue;
+            }
+            Set<String> unionPerms = new LinkedHashSet<>();
+            List<String> activeRoleCodes = new ArrayList<>();
+            boolean hasSuperAdmin = false;
+            for (String rid : rids) {
+                Role r = roleById.get(rid);
+                if (r == null || !"active".equals(r.getStatus())) {
+                    continue;
+                }
+                if ("super_admin".equalsIgnoreCase(r.getCode())) {
+                    hasSuperAdmin = true;
+                    continue;
+                }
+                activeRoleCodes.add(r.getCode());
+                List<String> rp = permsByRole.get(rid);
+                if (rp != null) {
+                    unionPerms.addAll(rp);
+                }
+            }
+            if (hasSuperAdmin && activeRoleCodes.isEmpty()) {
+                continue;
+            }
+            List<String> remoteOps = SOD_VALIDATOR.findRemoteOperationPermissions(unionPerms);
+            List<String> auditDeletes = SOD_VALIDATOR.findAuditLogDeletePermissions(unionPerms);
+            if (!remoteOps.isEmpty() && !auditDeletes.isEmpty()) {
+                List<String> evidence = new ArrayList<>();
+                evidence.add("user:" + nz(u.getUsername()));
+                evidence.addAll(activeRoleCodes);
+                evidence.addAll(remoteOps);
+                evidence.addAll(auditDeletes);
+                findings.add(new HealthFinding(
+                        "IAM-007", "HIGH", "SOD_CONFLICT", "违反职责分离(SoD)策略[★2.5.1]",
+                        "账号 " + nz(u.getUsername()) + " 通过角色组合(" + String.join(",", activeRoleCodes)
+                                + ")同时具备远程操作权限与审计日志删除权限。",
+                        evidence,
+                        "按 ★2.5.1 职责分离要求立即解除冲突角色绑定，禁止同一账号兼具远程操作与审计日志删除权。"));
             }
         }
     }
