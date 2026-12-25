@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { getActivePinia } from 'pinia'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es'
+import { useAuthStore } from '@/stores/auth'
 import OpsOverview, { type OpsKpi } from '@/components/operations/OpsOverview.vue'
 import OpsToolbar from '@/components/operations/OpsToolbar.vue'
 import OfflineBanner from '@/components/operations/OfflineBanner.vue'
@@ -15,6 +17,7 @@ import CacheStatus from '@/components/operations/CacheStatus.vue'
 import LocalEventQueue from '@/components/operations/LocalEventQueue.vue'
 import RecoveryDialog from '@/components/operations/RecoveryDialog.vue'
 import DeviceDiagnosticDialog from '@/components/operations/DeviceDiagnosticDialog.vue'
+import EdgeReconcilePanel from '@/components/operations/EdgeReconcilePanel.vue'
 import { useOperationsStore } from '@/stores/operations'
 import { operationsApi } from '@/api/operations'
 import {
@@ -31,6 +34,8 @@ import { sharedLiveSocket } from '@/api/live'
 import { LOCAL_RISK_POOL, type DeviceCategory, type EdgeNode, type LocalEvent, type OpsDevice, type OpsEvent, type OpsInterface } from '@/types/operations'
 
 const route = useRoute()
+const auth = getActivePinia() ? useAuthStore() : null
+const canVisit = (path: string): boolean => !auth || !auth.user || auth.canPage(path)
 const opsStore = useOperationsStore()
 const link = computed(() => opsStore.linkState)
 let pendingNodeId = typeof route?.query?.node === 'string' ? route.query.node.trim() : ''
@@ -349,7 +354,12 @@ async function onRecoveryFinished(): Promise<void> {
   <div class="operations-page">
     <div class="ops-quick-entry">
       <span>支持跨系统工艺工单许可核查与四链联锁仿真回放</span>
-      <RouterLink class="ops-interlock-link" to="/operations/interlocks">进入工单联锁工作台 ↗</RouterLink>
+      <div class="ops-quick-entry-links">
+        <RouterLink v-if="canVisit('/operations/interlock-nodes')" class="ops-interlock-link ops-interlock-link--secondary" to="/operations/interlock-nodes">六层安全联锁节点监视 ↗</RouterLink>
+        <RouterLink v-if="canVisit('/operations/audit-logs')" class="ops-interlock-link ops-interlock-link--secondary" to="/operations/audit-logs">审计日志检索与导出 ↗</RouterLink>
+        <RouterLink v-if="canVisit('/operations/task-review')" class="ops-interlock-link ops-interlock-link--secondary" to="/operations/task-review">任务主线复盘（TaskID）↗</RouterLink>
+        <RouterLink v-if="canVisit('/operations/interlocks')" class="ops-interlock-link" to="/operations/interlocks">进入工单联锁工作台 ↗</RouterLink>
+      </div>
     </div>
     <OpsToolbar
       :link="link"
@@ -379,6 +389,8 @@ async function onRecoveryFinished(): Promise<void> {
             <EdgeNodeCard v-for="n in nodes" :key="n.id" :node="n" :link="link" @detail="openNode" />
           </div>
         </div>
+
+        <EdgeReconcilePanel />
 
         <div class="ops-layout__row">
           <DeviceHealthPanel :categories="categories" @reconnect="reconnectDevice" @diagnose="openDeviceDiagnostic" />

@@ -252,7 +252,10 @@ public class SecurityInterceptor implements HandlerInterceptor {
         String apiKey = request.getHeader("X-API-Key");
         if (apiKey != null && !apiKey.isBlank() && !expectedApiKey.isBlank()
                 && MessageDigest.isEqual(apiKey.getBytes(StandardCharsets.UTF_8), expectedApiKey.getBytes(StandardCharsets.UTF_8))) {
-            if(!path.startsWith("/api/v1/ingest/") && !path.equals("/api/v1/ai-events/ingest")){
+            boolean allowedMachineRoute = path.startsWith("/api/v1/ingest/")
+                    || path.equals("/api/v1/ai-events/ingest")
+                    || (HttpMethod.POST.matches(request.getMethod()) && path.equals("/api/v1/edge/reconcile/batches"));
+            if (!allowedMachineRoute) {
                 sendForbidden(request,response,ErrorCodes.FORBIDDEN_READONLY_ROLE,"机器凭据不用于业务操作",Map.of());return false;
             }
             request.setAttribute(ATTR_USER_SUB, "edge-node");

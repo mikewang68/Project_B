@@ -66,6 +66,12 @@ const routes: RouteRecordRaw[] = [
     path: '/operations', name: 'operations', component: OperationsView,
     meta: { title: '运维监控', subtitle: '实时监控平台服务、边缘节点、感知设备与关键接口运行状态' },
   },
+  { path: '/operations/audit-logs', name: 'audit-log-ledger', component: () => import('@/views/AuditLogView.vue'),
+    meta: { title: '审计日志台账', subtitle: '按操作人、设备与时间段检索操作日志并导出核验' } },
+  { path: '/operations/task-review', name: 'task-review', component: () => import('@/views/TaskReviewView.vue'),
+    meta: { title: '任务主线复盘', subtitle: '以工单号（TaskID）串起任务、工序、告警与操作日志的只读回放' } },
+  { path: '/operations/interlock-nodes', name: 'interlock-node-monitor', component: () => import('@/views/SixLayerInterlockMonitorView.vue'),
+    meta: { title: '六层联锁监视', subtitle: '六层安全联锁节点在线状态监视、异常告警与留痕（只读边界）' } },
   { path: '/operations/interlocks', name: 'interlock-workbench', component: InterlockWorkbenchView,
     meta: { title: '工单联锁工作台' } },
   {
