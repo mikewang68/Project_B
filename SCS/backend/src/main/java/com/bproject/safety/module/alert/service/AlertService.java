@@ -83,6 +83,8 @@ public class AlertService {
     private final KeyedLock keyedLock;
     @Autowired(required = false)
     private SimulatedAlarmLight simulatedAlarmLight;
+    @Autowired(required = false)
+    private com.bproject.safety.module.platform.SysTaskEventReporter taskEventReporter;
     @Autowired
     private AlertPhotoStore photoStore;
     /** 复查-D6：告警闭环监听器（AI 事件镜像同步等）；ObjectProvider 惰性解析避免构造期循环依赖。 */
@@ -182,8 +184,10 @@ public class AlertService {
     /** 确认事件：待确认（兼容已确认）→ 待派单。 */
     @Transactional
     public DemoAlert confirm(String id, ConfirmRequest req, String idemKey) {
+        long startNs = System.nanoTime();
         String operator = pickOperator(req == null ? null : req.operator());
-        return mutate(id, idemKey, "confirm",
+        java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DemoAlert result = mutate(id, idemKey, "confirm",
                 List.of(AlertStatuses.PENDING_CONFIRM, AlertStatuses.CONFIRMED), alert -> {
                     // 复查-1.3：兼容"重复确认"只前推状态，不重写确认人/不追加第二条 CONFIRMED 时间线
                     boolean firstConfirm = AlertStatuses.PENDING_CONFIRM.equals(alert.statusCode);
@@ -194,14 +198,23 @@ public class AlertService {
                         addEvent(alert, AlertTimelineEventTypes.CONFIRMED, "active",
                                 operator + " 确认事件，等待派单");
                     }
+                    executed.set(true);
                     return alert;
                 });
+        if (executed.get()) {
+            reportTaskEvent(result, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                    "ALERT_CONFIRM", operator, operator + " 确认安全告警，等待派单",
+                    elapsedMs(startNs), Map.of("operatorConfirm", true));
+        }
+        return result;
     }
 
     /** 派单：待派单 → 待处理，写入责任人 code / 姓名快照、优先级与 SLA 截止时间。 */
     @Transactional
     public DemoAlert assign(String id, AssignRequest req, String idemKey) {
-        return mutate(id, idemKey, "assign", List.of(AlertStatuses.PENDING_ASSIGNMENT), alert -> {
+        long startNs = System.nanoTime();
+        java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DemoAlert result = mutate(id, idemKey, "assign", List.of(AlertStatuses.PENDING_ASSIGNMENT), alert -> {
             DemoUser user = resolveAssignee(
                     req == null ? null : req.assigneeId(),
                     req == null ? null : firstNonBlank(req.assignee(), req.assigneeName()));
@@ -229,21 +242,40 @@ public class AlertService {
                     ? "，备注：" + req.note() : "";
             addEvent(alert, AlertTimelineEventTypes.ASSIGNED, "active",
                     "事件已派发给" + user.name() + "（" + priority + "优先级，时限" + limitMin + "分钟）" + note);
+            executed.set(true);
             return alert;
         });
+        if (executed.get()) {
+            String assigneeCode = result.assigneeUserCode == null ? "" : result.assigneeUserCode;
+            reportTaskEvent(result, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                    "ALERT_ASSIGN", null, "告警已派发给 " + result.assignee + "（时限 " + result.slaLimitMin + " 分钟）",
+                    elapsedMs(startNs), Map.of("assigneeCode", assigneeCode,
+                            "slaLimitMin", result.slaLimitMin == null ? 0 : result.slaLimitMin));
+        }
+        return result;
     }
 
     /** 接单 / 开始处理：待处理 → 处理中。 */
     @Transactional
     public DemoAlert start(String id, StartRequest req, String idemKey) {
-        return mutate(id, idemKey, "start", List.of(AlertStatuses.PENDING_PROCESS), alert -> {
+        long startNs = System.nanoTime();
+        String explicit = req == null ? null : firstNonBlank(req.handler(), req.operator());
+        java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DemoAlert result = mutate(id, idemKey, "start", List.of(AlertStatuses.PENDING_PROCESS), alert -> {
             alert.statusCode = AlertStatuses.PROCESSING;
             alert.acceptTime = nowHms();
             alert.mobileStage = MobileStages.PROCESSING;
-            String handler = pickOperator(req == null ? null : firstNonBlank(req.handler(), req.operator()));
+            String handler = pickOperator(explicit);
             addEvent(alert, AlertTimelineEventTypes.STARTED, "active", handler + " 接单，开始现场处置");
+            executed.set(true);
             return alert;
         });
+        if (executed.get()) {
+            String handler = pickOperator(explicit);
+            reportTaskEvent(result, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                    "ALERT_START", handler, handler + " 接单，开始现场处置", elapsedMs(startNs), Map.of());
+        }
+        return result;
     }
 
     /** 移动端接单：主状态保持待处理，仅推进 mobileStage 至 ACCEPTED。 */
@@ -282,7 +314,9 @@ public class AlertService {
         if (req == null || req.measures() == null || req.measures().isEmpty()) {
             throw ApiException.unprocessable("处置措施不能为空");
         }
-        return mutate(id, idemKey, "treatment", List.of(AlertStatuses.PROCESSING), alert -> {
+        long startNs = System.nanoTime();
+        java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DemoAlert result = mutate(id, idemKey, "treatment", List.of(AlertStatuses.PROCESSING), alert -> {
             String handler = firstNonBlank(alert.assignee, demoUser.name());
             var submittedPhotos = req.photoIds() == null ? List.<com.bproject.safety.module.alert.model.AlertPhoto>of()
                     : photoStore.resolve(req.photoIds(), id);
@@ -301,14 +335,25 @@ public class AlertService {
             addEvent(alert, AlertTimelineEventTypes.TREATMENT_SUBMITTED, "active",
                     "提交处置结果：" + String.join("、", req.measures())
                             + "，" + (highRisk ? "等待管理复核" : "等待复核"));
+            executed.set(true);
             return alert;
         });
+        if (executed.get()) {
+            reportTaskEvent(result, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                    "ALERT_TREATMENT", result.assignee,
+                    "提交告警处置结果：" + String.join("、", req.measures()),
+                    elapsedMs(startNs), Map.of("measures", List.copyOf(req.measures()),
+                            "result", firstNonBlank(req.result(), "风险已解除")));
+        }
+        return result;
     }
 
     /** 复核通过并关闭：待复核 → 已关闭。 */
     @Transactional
     public DemoAlert review(String id, ReviewRequest req, String idemKey) {
+        long startNs = System.nanoTime();
         String reviewer = pickOperator(req == null ? null : firstNonBlank(req.reviewer(), req.operator()));
+        java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
         DemoAlert closed = mutate(id, idemKey, "review", List.of(AlertStatuses.PENDING_REVIEW), alert -> {
             alert.statusCode = AlertStatuses.CLOSED;
             // 复查-1.2：关闭后移动端工作流缓存不再有意义，清空防残留显示"处理中"
@@ -321,8 +366,19 @@ public class AlertService {
             alert.slaDeadline = null;
             alert.slaRemainingSec = null;
             addEvent(alert, AlertTimelineEventTypes.CLOSED, "done", "复核完成，事件关闭");
+            executed.set(true);
             return alert;
         });
+        if (executed.get()) {
+            boolean interlockAlert = isInterlockAlert(closed);
+            String actionCode = interlockAlert ? "INTERLOCK_MANUAL_CONFIRM" : "ALERT_REVIEW_CLOSE";
+            String summary = interlockAlert
+                    ? reviewer + " 完成联锁异常人工复核确认并归档（★1.3.1/★2.5.2）"
+                    : reviewer + " 复核通过并归档安全告警";
+            reportTaskEvent(closed, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                    actionCode, reviewer, summary, elapsedMs(startNs),
+                    Map.of("operatorConfirm", true, "interlockAlert", interlockAlert));
+        }
         fireClosed(closed);
         return closed;
     }
@@ -330,6 +386,7 @@ public class AlertService {
     /** 人员位置风险复核解除时同步关闭关联的未关闭越界/靠近告警。 */
     @Transactional
     public DemoAlert closeByPersonnelZoneReview(String id, String reviewer, String note) {
+        long startNs = System.nanoTime();
         String resolvedReviewer = pickOperator(reviewer);
         List<String> openStatuses = List.of(
                 AlertStatuses.PENDING_CONFIRM, AlertStatuses.CONFIRMED, AlertStatuses.PENDING_ASSIGNMENT,
@@ -350,6 +407,10 @@ public class AlertService {
             addEvent(alert, AlertTimelineEventTypes.CLOSED, "done", detail);
             return alert;
         });
+        reportTaskEvent(closed, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                "ALERT_REVIEW_CLOSE", resolvedReviewer,
+                resolvedReviewer + " 复核解除人员位置风险并归档告警",
+                elapsedMs(startNs), Map.of("operatorConfirm", true));
         fireClosed(closed);
         return closed;
     }
@@ -373,8 +434,10 @@ public class AlertService {
     /** 复核驳回：待复核 → 处理中。 */
     @Transactional
     public DemoAlert reviewReject(String id, ReviewRejectRequest req, String idemKey) {
+        long startNs = System.nanoTime();
         String reason = req != null && req.reason() != null ? req.reason() : "处置不充分";
-        return mutate(id, idemKey, "review-reject", List.of(AlertStatuses.PENDING_REVIEW), alert -> {
+        java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DemoAlert result = mutate(id, idemKey, "review-reject", List.of(AlertStatuses.PENDING_REVIEW), alert -> {
             alert.statusCode = AlertStatuses.PROCESSING;
             int limitMin = alert.slaLimitMin != null && alert.slaLimitMin > 0 ? alert.slaLimitMin : 15;
             alert.slaLimitMin = limitMin;
@@ -383,8 +446,15 @@ public class AlertService {
             alert.slaRemainingSec = (long) limitMin * 60;
             addEvent(alert, AlertTimelineEventTypes.REVIEW_REJECTED, "active",
                     "复核驳回：" + reason + "，继续现场处置");
+            executed.set(true);
             return alert;
         });
+        if (executed.get()) {
+            reportTaskEvent(result, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_EXCEPTION,
+                    "ALERT_REVIEW_REJECT", null, "复核驳回：" + reason,
+                    elapsedMs(startNs), Map.of("reason", reason));
+        }
+        return result;
     }
 
     /** 转派：状态不变，更换责任人 code / 姓名快照并记录时间线。 */
@@ -449,11 +519,13 @@ public class AlertService {
                 });
     }
 
-    /** 人工接管（PLC 联动失败兜底，仅记录业务，不连接真实 PLC）。 */
+    /** 人工接管（PLC 联动失败兜底，仅记录业务人工复核确认，不连接真实 PLC，严守 ★1.3.1）。 */
     @Transactional
     public DemoAlert takeover(String id, TakeoverRequest req, String idemKey) {
+        long startNs = System.nanoTime();
         String operator = pickOperator(req == null ? null : req.operator());
-        return mutate(id, idemKey, "takeover", List.of(
+        java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DemoAlert result = mutate(id, idemKey, "takeover", List.of(
                         AlertStatuses.PENDING_CONFIRM, AlertStatuses.CONFIRMED, AlertStatuses.PENDING_ASSIGNMENT,
                         AlertStatuses.PENDING_PROCESS, AlertStatuses.PROCESSING, AlertStatuses.PENDING_REVIEW,
                         AlertStatuses.ESCALATED), alert -> {
@@ -462,8 +534,18 @@ public class AlertService {
                             ? "，原因：" + req.reason() : "";
                     addEvent(alert, AlertTimelineEventTypes.TAKEOVER, "active",
                             operator + " 执行人工接管，现场确认设备状态" + reason);
+                    executed.set(true);
                     return alert;
                 });
+        if (executed.get()) {
+            String reason = req != null && req.reason() != null && !req.reason().isBlank() ? req.reason().trim() : "";
+            String summary = operator + " 现场安全人工复核接管确认（★1.3.1/★2.5.2）"
+                    + (reason.isEmpty() ? "" : "：" + reason);
+            reportTaskEvent(result, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_EXCEPTION,
+                    "INTERLOCK_MANUAL_CONFIRM", operator, summary, elapsedMs(startNs),
+                    Map.of("manualConfirm", true, "takeover", true, "reason", reason));
+        }
+        return result;
     }
 
     /** 发起联动演示：mode=success 七步全部成功；mode=fail 在 PLC 回执处失败。 */
@@ -889,6 +971,50 @@ public class AlertService {
             case "plc" -> "已确认";
             default -> "已完成";
         };
+    }
+
+    private void reportTaskEvent(DemoAlert alert, String actionType, String actionCode,
+                                 String explicitOperator, String summary, long durationMs,
+                                 Map<String, Object> extraParams) {
+        if (taskEventReporter == null || alert == null) {
+            return;
+        }
+        String taskId = com.bproject.safety.module.alert.model.TaskIdResolver.resolve(alert).orElse(null);
+        String sysSeverity = com.bproject.safety.module.platform.AlertLevelCompat.toSysLevel(alert.riskCode);
+        Map<String, Object> params = new java.util.LinkedHashMap<>();
+        params.put("alertId", alert.id);
+        if (alert.riskCode != null) params.put("riskCode", alert.riskCode);
+        if (sysSeverity != null) params.put("severity", sysSeverity);
+        if (alert.statusCode != null) params.put("statusCode", alert.statusCode);
+        if (alert.eventType != null) params.put("eventType", alert.eventType);
+        if (extraParams != null) params.putAll(extraParams);
+        taskEventReporter.reportAfterCommit(new com.bproject.safety.module.platform.SysTaskEventReporter.EventInput(
+                null,
+                taskId,
+                null,
+                null,
+                actionType,
+                actionCode,
+                "SAFETY_ALERT",
+                alert.id,
+                alert.target,
+                alert.area,
+                "SUCCESS",
+                summary,
+                durationMs,
+                explicitOperator,
+                params));
+    }
+
+    private static boolean isInterlockAlert(DemoAlert alert) {
+        if (alert == null) return false;
+        return "联锁监视".equals(alert.source)
+                || "安全联锁".equals(alert.source)
+                || (alert.dedupKey != null && alert.dedupKey.contains(":INTERLOCK:"));
+    }
+
+    private static long elapsedMs(long startNs) {
+        return Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
     }
 
     private String nowHms() {

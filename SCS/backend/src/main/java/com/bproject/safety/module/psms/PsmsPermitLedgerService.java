@@ -124,6 +124,8 @@ public class PsmsPermitLedgerService {
     private final ZonePresenceService zonePresenceService;
     private final FenceRepository fenceRepository;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.module.platform.SysTaskEventReporter taskEventReporter;
 
     private static final DateTimeFormatter RUN_TAG_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     /** 启动代次标识（时间+随机4位十六进制），保证内存隔离模式重启后不复用历史许可号与复查号。 */
@@ -368,6 +370,20 @@ public class PsmsPermitLedgerService {
                 null,
                 false);
         requestsById.put(input.requestId(), new StoredPermitRequest(input, response));
+        reportPermitTaskEvent(
+                com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                "PERMIT_ISSUE",
+                permit.taskId,
+                permit.projectId,
+                permit.regionId,
+                permit.permitId,
+                permit.deviceId,
+                permit.canonicalAreaCode,
+                "SUCCESS",
+                "签发限时清场作业许可 " + permit.permitId + "（工位 " + permit.workPosition + "）",
+                null,
+                Map.of("permitId", permit.permitId, "permitRevision", permit.permitRevision,
+                        "permitStatus", "VALID", "workPosition", permit.workPosition, "action", permit.action));
         return response;
     }
 
@@ -389,9 +405,11 @@ public class PsmsPermitLedgerService {
         scopeValidator.verifySiteScope(input.projectId(), input.regionId(), input.siteId());
         RevocationRecord revocation;
         boolean duplicate;
+        String deviceId;
         synchronized (this) {
             PermitRecord permit = requirePermit(permitId);
             scopeValidator.verifyAreaAllowed(permit.canonicalAreaCode);
+            deviceId = permit.deviceId;
             if ("REVOKED".equals(permit.status) && permit.revocation != null) {
                 duplicate = true;
                 revocation = permit.revocation;
@@ -424,6 +442,23 @@ public class PsmsPermitLedgerService {
             }
         }
         OutboxItemView delivery = revocationOutbox.enqueueAndAttempt(revocation);
+        if (!duplicate && revocation != null) {
+            reportPermitTaskEvent(
+                    com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_EXCEPTION,
+                    "PERMIT_REVOKE",
+                    revocation.taskId(),
+                    input.projectId().trim(),
+                    input.regionId().trim(),
+                    revocation.permitId(),
+                    deviceId,
+                    revocation.areaCode(),
+                    "SUCCESS",
+                    "撤销作业许可 " + revocation.permitId() + "：" + revocation.reason(),
+                    revocation.triggeredBy(),
+                    Map.of("permitId", revocation.permitId(), "permitRevision", revocation.permitRevision(),
+                            "revocationEventId", revocation.eventId(), "reason", revocation.reason(),
+                            "workPosition", revocation.workPosition()));
+        }
         return new RevokePermitResponse(duplicate, revocation, delivery);
     }
 
@@ -599,6 +634,22 @@ public class PsmsPermitLedgerService {
         StoredReviewRequest stored = new StoredReviewRequest(input, response, reviewValidUntil);
         reviewsByRequestId.put(input.reviewRequestId(), stored);
         reviewsByPermitId.computeIfAbsent(permit.permitId, k -> new ArrayList<>()).add(stored);
+        reportPermitTaskEvent(
+                closed ? com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP
+                        : com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_EXCEPTION,
+                closed ? "PERMIT_RECOVERY_CONFIRMED" : "PERMIT_RECOVERY_PENDING",
+                permit.taskId,
+                permit.projectId,
+                permit.regionId,
+                permit.permitId,
+                permit.deviceId,
+                permit.canonicalAreaCode,
+                closed ? "SUCCESS" : "BLOCKED",
+                closed ? "撤销许可原单复查闭环通过，允许重新申请新许可（原撤销记录不变）"
+                        : "撤销许可原单复查未通过，阻断恢复：" + String.join(",", blocking),
+                input.fieldVerifiedBy(),
+                Map.of("reviewId", reviewId, "permitId", permit.permitId, "reviewStatus", reviewStatus,
+                        "reapplyAllowed", closed, "blockingReasons", List.copyOf(blocking)));
         return response;
     }
 
@@ -679,6 +730,21 @@ public class PsmsPermitLedgerService {
                 null,
                 false);
         requestsById.put(input.requestId(), new StoredPermitRequest(input, response));
+        String actionCode = "INDETERMINATE".equals(permitStatus) ? "PERMIT_HOLD" : "PERMIT_REJECT";
+        reportPermitTaskEvent(
+                com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_EXCEPTION,
+                actionCode,
+                input.taskId().trim(),
+                input.projectId().trim(),
+                input.regionId().trim(),
+                input.requestId(),
+                input.deviceId().trim(),
+                scope != null ? scope.areaCode() : input.areaCode().trim(),
+                permitStatus,
+                "作业许可评估未通过（" + permitStatus + "）：" + String.join("；", reasons),
+                null,
+                Map.of("permitStatus", permitStatus, "reasonCodes", List.copyOf(reasonCodes),
+                        "workPosition", input.workPosition().trim(), "action", input.action().trim()));
         return response;
     }
 
@@ -885,6 +951,31 @@ public class PsmsPermitLedgerService {
             throw ApiException.notFound("未找到对应的安全许可: " + permitId);
         }
         return permit;
+    }
+
+    private void reportPermitTaskEvent(String actionType, String actionCode, String taskId,
+                                       String projectId, String regionId, String objectId,
+                                       String deviceCode, String locationCode, String statusCode,
+                                       String summary, String explicitOperator, Map<String, Object> params) {
+        if (taskEventReporter == null) {
+            return;
+        }
+        taskEventReporter.reportAfterCommit(new com.bproject.safety.module.platform.SysTaskEventReporter.EventInput(
+                null,
+                taskId,
+                projectId,
+                regionId,
+                actionType,
+                actionCode,
+                "PSMS_PERMIT",
+                objectId,
+                deviceCode,
+                locationCode,
+                statusCode,
+                summary,
+                null,
+                explicitOperator,
+                params));
     }
 
     private static boolean isBlank(String v) {

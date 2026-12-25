@@ -96,6 +96,8 @@ public class SixLayerMonitorService {
     private final OpsEventLogRepository opsLogRepository;
     private final DomainLivePublisher publisher;
     private final CollisionRepository collisionRepository;
+    @Autowired(required = false)
+    private com.bproject.safety.module.platform.SysTaskEventReporter taskEventReporter;
     private final long nodeTimeoutMillis;
     private final long watchdogScanMillis;
     private long lastWatchdogScanAt;
@@ -444,6 +446,9 @@ public class SixLayerMonitorService {
             if (!SixLayerInterlock.OFFLINE.equals(effectiveState) || prevEffective == null
                     || !SixLayerInterlock.OFFLINE.equals(prevEffective) || timeoutTriggered || stateTransition) {
                 appendEvent(scopeKey, current, prevEffective, effectiveState, riskCode, reason, alertId);
+                reportInterlockTaskEvent(scopeKey, current, prevEffective, effectiveState,
+                        com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_EXCEPTION,
+                        "INTERLOCK_ABNORMAL_TRIGGERED", riskCode, reason, alertId, timeoutTriggered);
             }
             finalized = withAlertId(current, alertId);
         } else {
@@ -451,6 +456,13 @@ public class SixLayerMonitorService {
             if (stateTransition || SixLayerInterlock.ACTIVE.equals(effectiveState)) {
                 appendEvent(scopeKey, current, prevEffective, effectiveState, RiskLevels.NORMAL,
                         current.detail() != null && !current.detail().isBlank() ? current.detail() : "联锁节点恢复正常状态（待人工确认处置闭环）", alertId);
+            }
+            if (stateTransition) {
+                reportInterlockTaskEvent(scopeKey, current, prevEffective, effectiveState,
+                        com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
+                        "INTERLOCK_NODE_RECOVERED", RiskLevels.NORMAL,
+                        current.detail() != null && !current.detail().isBlank() ? current.detail() : "联锁节点恢复正常状态（待人工复核闭环）",
+                        alertId, false);
             }
         }
 
@@ -631,6 +643,47 @@ public class SixLayerMonitorService {
         if (s == null) return null;
         String t = s.trim();
         return t.length() <= max ? t : t.substring(0, max);
+    }
+
+    private void reportInterlockTaskEvent(String scopeKey, Entry e, String fromState, String toState,
+                                          String actionType, String actionCode, String riskCode,
+                                          String detail, String alertId, boolean timeoutTriggered) {
+        if (taskEventReporter == null || e == null) {
+            return;
+        }
+        ScopeTriple entryScope = parseScopeKey(scopeKey);
+        String taskId = com.bproject.safety.module.alert.model.TaskIdResolver.parse(detail).orElse(null);
+        String sysSeverity = com.bproject.safety.module.platform.AlertLevelCompat.toSysLevel(riskCode);
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("layerCode", e.layerCode());
+        params.put("fromState", fromState);
+        params.put("toState", toState);
+        params.put("shielded", SixLayerInterlock.SHIELDED.equals(toState) || e.shieldedFlag());
+        params.put("timeoutTriggered", timeoutTriggered);
+        if (riskCode != null) params.put("riskCode", riskCode);
+        if (sysSeverity != null) params.put("severity", sysSeverity);
+        if (alertId != null) params.put("alertId", alertId);
+        var layer = SixLayerInterlock.findLayer(e.layerCode());
+        String layerName = layer == null ? e.layerCode() : layer.name();
+        String summary = "[" + e.layerCode() + "] " + e.nodeCode() + "（" + layerName + "）状态 "
+                + SixLayerInterlock.label(fromState) + " -> " + SixLayerInterlock.label(toState)
+                + (detail == null || detail.isBlank() ? "" : "：" + detail);
+        taskEventReporter.reportAfterCommit(new com.bproject.safety.module.platform.SysTaskEventReporter.EventInput(
+                null,
+                taskId,
+                entryScope == null ? null : entryScope.projectId(),
+                entryScope == null ? null : entryScope.regionId(),
+                actionType,
+                actionCode,
+                "INTERLOCK_NODE",
+                e.nodeCode(),
+                e.deviceCode(),
+                e.layerCode(),
+                isAbnormal(toState) ? "ABNORMAL" : "SUCCESS",
+                summary,
+                null,
+                e.source(),
+                params));
     }
 
     private void broadcastChanged(java.util.Collection<String> deviceCodes) {

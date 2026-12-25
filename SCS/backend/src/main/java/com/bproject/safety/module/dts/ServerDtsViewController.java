@@ -8,12 +8,15 @@ import com.bproject.safety.module.alert.model.AlertStatuses;
 import com.bproject.safety.module.alert.model.DecisionSources;
 import com.bproject.safety.module.alert.model.DemoAlert;
 import com.bproject.safety.module.alert.model.RiskLevels;
+import com.bproject.safety.module.alert.model.TaskIdResolver;
 import com.bproject.safety.module.alert.repository.AlertRepository;
 import com.bproject.safety.module.collision.model.DemoCollisionDevice;
 import com.bproject.safety.module.collision.service.CollisionService;
 import com.bproject.safety.module.fence.model.DemoFence;
 import com.bproject.safety.module.fence.model.FenceStatuses;
 import com.bproject.safety.module.fence.service.FenceService;
+import com.bproject.safety.module.platform.AlertLevelCompat;
+import com.bproject.safety.module.platform.SysEffectiveConfigClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -73,6 +76,8 @@ public class ServerDtsViewController {
     private final JsonNode cadAnchors;
     private final JsonNode cadPairs;
     private final JsonNode cadDevices;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SysEffectiveConfigClient sysEffectiveConfigClient;
 
     public ServerDtsViewController(
             AlertRepository alertRepository,
@@ -120,10 +125,13 @@ public class ServerDtsViewController {
         ResolvedScope scope = resolveScope(projectSnake, projectCamel, regionSnake, regionCamel,
                 siteSnake, siteCamel, coordSnake, coordCamel);
         boolean shenTie = isShenTieBaseline(scope);
+        String dtsPushMinLevel = sysEffectiveConfigClient != null
+                ? sysEffectiveConfigClient.dtsPushMinLevel(scope.projectId(), scope.regionId())
+                : SysEffectiveConfigClient.DEFAULT_DTS_PUSH_MIN_LEVEL;
 
         ArrayNode events = mapper.createArrayNode();
         for (DemoAlert alert : alertRepository.findAll()) {
-            events.add(toDtsAlert(alert, scope, shenTie));
+            events.add(toDtsAlert(alert, scope, shenTie, dtsPushMinLevel));
         }
         ObjectNode result = envelope(scope);
         result.set("alerts", events);
@@ -161,7 +169,7 @@ public class ServerDtsViewController {
         return result;
     }
 
-    private ObjectNode toDtsAlert(DemoAlert alert, ResolvedScope scope, boolean shenTie) {
+    private ObjectNode toDtsAlert(DemoAlert alert, ResolvedScope scope, boolean shenTie, String dtsPushMinLevel) {
         String eventType = switch (alert.decisionSourceType == null ? "" : alert.decisionSourceType) {
             case DecisionSources.FENCE -> "FENCE_TRIGGERED";
             case DecisionSources.COLLISION -> "ANTI_COLLISION_LEVEL_CHANGED";
@@ -207,7 +215,17 @@ public class ServerDtsViewController {
         if (alert.area != null && !alert.area.isBlank()) {
             node.put("area", alert.area);
         }
-        node.putNull("task_id");
+        String resolvedTaskId = TaskIdResolver.resolve(alert).orElse(null);
+        if (resolvedTaskId != null && !resolvedTaskId.isBlank()) {
+            node.put("task_id", resolvedTaskId);
+        } else {
+            node.putNull("task_id");
+        }
+        boolean dtsPopupEligible = AlertLevelCompat.meetsMinLevel(
+                alert.riskCode != null ? alert.riskCode : severity, dtsPushMinLevel);
+        node.put("dts_popup_eligible", dtsPopupEligible);
+        node.put("dtsPopupEligible", dtsPopupEligible);
+        node.put("dts_push_min_level", dtsPushMinLevel);
         node.putNull("pose");
         if (alert.occurredAt != null) {
             node.put("ts_event", ISO_TIME.format(alert.occurredAt));
@@ -266,13 +284,22 @@ public class ServerDtsViewController {
             }
         }
 
-        String deepLink = UriComponentsBuilder.fromUri(webOrigin)
+        UriComponentsBuilder linkBuilder = UriComponentsBuilder.fromUri(webOrigin)
                 .path("/safety/alerts")
                 .queryParam("eventId", "{id}")
-                .queryParam("source", "dts")
-                .encode()
-                .buildAndExpand(alert.id)
-                .toUriString();
+                .queryParam("source", "dts");
+        String deepLink;
+        if (resolvedTaskId != null && !resolvedTaskId.isBlank()) {
+            deepLink = linkBuilder.queryParam("taskId", "{taskId}")
+                    .encode()
+                    .buildAndExpand(alert.id, resolvedTaskId)
+                    .toUriString();
+        } else {
+            deepLink = linkBuilder
+                    .encode()
+                    .buildAndExpand(alert.id)
+                    .toUriString();
+        }
         node.put("detail_deep_link", deepLink);
         return node;
     }
