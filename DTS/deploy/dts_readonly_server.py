@@ -29,6 +29,8 @@ if _DEPLOY_DIR not in sys.path:
 
 from psms_readonly_adapter import PsmsReadonlyAdapter
 from opengauss_readonly_bridge import OpenGaussReadOnlyBridge
+from dts_replay_gateway import ReplayGatewayService
+from dts_video_gateway import VideoGatewayService
 
 
 def _env(name: str, default: str = "") -> str:
@@ -60,6 +62,9 @@ SCS_INBOUND_SERVICE_TOKEN = _env("DTS_SCS_INBOUND_SERVICE_TOKEN") or _env("SCS_D
 WMS_DTS_READONLY_TOKEN = _env("WMS_DTS_READONLY_TOKEN")
 WMS_BALANCES_EX02_PATH = _env("WMS_BALANCES_EX02_PATH", "/api/v1/integrations/dts/inventory-balances")
 WMS_PREFER_EX02 = _env("DTS_WMS_PREFER_EX02", "1") in ("1", "true", "TRUE", "yes")
+# DTS -> SYS 任务日志汇聚只读查询通道（纯 HTTP GET + 服务 Token，绝不在 Python 直连 openGauss）
+SYS_BASE_URL = _env("DTS_UPSTREAM_SYS") or _env("SYS_BASE_URL", "http://127.0.0.1:20982")
+SYS_DTS_READONLY_TOKEN = _env("SYS_DTS_READONLY_TOKEN") or _env("DTS_SYS_INBOUND_TOKEN")
 SCS_READ_TOKEN_HEADER = _env("SCS_READ_TOKEN_HEADER", "Authorization")
 SCS_PREFER_STANDARD = _env("DTS_SCS_PREFER_STANDARD", "1") in ("1", "true", "TRUE", "yes")
 # PilotDtsView 标准接口固定校验的参数（若 SCS 未参数化 site_id/coordinate_version，可用 env 覆盖）
@@ -232,7 +237,7 @@ DEFAULT_CAD_FENCES = [
     },
 ]
 
-# V6 Surveyed CAD Surveillance Cameras (`CAM-01..06`, ready for S4-SCS real HLS/WebRTC/RTSP-Proxy streamUrl binding)
+# V6/V7 Surveyed CAD Surveillance Cameras (`CAM-01..08`, aligned with 8-way wall & SCS CAM-01..08; extra SCS cameras are appended dynamically)
 DEFAULT_CAD_CAMERAS = [
     {"cameraId": "CAM-01", "name": "东大门进出通道全景球机", "cadX": 4570.0, "cadY": 1644.0, "cadZ": 9.2, "headingDeg": 195.0, "pitchDeg": -16.0, "fovDeg": 58.0, "rangeM": 72.0, "zoneCode": "EAST_GATE"},
     {"cameraId": "CAM-02", "name": "1# 移动翻箱卸料室 AI 监控", "cadX": 3798.0, "cadY": 1515.0, "cadZ": 10.5, "headingDeg": 128.0, "pitchDeg": -20.0, "fovDeg": 52.0, "rangeM": 48.0, "zoneCode": "TIPPER_WORKZONE"},
@@ -240,6 +245,8 @@ DEFAULT_CAD_CAMERAS = [
     {"cameraId": "CAM-04", "name": "钢筋库 07 跨装车通道高清监控", "cadX": 3726.0, "cadY": 1720.0, "cadZ": 11.2, "headingDeg": 22.0, "pitchDeg": -18.0, "fovDeg": 56.0, "rangeM": 58.0, "zoneCode": "REBAR_HANDOVER"},
     {"cameraId": "CAM-05", "name": "货4线轨道衡与钢材门吊高位球机", "cadX": 3705.0, "cadY": 1624.0, "cadZ": 16.5, "headingDeg": 32.0, "pitchDeg": -20.0, "fovDeg": 60.0, "rangeM": 80.0, "zoneCode": "REBAR_HANDOVER"},
     {"cameraId": "CAM-06", "name": "综合办公楼广场与汽车衡全景球机", "cadX": 4458.0, "cadY": 1650.0, "cadZ": 12.8, "headingDeg": -42.0, "pitchDeg": -16.0, "fovDeg": 62.0, "rangeM": 76.0, "zoneCode": "EAST_GATE"},
+    {"cameraId": "CAM-07", "name": "2# 散料翻箱棚与斗提机高位监控", "cadX": 3862.0, "cadY": 1528.0, "cadZ": 12.4, "headingDeg": 145.0, "pitchDeg": -22.0, "fovDeg": 54.0, "rangeM": 56.0, "zoneCode": "TIPPER_WORKZONE"},
+    {"cameraId": "CAM-08", "name": "粉煤灰一区筒仓北侧定量装车监控", "cadX": 3816.0, "cadY": 1582.0, "cadZ": 9.6, "headingDeg": -90.0, "pitchDeg": -16.0, "fovDeg": 52.0, "rangeM": 62.0, "zoneCode": "SILO_LOADING"},
 ]
 
 DEFAULT_INTERLOCKS = [
@@ -1556,6 +1563,37 @@ class ReadonlyAggregator:
                         "latestAiEvent": ai_payload,
                         "dataSource": "LIVE_S4_SCS" if (live_c or matched_ai) else "FALLBACK_SIM",
                     })
+            # 合并 SCS 动态扩展的额外摄像头机位（避免超出默认 CAD 列表的 CAM-09+ 被静默丢弃）
+            if is_active_region:
+                seen_cam_ids = {c["cameraId"].upper() for c in safety_cameras}
+                for cid, live_c in cams_by_id.items():
+                    if cid in seen_cam_ids:
+                        continue
+                    s_url = live_c.get("streamUrl") or live_c.get("stream_url") or live_c.get("hlsUrl") or None
+                    raw_proto = live_c.get("streamProtocol") or live_c.get("stream_protocol")
+                    s_proto = str(raw_proto).upper() if raw_proto else ("HLS" if (s_url and ".m3u8" in str(s_url)) else ("MP4" if (s_url and ".mp4" in str(s_url)) else "UNBOUND"))
+                    raw_c_online = live_c.get("online")
+                    c_status = "OFFLINE" if raw_c_online is False else str(live_c.get("status") or live_c.get("state") or "ONLINE").upper()
+                    if c_status in ("NORMAL", "HEALTHY", "RUNNING", "GOOD"):
+                        c_status = "ONLINE"
+                    c_pose = live_c.get("pose") if isinstance(live_c.get("pose"), dict) else {}
+                    safety_cameras.append({
+                        "cameraId": cid,
+                        "name": str(live_c.get("name") or f"现场监控点位 {cid}"),
+                        "cadX": float(live_c.get("cadX") or c_pose.get("x_m") or 3820.0),
+                        "cadY": float(live_c.get("cadY") or c_pose.get("y_m") or 1600.0),
+                        "cadZ": float(live_c.get("cadZ") or c_pose.get("z_m") or 10.0),
+                        "headingDeg": float(live_c.get("headingDeg") or live_c.get("heading_deg") or 0.0),
+                        "pitchDeg": float(live_c.get("pitchDeg") or live_c.get("pitch_deg") or -18.0),
+                        "fovDeg": float(live_c.get("fovDeg") or live_c.get("fov_deg") or 56.0),
+                        "rangeM": float(live_c.get("rangeM") or live_c.get("range_m") or 60.0),
+                        "zoneCode": str(live_c.get("zoneCode") or live_c.get("areaCode") or "GENERAL"),
+                        "status": c_status,
+                        "streamProtocol": s_proto,
+                        "streamUrl": s_url,
+                        "latestAiEvent": None,
+                        "dataSource": "LIVE_S4_SCS",
+                    })
 
             safety_interlocks = []
             ilks_by_id = {}
@@ -1790,6 +1828,10 @@ def _consume_dts_ticket(ticket: str):
     if body.get("code") != 0 or not body.get("data"):
         return False, str(body.get("message") or "票据无效")
     return True, body["data"]
+
+
+REPLAY_SERVICE = ReplayGatewayService(sys_base_url=SYS_BASE_URL, sys_token=SYS_DTS_READONLY_TOKEN)
+VIDEO_SERVICE = VideoGatewayService(sys_base_url=SYS_BASE_URL, sys_token=SYS_DTS_READONLY_TOKEN)
 
 
 class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
@@ -2034,6 +2076,135 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             snap = AGGREGATOR.build_snapshot(region_id)
             self._reply_json(200, snap["inboxStatusResponse"])
             return
+
+        # ---------------- TaskID 三维纯动画回放只读接口（契约二 4.1）----------------
+        # 仅允许 GET/HEAD（do_PUT/do_PATCH/do_DELETE/do_POST 非认证白名单一律 405）；
+        # 显式校验 Cookie 中的 DTS_SESSION（调用 _verify_dts_session 验签，绝不只查头存在性）。
+        if path in (
+            "/api/v1/dts/replay/tasks",
+            "/api/v1/dts/replay/telemetry",
+        ) or (
+            path.startswith("/api/v1/dts/replay/tasks/") and path.endswith("/timeline")
+        ):
+            ck = http.cookies.SimpleCookie()
+            try:
+                ck.load(self.headers.get("Cookie", ""))
+            except Exception:
+                ck = http.cookies.SimpleCookie()
+            sess_user = None
+            if "DTS_SESSION" in ck:
+                sess_user = _verify_dts_session(ck["DTS_SESSION"].value)
+            if not sess_user:
+                self._reply_json(401, {"ok": False, "code": 40101, "message": "未登录或 DTS_SESSION 会话已过期"})
+                return
+
+            eff_pid = (project_id or "").strip()
+            eff_rid = (qs.get("regionId") or qs.get("region_id") or [""])[0].strip()
+
+            if path == "/api/v1/dts/replay/telemetry":
+                act = (qs.get("action") or [""])[0]
+                tid = (qs.get("taskId") or [""])[0]
+                detail = (qs.get("detail") or [""])[0]
+                queued = REPLAY_SERVICE.record_ui_event(
+                    username=str(sess_user.get("username") or ""),
+                    action=act,
+                    task_id=tid,
+                    project_id=eff_pid,
+                    region_id=eff_rid,
+                    detail=detail,
+                )
+                if not queued:
+                    self._reply_json(400, {"ok": False, "code": "INVALID_TELEMETRY_ACTION", "message": "不支持的回放操作类型或参数无效"})
+                    return
+                self._reply_json(200, {"ok": True, "queued": True})
+                return
+
+            if path == "/api/v1/dts/replay/tasks":
+                kw = (qs.get("keyword") or [""])[0]
+                try:
+                    lim = int((qs.get("limit") or ["50"])[0])
+                except Exception:
+                    lim = 50
+                res = REPLAY_SERVICE.list_tasks(project_id=eff_pid, region_id=eff_rid, keyword=kw, limit=lim)
+                self._reply_json(200, res)
+                return
+
+            raw_tid = path[len("/api/v1/dts/replay/tasks/"):-len("/timeline")]
+            tid = urllib.parse.unquote(raw_tid)
+            st_code, body = REPLAY_SERVICE.get_timeline(tid, project_id=eff_pid, region_id=eff_rid)
+            self._reply_json(st_code, body)
+            return
+
+        # ---------------- 多路视频监控公共只读接口（SYS-E-12 / 契约三）----------------
+        if path in (
+            "/api/v1/dts/video/cameras",
+            "/api/v1/dts/video/live-url",
+            "/api/v1/dts/video/recordings",
+            "/api/v1/dts/video/playback-url",
+            "/api/v1/dts/video/config",
+        ):
+            ck = http.cookies.SimpleCookie()
+            try:
+                ck.load(self.headers.get("Cookie", ""))
+            except Exception:
+                ck = http.cookies.SimpleCookie()
+            sess_user = None
+            if "DTS_SESSION" in ck:
+                sess_user = _verify_dts_session(ck["DTS_SESSION"].value)
+            if not sess_user:
+                self._reply_json(401, {"ok": False, "code": 40101, "message": "未登录或 DTS_SESSION 会话已过期"})
+                return
+
+            eff_pid = (project_id or "").strip()
+            eff_rid = (qs.get("regionId") or qs.get("region_id") or [region_id or "SHEN_TIE"])[0].strip()
+            sys_code = (qs.get("systemCode") or qs.get("system_code") or ["DTS"])[0].strip()
+
+            if path == "/api/v1/dts/video/config":
+                cfg = VIDEO_SERVICE.get_video_config(project_id=eff_pid, region_id=eff_rid)
+                self._reply_json(200, {"ok": True, "videoConfig": cfg})
+                return
+
+            snap = AGGREGATOR.build_snapshot(eff_rid)
+            cams = (snap.get("safetyResponse") or {}).get("cameras") or []
+
+            if path == "/api/v1/dts/video/cameras":
+                area = (qs.get("areaCode") or qs.get("area_code") or [""])[0]
+                res = VIDEO_SERVICE.list_cameras(cams, system_code=sys_code, project_id=eff_pid, region_id=eff_rid, area_code=area)
+                self._reply_json(200, res)
+                return
+
+            cam_code = (qs.get("cameraCode") or qs.get("cameraId") or [""])[0]
+            task_id_q = (qs.get("taskId") or [""])[0]
+
+            if path == "/api/v1/dts/video/live-url":
+                prof = (qs.get("profile") or [""])[0]
+                proto = (qs.get("protocol") or [""])[0]
+                st_code, body = VIDEO_SERVICE.get_live_url(
+                    cams, system_code=sys_code, camera_code=cam_code, profile=prof, protocol=proto,
+                    task_id=task_id_q, project_id=eff_pid, region_id=eff_rid,
+                )
+                self._reply_json(st_code, body)
+                return
+
+            st_q = (qs.get("startTime") or [""])[0]
+            et_q = (qs.get("endTime") or [""])[0]
+            if path == "/api/v1/dts/video/recordings":
+                stype = (qs.get("streamType") or ["ALL"])[0]
+                st_code, body = VIDEO_SERVICE.search_recordings(
+                    cams, system_code=sys_code, camera_code=cam_code, start_time=st_q, end_time=et_q,
+                    stream_type=stype, project_id=eff_pid, region_id=eff_rid,
+                )
+                self._reply_json(st_code, body)
+                return
+
+            clip_q = (qs.get("clipId") or [""])[0]
+            st_code, body = VIDEO_SERVICE.get_playback_url(
+                cams, system_code=sys_code, camera_code=cam_code, start_time=st_q, end_time=et_q,
+                clip_id=clip_q, task_id=task_id_q, project_id=eff_pid, region_id=eff_rid,
+            )
+            self._reply_json(st_code, body)
+            return
+
         self._reply_json(404, {"code": "NOT_FOUND", "message": f"Unknown DTS endpoint: {path}"})
 
 

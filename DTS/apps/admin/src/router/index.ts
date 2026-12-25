@@ -25,6 +25,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/CalibrationView.vue'),
         meta: { title: '核心区落位校核' },
       },
+      {
+        path: 'video-wall',
+        name: 'video-wall',
+        component: () => import('@/views/VideoWallView.vue'),
+        meta: { title: '多路视频监控公共中心' },
+      },
     ],
   },
   {

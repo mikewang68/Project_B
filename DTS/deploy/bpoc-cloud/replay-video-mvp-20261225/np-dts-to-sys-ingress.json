@@ -1,0 +1,41 @@
+{
+  "apiVersion": "networking.k8s.io/v1",
+  "kind": "NetworkPolicy",
+  "metadata": {
+    "labels": {
+      "app": "sys",
+      "managed-by": "leiwen-dts-replay-20261225"
+    },
+    "name": "dts-to-sys-ingress",
+    "namespace": "bpoc-cloud"
+  },
+  "spec": {
+    "ingress": [
+      {
+        "from": [
+          {
+            "podSelector": {
+              "matchLabels": {
+                "app": "dts-api"
+              }
+            }
+          }
+        ],
+        "ports": [
+          {
+            "port": 20982,
+            "protocol": "TCP"
+          }
+        ]
+      }
+    ],
+    "podSelector": {
+      "matchLabels": {
+        "app": "sys"
+      }
+    },
+    "policyTypes": [
+      "Ingress"
+    ]
+  }
+}

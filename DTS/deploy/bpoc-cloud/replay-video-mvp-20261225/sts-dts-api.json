@@ -1,0 +1,312 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "StatefulSet",
+  "metadata": {
+    "name": "dts-api",
+    "namespace": "bpoc-cloud"
+  },
+  "spec": {
+    "persistentVolumeClaimRetentionPolicy": {
+      "whenDeleted": "Retain",
+      "whenScaled": "Retain"
+    },
+    "podManagementPolicy": "Parallel",
+    "replicas": 2,
+    "revisionHistoryLimit": 10,
+    "selector": {
+      "matchLabels": {
+        "app": "dts-api"
+      }
+    },
+    "serviceName": "dts-api-members",
+    "template": {
+      "metadata": {
+        "annotations": {
+          "dts-ops/replay-video-gw-at": "20261225_120829"
+        },
+        "labels": {
+          "app": "dts-api"
+        }
+      },
+      "spec": {
+        "affinity": {
+          "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+              "nodeSelectorTerms": [
+                {
+                  "matchExpressions": [
+                    {
+                      "key": "kubernetes.io/hostname",
+                      "operator": "In",
+                      "values": [
+                        "bpoc-node4",
+                        "bpoc-node5"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "podAntiAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "dts-api"
+                  }
+                },
+                "topologyKey": "kubernetes.io/hostname"
+              }
+            ]
+          }
+        },
+        "automountServiceAccountToken": false,
+        "containers": [
+          {
+            "command": [
+              "/usr/bin/python3",
+              "/app_sso/dts_readonly_server.py"
+            ],
+            "env": [
+              {
+                "name": "DTS_BIND",
+                "value": "0.0.0.0"
+              },
+              {
+                "name": "DTS_PORT",
+                "value": "20989"
+              },
+              {
+                "name": "DTS_INBOX_DB",
+                "value": "/inbox/inbox.sqlite"
+              },
+              {
+                "name": "PORTAL_BASE_URL",
+                "value": "http://portal-bff:20995"
+              },
+              {
+                "name": "PSMS_BASE_URL",
+                "value": "http://psms:20910"
+              },
+              {
+                "name": "WMS_BASE_URL",
+                "value": "http://wms:18081"
+              },
+              {
+                "name": "EHMS_BASE_URL",
+                "value": "http://ehms:20983"
+              },
+              {
+                "name": "SCS_BASE_URL",
+                "value": "http://scs-dts-local.bpoc-cloud.svc.cluster.local:18082"
+              },
+              {
+                "name": "DTS_UPSTREAM_SCS",
+                "value": "http://scs-dts-local.bpoc-cloud.svc.cluster.local:18082"
+              },
+              {
+                "name": "DTS_COORDINATE_VERSION",
+                "value": "CAD-ZSB-V1.1"
+              },
+              {
+                "name": "DTS_SCS_INBOUND_SERVICE_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "DTS_SCS_INBOUND_SERVICE_TOKEN",
+                    "name": "dts-scs-integration-token"
+                  }
+                }
+              },
+              {
+                "name": "DTS_UPSTREAM_WMS",
+                "value": "http://wms:18081"
+              },
+              {
+                "name": "WMS_DTS_READONLY_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "WMS_DTS_READONLY_TOKEN",
+                    "name": "wms-dts-integration-token"
+                  }
+                }
+              },
+              {
+                "name": "WMS_BALANCES_API_PATH",
+                "value": "/api/v1/integrations/dts/inventory-balances?page=1&pageSize=200"
+              },
+              {
+                "name": "IAM_BASE_URL",
+                "value": "http://iam-browser-fixed.bpoc-cloud.svc.cluster.local:8009"
+              },
+              {
+                "name": "DTS_SSO_IAM_BASE_URL",
+                "value": "http://iam-browser-fixed.bpoc-cloud.svc.cluster.local:8009"
+              },
+              {
+                "name": "PYTHONPATH",
+                "value": "/app_sso:/app"
+              },
+              {
+                "name": "DTS_SSO_SERVICE_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "token",
+                    "name": "dts-sso-svc-credentials"
+                  }
+                }
+              },
+              {
+                "name": "DTS_UPSTREAM_SYS",
+                "value": "http://dts-sys-local.bpoc-cloud.svc.cluster.local:20982"
+              },
+              {
+                "name": "SYS_BASE_URL",
+                "value": "http://dts-sys-local.bpoc-cloud.svc.cluster.local:20982"
+              },
+              {
+                "name": "SYS_DTS_READONLY_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "SYS_DTS_READONLY_TOKEN",
+                    "name": "dts-sys-integration-token"
+                  }
+                }
+              }
+            ],
+            "image": "harbor.bpoc.internal/bpoc/dts-api-status@sha256:a77d709594dd4438484dd8cc3b4c7c6f0761f10fb48201f2d6a0664bec3decf8",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "api",
+            "ports": [
+              {
+                "containerPort": 20989,
+                "name": "http",
+                "protocol": "TCP"
+              }
+            ],
+            "resources": {},
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/inbox",
+                "name": "inbox",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/tmp",
+                "name": "tmp-scratch"
+              },
+              {
+                "mountPath": "/app_sso",
+                "name": "sso-code",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "imagePullSecrets": [
+          {
+            "name": "bpoc-harbor-pull-20261217"
+          }
+        ],
+        "initContainers": [
+          {
+            "args": [
+              "import os, time\nwhile not os.path.isfile('/inbox/inbox.sqlite'):\n    time.sleep(2)\n"
+            ],
+            "command": [
+              "/usr/bin/python3",
+              "-c"
+            ],
+            "image": "harbor.bpoc.internal/bpoc/dts-api@sha256:f18d4edabf720c4bf173bb1cefa5df23b6b5c95abdf0629ebdde21bc218c50b4",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "await-inbox",
+            "resources": {},
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/inbox",
+                "name": "inbox"
+              }
+            ]
+          }
+        ],
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "fsGroup": 65532,
+          "runAsGroup": 65532,
+          "runAsUser": 65532,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "terminationGracePeriodSeconds": 30,
+        "tolerations": [
+          {
+            "effect": "NoSchedule",
+            "key": "node-role.kubernetes.io/control-plane",
+            "operator": "Exists"
+          }
+        ],
+        "volumes": [
+          {
+            "emptyDir": {
+              "sizeLimit": "32Mi"
+            },
+            "name": "tmp-scratch"
+          },
+          {
+            "configMap": {
+              "defaultMode": 292,
+              "name": "dts-sso-gateway-code"
+            },
+            "name": "sso-code"
+          }
+        ]
+      }
+    },
+    "updateStrategy": {
+      "rollingUpdate": {
+        "partition": 0
+      },
+      "type": "RollingUpdate"
+    },
+    "volumeClaimTemplates": [
+      {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {
+          "name": "inbox"
+        },
+        "spec": {
+          "accessModes": [
+            "ReadWriteOnce"
+          ],
+          "resources": {
+            "requests": {
+              "storage": "256Mi"
+            }
+          },
+          "storageClassName": "ceph-rbd-nbd",
+          "volumeMode": "Filesystem"
+        },
+        "status": {
+          "phase": "Pending"
+        }
+      }
+    ]
+  }
+}
