@@ -107,10 +107,11 @@ public class MobileAuthController {
   @PostMapping("/logout")
   public R<Map<String, Object>> logout(HttpServletRequest http) {
     LoginUser me = JwtAuthFilter.currentUser();
-    List<String> revoked = authService.logout(me, http == null ? "" : http.getRemoteAddr());
+    String sid = http == null ? "" : SsoLogoutCoordinator.sessionIdOf(http);
+    List<String> revoked = authService.logout(me, sid, http == null ? "" : http.getRemoteAddr());
     if (logoutCoordinator != null && revoked != null && !revoked.isEmpty()) {
       try {
-        logoutCoordinator.logoutAll(me, SsoLogoutCoordinator.sessionIdOf(http), revoked, http);
+        logoutCoordinator.logoutAll(me, sid, revoked, http);
       } catch (Exception ignored) {
         // 下游通知失败保留 outbox 重试，不影响移动端主注销
       }

@@ -46,4 +46,27 @@ public interface SessionMapper {
     revokeAllActiveForUser(user);
     return ids;
   }
+
+  @Select("SELECT id FROM iam.iam_session WHERE id=#{id} AND user_id=#{user} AND revoked_at IS NULL FOR UPDATE")
+  java.util.List<String> selectActiveSessionForRevoke(@Param("id") String id, @Param("user") String user);
+
+  @Update("UPDATE iam.iam_session SET revoked_at=CURRENT_TIMESTAMP,scope_selection_json=NULL"
+      + " WHERE id=#{id} AND user_id=#{user} AND revoked_at IS NULL")
+  int revokeSingleSession(@Param("id") String id, @Param("user") String user);
+
+  /**
+   * 仅原子撤销当前指定的单个会话（session.single=false 允许同账号多端登录时，退本机不踢其他端）。
+   * 遵循 openGauss 兼容的两步锁定+更新模式，不使用 UPDATE...RETURNING，并绑定 user_id 防止跨主体越权撤销。
+   */
+  default java.util.List<String> revokeSessionAndReturnIds(String id, String user) {
+    if (id == null || id.isBlank() || user == null || user.isBlank()) {
+      return java.util.List.of();
+    }
+    java.util.List<String> ids = selectActiveSessionForRevoke(id, user);
+    if (ids == null || ids.isEmpty()) {
+      return java.util.List.of();
+    }
+    revokeSingleSession(id, user);
+    return ids;
+  }
 }

@@ -151,8 +151,24 @@ public class AuthService {
 
   @org.springframework.transaction.annotation.Transactional
   public List<String> logout(LoginUser loginUser, String ip) {
+    return logout(loginUser, null, ip);
+  }
+
+  /**
+   * 退出登录：当系统安全策略 {@code session.single=false}（允许同账号多端并发登录）且存在当前会话 ID 时，
+   * 仅撤销当前终端的 {@code sessionId}，不影响同一账号在其他浏览器/设备的在线登录态；
+   * 若开启单会话模式（{@code session.single=true}）或未携带 {@code sessionId}，则沿用全端撤销。
+   */
+  @org.springframework.transaction.annotation.Transactional
+  public List<String> logout(LoginUser loginUser, String sessionId, String ip) {
     if (loginUser != null) {
-      List<String> revokedSessions = sessions.revokeUserAndReturnIds(loginUser.getUserId());
+      boolean singleSession = securityPolicy != null && securityPolicy.current().singleSession();
+      List<String> revokedSessions;
+      if (!singleSession && sessionId != null && !sessionId.isBlank()) {
+        revokedSessions = sessions.revokeSessionAndReturnIds(sessionId, loginUser.getUserId());
+      } else {
+        revokedSessions = sessions.revokeUserAndReturnIds(loginUser.getUserId());
+      }
       operationLogger.record(
           loginUser.getUsername(),
           loginUser.getUserId(),

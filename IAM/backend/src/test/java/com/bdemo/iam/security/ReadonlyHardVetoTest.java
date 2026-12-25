@@ -107,6 +107,15 @@ public class ReadonlyHardVetoTest {
       ids.forEach(activeSessions::remove);
       return ids;
     });
+    org.mockito.Mockito.when(sessions.revokeSessionAndReturnIds(anyString(), anyString())).thenAnswer(call -> {
+      String sid = call.getArgument(0);
+      String uid = call.getArgument(1);
+      if (java.util.Objects.equals(activeSessions.get(sid), uid)) {
+        activeSessions.remove(sid);
+        return java.util.List.of(sid);
+      }
+      return java.util.List.of();
+    });
 
 
     String hash = passwordEncoder.encode("Pass@123");
