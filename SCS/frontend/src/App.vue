@@ -46,6 +46,14 @@ watch(
   },
 )
 
+watch(
+  () => [auth.activeProjectId, auth.activeRegionId] as const,
+  ([nextP, nextR], [prevP, prevR]) => {
+    if (nextP === prevP && nextR === prevR) return
+    if (auth.user) void platformConfig.ensureLoaded(true)
+  },
+)
+
 watch(()=>auth.user?.authorizationVersion,(next,previous)=>{
   if(previous&&next&&next!==previous){
     store.dispose()

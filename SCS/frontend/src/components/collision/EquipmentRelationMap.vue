@@ -20,6 +20,9 @@ const props = withDefaults(defineProps<{
   radarDown: boolean
   mitigationCode?: string | undefined
   mitigationLabel?: string | undefined
+  warningM?: number
+  severeM?: number
+  urgentM?: number
 }>(), {
   allDevices: () => [],
   fences: () => [],
@@ -27,6 +30,9 @@ const props = withDefaults(defineProps<{
   relSpeed: undefined,
   mitigationCode: undefined,
   mitigationLabel: undefined,
+  warningM: 10,
+  severeM: 6,
+  urgentM: 3,
 })
 
 const emit = defineEmits<{ selectEquipment: [equipment: CollisionEquipment] }>()
@@ -203,6 +209,6 @@ onMounted(async () => {
       </div>
     </div>
 
-    <DistanceIndicator :distance="distance" :risk="risk" :radar-down="radarDown" />
+    <DistanceIndicator :distance="distance" :risk="risk" :radar-down="radarDown" :warning-m="warningM" :severe-m="severeM" :urgent-m="urgentM" />
   </article>
 </template>

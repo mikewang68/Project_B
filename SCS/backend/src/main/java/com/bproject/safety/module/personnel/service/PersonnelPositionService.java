@@ -80,8 +80,21 @@ public class PersonnelPositionService {
     private final DomainLivePublisher publisher;
     private final Clock clock;
     private final PersonnelTrackRepository trackRepository;
-    /** 实时位置有效期（毫秒）：超过有效期未收到同源新帧时，回到台账基准坐标并标记 expired，避免旧点无限驻留。 */
+    /** 本地默认实时位置有效期（毫秒）；当配置 app.personnel.position-ttl-seconds 与 SYS 未给值时使用。 */
     private final long positionTtlMillis;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.module.platform.SysEffectiveConfigClient sysEffectiveConfigClient;
+
+    /** 动态读取当前项目/区域的人员位置有效期（毫秒），SYS 可达优先，回退本地默认。 */
+    private long effectiveTtlMillis() {
+        if (sysEffectiveConfigClient == null || !sysEffectiveConfigClient.isConfigured()) {
+            return positionTtlMillis;
+        }
+        var ctx = com.bproject.safety.config.ScsCentralScope.current();
+        String pid = ctx != null ? ctx.projectId() : null;
+        String rid = ctx != null ? ctx.regionId() : null;
+        return sysEffectiveConfigClient.personnelPositionTtlSeconds(pid, rid, positionTtlMillis / 1000L) * 1000L;
+    }
     /** 已接受上报的采集时间（毫秒），用于拒绝乱序迟到的旧位置帧。 */
     private final Map<String, Long> lastObservedAtMs = new ConcurrentHashMap<>();
     @Autowired(required = false)
@@ -183,6 +196,8 @@ public class PersonnelPositionService {
         OffsetDateTime observedDt = parseObservedAt(observedAtIso);
         long rawObservedMs = observedDt != null ? observedDt.toInstant().toEpochMilli() : nowMs;
         long effectiveObservedMs = Math.min(rawObservedMs, nowMs + 5_000L);
+        // 在 synchronized(positions) 锁外读取 TTL，杜绝 1~5Hz 定位热路径持锁等待 SYS
+        long ttlMs = effectiveTtlMillis();
 
         synchronized (positions) {
             LivePosition current = positions.get(key);
@@ -194,7 +209,7 @@ public class PersonnelPositionService {
             if (current != null && current.sourceKey() != null && !incomingSrc.equals(current.sourceKey())) {
                 long sinceLastReceive = nowMs - current.receivedAtMs();
                 // TTL 内已由另一命名来源持续驱动：其他命名来源写入忽略，防止多通道交叉抢点
-                if (sinceLastReceive < positionTtlMillis
+                if (sinceLastReceive < ttlMs
                         && !"default".equals(current.sourceKey()) && !"default".equals(incomingSrc)) {
                     return false;
                 }
@@ -327,12 +342,14 @@ public class PersonnelPositionService {
             return;
         }
         List<DemoFence> fences = zoneRisk.currentFences();
+        // 全员重评循环外仅读取一次 TTL，杜绝 N 人 × SYS 超时雪崩
+        long ttlMs = effectiveTtlMillis();
         List<String> changedIds = new ArrayList<>();
         for (DemoPersonnel raw : repository.findAll()) {
             if (raw == null || raw.isDeleted || PersonStatuses.OFFLINE.equals(raw.statusCode)) {
                 continue;
             }
-            DemoPersonnel p = overlay(raw);
+            DemoPersonnel p = overlay(raw, ttlMs);
             boolean valid = !p.missingPosition && validPoint(p.x, p.y);
             var transition = zoneRisk.evaluateTransition(p.id, p.x, p.y, !valid, fences);
             if (valid) {
@@ -355,9 +372,18 @@ public class PersonnelPositionService {
         if (person == null) {
             return null;
         }
+        LivePosition live = get(person.id);
+        long ttlMs = live == null ? positionTtlMillis : effectiveTtlMillis();
+        return overlay(person, ttlMs);
+    }
+
+    private DemoPersonnel overlay(DemoPersonnel person, long ttlMs) {
+        if (person == null) {
+            return null;
+        }
         DemoPersonnel copy = person.copy();
         LivePosition live = get(person.id);
-        if (live != null && clock.millis() - live.receivedAtMs() >= positionTtlMillis) {
+        if (live != null && clock.millis() - live.receivedAtMs() >= ttlMs) {
             // 上报已过期：不再拿旧内存位置覆盖台账，回到台账基准坐标并标记 expired（前端不计入实时在场）
             synchronized (positions) {
                 if (positions.get(person.id) == live) {

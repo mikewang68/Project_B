@@ -49,6 +49,8 @@ public class RuleRuntimeService {
     private final AlertService alertService;
     private final Clock clock;
     private final Map<String, String> activeIntrusion = new ConcurrentHashMap<>();
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.module.platform.SysEffectiveConfigClient sysEffectiveConfigClient;
 
     private volatile List<DemoRule> effectiveRules = List.of();
     private volatile List<DemoFence> effectiveFences = List.of();
@@ -83,10 +85,17 @@ public class RuleRuntimeService {
     /** 防撞距离规则：命中则返回规则与阈值，供 CollisionService 在告警上写 ruleCode/version。 */
     public Optional<MatchedRule> matchCollision(double distance) {
         return findRule("02", "防撞距离").map(rule -> {
-            double threshold = numericParam(rule, "距离", "阈值").orElse(5.4);
+            double defaultThreshold = defaultCollisionAlertThreshold();
+            double threshold = numericParam(rule, "距离", "阈值").orElse(defaultThreshold);
             if (distance > threshold) return null;
             return new MatchedRule(rule.id, rule.version, riskOf(rule), threshold, null, null);
         });
+    }
+
+    private double defaultCollisionAlertThreshold() {
+        if (sysEffectiveConfigClient == null || !sysEffectiveConfigClient.isConfigured()) return 5.4;
+        var ctx = com.bproject.safety.config.ScsCentralScope.current();
+        return sysEffectiveConfigClient.collisionSevereAlertThresholdM(ctx == null ? null : ctx.projectId(), ctx == null ? null : ctx.regionId());
     }
 
     /** AI 安全帽/反光衣规则：按事件类型与置信度阈值匹配；确认时把规则依据写进 Alert。 */

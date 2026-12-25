@@ -19,9 +19,12 @@ import { collisionApi } from '@/api/collision'
 import { overviewApi } from '@/api/overview'
 import { sharedLiveSocket } from '@/api/live'
 import { useAuthStore } from '@/stores/auth'
+import { usePlatformConfigStore } from '@/stores/platformConfig'
 import { useRoute, useRouter } from 'vue-router'
 
 const auth = useAuthStore()
+const platformConfig = usePlatformConfigStore()
+const collisionThresholds = computed(() => platformConfig.collisionThresholds)
 const router = useRouter()
 const route = useRoute()
 const devices = ref<CollisionEquipment[]>([])
@@ -402,11 +405,14 @@ onBeforeUnmount(() => {
         :mitigation-code="pair?.mitigationCode"
         :mitigation-label="pair?.mitigationLabel"
         @select-equipment="openEquipment"
+        :warning-m="collisionThresholds.warning"
+        :severe-m="collisionThresholds.severe"
+        :urgent-m="collisionThresholds.urgent"
       />
       <RiskStatusPanel :risk="risk" :distance="distance" :pair="pair" :loading="pairLoading" :has-pair="hasPair" :device-stopped="deviceStopped" :plc-status="plcStatus" :control-failure="controlFailure" :takeover-done="takeoverDone" @refresh="refreshOverview" @takeover="takeoverOpen = true" @release="releaseOpen = true" />
     </div>
 
-    <div class="collision-bottom-grid"><DistanceTrendChart :points="trendPoints" :risk="risk" /><SafetyLinkagePanel :steps="linkageSteps" :sound-light-only="!!pair?.pairId" /></div>
+    <div class="collision-bottom-grid"><DistanceTrendChart :points="trendPoints" :risk="risk" :warning-m="collisionThresholds.warning" :severe-m="collisionThresholds.severe" :urgent-m="collisionThresholds.urgent" /><SafetyLinkagePanel :steps="linkageSteps" :sound-light-only="!!pair?.pairId" /></div>
 
     <EquipmentDetailDrawer v-model="drawerOpen" :equipment="selectedEquipment" @history="router.push({ path: '/alarms', query: { keyword: selectedEquipment?.id } })" @locate="router.push({ path: '/overview', query: { device: selectedEquipment?.id } })" @request-release="releaseOpen = true" />
     <ManualTakeoverDialog v-model="takeoverOpen" @confirm="confirmTakeover" />

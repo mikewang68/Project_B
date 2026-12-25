@@ -41,6 +41,26 @@ export const usePlatformConfigStore = defineStore('platformConfig', () => {
     parseClampedMs(values.value['monitor.request.slowThresholdMs'], 3_000, 200, 60_000),
   )
 
+  function parseBoundedM(raw: string | undefined, fallback: number): number {
+    if (!raw) return fallback
+    const n = Number(raw)
+    if (!Number.isFinite(n) || n < 0.5 || n > 100) return fallback
+    return n
+  }
+
+  /** 防碰撞三级距离阈值（米），从 SYS 动态拉取；缺失或阈值倒挂时回退 10/6/3。 */
+  const collisionThresholds = computed(() => {
+    const warning = parseBoundedM(values.value['collision.distance.warningThresholdM'], 10)
+    const severe = parseBoundedM(values.value['collision.distance.severeThresholdM'], 6)
+    const urgent = parseBoundedM(values.value['collision.distance.urgentThresholdM'], 3)
+    if (!(urgent < severe && severe <= warning)) return { warning: 10, severe: 6, urgent: 3 }
+    return { warning, severe, urgent }
+  })
+
+  function fmtThreshold(v: number): string {
+    return Number.isInteger(v) ? `${v}m` : `${v.toFixed(1)}m`
+  }
+
   function resolveProjectName(projectId: string | null | undefined): string {
     if (!projectId) return ''
     const found = projects.value.find((p) => p.projectId === projectId)
@@ -107,6 +127,8 @@ export const usePlatformConfigStore = defineStore('platformConfig', () => {
     refreshIntervalMs,
     heartbeatIntervalMs,
     slowThresholdMs,
+    collisionThresholds,
+    fmtThreshold,
     resolveProjectName,
     resolveRegionName,
     applyEffectiveConfig,

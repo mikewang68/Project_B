@@ -80,4 +80,31 @@ describe('usePlatformConfigStore', () => {
     expect(store.slowThresholdMs).toBe(3_000)
     expect(store.resolveProjectName('PROJECT_C')).toBe('PROJECT_C')
   })
+
+  it('从 SYS 动态解析碰撞三级阈值，倒挂或非法值回退默认 10/6/3', () => {
+    const store = usePlatformConfigStore()
+    store.applyEffectiveConfig({
+      projectId: 'PROJECT_C', regionId: 'SITE_C1', subsystemCode: 'SCS', source: 'SYS',
+      values: {
+        'collision.distance.warningThresholdM': '15',
+        'collision.distance.severeThresholdM': '8',
+        'collision.distance.urgentThresholdM': '4',
+      },
+      refreshedAt: '2026-12-25T02:00:00Z',
+    })
+    expect(store.collisionThresholds).toEqual({ warning: 15, severe: 8, urgent: 4 })
+    expect(store.fmtThreshold(15)).toBe('15m')
+    expect(store.fmtThreshold(8.5)).toBe('8.5m')
+
+    store.applyEffectiveConfig({
+      projectId: 'PROJECT_C', regionId: 'SITE_C1', subsystemCode: 'SCS', source: 'SYS',
+      values: {
+        'collision.distance.warningThresholdM': '4',
+        'collision.distance.severeThresholdM': '8',
+        'collision.distance.urgentThresholdM': '5',
+      },
+      refreshedAt: '2026-12-25T02:01:00Z',
+    })
+    expect(store.collisionThresholds).toEqual({ warning: 10, severe: 6, urgent: 3 })
+  })
 })

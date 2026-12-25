@@ -426,6 +426,9 @@ public class RuleService {
         return get(id);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.module.platform.SysEffectiveConfigClient sysEffectiveConfigClient;
+
     // ---------- 仿真 / 冲突 ----------
 
     /** 设备距离规则数值仿真（复用前端 mock 阈值算法，不做真正规则引擎）。 */
@@ -437,9 +440,15 @@ public class RuleService {
             case "雾天" -> 1.3;
             default -> 1.0;
         };
-        double warn = 10 * factor;
-        double severe = 6 * factor;
-        double emergency = 3 * factor;
+        double baseWarn = 10.0, baseSevere = 6.0, baseUrgent = 3.0;
+        if (sysEffectiveConfigClient != null && sysEffectiveConfigClient.isConfigured()) {
+            var ctx = com.bproject.safety.config.ScsCentralScope.current();
+            double[] dyn = sysEffectiveConfigClient.collisionDistanceThresholds(ctx == null ? null : ctx.projectId(), ctx == null ? null : ctx.regionId());
+            baseWarn = dyn[0]; baseSevere = dyn[1]; baseUrgent = dyn[2];
+        }
+        double warn = baseWarn * factor;
+        double severe = baseSevere * factor;
+        double emergency = baseUrgent * factor;
         String level;
         String levelCode;
         List<String> actions;
@@ -470,7 +479,7 @@ public class RuleService {
                         weather, factor, warn, severe, emergency);
         String escalation;
         if (distance > emergency && distance - emergency < 2) {
-            escalation = String.format("距离继续下降至 %.1fm 内，预计升级为紧急风险并触发设备停机", emergency);
+            escalation = String.format("距离继续下降至 %.1fm 内，预计升级为紧急风险并推送本体保护联动通知", emergency);
         } else if (com.bproject.safety.module.collision.model.CollisionRiskLevels.SAFE.equals(levelCode)) {
             escalation = "距离继续缩小至预警阈值内将触发预警风险";
         } else {

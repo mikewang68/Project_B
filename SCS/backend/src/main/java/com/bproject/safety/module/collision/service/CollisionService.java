@@ -55,6 +55,8 @@ public class CollisionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RuleRuntimeService ruleRuntime;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.module.platform.SysEffectiveConfigClient sysEffectiveConfigClient;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.bproject.safety.module.personnel.service.PersonnelPositionService> personnelPositions;
     private final Map<String, PairState> pairs = new LinkedHashMap<>();
     /** 演示/人工切换的设备运行状态覆盖，防止外部 1Hz 模拟器心跳把「待机」刷回「作业中」。 */
@@ -145,61 +147,65 @@ public class CollisionService {
                                Double vehicleHeight, Boolean collinear, Double ttcSeconds,
                                String mitigationCode, String mitigationLabel) {}
 
-    public synchronized List<PairSnapshot> visiblePairs(Set<String> visibleIds) {
-        List<PairSnapshot> list = new ArrayList<>();
-        for (PairState pair : pairs.values()) {
-            if (!visibleIds.contains(pair.currentId) || !visibleIds.contains(pair.relatedId)) continue;
-            boolean uncertain = pair.radarDown || !SensorHealth.NORMAL.equals(pair.healthCode);
-            boolean live = pair.updatedAt != null;
-            String riskCode;
-            String risk;
-            String state;
-            Double distance;
-            if (uncertain) {
-                distance = null;
-                riskCode = null;
-                risk = "待确认";
-                state = "uncertain";
-            } else {
-                distance = pair.distance;
-                riskCode = live ? pair.riskCode : null;
-                boolean spatialMitigated = live && distance < 10.0
-                        && ("HEIGHT_CLEAR".equals(pair.mitigationCode) || "PARALLEL_PASS".equals(pair.mitigationCode));
-                if (spatialMitigated) {
-                    risk = pair.mitigationLabel != null ? pair.mitigationLabel : "空间安全";
-                    state = "mitigated";
+    public List<PairSnapshot> visiblePairs(Set<String> visibleIds) {
+        // 阈值读取放到 synchronized 锁外，避免 SYS 抖动阻塞热路径监视器
+        double[] visThresholds = collisionThresholds();
+        synchronized (this) {
+            List<PairSnapshot> list = new ArrayList<>();
+            for (PairState pair : pairs.values()) {
+                if (!visibleIds.contains(pair.currentId) || !visibleIds.contains(pair.relatedId)) continue;
+                boolean uncertain = pair.radarDown || !SensorHealth.NORMAL.equals(pair.healthCode);
+                boolean live = pair.updatedAt != null;
+                String riskCode;
+                String risk;
+                String state;
+                Double distance;
+                if (uncertain) {
+                    distance = null;
+                    riskCode = null;
+                    risk = "待确认";
+                    state = "uncertain";
                 } else {
-                    String code = live ? pair.riskCode : CollisionRiskLevels.SAFE;
-                    String label = CollisionRiskLevels.label(code);
-                    risk = label != null ? label : "安全";
-                    state = (CollisionRiskLevels.URGENT.equals(code) || CollisionRiskLevels.SEVERE.equals(code))
-                            ? "danger"
-                            : CollisionRiskLevels.WARNING.equals(code) ? "warning" : "normal";
+                    distance = pair.distance;
+                    riskCode = live ? pair.riskCode : null;
+                    boolean spatialMitigated = live && distance < visThresholds[0]
+                            && ("HEIGHT_CLEAR".equals(pair.mitigationCode) || "PARALLEL_PASS".equals(pair.mitigationCode));
+                    if (spatialMitigated) {
+                        risk = pair.mitigationLabel != null ? pair.mitigationLabel : "空间安全";
+                        state = "mitigated";
+                    } else {
+                        String code = live ? pair.riskCode : CollisionRiskLevels.SAFE;
+                        String label = CollisionRiskLevels.label(code);
+                        risk = label != null ? label : "安全";
+                        state = (CollisionRiskLevels.URGENT.equals(code) || CollisionRiskLevels.SEVERE.equals(code))
+                                ? "danger"
+                                : CollisionRiskLevels.WARNING.equals(code) ? "warning" : "normal";
+                    }
                 }
+                list.add(new PairSnapshot(
+                        pair.currentId + ":" + pair.relatedId,
+                        pair.currentId,
+                        pair.relatedId,
+                        distance,
+                        uncertain ? null : pair.relSpeed,
+                        pair.direction,
+                        riskCode,
+                        risk,
+                        state,
+                        pair.radarDown,
+                        pair.activeAlertId,
+                        live,
+                        uncertain ? null : pair.lateralOffset,
+                        uncertain ? null : pair.verticalClearance,
+                        uncertain ? null : pair.hookHeight,
+                        uncertain ? null : pair.vehicleHeight,
+                        uncertain ? null : pair.collinear,
+                        uncertain ? null : pair.ttcSeconds,
+                        uncertain ? null : pair.mitigationCode,
+                        uncertain ? null : pair.mitigationLabel));
             }
-            list.add(new PairSnapshot(
-                    pair.currentId + ":" + pair.relatedId,
-                    pair.currentId,
-                    pair.relatedId,
-                    distance,
-                    uncertain ? null : pair.relSpeed,
-                    pair.direction,
-                    riskCode,
-                    risk,
-                    state,
-                    pair.radarDown,
-                    pair.activeAlertId,
-                    live,
-                    uncertain ? null : pair.lateralOffset,
-                    uncertain ? null : pair.verticalClearance,
-                    uncertain ? null : pair.hookHeight,
-                    uncertain ? null : pair.vehicleHeight,
-                    uncertain ? null : pair.collinear,
-                    uncertain ? null : pair.ttcSeconds,
-                    uncertain ? null : pair.mitigationCode,
-                    uncertain ? null : pair.mitigationLabel));
+            return List.copyOf(list);
         }
-        return List.copyOf(list);
     }
 
     /** 趋势返回快照副本：可变 List 不得逃逸服务监视器。 */
@@ -233,25 +239,29 @@ public class CollisionService {
     // ---------- 模拟器（SIMULATED） ----------
 
     @Transactional
-    public synchronized SimulateResult simulate(String deviceId, String scenario) {
-        PairState pair = resolvePair(deviceId);
-        String s = scenario == null ? "approach" : scenario;
-        // Phase B：建单 / 升级 / 设备 save 全部完成后再统一广播（含中途的 risk_changed）。
-        gate.buffer(() -> {
-            switch (s) {
-                case "approach" -> advanceApproach(pair);
-                case "radarDown" -> toggleRadar(pair, true);
-                case "radarRecover", "reset" -> resetPair(pair);
-                case "linkageFail" -> linkageFail(pair);
-                default -> throw ApiException.unprocessable("不支持的模拟场景: " + s);
-            }
-            broadcastPair(pair, "collision.changed");
-        });
-        return SimulateResult.of(pair, decorate(requireDevice(pair.currentId)),
-                decorate(requireDevice(pair.relatedId)), receiptSteps(pair));
+    public SimulateResult simulate(String deviceId, String scenario) {
+        // 阈值读取放在 synchronized 锁外，避免 SYS 外呼阻塞监视器
+        ThresholdSnapshot thresholds = snapshotThresholds();
+        synchronized (this) {
+            PairState pair = resolvePair(deviceId);
+            String s = scenario == null ? "approach" : scenario;
+            // Phase B：建单 / 升级 / 设备 save 全部完成后再统一广播（含中途的 risk_changed）。
+            gate.buffer(() -> {
+                switch (s) {
+                    case "approach" -> advanceApproach(pair, thresholds);
+                    case "radarDown" -> toggleRadar(pair, true, thresholds);
+                    case "radarRecover", "reset" -> resetPair(pair);
+                    case "linkageFail" -> linkageFail(pair);
+                    default -> throw ApiException.unprocessable("不支持的模拟场景: " + s);
+                }
+                broadcastPair(pair, "collision.changed");
+            });
+            return SimulateResult.of(pair, decorate(requireDevice(pair.currentId)),
+                    decorate(requireDevice(pair.relatedId)), receiptSteps(pair));
+        }
     }
 
-    private void advanceApproach(PairState pair) {
+    private void advanceApproach(PairState pair, ThresholdSnapshot thresholds) {
         if (pair.radarDown) {
             resetPair(pair);
         }
@@ -260,18 +270,14 @@ public class CollisionService {
             resetPair(pair);
         }
         double value = APPROACH_SEQUENCE[pair.approachIndex++];
-        applyDistance(pair, value);
+        applyDistance(pair, value, 1.8, pair.direction, null, thresholds);
     }
 
     private static final double LATERAL_SAFE_METRES = 2.5;
     private static final double VERTICAL_SAFE_CLEARANCE_METRES = 1.5;
 
-    private void applyDistance(PairState pair, double value) {
-        applyDistance(pair, value, 1.8, pair.direction, null);
-    }
-
     private void applyDistance(PairState pair, double value, double relSpeed, String direction,
-                               ExternalRadarReading reading) {
+                               ExternalRadarReading reading, ThresholdSnapshot thresholds) {
         String before = pair.riskCode;
         String priorAlertId = pair.activeAlertId;
         pair.distance = value;
@@ -306,7 +312,8 @@ public class CollisionService {
 
         String mitigationCode = null;
         String mitigationLabel = null;
-        if (value < 10.0) {
+        double warningM = thresholds.warningM(), severeM = thresholds.severeM(), urgentM = thresholds.urgentM();
+        if (value < warningM) {
             if (Boolean.FALSE.equals(collinear) || (lateral != null && lateral > LATERAL_SAFE_METRES)) {
                 mitigationCode = "PARALLEL_PASS";
                 mitigationLabel = "平行错车";
@@ -321,7 +328,7 @@ public class CollisionService {
         pair.mitigationCode = mitigationCode;
         pair.mitigationLabel = mitigationLabel;
 
-        pair.riskCode = mitigationCode != null ? CollisionRiskLevels.SAFE : riskCodeOf(value);
+        pair.riskCode = mitigationCode != null ? CollisionRiskLevels.SAFE : riskCodeOf(value, thresholds);
         pair.healthCode = SensorHealth.NORMAL;
         pair.updatedAt = OffsetDateTime.now(clock);
 
@@ -333,7 +340,7 @@ public class CollisionService {
             return;
         }
 
-        if (value <= 9.2) {
+        if (value < warningM) {
             step(pair, "detect", "success", "识别到设备持续接近");
             if (pair.pairId == null) {
                 step(pair, "alarm", "success", "现场声光提醒已触发");
@@ -346,11 +353,11 @@ public class CollisionService {
         if (matchedRule.isPresent()) {
             step(pair, "slow", "success", "规则阈值命中，减速与避让建议已推送设备控制层");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, matchedRule.get());
-        } else if (value <= 5.4) {
+        } else if (value <= Math.min(severeM, thresholds.severeAlertM())) {
             step(pair, "slow", "success", "减速与避让建议已推送设备控制层");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, null);
         }
-        if (value < 3) {
+        if (value < urgentM) {
             step(pair, "stop", pair.deviceStopped ? "success" : "running",
                     pair.deviceStopped ? "已接收本体安全停机状态回执" : "已向设备控制层推送紧急防护告警（非停机指令），本体保护由本地 PLC 独立执行");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, matchedRule.orElse(null));
@@ -445,13 +452,13 @@ public class CollisionService {
         return scoped.orElseThrow();
     }
 
-    private void toggleRadar(PairState pair, boolean down) {
+    private void toggleRadar(PairState pair, boolean down, ThresholdSnapshot thresholds) {
         pair.radarDown = down;
         pair.radarQuality = down ? 0 : 97;
         // “待确认”是感知健康态，不再写入风险等级（F-01 语义拆分）。
         pair.healthCode = down ? SensorHealth.UNCERTAIN : SensorHealth.NORMAL;
         if (!down) {
-            pair.riskCode = riskCodeOf(pair.distance);
+            pair.riskCode = riskCodeOf(pair.distance, thresholds);
         }
         if (down) {
             step(pair, "detect", "failed", "雷达数据中断，无法确认安全距离");
@@ -640,61 +647,65 @@ public class CollisionService {
 
     /** Retains the deployed machine-ingest contract; unknown pairs are not created. */
     @Transactional
-    public synchronized IngestResult applyExternalRadar(List<ExternalRadarReading> readings) {
+    public IngestResult applyExternalRadar(List<ExternalRadarReading> readings) {
         if (readings == null || readings.isEmpty()) {
             return new IngestResult(0, List.of());
         }
-        List<String> ignored = new ArrayList<>();
-        java.util.Set<String> reportedDevices = new java.util.LinkedHashSet<>();
-        int[] applied = {0};
-        gate.buffer(() -> {
-            for (ExternalRadarReading reading : readings) {
-                if (reading == null || !hasText(reading.pairDevice())) {
-                    ignored.add("<empty>");
-                    continue;
-                }
-                String code = reading.pairDevice().trim();
-                PairState pair = pairs.get(code);
-                if (pair == null || reading.distance() == null) {
-                    ignored.add(code);
-                    continue;
-                }
-                if(com.bproject.safety.config.ScsCentralScope.legacyMachineIngress()
-                    &&(repository.findById(pair.currentId).isEmpty()||repository.findById(pair.relatedId).isEmpty())){
-                    ignored.add(code);continue;
-                }
-                double distance = Math.max(0, Math.min(500, reading.distance()));
-                double speed = reading.relSpeed() == null ? pair.relSpeed : reading.relSpeed();
-                String direction = speed > 0.05 ? "接近" : speed < -0.05 ? "远离" : "保持";
-                var machine = ScsMachineRegistry.current();
-                if (machine != null) {
-                    // 雷达来源只登记了 COLLISION 对象；按阈值派生新建/升级的 ALERT 走窄授权，
-                    // 归属仍校验当前配对设备，且只允许 ALERT 根。
-                    ScsCentralScope.bindDerivedMachineAuth(
-                            ScsCentralScope.Root.COLLISION, pair.currentId, ScsCentralScope.Root.ALERT);
-                }
-                try {
-                    applyDistance(pair, distance, speed, direction, reading);
-                    applyRadarHealth(pair, reading.health());
-                    if (reading.radarQuality() != null) {
-                        pair.radarQuality = (int) Math.round(Math.max(0, Math.min(100, reading.radarQuality())));
+        // 在 synchronized 监视器外一次性读取当前阈值快照，杜绝 1~5Hz 雷达热路径持锁等待 SYS
+        ThresholdSnapshot thresholds = snapshotThresholds();
+        synchronized (this) {
+            List<String> ignored = new ArrayList<>();
+            java.util.Set<String> reportedDevices = new java.util.LinkedHashSet<>();
+            int[] applied = {0};
+            gate.buffer(() -> {
+                for (ExternalRadarReading reading : readings) {
+                    if (reading == null || !hasText(reading.pairDevice())) {
+                        ignored.add("<empty>");
+                        continue;
                     }
-                    pair.updatedAt = OffsetDateTime.now(clock);
-                    reportedDevices.add(pair.currentId);reportedDevices.add(pair.relatedId);
-                    applied[0]++;
-                } finally {
-                    if (machine != null) ScsCentralScope.clearDerivedMachineAuth();
+                    String code = reading.pairDevice().trim();
+                    PairState pair = pairs.get(code);
+                    if (pair == null || reading.distance() == null) {
+                        ignored.add(code);
+                        continue;
+                    }
+                    if(com.bproject.safety.config.ScsCentralScope.legacyMachineIngress()
+                        &&(repository.findById(pair.currentId).isEmpty()||repository.findById(pair.relatedId).isEmpty())){
+                        ignored.add(code);continue;
+                    }
+                    double distance = Math.max(0, Math.min(500, reading.distance()));
+                    double speed = reading.relSpeed() == null ? pair.relSpeed : reading.relSpeed();
+                    String direction = speed > 0.05 ? "接近" : speed < -0.05 ? "远离" : "保持";
+                    var machine = ScsMachineRegistry.current();
+                    if (machine != null) {
+                        // 雷达来源只登记了 COLLISION 对象；按阈值派生新建/升级的 ALERT 走窄授权，
+                        // 归属仍校验当前配对设备，且只允许 ALERT 根。
+                        ScsCentralScope.bindDerivedMachineAuth(
+                                ScsCentralScope.Root.COLLISION, pair.currentId, ScsCentralScope.Root.ALERT);
+                    }
+                    try {
+                        applyDistance(pair, distance, speed, direction, reading, thresholds);
+                        applyRadarHealth(pair, reading.health());
+                        if (reading.radarQuality() != null) {
+                            pair.radarQuality = (int) Math.round(Math.max(0, Math.min(100, reading.radarQuality())));
+                        }
+                        pair.updatedAt = OffsetDateTime.now(clock);
+                        reportedDevices.add(pair.currentId);reportedDevices.add(pair.relatedId);
+                        applied[0]++;
+                    } finally {
+                        if (machine != null) ScsCentralScope.clearDerivedMachineAuth();
+                    }
                 }
-            }
-            if (applied[0] > 0) {
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put("source", "radar-ingest");
-                data.put("deviceIds", reportedDevices);
-                data.put("applied", applied[0]);
-                publisher.publish("collision.changed", data);
-            }
-        });
-        return new IngestResult(applied[0], List.copyOf(ignored));
+                if (applied[0] > 0) {
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    data.put("source", "radar-ingest");
+                    data.put("deviceIds", reportedDevices);
+                    data.put("applied", applied[0]);
+                    publisher.publish("collision.changed", data);
+                }
+            });
+            return new IngestResult(applied[0], List.copyOf(ignored));
+        }
     }
 
     private void applyRadarHealth(PairState pair, String health) {
@@ -861,15 +872,53 @@ public class CollisionService {
         pair.steps = new ArrayList<>(pair.steps);
     }
 
-    /** 距离 → 碰撞风险机器 code；雷达断数不产出风险等级（由 healthCode=UNCERTAIN 表达）。 */
+    private record ScopeTuple(String projectId, String regionId) {}
+
+    /** 当前请求/机器来源业务作用域元组（无上下文时返回 null 以使用全局/本地默认）。 */
+    private ScopeTuple scopeRef() {
+        var ctx = com.bproject.safety.config.ScsCentralScope.current();
+        if (ctx == null || ctx.projectId() == null || ctx.regionId() == null) return null;
+        return new ScopeTuple(ctx.projectId(), ctx.regionId());
+    }
+
+    /** 碰撞距离分级阈值 [warning, severe, urgent]（米）：SYS 动态配置优先，未配置/异常时回退 10/6/3。 */
+    private double[] collisionThresholds() {
+        if (sysEffectiveConfigClient == null) {
+            return new double[]{10.0, 6.0, 3.0};
+        }
+        var ref = scopeRef();
+        return sysEffectiveConfigClient.collisionDistanceThresholds(ref == null ? null : ref.projectId(), ref == null ? null : ref.regionId());
+    }
+
+    private double severeAlertThreshold() {
+        if (sysEffectiveConfigClient == null) {
+            return 5.4;
+        }
+        var ref = scopeRef();
+        return sysEffectiveConfigClient.collisionSevereAlertThresholdM(ref == null ? null : ref.projectId(), ref == null ? null : ref.regionId());
+    }
+
+    private record ThresholdSnapshot(double warningM, double severeM, double urgentM, double severeAlertM) {}
+
+    private ThresholdSnapshot snapshotThresholds() {
+        double[] d = collisionThresholds();
+        double severeAlert = severeAlertThreshold();
+        return new ThresholdSnapshot(d[0], d[1], d[2], severeAlert);
+    }
+
+    /** 距离 → 碰撞风险机器 code；雷达断数不产出风险等级（由 healthCode=UNCERTAIN 表达）。阈值从 SYS 动态拉取并缓存。 */
     private String riskCodeOf(double distance) {
-        if (distance < 3) {
+        return riskCodeOf(distance, snapshotThresholds());
+    }
+
+    private String riskCodeOf(double distance, ThresholdSnapshot t) {
+        if (distance < t.urgentM()) {
             return CollisionRiskLevels.URGENT;
         }
-        if (distance < 6) {
+        if (distance < t.severeM()) {
             return CollisionRiskLevels.SEVERE;
         }
-        if (distance < 10) {
+        if (distance < t.warningM()) {
             return CollisionRiskLevels.WARNING;
         }
         return CollisionRiskLevels.SAFE;
