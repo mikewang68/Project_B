@@ -11,6 +11,7 @@ import org.springframework.web.context.request.*;
 public final class ScsCentralScope {
   private ScsCentralScope(){}
   private static final String ATTRIBUTE=ScsCentralScope.class.getName();
+  private static final ThreadLocal<UserContext> BACKGROUND_SCOPE=new ThreadLocal<>();
   public enum Root {
     RULE("safety_rule","rule_code"),FENCE("safety_fence","fence_code"),
     ALERT("safety_alert","alert_no"),PERSONNEL("safety_personnel","personnel_code"),
@@ -29,9 +30,38 @@ public final class ScsCentralScope {
     if(context==null)request.removeAttribute(ATTRIBUTE);else request.setAttribute(ATTRIBUTE,context);
   }
   public static UserContext current(){
+    var bg=BACKGROUND_SCOPE.get();if(bg!=null)return bg;
     var machine=ScsMachineRegistry.current();if(machine!=null)return machine.context();
     return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes a
       ?(UserContext)a.getRequest().getAttribute(ATTRIBUTE):null;
+  }
+  /**
+   * 后台任务（如联锁心跳看门狗）按条目归属元组在严格隔离的作用域中执行，
+   * 期间临时解绑任何外层 HTTP 请求上下文，避免跨租户串戳或写入全 NULL 归属列，结束时在 finally 中完整恢复。
+   */
+  public static <T> T callInBackgroundScope(ScopeTriple scope,java.util.function.Supplier<T> action){
+    UserContext prevBg=BACKGROUND_SCOPE.get();
+    RequestAttributes prevReq=RequestContextHolder.getRequestAttributes();
+    RequestContextHolder.resetRequestAttributes();
+    if(scope!=null){
+      var f=ScopeSql.build(ScopeSql.Mode.SCOPED,List.of(scope));
+      String subject="system-watchdog";
+      UserContext scopedCtx=new UserContext(
+          2,subject,subject,subject,subject,"L4_OPERATOR",false,"SCS",
+          scope.projectId(),scope.regionId(),scope.subsystemCode(),
+          ScopeSql.Mode.SCOPED,List.of(scope),List.of(scope),
+          Set.of("SYSTEM_WATCHDOG"),Set.of(),Map.of(),Set.of(),"watchdog",
+          f.my_info(),f.my_project_zone_info(),f.my_info_template(),f.my_project_zone_info_template(),f.scope_params());
+      BACKGROUND_SCOPE.set(scopedCtx);
+    }else{
+      BACKGROUND_SCOPE.remove();
+    }
+    try{
+      return action.get();
+    }finally{
+      if(prevBg!=null)BACKGROUND_SCOPE.set(prevBg);else BACKGROUND_SCOPE.remove();
+      if(prevReq!=null)RequestContextHolder.setRequestAttributes(prevReq);else RequestContextHolder.resetRequestAttributes();
+    }
   }
   /** Set only by the successful machine-key authentication branch, never a client header. */
   public static boolean legacyMachineIngress(){
@@ -93,6 +123,8 @@ public final class ScsCentralScope {
     if(read&&p.equals("mobile/home"))return action(c,"VIEW","SCS:mobile-home");
     if(read&&p.matches("safety/dts/(alerts|overlay)"))return action(c,"VIEW","SCS:overview","SCS:alarms");
     if(read&&p.matches("interlocks/(overview|lines/[GTBC])"))return action(c,"VIEW","SCS:operations");
+    if(read&&p.matches("interlock-nodes(?:/overview|/events|/ops-logs)?"))return action(c,"VIEW","SCS:operations");
+    if(post&&(p.equals("interlock-nodes/report")||p.equals("interlock-nodes/simulate")))return action(c,"EXECUTE","SCS:operations")||action(c,"CONFIRM","SCS:operations");
     if(read&&p.matches("psms/(active-orders|site-mappings)"))return action(c,"VIEW","SCS:overview","SCS:operations");
     if(read&&p.matches("psms/work-orders(?:/[^/]+)?/timeline"))return action(c,"VIEW","SCS:alarms","SCS:operations","SCS:overview");
     if(read&&p.matches("psms/(permits/[^/]+(?:/reviews)?|zone-signals|revocations/outbox|inspections(?:/[^/]+)?)"))return action(c,"VIEW","SCS:operations");
@@ -101,6 +133,10 @@ public final class ScsCentralScope {
     if(post&&p.matches("mobile/incidents/[^/]+/confirm"))return action(c,"CONFIRM","SCS:mobile-alerts");
     if(post&&p.matches("mobile/incidents/[^/]+/(accept|arrive)"))return action(c,"CONFIRM","SCS:mobile-alerts");
     if(read&&p.equals("alerts/export"))return action(c,"EXPORT","SCS:alarms");
+    if(read&&p.matches("edge/reconcile/batches(?:/[^/]+)?"))return action(c,"VIEW","SCS:operations");
+    if(post&&(p.equals("edge/reconcile/batches")||p.equals("edge/reconcile/simulate")))return action(c,"CONFIRM","SCS:operations");
+    if(read&&p.equals("video/segments"))return action(c,"VIEW","SCS:alarms");
+    if(read&&p.matches("review/tasks/[^/]+/(timeline|review-pack)"))return action(c,"VIEW","SCS:alarms","SCS:operations");
     if(read&&p.matches("alerts/[^/]+/review-pack"))return action(c,"VIEW","SCS:alarms");
     if(read&&p.matches("alerts/[^/]+/photos/[^/]+"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");
     if(read&&p.matches("alerts(?:/[^/]+)?"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");
@@ -122,6 +158,8 @@ public final class ScsCentralScope {
     if(post&&p.matches("ai/models/[^/]+/select"))return c.adminLevel().equals("L1_SUPER")&&action(c,"CONFIRM","SCS:ai-models");
     if(method.equals("PUT")&&p.matches("ai/models/[^/]+/config"))return c.adminLevel().equals("L1_SUPER")&&action(c,"EDIT","SCS:ai-models");
     if(read&&p.matches("ops/(overview|topology|edge-nodes(?:/[^/]+)?|devices|interfaces|events)"))return action(c,"VIEW","SCS:operations");
+    if(read&&p.equals("ops/audit-logs/export"))return action(c,"EXPORT","SCS:operations")||action(c,"VIEW","SCS:operations");
+    if(read&&p.matches("ops/audit-logs(?:/integrity)?"))return action(c,"VIEW","SCS:operations");
     if(read&&p.startsWith("public-data"))return action(c,"VIEW","SCS:operations");
     if(read&&p.matches("edge/(link|local-events|reconcile/rules)"))return action(c,"VIEW","SCS:operations");
     if(post&&(p.matches("ops/edge-nodes/[^/]+/maintain")||p.matches("ops/devices/[^/]+/reconnect")||p.matches("edge/(recover|reconcile/rules|reconcile/time)")))return action(c,"CONFIRM","SCS:operations");

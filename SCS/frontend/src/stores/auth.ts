@@ -91,6 +91,7 @@ export const useAuthStore = defineStore('auth', () => {
       'safety:module:stat:export':['SCS:analytics',['EXPORT']],
       'safety:module:ops:view':['SCS:operations',['VIEW']],
       'safety:module:ops:execute':['SCS:operations',['CONFIRM']],
+      'safety:module:ops:export':['SCS:operations',['EXPORT','VIEW']],
       'safety:screen:view':['SCS:safety-screen',['VIEW']],
     }
     const mapped=mappings[permission]

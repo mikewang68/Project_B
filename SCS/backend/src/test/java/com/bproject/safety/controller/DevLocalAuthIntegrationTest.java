@@ -36,7 +36,9 @@ class DevLocalAuthIntegrationTest {
                         "safety:home:map:view",
                         "safety:module:alert:view",
                         "safety:module:rule:edit",
+                        "safety:module:ops:view",
                         "safety:module:ops:execute",
+                        "safety:module:ops:export",
                         "safety:screen:view",
                         "safety:mobile:view")))
                 .andExpect(jsonPath("$.readOnly").value(false));

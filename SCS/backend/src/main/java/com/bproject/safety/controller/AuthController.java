@@ -33,7 +33,7 @@ public class AuthController {
             "safety:module:alert:view", "safety:module:alert:handle", "safety:module:alert:approve", "safety:module:alert:export",
             "safety:module:rule:view", "safety:module:rule:edit", "safety:module:rule:approve", "safety:module:rule:execute",
             "safety:module:stat:view", "safety:module:stat:export",
-            "safety:module:ops:view", "safety:module:ops:execute",
+            "safety:module:ops:view", "safety:module:ops:execute", "safety:module:ops:export",
             "safety:screen:view", "safety:mobile:view", "safety:mobile:execute",
             "safety:event:view", "safety:work:view", "safety:sys:view");
 

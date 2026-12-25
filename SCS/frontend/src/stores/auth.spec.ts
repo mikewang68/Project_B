@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from './auth'
+import { localDevPermissions } from '@/permissions'
 import { getCurrentUser } from '@/api/auth'
 import type { CurrentUser } from '@/types/auth'
 import { sharedLiveSocket } from '@/api/live'
@@ -149,5 +150,31 @@ describe('useAuthStore', () => {
     store.setCurrentUser({...demoUser,readOnly:true,permissions:['safety:module:ai:model:execute'],menuOperations:{'SCS:ai-models':['VIEW','FAULT_ALARM']}})
     expect(store.canAction('SCS:ai-models','VIEW','safety:module:ai:model:execute')).toBe(true)
     expect(store.canAction('SCS:ai-models','FAULT_ALARM','safety:module:ai:model:execute')).toBe(false)
+  })
+
+  it('registers safety:module:ops:export in localDevPermissions and maps it to SCS:operations EXPORT/VIEW', () => {
+    expect(localDevPermissions).toContain('safety:module:ops:export')
+    const store = useAuthStore()
+    store.setCurrentUser({
+      ...demoUser,
+      readOnly: true,
+      permissions: ['safety:module:ops:view', 'safety:module:ops:export'],
+      menuOperations: { 'SCS:operations': ['VIEW'] },
+    })
+    expect(store.can('safety:module:ops:export')).toBe(true)
+
+    store.setCurrentUser({
+      ...demoUser,
+      permissions: ['safety:module:ops:view'],
+      menuOperations: { 'SCS:operations': ['VIEW', 'EXPORT'] },
+    })
+    expect(store.can('safety:module:ops:export')).toBe(false)
+
+    store.setCurrentUser({
+      ...demoUser,
+      permissions: ['safety:module:ops:export'],
+      menuOperations: { 'SCS:overview': ['VIEW'] },
+    })
+    expect(store.can('safety:module:ops:export')).toBe(false)
   })
 })

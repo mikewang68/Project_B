@@ -18,15 +18,18 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebConfig implements WebMvcConfigurer {
     private final String[] allowedOrigins;
     private final SecurityInterceptor securityInterceptor;
+    private final com.bproject.safety.module.ops.service.AuditWriteInterceptor auditWriteInterceptor;
 
     public WebConfig(
             @Value("${app.cors.allowed-origins}") String allowedOrigins,
-            SecurityInterceptor securityInterceptor) {
+            SecurityInterceptor securityInterceptor,
+            com.bproject.safety.module.ops.service.AuditWriteInterceptor auditWriteInterceptor) {
         this.allowedOrigins = Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toArray(String[]::new);
         this.securityInterceptor = securityInterceptor;
+        this.auditWriteInterceptor = auditWriteInterceptor;
     }
 
     @Override
@@ -44,5 +47,7 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addInterceptor(securityInterceptor)
                 .addPathPatterns("/**")
                 .excludePathPatterns("/actuator/**", "/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error");
+        registry.addInterceptor(auditWriteInterceptor)
+                .addPathPatterns("/api/v1/**");
     }
 }

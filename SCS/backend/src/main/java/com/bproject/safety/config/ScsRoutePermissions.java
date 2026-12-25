@@ -10,6 +10,11 @@ public final class ScsRoutePermissions {
     if(method.equals("POST")&&p.matches("personnel/[^/]+/(remind|zone-review)"))return "safety:person:detail:execute";
     if(read&&p.matches("safety/dts/(alerts|overlay)"))return "safety:module:alert:view";
     if(read&&p.matches("interlocks/(overview|lines/[GTBC])"))return "safety:module:ops:view";
+    if(p.matches("interlock-nodes(?:/.*)?"))return read?"safety:module:ops:view":"safety:module:ops:execute";
+    if(p.matches("edge/reconcile/(?:batches(?:/[^/]+)?|simulate)"))return read?"safety:module:ops:view":"safety:module:ops:execute";
+    if(read&&p.equals("video/segments"))return "safety:module:alert:view";
+    if(read&&p.matches("review/tasks/[^/]+/(timeline|review-pack)"))return "safety:module:alert:view";
+    if(read&&p.equals("ops/audit-logs/export"))return "safety:module:ops:export";
     if(read&&p.matches("psms/(active-orders|site-mappings)"))return "safety:home:map:view";
     if(read&&p.matches("psms/work-orders(?:/[^/]+)?/timeline"))return "safety:module:alert:view";
     if(p.startsWith("psms/"))return read?"safety:module:ops:view":"safety:module:ops:execute";
