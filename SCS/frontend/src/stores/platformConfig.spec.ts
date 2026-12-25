@@ -107,4 +107,42 @@ describe('usePlatformConfigStore', () => {
     })
     expect(store.collisionThresholds).toEqual({ warning: 10, severe: 6, urgent: 3 })
   })
+
+  it('优先读取带 scs. 前缀的防碰撞阈值与推送最低级别，空值时平滑回退旧键', () => {
+    const store = usePlatformConfigStore()
+    store.applyEffectiveConfig({
+      projectId: 'PROJECT_B', regionId: 'SHEN_TIE', subsystemCode: 'SCS', source: 'SYS',
+      values: {
+        'scs.collision.distance.warningThresholdM': '14',
+        'scs.collision.distance.severeThresholdM': '7.5',
+        'scs.collision.distance.urgentThresholdM': '3.5',
+        'collision.distance.warningThresholdM': '11',
+        'collision.distance.severeThresholdM': '6',
+        'collision.distance.urgentThresholdM': '3',
+        'scs.alarm.pushMinLevel': 'SERIOUS',
+        'scs.dts.pushMinLevel': 'URGENT',
+      },
+      refreshedAt: '2026-12-25T15:00:00Z',
+      configVersion: 1794677211000,
+    })
+    expect(store.collisionThresholds).toEqual({ warning: 14, severe: 7.5, urgent: 3.5 })
+    expect(store.alarmPushMinLevel).toBe('SERIOUS')
+    expect(store.dtsPushMinLevel).toBe('CRITICAL')
+
+    // scs.* 为空白时回退旧键，非法推送级别回退 WARNING
+    store.applyEffectiveConfig({
+      projectId: 'PROJECT_B', regionId: 'SHEN_TIE', subsystemCode: 'SCS', source: 'SYS',
+      values: {
+        'scs.collision.distance.warningThresholdM': '  ',
+        'collision.distance.warningThresholdM': '12',
+        'collision.distance.severeThresholdM': '7',
+        'collision.distance.urgentThresholdM': '2.5',
+        'scs.alarm.pushMinLevel': 'INVALID_VAL',
+      },
+      refreshedAt: '2026-12-25T15:01:00Z',
+    })
+    expect(store.collisionThresholds).toEqual({ warning: 12, severe: 7, urgent: 2.5 })
+    expect(store.alarmPushMinLevel).toBe('WARNING')
+    expect(store.dtsPushMinLevel).toBe('WARNING')
+  })
 })

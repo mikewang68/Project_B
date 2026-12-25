@@ -8,6 +8,7 @@ export interface EffectiveConfigResponse {
   source: string
   values: Record<string, string>
   refreshedAt: string
+  configVersion?: number | null
 }
 
 export interface ProjectRegionItem {

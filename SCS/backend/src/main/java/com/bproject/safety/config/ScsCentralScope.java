@@ -42,21 +42,21 @@ public final class ScsCentralScope {
   public static <T> T callInBackgroundScope(ScopeTriple scope,java.util.function.Supplier<T> action){
     UserContext prevBg=BACKGROUND_SCOPE.get();
     RequestAttributes prevReq=RequestContextHolder.getRequestAttributes();
-    RequestContextHolder.resetRequestAttributes();
-    if(scope!=null){
-      var f=ScopeSql.build(ScopeSql.Mode.SCOPED,List.of(scope));
-      String subject="system-watchdog";
-      UserContext scopedCtx=new UserContext(
-          2,subject,subject,subject,subject,"L4_OPERATOR",false,"SCS",
-          scope.projectId(),scope.regionId(),scope.subsystemCode(),
-          ScopeSql.Mode.SCOPED,List.of(scope),List.of(scope),
-          Set.of("SYSTEM_WATCHDOG"),Set.of(),Map.of(),Set.of(),"watchdog",
-          f.my_info(),f.my_project_zone_info(),f.my_info_template(),f.my_project_zone_info_template(),f.scope_params());
-      BACKGROUND_SCOPE.set(scopedCtx);
-    }else{
-      BACKGROUND_SCOPE.remove();
-    }
     try{
+      RequestContextHolder.resetRequestAttributes();
+      if(scope!=null){
+        var f=ScopeSql.build(ScopeSql.Mode.SCOPED,List.of(scope));
+        String subject="system-watchdog";
+        UserContext scopedCtx=new UserContext(
+            2,subject,subject,subject,subject,"L4_OPERATOR",false,"SCS",
+            scope.projectId(),scope.regionId(),scope.subsystemCode(),
+            ScopeSql.Mode.SCOPED,List.of(scope),List.of(scope),
+            Set.of("SYSTEM_WATCHDOG"),Set.of(),Map.of(),Set.of(),"watchdog",
+            f.my_info(),f.my_project_zone_info(),f.my_info_template(),f.my_project_zone_info_template(),f.scope_params());
+        BACKGROUND_SCOPE.set(scopedCtx);
+      }else{
+        BACKGROUND_SCOPE.remove();
+      }
       return action.get();
     }finally{
       if(prevBg!=null)BACKGROUND_SCOPE.set(prevBg);else BACKGROUND_SCOPE.remove();
@@ -135,7 +135,7 @@ public final class ScsCentralScope {
     if(read&&p.equals("alerts/export"))return action(c,"EXPORT","SCS:alarms");
     if(read&&p.matches("edge/reconcile/batches(?:/[^/]+)?"))return action(c,"VIEW","SCS:operations");
     if(post&&(p.equals("edge/reconcile/batches")||p.equals("edge/reconcile/simulate")))return action(c,"CONFIRM","SCS:operations");
-    if(read&&p.equals("video/segments"))return action(c,"VIEW","SCS:alarms");
+    if(read&&p.matches("video/(segments|cameras|live-url|recordings|playback-url)"))return action(c,"VIEW","SCS:alarms","SCS:overview","SCS:ai");
     if(read&&p.matches("review/tasks/[^/]+/(timeline|review-pack)"))return action(c,"VIEW","SCS:alarms","SCS:operations");
     if(read&&p.matches("alerts/[^/]+/review-pack"))return action(c,"VIEW","SCS:alarms");
     if(read&&p.matches("alerts/[^/]+/photos/[^/]+"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");

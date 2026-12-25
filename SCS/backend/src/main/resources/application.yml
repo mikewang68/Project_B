@@ -124,11 +124,30 @@ app:
     iam-audience: ${APP_SECURITY_IAM_AUDIENCE:scs}
     iam-timeout-ms: ${APP_SECURITY_IAM_TIMEOUT_MS:3000}
   sys:
-    # SYS 分层生效配置（V2.2：GET /api/v1/sys/configs/effective），留空时自动使用本地默认值
+    # SYS 分层生效配置（第 26 次组会契约一：默认走业务隔离专口 /api/v1/sys/configs/business-params），留空时自动使用本地默认值
     base-url: ${APP_SYS_BASE_URL:}
+    # SCS 专属 SYS 入站服务令牌（优先于 app.security.iam-service-token；为空时平滑回退旧令牌）
+    service-token: ${APP_SYS_SERVICE_TOKEN:}
+    config-endpoint: ${APP_SYS_CONFIG_ENDPOINT:/api/v1/sys/configs/business-params}
     timeout-ms: ${APP_SYS_TIMEOUT_MS:2000}
     cache-ttl-seconds: ${APP_SYS_CACHE_TTL_SECONDS:30}
     subsystem-code: ${APP_SYS_SUBSYSTEM_CODE:SCS}
+    task-events:
+      # 第 26 次组会契约二：TaskID 操作日志异步批量上报 SYS（非阻塞有界队列，base-url 为空或开关关闭时不外呼）
+      enabled: ${APP_SYS_TASK_EVENTS_ENABLED:true}
+      endpoint: ${APP_SYS_TASK_EVENTS_ENDPOINT:/api/v1/sys/logs/task-events}
+      timeout-ms: ${APP_SYS_TASK_EVENTS_TIMEOUT_MS:1500}
+      queue-capacity: ${APP_SYS_TASK_EVENTS_QUEUE_CAPACITY:1000}
+      batch-size: ${APP_SYS_TASK_EVENTS_BATCH_SIZE:50}
+      flush-interval-ms: ${APP_SYS_TASK_EVENTS_FLUSH_INTERVAL_MS:2000}
+      max-retries: ${APP_SYS_TASK_EVENTS_MAX_RETRIES:2}
+  video:
+    # 第 26 次组会契约三：只读视频接口与复盘时段窗口（SYS video.record.pre/postEventSec 优先，不可用时回退本地值）
+    review-window-before-seconds: ${APP_VIDEO_REVIEW_WINDOW_BEFORE_SECONDS:15}
+    review-window-after-seconds: ${APP_VIDEO_REVIEW_WINDOW_AFTER_SECONDS:30}
+    # 可选外部流媒体网关根地址（仅允许 http/https 且严禁包含账密；留空时诚实返回 playUrl=null, protocol=UNBOUND）
+    media-gateway-base-url: ${APP_VIDEO_MEDIA_GATEWAY_BASE_URL:}
+    stream-url-ttl-seconds: ${APP_VIDEO_STREAM_URL_TTL_SECONDS:300}
   cors:
     # 环境变量 CORS_ALLOWED_ORIGINS，逗号分隔；生产同源时可只填实际域名
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173}

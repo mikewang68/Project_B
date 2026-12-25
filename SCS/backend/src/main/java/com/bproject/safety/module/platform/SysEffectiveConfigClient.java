@@ -14,11 +14,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,37 +30,65 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
- * SYS 分层生效配置客户端（V2.2：消费 {@code GET /api/v1/sys/configs/effective}）。
+ * SYS 分层生效配置客户端（第 26 次组会契约一：默认消费业务隔离专口
+ * {@code GET /api/v1/sys/configs/business-params}，并向后兼容 {@code /configs/effective}）。
  *
- * <p>遵循 {@code REGION_SYSTEM > PROJECT > GLOBAL} 继承规则；当 SYS 地址未配置、
- * 鉴权暂未放通或网络超时时无痛回退至 SCS 本地默认值，绝不阻塞主业务链路。</p>
+ * <p>遵循 {@code REGION_SYSTEM > PROJECT > GLOBAL} 继承规则；独立优先使用 {@code app.sys.service-token}，
+ * 为空时平滑回退 {@code app.security.iam-service-token}；当 SYS 地址未配置、鉴权暂未放通或网络超时时
+ * 无痛回退至 SCS 本地默认值，绝不阻塞主业务链路。</p>
  */
 @Service
 public class SysEffectiveConfigClient {
     private static final Logger log = LoggerFactory.getLogger(SysEffectiveConfigClient.class);
     private static final int MAX_CACHE_ENTRIES = 64;
     private static final String ID_REGEX = "^[A-Za-z0-9_-]{1,64}$";
+    public static final String DEFAULT_CONFIG_ENDPOINT = "/api/v1/sys/configs/business-params";
 
     public static final String KEY_HEARTBEAT_MS = "monitor.heartbeat.intervalMs";
     public static final String KEY_REFRESH_MS = "monitor.refresh.intervalMs";
     public static final String KEY_OFFLINE_TIMEOUT_MS = "monitor.device.offlineTimeoutMs";
     public static final String KEY_SLOW_THRESHOLD_MS = "monitor.request.slowThresholdMs";
-    /** 防碰撞预警距离阈值（米），默认 10.0。 */
+
+    /** 7 项线上已生效 scs.* 主键（契约一标准命名空间）。 */
+    public static final String KEY_SCS_COLLISION_WARNING_M = "scs.collision.distance.warningThresholdM";
+    public static final String KEY_SCS_COLLISION_SEVERE_M = "scs.collision.distance.severeThresholdM";
+    public static final String KEY_SCS_COLLISION_URGENT_M = "scs.collision.distance.urgentThresholdM";
+    public static final String KEY_SCS_COLLISION_SEVERE_ALERT_M = "scs.collision.distance.severeAlertThresholdM";
+    public static final String KEY_SCS_PERSONNEL_POSITION_TTL_S = "scs.personnel.position.ttlSeconds";
+    public static final String KEY_SCS_ALARM_PUSH_MIN_LEVEL = "scs.alarm.pushMinLevel";
+    public static final String KEY_SCS_DTS_PUSH_MIN_LEVEL = "scs.dts.pushMinLevel";
+
+    /** 旧无前缀键（平滑兼容次级兜底）。 */
     public static final String KEY_COLLISION_WARNING_M = "collision.distance.warningThresholdM";
-    /** 防碰撞严重距离阈值（米），默认 6.0。 */
     public static final String KEY_COLLISION_SEVERE_M = "collision.distance.severeThresholdM";
-    /** 防碰撞紧急距离阈值（米），默认 3.0。 */
     public static final String KEY_COLLISION_URGENT_M = "collision.distance.urgentThresholdM";
-    /** 无规则命中时的防撞严重告警兜底距离阈值（米），默认 5.4。 */
     public static final String KEY_COLLISION_SEVERE_ALERT_M = "collision.distance.severeAlertThresholdM";
-    /** 人员实时位置有效期（秒），默认 30。 */
     public static final String KEY_PERSONNEL_POSITION_TTL_S = "personnel.position.ttlSeconds";
+
+    /** 视频监控公共参数键（契约一 & 契约三）。 */
+    public static final String KEY_VIDEO_PRE_EVENT_SEC = "video.record.preEventSec";
+    public static final String KEY_VIDEO_POST_EVENT_SEC = "video.record.postEventSec";
+    public static final String KEY_VIDEO_LIVE_PROFILE = "video.live.profile";
+    public static final String KEY_VIDEO_PREFER_PROTOCOL = "video.stream.preferProtocol";
 
     public static final double DEFAULT_COLLISION_WARNING_M = 10.0;
     public static final double DEFAULT_COLLISION_SEVERE_M = 6.0;
     public static final double DEFAULT_COLLISION_URGENT_M = 3.0;
     public static final double DEFAULT_COLLISION_SEVERE_ALERT_M = 5.4;
     public static final long DEFAULT_PERSONNEL_POSITION_TTL_S = 30L;
+    public static final String DEFAULT_ALARM_PUSH_MIN_LEVEL = AlertLevelCompat.SYS_WARNING;
+    public static final String DEFAULT_DTS_PUSH_MIN_LEVEL = AlertLevelCompat.SYS_WARNING;
+    public static final long DEFAULT_VIDEO_PRE_EVENT_SEC = 15L;
+    public static final long DEFAULT_VIDEO_POST_EVENT_SEC = 30L;
+    public static final String DEFAULT_VIDEO_LIVE_PROFILE = "SUB";
+    public static final String DEFAULT_VIDEO_PREFER_PROTOCOL = "WEBRTC";
+
+    private static final Map<String, String> LEGACY_KEY_PAIRS = Map.of(
+            KEY_SCS_COLLISION_WARNING_M, KEY_COLLISION_WARNING_M,
+            KEY_SCS_COLLISION_SEVERE_M, KEY_COLLISION_SEVERE_M,
+            KEY_SCS_COLLISION_URGENT_M, KEY_COLLISION_URGENT_M,
+            KEY_SCS_COLLISION_SEVERE_ALERT_M, KEY_COLLISION_SEVERE_ALERT_M,
+            KEY_SCS_PERSONNEL_POSITION_TTL_S, KEY_PERSONNEL_POSITION_TTL_S);
 
     private static final Map<String, String> LOCAL_DEFAULTS;
 
@@ -67,11 +98,22 @@ public class SysEffectiveConfigClient {
         defaults.put(KEY_REFRESH_MS, "15000");
         defaults.put(KEY_OFFLINE_TIMEOUT_MS, "30000");
         defaults.put(KEY_SLOW_THRESHOLD_MS, "3000");
+        defaults.put(KEY_SCS_COLLISION_WARNING_M, "10.0");
+        defaults.put(KEY_SCS_COLLISION_SEVERE_M, "6.0");
+        defaults.put(KEY_SCS_COLLISION_URGENT_M, "3.0");
+        defaults.put(KEY_SCS_COLLISION_SEVERE_ALERT_M, "5.4");
+        defaults.put(KEY_SCS_PERSONNEL_POSITION_TTL_S, "30");
+        defaults.put(KEY_SCS_ALARM_PUSH_MIN_LEVEL, DEFAULT_ALARM_PUSH_MIN_LEVEL);
+        defaults.put(KEY_SCS_DTS_PUSH_MIN_LEVEL, DEFAULT_DTS_PUSH_MIN_LEVEL);
         defaults.put(KEY_COLLISION_WARNING_M, "10.0");
         defaults.put(KEY_COLLISION_SEVERE_M, "6.0");
         defaults.put(KEY_COLLISION_URGENT_M, "3.0");
         defaults.put(KEY_COLLISION_SEVERE_ALERT_M, "5.4");
         defaults.put(KEY_PERSONNEL_POSITION_TTL_S, "30");
+        defaults.put(KEY_VIDEO_PRE_EVENT_SEC, "15");
+        defaults.put(KEY_VIDEO_POST_EVENT_SEC, "30");
+        defaults.put(KEY_VIDEO_LIVE_PROFILE, DEFAULT_VIDEO_LIVE_PROFILE);
+        defaults.put(KEY_VIDEO_PREFER_PROTOCOL, DEFAULT_VIDEO_PREFER_PROTOCOL);
         LOCAL_DEFAULTS = Collections.unmodifiableMap(defaults);
     }
 
@@ -81,7 +123,17 @@ public class SysEffectiveConfigClient {
             String subsystemCode,
             String source,
             Map<String, String> values,
-            String refreshedAt) {
+            String refreshedAt,
+            Long configVersion) {
+        public EffectiveConfigSnapshot(
+                String projectId,
+                String regionId,
+                String subsystemCode,
+                String source,
+                Map<String, String> values,
+                String refreshedAt) {
+            this(projectId, regionId, subsystemCode, source, values, refreshedAt, null);
+        }
     }
 
     private record CacheEntry(EffectiveConfigSnapshot snapshot, long expiresAtMillis, boolean negative) {
@@ -89,6 +141,7 @@ public class SysEffectiveConfigClient {
 
     private final String baseUrl;
     private final String serviceToken;
+    private final String configEndpoint;
     private final String subsystemCode;
     private final Duration timeout;
     private final long cacheTtlMillis;
@@ -98,21 +151,24 @@ public class SysEffectiveConfigClient {
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, EffectiveConfigSnapshot> lastKnownGood = new ConcurrentHashMap<>();
     /** 记录每次 SYS 成功响应实际下发的键集合，防止 SYS 未预置某键时被 LOCAL_DEFAULTS 反杀本地配置。 */
-    private final ConcurrentHashMap<String, java.util.Set<String>> remoteKeysByScope = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Set<String>> remoteKeysByScope = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<EffectiveConfigSnapshot>> inflight = new ConcurrentHashMap<>();
     private final ExecutorService refreshExecutor;
 
     @Autowired
     public SysEffectiveConfigClient(
             @Value("${app.sys.base-url:}") String baseUrl,
-            @Value("${app.security.iam-service-token:}") String serviceToken,
+            @Value("${app.sys.service-token:}") String sysServiceToken,
+            @Value("${app.security.iam-service-token:}") String legacyIamServiceToken,
+            @Value("${app.sys.config-endpoint:" + DEFAULT_CONFIG_ENDPOINT + "}") String configEndpoint,
             @Value("${app.sys.subsystem-code:SCS}") String subsystemCode,
             @Value("${app.sys.timeout-ms:2000}") long timeoutMs,
             @Value("${app.sys.cache-ttl-seconds:30}") long cacheTtlSeconds,
             @Value("${app.sys.negative-cache-ttl-seconds:10}") long negativeCacheTtlSeconds,
             ObjectMapper mapper) {
         this.baseUrl = normalizeBaseUrl(baseUrl);
-        this.serviceToken = serviceToken == null ? "" : serviceToken.trim();
+        this.serviceToken = resolveServiceToken(sysServiceToken, legacyIamServiceToken);
+        this.configEndpoint = normalizeEndpoint(configEndpoint);
         this.subsystemCode = (subsystemCode == null || subsystemCode.isBlank()) ? "SCS" : subsystemCode.trim();
         this.timeout = Duration.ofMillis(Math.max(300, Math.min(timeoutMs, 10_000)));
         this.cacheTtlMillis = Math.max(0L, cacheTtlSeconds) * 1000L;
@@ -130,7 +186,20 @@ public class SysEffectiveConfigClient {
         });
     }
 
-    /** 兼容旧 6 参构造（失败负缓存默认 10s）。 */
+    /** 兼容旧 7 参构造（默认走业务隔离专口 /api/v1/sys/configs/business-params）。 */
+    public SysEffectiveConfigClient(
+            String baseUrl,
+            String serviceToken,
+            String subsystemCode,
+            long timeoutMs,
+            long cacheTtlSeconds,
+            long negativeCacheTtlSeconds,
+            ObjectMapper mapper) {
+        this(baseUrl, serviceToken, "", DEFAULT_CONFIG_ENDPOINT, subsystemCode,
+                timeoutMs, cacheTtlSeconds, negativeCacheTtlSeconds, mapper);
+    }
+
+    /** 兼容旧 6 参构造（失败负缓存默认 10s，默认走业务隔离专口）。 */
     public SysEffectiveConfigClient(
             String baseUrl,
             String serviceToken,
@@ -138,7 +207,8 @@ public class SysEffectiveConfigClient {
             long timeoutMs,
             long cacheTtlSeconds,
             ObjectMapper mapper) {
-        this(baseUrl, serviceToken, subsystemCode, timeoutMs, cacheTtlSeconds, 10L, mapper);
+        this(baseUrl, serviceToken, "", DEFAULT_CONFIG_ENDPOINT, subsystemCode,
+                timeoutMs, cacheTtlSeconds, 10L, mapper);
     }
 
     @PreDestroy
@@ -148,6 +218,11 @@ public class SysEffectiveConfigClient {
 
     public boolean isConfigured() {
         return !baseUrl.isEmpty();
+    }
+
+    /** 当前生效的配置专口路径（便于诊断与单测验证）。 */
+    public String configEndpoint() {
+        return configEndpoint;
     }
 
     public void evictCache() {
@@ -251,9 +326,8 @@ public class SysEffectiveConfigClient {
                         inflight.remove(k, future);
                     }
                 });
-            } catch (RuntimeException rejected) {
-                future.complete(fallback(projectId, regionId, "FALLBACK_UNAVAILABLE"));
-                inflight.remove(k, future);
+            } catch (RejectedExecutionException rejected) {
+                return null;
             }
             return future;
         });
@@ -310,8 +384,26 @@ public class SysEffectiveConfigClient {
                 return storeNegativeFallback(key, projectId, regionId, "FALLBACK_BIZ_ERROR", now);
             }
 
+            Long configVersion = payload.hasNonNull("configVersion") && payload.get("configVersion").canConvertToLong()
+                    ? payload.get("configVersion").asLong() : null;
+
             Map<String, String> merged = new LinkedHashMap<>(LOCAL_DEFAULTS);
-            java.util.Set<String> remoteKeys = new java.util.HashSet<>();
+            Set<String> remoteKeys = new java.util.HashSet<>();
+
+            // 先兼容解析 items 数组（[{key, value, ...}]），再覆盖 values 映射（同名以 values 为准）
+            JsonNode itemsNode = payload.path("items");
+            if (itemsNode.isArray()) {
+                for (JsonNode item : itemsNode) {
+                    String itemKey = item.path("key").asText("").trim();
+                    if (!itemKey.isEmpty() && item.has("value") && !item.get("value").isNull()) {
+                        String val = item.get("value").asText("");
+                        merged.put(itemKey, val);
+                        if (!val.isBlank()) {
+                            remoteKeys.add(itemKey);
+                        }
+                    }
+                }
+            }
             JsonNode valuesNode = payload.path("values");
             if (valuesNode.isObject()) {
                 valuesNode.fields().forEachRemaining(e -> {
@@ -324,8 +416,23 @@ public class SysEffectiveConfigClient {
                     }
                 });
             }
+
+            // 双向别名同步：避免仅下发 scs.* 或仅下发旧无前缀键时，被另一侧 LOCAL_DEFAULTS 覆盖误读
+            for (Map.Entry<String, String> pair : LEGACY_KEY_PAIRS.entrySet()) {
+                String primaryKey = pair.getKey();
+                String legacyKey = pair.getValue();
+                boolean hasPrimary = remoteKeys.contains(primaryKey);
+                boolean hasLegacy = remoteKeys.contains(legacyKey);
+                if (hasPrimary && !hasLegacy) {
+                    merged.put(legacyKey, merged.get(primaryKey));
+                } else if (!hasPrimary && hasLegacy) {
+                    merged.put(primaryKey, merged.get(legacyKey));
+                }
+            }
+
             EffectiveConfigSnapshot snapshot = new EffectiveConfigSnapshot(
-                    projectId, regionId, subsystemCode, "SYS", Collections.unmodifiableMap(merged), Instant.now().toString());
+                    projectId, regionId, subsystemCode, "SYS",
+                    Collections.unmodifiableMap(merged), Instant.now().toString(), configVersion);
             remoteKeysByScope.put(key, Collections.unmodifiableSet(remoteKeys));
             if (cacheTtlMillis > 0) {
                 putCacheEntry(key, new CacheEntry(snapshot, now + cacheTtlMillis, false));
@@ -355,15 +462,23 @@ public class SysEffectiveConfigClient {
     }
 
     /**
-     * 读取防碰撞三级距离阈值（米）。强制单调递增约束（0.5 <= urgent < severe <= warning <= 100），
-     * 若 SYS 配置缺失或数值倒挂/非法，自动回退对应本地默认，防止误配置导致风险等级失真。
+     * 读取防碰撞三级距离阈值（米）。优先消费 {@code scs.collision.distance.*}，
+     * 兼容旧无前缀 {@code collision.distance.*}；强制单调递增约束（0.5 <= urgent < severe <= warning <= 100），
+     * 若 SYS 配置缺失或数值倒挂/非法，自动回退本地默认 10/6/3。
      */
     public double[] collisionDistanceThresholds(String projectId, String regionId) {
         EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
         Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
-        double warning = parseBoundedDouble(v.get(KEY_COLLISION_WARNING_M), DEFAULT_COLLISION_WARNING_M, 0.5, 100.0);
-        double severe = parseBoundedDouble(v.get(KEY_COLLISION_SEVERE_M), DEFAULT_COLLISION_SEVERE_M, 0.5, 100.0);
-        double urgent = parseBoundedDouble(v.get(KEY_COLLISION_URGENT_M), DEFAULT_COLLISION_URGENT_M, 0.5, 100.0);
+        Set<String> remote = remoteKeysFor(projectId, regionId);
+        double warning = parseBoundedDouble(
+                lookupValue(v, remote, KEY_SCS_COLLISION_WARNING_M, KEY_COLLISION_WARNING_M),
+                DEFAULT_COLLISION_WARNING_M, 0.5, 100.0);
+        double severe = parseBoundedDouble(
+                lookupValue(v, remote, KEY_SCS_COLLISION_SEVERE_M, KEY_COLLISION_SEVERE_M),
+                DEFAULT_COLLISION_SEVERE_M, 0.5, 100.0);
+        double urgent = parseBoundedDouble(
+                lookupValue(v, remote, KEY_SCS_COLLISION_URGENT_M, KEY_COLLISION_URGENT_M),
+                DEFAULT_COLLISION_URGENT_M, 0.5, 100.0);
         if (!(urgent < severe && severe <= warning)) {
             warning = DEFAULT_COLLISION_WARNING_M;
             severe = DEFAULT_COLLISION_SEVERE_M;
@@ -372,11 +487,14 @@ public class SysEffectiveConfigClient {
         return new double[]{warning, severe, urgent};
     }
 
-    /** 读取防撞严重告警兜底距离阈值（米），默认 5.4（仅在规则未命中或规则阈值缺失时使用）。 */
+    /** 读取防撞严重告警兜底距离阈值（米），默认 5.4（优先 scs.*，兼容旧无前缀键）。 */
     public double collisionSevereAlertThresholdM(String projectId, String regionId) {
         EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
         Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
-        return parseBoundedDouble(v.get(KEY_COLLISION_SEVERE_ALERT_M), DEFAULT_COLLISION_SEVERE_ALERT_M, 0.5, 50.0);
+        Set<String> remote = remoteKeysFor(projectId, regionId);
+        return parseBoundedDouble(
+                lookupValue(v, remote, KEY_SCS_COLLISION_SEVERE_ALERT_M, KEY_COLLISION_SEVERE_ALERT_M),
+                DEFAULT_COLLISION_SEVERE_ALERT_M, 0.5, 50.0);
     }
 
     /** 读取人员位置有效期（秒），默认 30，允许范围 5~300 秒。 */
@@ -386,7 +504,8 @@ public class SysEffectiveConfigClient {
 
     /**
      * 读取人员位置有效期（秒），支持传入调用方本地配置（如 app.personnel.position-ttl-seconds）：
-     * 仅当 SYS 实际下发了该键且数值合法时覆盖本地配置；SYS 不可用或未预置该键时严格保留本地配置值。
+     * 优先读 {@code scs.personnel.position.ttlSeconds}，兼容旧键 {@code personnel.position.ttlSeconds}；
+     * 仅当 SYS 实际下发了任一键且数值合法时覆盖本地配置；SYS 不可用或未预置时严格保留本地配置值。
      */
     public long personnelPositionTtlSeconds(String projectId, String regionId, long localFallbackSeconds) {
         long clampedFallback = Math.max(5L, Math.min(300L, localFallbackSeconds));
@@ -394,14 +513,128 @@ public class SysEffectiveConfigClient {
         if (!"SYS".equals(snap.source())) {
             return clampedFallback;
         }
-        String key = cacheKey(cleanId(projectId), cleanId(regionId));
-        java.util.Set<String> remoteKeys = remoteKeysByScope.get(key);
-        if (remoteKeys == null || !remoteKeys.contains(KEY_PERSONNEL_POSITION_TTL_S)) {
+        Set<String> remoteKeys = remoteKeysFor(projectId, regionId);
+        if (remoteKeys == null
+                || (!remoteKeys.contains(KEY_SCS_PERSONNEL_POSITION_TTL_S)
+                && !remoteKeys.contains(KEY_PERSONNEL_POSITION_TTL_S))) {
             return clampedFallback;
         }
         Map<String, String> v = snap.values();
-        return (long) parseBoundedDouble(v == null ? null : v.get(KEY_PERSONNEL_POSITION_TTL_S),
-                (double) clampedFallback, 5.0, 300.0);
+        String raw = lookupValue(v, remoteKeys, KEY_SCS_PERSONNEL_POSITION_TTL_S, KEY_PERSONNEL_POSITION_TTL_S);
+        return (long) parseBoundedDouble(raw, (double) clampedFallback, 5.0, 300.0);
+    }
+
+    /** 读取告警推送最低级别（{@code scs.alarm.pushMinLevel}，默认 {@code WARNING}）。 */
+    public String alarmPushMinLevel(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        String normalized = AlertLevelCompat.toSysLevel(v.get(KEY_SCS_ALARM_PUSH_MIN_LEVEL));
+        return normalized != null ? normalized : DEFAULT_ALARM_PUSH_MIN_LEVEL;
+    }
+
+    /** 读取 DTS 三维大屏强制弹窗最低级别（{@code scs.dts.pushMinLevel}，默认 {@code WARNING}）。 */
+    public String dtsPushMinLevel(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        String normalized = AlertLevelCompat.toSysLevel(v.get(KEY_SCS_DTS_PUSH_MIN_LEVEL));
+        return normalized != null ? normalized : DEFAULT_DTS_PUSH_MIN_LEVEL;
+    }
+
+    /** 判断告警风险级别是否达到告警推送最低门槛（1:1 兼容 INFO/NORMAL/LOW ~ CRITICAL/URGENT）。 */
+    public boolean isAlarmPushEligible(String riskOrSeverity, String projectId, String regionId) {
+        return AlertLevelCompat.meetsMinLevel(riskOrSeverity, alarmPushMinLevel(projectId, regionId));
+    }
+
+    /** 判断告警风险级别是否达到 DTS 三维大屏弹窗最低门槛（低于门槛仍保留在列表，仅不强制弹窗）。 */
+    public boolean isDtsPopupEligible(String riskOrSeverity, String projectId, String regionId) {
+        return AlertLevelCompat.meetsMinLevel(riskOrSeverity, dtsPushMinLevel(projectId, regionId));
+    }
+
+    /**
+     * 读取事件前预录/复盘前置秒数（{@code video.record.preEventSec}，默认 15s，范围 0~300s）：
+     * 仅当 SYS 实际下发合法值时覆盖本地配置，否则平滑回退 {@code localFallbackSeconds}。
+     */
+    public long videoRecordPreEventSeconds(String projectId, String regionId, long localFallbackSeconds) {
+        long clampedFallback = Math.max(0L, Math.min(300L, localFallbackSeconds));
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        if (!"SYS".equals(snap.source())) {
+            return clampedFallback;
+        }
+        Set<String> remoteKeys = remoteKeysFor(projectId, regionId);
+        if (remoteKeys == null || !remoteKeys.contains(KEY_VIDEO_PRE_EVENT_SEC)) {
+            return clampedFallback;
+        }
+        Map<String, String> v = snap.values();
+        return Math.round(parseBoundedDouble(v == null ? null : v.get(KEY_VIDEO_PRE_EVENT_SEC),
+                (double) clampedFallback, 0.0, 300.0));
+    }
+
+    /**
+     * 读取事件后延录/复盘后置秒数（{@code video.record.postEventSec}，默认 30s，范围 0~600s）：
+     * 仅当 SYS 实际下发合法值时覆盖本地配置，否则平滑回退 {@code localFallbackSeconds}。
+     */
+    public long videoRecordPostEventSeconds(String projectId, String regionId, long localFallbackSeconds) {
+        long clampedFallback = Math.max(0L, Math.min(600L, localFallbackSeconds));
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        if (!"SYS".equals(snap.source())) {
+            return clampedFallback;
+        }
+        Set<String> remoteKeys = remoteKeysFor(projectId, regionId);
+        if (remoteKeys == null || !remoteKeys.contains(KEY_VIDEO_POST_EVENT_SEC)) {
+            return clampedFallback;
+        }
+        Map<String, String> v = snap.values();
+        return Math.round(parseBoundedDouble(v == null ? null : v.get(KEY_VIDEO_POST_EVENT_SEC),
+                (double) clampedFallback, 0.0, 600.0));
+    }
+
+    /** 读取视频实时预览默认码流档位（{@code video.live.profile}，默认 {@code SUB}）。 */
+    public String videoLiveProfile(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        String raw = v.get(KEY_VIDEO_LIVE_PROFILE);
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_VIDEO_LIVE_PROFILE;
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        return ("MAIN".equals(upper) || "SUB".equals(upper)) ? upper : DEFAULT_VIDEO_LIVE_PROFILE;
+    }
+
+    /** 读取视频首选传输协议（{@code video.stream.preferProtocol}，默认 {@code WEBRTC}）。 */
+    public String videoPreferProtocol(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        String raw = v.get(KEY_VIDEO_PREFER_PROTOCOL);
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_VIDEO_PREFER_PROTOCOL;
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        return Set.of("WEBRTC", "HTTP_FLV", "HLS", "MP4", "MJPEG").contains(upper)
+                ? upper : DEFAULT_VIDEO_PREFER_PROTOCOL;
+    }
+
+    private Set<String> remoteKeysFor(String projectId, String regionId) {
+        return remoteKeysByScope.get(cacheKey(cleanId(projectId), cleanId(regionId)));
+    }
+
+    private static String lookupValue(Map<String, String> values, Set<String> remoteKeys,
+                                      String primaryKey, String legacyKey) {
+        if (values == null) {
+            return null;
+        }
+        if (remoteKeys != null) {
+            if (remoteKeys.contains(primaryKey)) {
+                return values.get(primaryKey);
+            }
+            if (legacyKey != null && remoteKeys.contains(legacyKey)) {
+                return values.get(legacyKey);
+            }
+        }
+        String primary = values.get(primaryKey);
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        return legacyKey == null ? null : values.get(legacyKey);
     }
 
     private static double parseBoundedDouble(String raw, double defaultVal, double min, double max) {
@@ -419,13 +652,16 @@ public class SysEffectiveConfigClient {
 
     private EffectiveConfigSnapshot fallback(String projectId, String regionId, String source) {
         return new EffectiveConfigSnapshot(
-                projectId, regionId, subsystemCode, source, LOCAL_DEFAULTS, Instant.now().toString());
+                projectId, regionId, subsystemCode, source, LOCAL_DEFAULTS, Instant.now().toString(), null);
     }
 
     private String buildEffectiveUrl(String projectId, String regionId) {
-        String endpoint = baseUrl.endsWith("/api/v1/sys")
-                ? baseUrl + "/configs/effective"
-                : baseUrl + "/api/v1/sys/configs/effective";
+        String endpoint;
+        if (baseUrl.endsWith("/api/v1/sys") && configEndpoint.startsWith("/api/v1/sys/")) {
+            endpoint = baseUrl + configEndpoint.substring("/api/v1/sys".length());
+        } else {
+            endpoint = baseUrl + configEndpoint;
+        }
         StringBuilder sb = new StringBuilder(endpoint)
                 .append("?subsystemCode=")
                 .append(URLEncoder.encode(subsystemCode, StandardCharsets.UTF_8));
@@ -442,9 +678,24 @@ public class SysEffectiveConfigClient {
         return (projectId == null ? "*" : projectId) + "|" + (regionId == null ? "*" : regionId) + "|" + subsystemCode;
     }
 
+    private static String resolveServiceToken(String primary, String legacy) {
+        if (primary != null && !primary.isBlank()) {
+            return primary.trim();
+        }
+        return legacy == null ? "" : legacy.trim();
+    }
+
     private static String normalizeBaseUrl(String raw) {
         if (raw == null) return "";
         return raw.trim().replaceAll("/+$", "");
+    }
+
+    private static String normalizeEndpoint(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_CONFIG_ENDPOINT;
+        }
+        String trimmed = raw.trim();
+        return trimmed.startsWith("/") ? trimmed : "/" + trimmed;
     }
 
     private static String cleanId(String raw) {

@@ -34,7 +34,7 @@ class SysDynamicBusinessParamsTest {
 
     private HttpServer startServer(String valuesJson) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/sys/configs/effective", ex -> {
+        server.createContext("/api/v1/sys/configs/business-params", ex -> {
             String body = "{\"code\":0,\"data\":{\"projectId\":\"PROJECT_B\",\"regionId\":\"SHEN_TIE\",\"values\":" + valuesJson + "}}";
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("Content-Type", "application/json");
@@ -130,7 +130,7 @@ class SysDynamicBusinessParamsTest {
     void negativeCachePreventsAvalancheOnSysFailure() throws Exception {
         AtomicInteger hits = new AtomicInteger();
         HttpServer failing = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        failing.createContext("/api/v1/sys/configs/effective", ex -> {
+        failing.createContext("/api/v1/sys/configs/business-params", ex -> {
             hits.incrementAndGet();
             byte[] bytes = "{\"code\":500,\"message\":\"sys overloaded\"}".getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("Content-Type", "application/json");
@@ -195,7 +195,7 @@ class SysDynamicBusinessParamsTest {
     void staleWhileRevalidateDoesNotBlockHotPath() throws Exception {
         AtomicInteger hits = new AtomicInteger();
         HttpServer slowRefresh = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        slowRefresh.createContext("/api/v1/sys/configs/effective", ex -> {
+        slowRefresh.createContext("/api/v1/sys/configs/business-params", ex -> {
             int n = hits.incrementAndGet();
             if (n >= 2) {
                 try { Thread.sleep(600L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
@@ -316,5 +316,170 @@ class SysDynamicBusinessParamsTest {
             client.shutdown();
             partialSys.stop(0);
         }
+    }
+
+    @Test
+    @DisplayName("契约一：业务隔离专口、独立令牌优先/兜底、configVersion/items 解析、7 项 scs.* 与 video.* 动态消费")
+    void contract1BusinessParamsEndpointTokenFallbackAndAllScsVideoKeys() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> receivedToken = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> receivedPath = new java.util.concurrent.atomic.AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/sys/configs/business-params", ex -> {
+            receivedToken.set(ex.getRequestHeaders().getFirst("X-SSO-Service-Token"));
+            receivedPath.set(ex.getRequestURI().getPath());
+            String body = """
+                    {
+                      "code": 0,
+                      "data": {
+                        "projectId": "PROJECT_B",
+                        "regionId": "SHEN_TIE",
+                        "subsystemCode": "SCS",
+                        "configVersion": 1794677211000,
+                        "items": [
+                          {"key": "video.record.preEventSec", "value": "25"},
+                          {"key": "video.record.postEventSec", "value": "45"}
+                        ],
+                        "values": {
+                          "scs.collision.distance.warningThresholdM": "14.5",
+                          "scs.collision.distance.severeThresholdM": "7.5",
+                          "scs.collision.distance.urgentThresholdM": "3.5",
+                          "scs.collision.distance.severeAlertThresholdM": "6.2",
+                          "scs.personnel.position.ttlSeconds": "55",
+                          "scs.alarm.pushMinLevel": "SERIOUS",
+                          "scs.dts.pushMinLevel": "CRITICAL",
+                          "collision.distance.warningThresholdM": "9.0",
+                          "video.stream.preferProtocol": "WEBRTC",
+                          "video.live.profile": "MAIN"
+                        }
+                      }
+                    }
+                    """;
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, bytes.length);
+            ex.getResponseBody().write(bytes);
+            ex.close();
+        });
+        server.createContext("/api/v1/sys/configs/effective", ex -> {
+            receivedToken.set(ex.getRequestHeaders().getFirst("X-SSO-Service-Token"));
+            receivedPath.set(ex.getRequestURI().getPath());
+            String body = "{\"code\":0,\"data\":{\"values\":{\"scs.alarm.pushMinLevel\":\"INFO\"}}}";
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, bytes.length);
+            ex.getResponseBody().write(bytes);
+            ex.close();
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        SysEffectiveConfigClient primaryClient = new SysEffectiveConfigClient(
+                base, "dedicated-sys-token", "legacy-iam-token",
+                SysEffectiveConfigClient.DEFAULT_CONFIG_ENDPOINT, "SCS", 1500, 30, 10, MAPPER);
+        SysEffectiveConfigClient fallbackTokenClient = new SysEffectiveConfigClient(
+                base, "", "legacy-iam-token",
+                "/api/v1/sys/configs/effective", "SCS", 1500, 30, 10, MAPPER);
+        try {
+            var snap = primaryClient.resolve("PROJECT_B", "SHEN_TIE", null);
+            assertThat(receivedPath.get()).isEqualTo("/api/v1/sys/configs/business-params");
+            assertThat(receivedToken.get()).isEqualTo("dedicated-sys-token");
+            assertThat(snap.configVersion()).isEqualTo(1794677211000L);
+            // scs.* 键优先于旧无前缀键
+            assertThat(primaryClient.collisionDistanceThresholds("PROJECT_B", "SHEN_TIE"))
+                    .containsExactly(14.5, 7.5, 3.5);
+            assertThat(primaryClient.collisionSevereAlertThresholdM("PROJECT_B", "SHEN_TIE")).isEqualTo(6.2);
+            assertThat(primaryClient.personnelPositionTtlSeconds("PROJECT_B", "SHEN_TIE", 30L)).isEqualTo(55L);
+            assertThat(primaryClient.alarmPushMinLevel("PROJECT_B", "SHEN_TIE")).isEqualTo("SERIOUS");
+            assertThat(primaryClient.dtsPushMinLevel("PROJECT_B", "SHEN_TIE")).isEqualTo("CRITICAL");
+            assertThat(primaryClient.isAlarmPushEligible("WARNING", "PROJECT_B", "SHEN_TIE")).isFalse();
+            assertThat(primaryClient.isAlarmPushEligible("SEVERE", "PROJECT_B", "SHEN_TIE")).isTrue();
+            assertThat(primaryClient.isDtsPopupEligible("SEVERE", "PROJECT_B", "SHEN_TIE")).isFalse();
+            assertThat(primaryClient.isDtsPopupEligible("URGENT", "PROJECT_B", "SHEN_TIE")).isTrue();
+            // items 解析出的 video.record.preEventSec / postEventSec 生效并接入 VideoSegmentService
+            assertThat(primaryClient.videoRecordPreEventSeconds("PROJECT_B", "SHEN_TIE", 15L)).isEqualTo(25L);
+            assertThat(primaryClient.videoRecordPostEventSeconds("PROJECT_B", "SHEN_TIE", 30L)).isEqualTo(45L);
+            assertThat(primaryClient.videoLiveProfile("PROJECT_B", "SHEN_TIE")).isEqualTo("MAIN");
+            assertThat(primaryClient.videoPreferProtocol("PROJECT_B", "SHEN_TIE")).isEqualTo("WEBRTC");
+
+            var videoSvc = new com.bproject.safety.module.video.VideoSegmentService(
+                    null, MAPPER, Clock.systemUTC(), "CAD-ZSB-V1.1");
+            ReflectionTestUtils.setField(videoSvc, "sysEffectiveConfigClient", primaryClient);
+            var occurred = java.time.OffsetDateTime.parse("2026-12-25T10:00:00+08:00");
+            var enriched = videoSvc.enrichReviewVideoIndex(java.util.Map.of(), "CR-02", occurred);
+            assertThat(enriched.path("cameras").get(0).path("startTime").asText())
+                    .isEqualTo(occurred.minusSeconds(25).toString());
+            assertThat(enriched.path("cameras").get(0).path("endTime").asText())
+                    .isEqualTo(occurred.plusSeconds(45).toString());
+
+            // 独立令牌为空时回退 iam-service-token，且支持自定义 /configs/effective 向后兼容
+            fallbackTokenClient.resolve("PROJECT_B", "SHEN_TIE", null);
+            assertThat(receivedPath.get()).isEqualTo("/api/v1/sys/configs/effective");
+            assertThat(receivedToken.get()).isEqualTo("legacy-iam-token");
+            assertThat(fallbackTokenClient.alarmPushMinLevel("PROJECT_B", "SHEN_TIE")).isEqualTo("INFO");
+        } finally {
+            primaryClient.shutdown();
+            fallbackTokenClient.shutdown();
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("契约一：AlertLevelCompat 1:1 枚举兼容映射（INFO/NORMAL/LOW ~ CRITICAL/URGENT）")
+    void alertLevelCompatMappings() {
+        assertThat(AlertLevelCompat.toSysLevel("NORMAL")).isEqualTo("INFO");
+        assertThat(AlertLevelCompat.toSysLevel("LOW")).isEqualTo("INFO");
+        assertThat(AlertLevelCompat.toSysLevel("WARNING")).isEqualTo("WARNING");
+        assertThat(AlertLevelCompat.toSysLevel("MEDIUM")).isEqualTo("WARNING");
+        assertThat(AlertLevelCompat.toSysLevel("SEVERE")).isEqualTo("SERIOUS");
+        assertThat(AlertLevelCompat.toSysLevel("HIGH")).isEqualTo("SERIOUS");
+        assertThat(AlertLevelCompat.toSysLevel("URGENT")).isEqualTo("CRITICAL");
+        assertThat(AlertLevelCompat.toSysLevel("CRITICAL")).isEqualTo("CRITICAL");
+
+        assertThat(AlertLevelCompat.toScsRiskCode("INFO")).isEqualTo("NORMAL");
+        assertThat(AlertLevelCompat.toScsRiskCode("WARNING")).isEqualTo("WARNING");
+        assertThat(AlertLevelCompat.toScsRiskCode("SERIOUS")).isEqualTo("SEVERE");
+        assertThat(AlertLevelCompat.toScsRiskCode("CRITICAL")).isEqualTo("URGENT");
+
+        assertThat(AlertLevelCompat.toDtsSeverity("NORMAL")).isEqualTo("LOW");
+        assertThat(AlertLevelCompat.toDtsSeverity("WARNING")).isEqualTo("MEDIUM");
+        assertThat(AlertLevelCompat.toDtsSeverity("SEVERE")).isEqualTo("HIGH");
+        assertThat(AlertLevelCompat.toDtsSeverity("URGENT")).isEqualTo("CRITICAL");
+
+        assertThat(AlertLevelCompat.meetsMinLevel("NORMAL", "WARNING")).isFalse();
+        assertThat(AlertLevelCompat.meetsMinLevel("WARNING", "WARNING")).isTrue();
+        assertThat(AlertLevelCompat.meetsMinLevel("SEVERE", "SERIOUS")).isTrue();
+        assertThat(AlertLevelCompat.meetsMinLevel("HIGH", "CRITICAL")).isFalse();
+        assertThat(AlertLevelCompat.meetsMinLevel("URGENT", "CRITICAL")).isTrue();
+    }
+
+    @Test
+    @DisplayName("P2 防御：callInBackgroundScope 异常时完整恢复外层请求上下文；triggerAsyncRefresh 拒收返回 null 不污染 inflight")
+    void p2MicroDefensesScopeRestoreAndRejectedRefresh() {
+        var outerReq = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/v1/alerts");
+        var attrs = new org.springframework.web.context.request.ServletRequestAttributes(outerReq);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(attrs);
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(
+                            new com.bproject.iam.context.ScopeTriple("PROJECT_B", "SHEN_TIE", "SCS"),
+                            () -> { throw new IllegalStateException("boom"); }))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(org.springframework.web.context.request.RequestContextHolder.getRequestAttributes())
+                    .isSameAs(attrs);
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+
+        SysEffectiveConfigClient client = new SysEffectiveConfigClient(
+                "http://127.0.0.1:1", "", "SCS", 300, 1, 10, MAPPER);
+        java.util.concurrent.ExecutorService rejecting = Mockito.mock(java.util.concurrent.ExecutorService.class);
+        Mockito.when(rejecting.isShutdown()).thenReturn(false);
+        Mockito.doThrow(new java.util.concurrent.RejectedExecutionException("pool full"))
+                .when(rejecting).execute(Mockito.any());
+        ReflectionTestUtils.setField(client, "refreshExecutor", rejecting);
+        ReflectionTestUtils.invokeMethod(client, "triggerAsyncRefresh", "PROJECT_B|SHEN_TIE|SCS", "PROJECT_B", "SHEN_TIE");
+        @SuppressWarnings("unchecked")
+        var inflight = (java.util.Map<?, ?>) ReflectionTestUtils.getField(client, "inflight");
+        assertThat(inflight).isEmpty();
+        client.shutdown();
     }
 }

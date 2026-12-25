@@ -4,8 +4,11 @@ import com.bproject.safety.common.realtime.LiveEvent;
 import com.bproject.safety.common.realtime.LiveEventGate;
 import com.bproject.safety.common.realtime.LiveEventTypes;
 import com.bproject.safety.common.realtime.WebSocketSessionRegistry;
+import com.bproject.safety.config.ScsCentralScope;
 import com.bproject.safety.module.alert.model.DemoAlert;
 import com.bproject.safety.module.alert.service.AlertChangeNotifier;
+import com.bproject.safety.module.platform.AlertLevelCompat;
+import com.bproject.safety.module.platform.SysEffectiveConfigClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -14,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 
@@ -33,6 +37,8 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final LiveEventGate gate;
+    @Autowired(required = false)
+    private SysEffectiveConfigClient sysEffectiveConfigClient;
 
     public WebSocketAlertChangeNotifier(WebSocketSessionRegistry registry, ObjectMapper objectMapper, Clock clock,
                                         LiveEventGate gate) {
@@ -50,9 +56,20 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
         // Phase B：跨聚合 workflow 缓冲期间延迟到所有 save 成功后发送。
         final String traceId = org.slf4j.MDC.get("traceId");
         final long occurredMs = after.occurredAt == null ? 0L : after.occurredAt.toInstant().toEpochMilli();
+        final var ctx = ScsCentralScope.current();
+        final String projectId = ctx == null ? null : ctx.projectId();
+        final String regionId = ctx == null ? null : ctx.regionId();
         gate.emit(() -> {
             try {
                 String type = mapType(op);
+                String alarmMinLevel = sysEffectiveConfigClient != null
+                        ? sysEffectiveConfigClient.alarmPushMinLevel(projectId, regionId)
+                        : SysEffectiveConfigClient.DEFAULT_ALARM_PUSH_MIN_LEVEL;
+                String dtsMinLevel = sysEffectiveConfigClient != null
+                        ? sysEffectiveConfigClient.dtsPushMinLevel(projectId, regionId)
+                        : SysEffectiveConfigClient.DEFAULT_DTS_PUSH_MIN_LEVEL;
+                boolean pushEligible = AlertLevelCompat.meetsMinLevel(after.riskCode, alarmMinLevel);
+                boolean dtsPopupEligible = AlertLevelCompat.meetsMinLevel(after.riskCode, dtsMinLevel);
                 // 只发送轻量摘要，禁止携带完整 evidence / timeline / 详情
                 Map<String, Object> data = new LinkedHashMap<>();
                 data.put("alertId", after.id);
@@ -66,6 +83,10 @@ public class WebSocketAlertChangeNotifier implements AlertChangeNotifier {
                 data.put("title", after.title);
                 data.put("area", after.area);
                 data.put("assignee", after.assignee);
+                data.put("pushEligible", pushEligible);
+                data.put("alarmPushMinLevel", alarmMinLevel);
+                data.put("dtsPopupEligible", dtsPopupEligible);
+                data.put("dtsPushMinLevel", dtsMinLevel);
                 if (after.mobileStage != null) {
                     data.put("mobileStage", after.mobileStage);
                 }

@@ -136,7 +136,7 @@ class ProjectCOnboardingV22Test {
     void sysEffectiveConfigResolvesProjectCOverrideAndPreventsSpoofing() throws Exception {
         AtomicInteger sysCalls = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/sys/configs/effective", exchange -> {
+        server.createContext("/api/v1/sys/configs/business-params", exchange -> {
             sysCalls.incrementAndGet();
             String query = exchange.getRequestURI().getQuery();
             String body;
