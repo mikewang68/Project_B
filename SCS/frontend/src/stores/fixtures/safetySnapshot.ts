@@ -34,7 +34,7 @@ export const demoSnapshot: SafetySnapshot = {
     { id: 'AI-20260826-029', type: '人员闯入禁区', camera: 'CAM-03', area: '龙门吊运行区', confidence: 0.94, status: 'confirmed', occurredAt: now, modelVersion: 'INTRUSION-3.1.0' },
   ],
   alarms: [
-    { id: 'ALM-20260826-1008', title: '翻箱机碰撞距离低于停机阈值', objectName: '2#翻箱机', area: '翻箱机南侧', level: '紧急', source: '设备防碰撞', status: '待接单', owner: 'B区安全员', occurredAt: now, durationSeconds: 82, traceId: 'tr-8f2f01' },
+    { id: 'ALM-20260826-1008', title: '翻箱机碰撞距离低于紧急告警阈值', objectName: '2#翻箱机', area: '翻箱机南侧', level: '紧急', source: '设备防碰撞', status: '待接单', owner: 'B区安全员', occurredAt: now, durationSeconds: 82, traceId: 'tr-8f2f01' },
     { id: 'ALM-20260826-1007', title: '人员进入龙门吊运行禁区', objectName: '赵敏', area: '龙门吊运行区', level: '严重', source: '电子围栏', status: '处理中', owner: '李娜', occurredAt: now, durationSeconds: 226, traceId: 'tr-8f2d92' },
     { id: 'ALM-20260826-1006', title: '外协手环电量低于 30%', objectName: '陈晨', area: '装卸作业线 B', level: '一般', source: '人员定位', status: '已派单', owner: '王强', occurredAt: now, durationSeconds: 416, traceId: 'tr-8f2c43' },
   ],
@@ -47,7 +47,7 @@ export const demoSnapshot: SafetySnapshot = {
   scenarios: [
     { id: 'person_intrusion', name: '外协人员闯入禁区', domain: '人员安全', level: '严重', duration: '约 10 秒', description: '触发围栏、声光、大屏与派单，展示人员安全闭环。' },
     { id: 'group_intrusion', name: '多人同时进入危险区', domain: '人员安全', level: '紧急', duration: '约 15 秒', description: '展示多人事件聚合、并行通知与升级处置。' },
-    { id: 'device_collision', name: '设备红色碰撞风险', domain: '设备安全', level: '紧急', duration: '约 12 秒', description: '距离降至 3.2m，触发停机接口与回执。' },
+    { id: 'device_collision', name: '设备红色碰撞风险', domain: '设备安全', level: '紧急', duration: '约 12 秒', description: '距离降至 3.2m，推送紧急防护告警通知（非停机指令）并等待本地 PLC 本体保护回执。' },
     { id: 'ai_ppe', name: 'AI 未佩戴安全帽', domain: 'AI违规', level: '一般', duration: '约 8 秒', description: '生成高置信度事件并进入人工复核。' },
     { id: 'linkage_failure', name: '紧急联动失败', domain: '告警联动', level: '紧急', duration: '约 15 秒', description: '模拟接口回执超时、自动升级和人工接管。' },
     { id: 'network_offline', name: '云边断网自治', domain: '运维', level: '提示', duration: '约 10 秒', description: '边缘规则继续运行，恢复后补传缓存事件。' },

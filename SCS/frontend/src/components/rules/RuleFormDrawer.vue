@@ -51,13 +51,15 @@ function toggleArea(a: string): void {
   form.areas = form.areas.filter((x) => x !== '全部区域')
   form.areas = form.areas.includes(a) ? form.areas.filter((x) => x !== a) : [...form.areas, a]
 }
+const HIGH_RISK_RULE_ACTIONS = ['区域禁入预警通知', '推送紧急防护告警通知（非停机指令）', '等待本地 PLC 本体保护回执']
+
 function toggleAction(a: string): void {
   form.actions = form.actions.includes(a) ? form.actions.filter((x) => x !== a) : [...form.actions, a]
-  form.highRisk = ['设备禁动', '设备停机', 'PLC 联动'].some((x) => form.actions.includes(x)) || form.risk === '紧急'
+  form.highRisk = HIGH_RISK_RULE_ACTIONS.some((x) => form.actions.includes(x)) || form.risk === '紧急'
 }
 function addParam(): void { form.params.push({ label: '', value: '', danger: false }) }
 function removeParam(i: number): void { form.params.splice(i, 1) }
-function onRiskChange(): void { form.highRisk = form.risk === '紧急' || ['设备禁动', '设备停机', 'PLC 联动'].some((x) => form.actions.includes(x)) }
+function onRiskChange(): void { form.highRisk = form.risk === '紧急' || HIGH_RISK_RULE_ACTIONS.some((x) => form.actions.includes(x)) }
 
 function valid(): boolean { return form.name.trim().length > 0 && form.areas.length > 0 && form.params.some((p) => p.label && p.value) }
 function save(submit: boolean): void {
@@ -130,7 +132,7 @@ function save(submit: boolean): void {
       </section>
 
       <div v-if="form.highRisk" class="rule-form-highrisk">
-        该规则包含紧急等级 / 设备禁动 / 停机 / PLC 联动等高危参数，提交与发布时需要二次确认。
+        该规则包含紧急等级 / 紧急防护告警通知 / 本地 PLC 本体保护回执核验等高危参数，提交与发布时需要二次确认。
       </div>
     </div>
     <footer class="rule-form-footer">

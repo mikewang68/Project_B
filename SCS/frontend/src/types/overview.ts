@@ -49,6 +49,10 @@ export interface EquipmentPoint {
   widthM?: number | undefined
   /** 设备实时作业状态（如：作业中 / 运行中 / 待机 / 停机） */
   status?: string | undefined
+  /** 龙门吊实时吊钩高度（米，可选） */
+  hookHeight?: number | undefined
+  /** 地面车辆/设备实时高度（米，可选） */
+  vehicleHeight?: number | undefined
 }
 
 export type CollisionPairState = 'normal' | 'warning' | 'danger' | 'uncertain' | 'mitigated'
@@ -107,6 +111,7 @@ export interface OverviewSummaryDto {
 export interface OverviewMapDto {
   baseDemo: boolean
   liveOverlay: boolean
+  simulatorEnabled?: boolean | undefined
   people: PersonnelPoint[]
   equipment: EquipmentPoint[]
   fences: Array<{

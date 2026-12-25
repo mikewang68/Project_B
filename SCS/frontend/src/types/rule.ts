@@ -71,7 +71,7 @@ export interface SafetyRule {
   params: RuleParam[]
   /** 联动 / 处置动作 */
   actions: string[]
-  /** 涉及高危安全参数（紧急停机、设备禁动、紧急等级、PLC 联动等） */
+  /** 涉及高危安全参数（紧急防护告警通知、紧急等级、等待本地 PLC 本体保护回执等） */
   highRisk: boolean
   /** 关联的前序模块 */
   relatedModules: string[]
@@ -117,9 +117,9 @@ export const RULE_ACTIONS = [
   '通知调度员',
   '通知司机',
   '减速请求',
-  '设备禁动',
-  '设备停机',
-  'PLC 联动',
+  '区域禁入预警通知',
+  '推送紧急防护告警通知（非停机指令）',
+  '等待本地 PLC 本体保护回执',
   '进入人工复核',
 ] as const
 

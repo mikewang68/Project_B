@@ -147,7 +147,7 @@ describe('operations adapter', () => {
         edgeOccurredAt: '2026-09-10T12:00:00+08:00', receivedAt: '2026-09-10T12:00:00+08:00',
         idempotencyKey: 'idem-1', clockOffsetAtOccurrence: 2800, ruleVersionUsed: 'v3.2', risk: '紧急',
         payloadSummary: { title: '人员进入危险围栏' },
-        localLinkage: { alarm: true, screen: true, localVoice: true, localLight: true, plcStop: 'success', actions: ['现场声光报警', 'PLC 停车指令已执行'] },
+        localLinkage: { alarm: true, screen: true, localVoice: true, localLight: true, plcStop: 'success', actions: ['现场声光报警', '推送紧急防护告警通知（非停机指令），已记录本地 PLC 本体保护回执'] },
         status: 'PENDING', retryCount: 0,
       },
       {

@@ -118,4 +118,14 @@ describe('DeviceHealth & SafetyStatCard visual states', () => {
     })
     expect(wrapper.find('.safety-stat-card__foot .stat-progress').exists()).toBe(true)
   })
+
+  it('SafetyMap gates manual status simulation behind simulatorEnabled and provides auto-restore option with compliant demo wording (P1-01)', async () => {
+    const { default: SafetyMapSource } = await import('./SafetyMap.vue?raw')
+    expect(SafetyMapSource).toContain('v-if="simulatorEnabled"')
+    expect(SafetyMapSource).toContain('模拟状态标记：作业中（仅演示）')
+    expect(SafetyMapSource).toContain('模拟状态标记：待机（仅演示）')
+    expect(SafetyMapSource).toContain('恢复自动采信')
+    expect(SafetyMapSource).not.toContain('启动作业（激活禁区）')
+    expect(SafetyMapSource).not.toContain('切换待机（解除禁区）')
+  })
 })

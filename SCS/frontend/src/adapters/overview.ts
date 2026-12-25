@@ -224,6 +224,7 @@ export function mapOverviewMap(dto: unknown): OverviewMapDto {
   return {
     baseDemo: Boolean(d.baseDemo),
     liveOverlay: Boolean(d.liveOverlay),
+    simulatorEnabled: Boolean(d.simulatorEnabled),
     people: Array.isArray(d.people) ? d.people.map(mapPerson).filter(isMapPoint) : [],
     equipment: Array.isArray(d.equipment) ? d.equipment.map(mapEquipment).filter(isMapPoint) : [],
     fences: Array.isArray(d.fences) ? d.fences : [],

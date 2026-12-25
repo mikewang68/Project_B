@@ -441,6 +441,74 @@ function buildTipper3D(
   return tipper
 }
 
+export const CRANE_TROLLEY_TOP_Y = 15 * METRE_TO_WORLD_Y
+export const MAX_CRANE_HOOK_WORLD_Y = CRANE_TROLLEY_TOP_Y - 0.32
+
+export function clampCraneHookWorldY(hookM: number): number {
+  const safeM = Number.isFinite(hookM) ? hookM : 8.5
+  return Math.min(Math.max(0.55, safeM * METRE_TO_WORLD_Y), MAX_CRANE_HOOK_WORLD_Y)
+}
+
+/**
+ * 按设备类型与自身遥测精确解析吊钩高度/车辆高度映射，避免双门机或多配对共享 fromId/toId 时互相串写覆盖。
+ */
+export function resolveEquipmentElevationMaps(
+  equipment: readonly EquipmentPoint[],
+  collisionPairs: readonly MapCollisionPair[],
+): { hookHeightMap: Map<string, number>; vehicleHeightMap: Map<string, number> } {
+  const eqById = new Map(equipment.map(e => [e.id, e]))
+  const hookHeightMap = new Map<string, number>()
+  const vehicleHeightMap = new Map<string, number>()
+
+  for (const eq of equipment) {
+    if (eq.type === 'crane' && eq.hookHeight !== undefined && Number.isFinite(eq.hookHeight)) {
+      hookHeightMap.set(eq.id, eq.hookHeight)
+    } else if (eq.type !== 'crane' && eq.vehicleHeight !== undefined && Number.isFinite(eq.vehicleHeight)) {
+      vehicleHeightMap.set(eq.id, eq.vehicleHeight)
+    }
+  }
+
+  // 第一轮：异构配对（单侧门机 <-> 地面设备），严格按角色归属写入，绝不串写至对端
+  for (const pair of collisionPairs) {
+    const a = eqById.get(pair.fromId)
+    const b = eqById.get(pair.toId)
+    const aIsCrane = a?.type === 'crane'
+    const bIsCrane = b?.type === 'crane'
+    if (aIsCrane !== bIsCrane) {
+      const craneId = aIsCrane ? pair.fromId : pair.toId
+      const groundId = aIsCrane ? pair.toId : pair.fromId
+      if (pair.hookHeight !== undefined && Number.isFinite(pair.hookHeight) && !hookHeightMap.has(craneId)) {
+        hookHeightMap.set(craneId, pair.hookHeight)
+      }
+      if (pair.vehicleHeight !== undefined && Number.isFinite(pair.vehicleHeight) && !vehicleHeightMap.has(groundId)) {
+        vehicleHeightMap.set(groundId, pair.vehicleHeight)
+      }
+    }
+  }
+
+  // 第二轮：同型配对（双门机同轨或双车）仅做缺失兜底，绝不覆盖任何已明确解析的高度
+  for (const pair of collisionPairs) {
+    const a = eqById.get(pair.fromId)
+    const b = eqById.get(pair.toId)
+    if (pair.hookHeight !== undefined && Number.isFinite(pair.hookHeight)) {
+      if ((a === undefined || a.type === 'crane') && !hookHeightMap.has(pair.fromId)) {
+        hookHeightMap.set(pair.fromId, pair.hookHeight)
+      } else if (b?.type === 'crane' && !hookHeightMap.has(pair.toId) && a?.type !== 'crane') {
+        hookHeightMap.set(pair.toId, pair.hookHeight)
+      }
+    }
+    if (pair.vehicleHeight !== undefined && Number.isFinite(pair.vehicleHeight)) {
+      if ((a === undefined || a.type !== 'crane') && !vehicleHeightMap.has(pair.fromId)) {
+        vehicleHeightMap.set(pair.fromId, pair.vehicleHeight)
+      } else if (b !== undefined && b.type !== 'crane' && !vehicleHeightMap.has(pair.toId) && a?.type === 'crane') {
+        vehicleHeightMap.set(pair.toId, pair.vehicleHeight)
+      }
+    }
+  }
+
+  return { hookHeightMap, vehicleHeightMap }
+}
+
 /** 龙门吊立体吊具组件：上部卷扬小车 + 双组钢丝绳 + 滑轮组 + 警示条纹吊具横梁 + 地面投影圈。 */
 function buildCraneSpreader3D(
   wx: number,
@@ -451,8 +519,8 @@ function buildCraneSpreader3D(
   spreaderTex: THREE.Texture | null,
 ): THREE.Group {
   const crane = new THREE.Group()
-  const topY = 15 * METRE_TO_WORLD_Y
-  const hookY = Math.max(0.55, hookM * METRE_TO_WORLD_Y)
+  const topY = CRANE_TROLLEY_TOP_Y
+  const hookY = clampCraneHookWorldY(hookM)
   const dark = theme === 'dark'
 
   // 上部小车与双滑轮座
@@ -579,8 +647,8 @@ function buildElevationClearanceGauge3D(params: {
 }): THREE.Group {
   const gauge = new THREE.Group()
   const { craneX, craneZ, vehX, vehZ, hookM, vehH, isRisk, theme } = params
-  const hookY = Math.max(0.55, hookM * METRE_TO_WORLD_Y)
-  const vehY = Math.max(0.45, vehH * METRE_TO_WORLD_Y)
+  const hookY = clampCraneHookWorldY(hookM)
+  const vehY = Math.max(0.45, (Number.isFinite(vehH) ? vehH : 3.6) * METRE_TO_WORLD_Y)
   const dark = theme === 'dark'
 
   const clearColor = isRisk
@@ -744,19 +812,11 @@ export function buildDynamicEntities3DGroup(options: {
     }
   }
 
-  // 从碰撞对提取龙门吊实时吊钩高度与车辆高度
-  const hookHeightMap = new Map<string, number>()
-  const vehicleHeightMap = new Map<string, number>()
-  for (const pair of options.collisionPairs) {
-    if (pair.hookHeight !== undefined) {
-      hookHeightMap.set(pair.fromId, pair.hookHeight)
-      hookHeightMap.set(pair.toId, pair.hookHeight)
-    }
-    if (pair.vehicleHeight !== undefined) {
-      vehicleHeightMap.set(pair.fromId, pair.vehicleHeight)
-      vehicleHeightMap.set(pair.toId, pair.vehicleHeight)
-    }
-  }
+  // 从设备与碰撞对按角色隔离提取龙门吊实时吊钩高度与车辆高度（防多配对/双门机串写）
+  const { hookHeightMap, vehicleHeightMap } = resolveEquipmentElevationMaps(
+    options.equipment,
+    options.collisionPairs,
+  )
 
   // 2. 设备 3D 工业精模（立体货车 / 立体翻箱机 / 龙门吊双钢丝绳滑轮与吊具横梁）
   if (options.showEquipment) {
@@ -784,8 +844,12 @@ export function buildDynamicEntities3DGroup(options: {
       if (!a || !b) continue
       const [ax, az] = pctToWorld(a.x, a.y)
       const [bx, bz] = pctToWorld(b.x, b.y)
-      const ay = a.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : (pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y
-      const by = b.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : (pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y
+      const ay = a.type === 'crane'
+        ? clampCraneHookWorldY(hookHeightMap.get(a.id) ?? pair.hookHeight ?? 8.5)
+        : Math.max(0.45, (vehicleHeightMap.get(a.id) ?? pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y)
+      const by = b.type === 'crane'
+        ? clampCraneHookWorldY(hookHeightMap.get(b.id) ?? pair.hookHeight ?? 8.5)
+        : Math.max(0.45, (vehicleHeightMap.get(b.id) ?? pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y)
       const midY = Math.max(ay, by) + 0.62
       const curve = new THREE.QuadraticBezierCurve3(
         new THREE.Vector3(ax, ay, az),
@@ -810,8 +874,8 @@ export function buildDynamicEntities3DGroup(options: {
         const targetVeh = crane ? other : b
         const [cx, cz] = pctToWorld(targetCrane.x, targetCrane.y)
         const [vx, vz] = pctToWorld(targetVeh.x, targetVeh.y)
-        const hookM = pair.hookHeight ?? 8.5
-        const vehH = pair.vehicleHeight ?? 3.6
+        const hookM = hookHeightMap.get(targetCrane.id) ?? pair.hookHeight ?? 8.5
+        const vehH = vehicleHeightMap.get(targetVeh.id) ?? pair.vehicleHeight ?? 3.6
         const clearanceM = pair.verticalClearance ?? Math.max(0, hookM - vehH)
         const isRisk = pair.state === 'danger'
           || pair.state === 'warning'

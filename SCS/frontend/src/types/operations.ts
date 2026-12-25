@@ -119,7 +119,7 @@ export const DEVICE_KIND_ORDER: DeviceKind[] = ['摄像头', '雷达', '定位�
 
 /** 本地风险事件模板池 */
 export const LOCAL_RISK_POOL: { type: string; risk: LocalEvent['risk']; actions: string[] }[] = [
-  { type: '人员进入危险区域', risk: '紧急', actions: ['本地风险判定', '现场声光提醒', '设备禁动', '本地事件记录'] },
+  { type: '人员进入危险区域', risk: '紧急', actions: ['本地风险判定', '现场声光提醒', '推送紧急防护告警通知（非停机指令）', '本地事件记录'] },
   { type: '设备距离风险', risk: '严重', actions: ['本地风险判定', '司机提醒', '减速请求', '本地事件记录'] },
   { type: '未佩戴安全帽', risk: '预警', actions: ['本地 AI 判定', '现场语音提醒', '本地事件记录'] },
   { type: '人员异常滞留', risk: '严重', actions: ['本地风险判定', '手环提醒', '通知现场安全员', '本地事件记录'] },

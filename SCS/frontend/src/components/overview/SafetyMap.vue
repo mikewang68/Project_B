@@ -13,6 +13,7 @@ const props = withDefaults(defineProps<{
   collisionPairs?: MapCollisionPair[]
   fences: FenceRecord[]
   liveOverlay?: boolean
+  simulatorEnabled?: boolean
   dataAvailable?: boolean
   location?: MapLocation | null
   locationMessage?: string
@@ -21,6 +22,7 @@ const props = withDefaults(defineProps<{
   togglingEquipmentId?: string
 }>(), {
   collisionPairs: () => [],
+  simulatorEnabled: false,
   dataAvailable: true,
   focusEquipmentId: '',
   reviewingPersonId: '',
@@ -275,14 +277,25 @@ function isEquipmentIdle(status?: string): boolean {
                 </template>
                 <div v-else><dt>风险来源</dt><dd>{{ selectedEquipment.liveOverlay ? '实时告警联动' : '当前无未关闭告警' }}</dd></div>
               </dl>
-              <button
+              <div
+                v-if="simulatorEnabled"
                 v-permission="{permission:'safety:module:collision:execute',menu:'SCS:devices',action:'CONFIRM'}"
-                type="button"
-                class="popup-review-btn popup-toggle-btn"
-                :class="{ 'is-idle': isEquipmentIdle(selectedEquipment.status) }"
-                :disabled="togglingEquipmentId === selectedEquipment.id"
-                @click="emit('toggleEquipmentStatus', selectedEquipment.id, isEquipmentIdle(selectedEquipment.status) ? '作业中' : '待机')"
-              >{{ togglingEquipmentId === selectedEquipment.id ? '切换中...' : (isEquipmentIdle(selectedEquipment.status) ? '启动作业（激活禁区）' : '切换待机（解除禁区）') }}</button>
+                class="popup-sim-actions"
+              >
+                <button
+                  type="button"
+                  class="popup-review-btn popup-toggle-btn"
+                  :class="{ 'is-idle': isEquipmentIdle(selectedEquipment.status) }"
+                  :disabled="togglingEquipmentId === selectedEquipment.id"
+                  @click="emit('toggleEquipmentStatus', selectedEquipment.id, isEquipmentIdle(selectedEquipment.status) ? '作业中' : '待机')"
+                >{{ togglingEquipmentId === selectedEquipment.id ? '切换中...' : (isEquipmentIdle(selectedEquipment.status) ? '模拟状态标记：作业中（仅演示）' : '模拟状态标记：待机（仅演示）') }}</button>
+                <button
+                  type="button"
+                  class="popup-review-btn popup-toggle-btn"
+                  :disabled="togglingEquipmentId === selectedEquipment.id"
+                  @click="emit('toggleEquipmentStatus', selectedEquipment.id, 'auto')"
+                >恢复自动采信</button>
+              </div>
               <div class="popup-links">
                 <RouterLink :to="{ path: '/devices', query: { device: selectedEquipment.id } }" @click="clearSelection">设备防碰撞</RouterLink>
                 <RouterLink :to="{ path: '/alarms', query: { keyword: selectedEquipment.id } }" @click="clearSelection">相关告警</RouterLink>

@@ -20,7 +20,9 @@ import type { Map3DTheme } from './map3d/sitePlan3dGeometry'
 import {
   buildDynamicEntities3DGroup,
   buildFences3DGroup,
+  clampCraneHookWorldY,
   createLightCurtainTexture,
+  resolveEquipmentElevationMaps,
 } from './map3d/fence3dBuilder'
 import {
   estimateTextWidth,
@@ -151,6 +153,7 @@ const projectedEquipment = shallowRef<ProjectedEquipment[]>([])
 const projectedPairs = shallowRef<ProjectedPair[]>([])
 const projectedLeaders = shallowRef<LeaderLine[]>([])
 const popupStyle3d = shallowRef<{ left: string; top: string }>({ left: '16px', top: '16px' })
+const popupVisible = shallowRef(false)
 
 // 默认高德 2.5D 黄金斜俯视角：中心落在主作业区（仓库/筒仓/翻箱/门吊），微微偏航同时露出建筑正面与侧面
 const DEFAULT_TARGET = new THREE.Vector3(-4.0, 0, -0.2)
@@ -340,14 +343,11 @@ function updateProjections() {
     }
   }
 
-  // 2. 设备悬浮立式徽标 + 吊钩高度徽标
-  const hookMap = new Map<string, number>()
-  for (const pair of props.collisionPairs) {
-    if (pair.hookHeight !== undefined) {
-      hookMap.set(pair.fromId, pair.hookHeight)
-      hookMap.set(pair.toId, pair.hookHeight)
-    }
-  }
+  // 2. 设备悬浮立式徽标 + 吊钩高度徽标（按设备角色隔离映射，防多配对/双门机高度串写）
+  const { hookHeightMap: hookMap, vehicleHeightMap: vehMap } = resolveEquipmentElevationMaps(
+    props.equipment,
+    props.collisionPairs,
+  )
   if (props.showEquipment) {
     for (const eq of props.equipment) {
       const [wx, wz] = pctToWorld(eq.x, eq.y)
@@ -385,8 +385,12 @@ function updateProjections() {
       if (!a || !b) continue
       const [ax, az] = pctToWorld(a.x, a.y)
       const [bx, bz] = pctToWorld(b.x, b.y)
-      const ay = a.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : (pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y
-      const by = b.type === 'crane' ? (pair.hookHeight ?? 8.5) * METRE_TO_WORLD_Y : (pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y
+      const ay = a.type === 'crane'
+        ? clampCraneHookWorldY(hookMap.get(a.id) ?? pair.hookHeight ?? 8.5)
+        : Math.max(0.45, (vehMap.get(a.id) ?? pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y)
+      const by = b.type === 'crane'
+        ? clampCraneHookWorldY(hookMap.get(b.id) ?? pair.hookHeight ?? 8.5)
+        : Math.max(0.45, (vehMap.get(b.id) ?? pair.vehicleHeight ?? 3.6) * METRE_TO_WORLD_Y)
       const p = projectWorld((ax + bx) / 2, Math.max(ay, by) + 1.05, (az + bz) / 2)
       if (!p.visible) continue
       const distText = pair.distance !== undefined ? `${pair.distance.toFixed(1)}m` : pair.risk
@@ -522,7 +526,14 @@ function updateProjections() {
 }
 
 function updatePopupPosition() {
-  if (!props.showOverlay) return
+  if (!props.showOverlay) {
+    popupVisible.value = false
+    return
+  }
+  if (!props.selectedPersonId && !props.selectedEquipmentId && !props.selectedFenceId) {
+    popupVisible.value = false
+    return
+  }
   const w = viewportSize.value.width
   const h = viewportSize.value.height
   let anchor: ProjectedPoint | undefined
@@ -538,13 +549,15 @@ function updatePopupPosition() {
   } else if (props.selectedFenceId) {
     const fence = props.fences.find(f => f.id === props.selectedFenceId)
     if (fence?.polygon.length) {
-      const avg = fence.polygon.reduce((acc, pt) => ({ x: acc.x + pt.x, y: acc.y + pt.y }), { x: 0, y: 0 })
-      const [wx, wz] = pctToWorld(avg.x / fence.polygon.length, avg.y / fence.polygon.length)
-      anchor = projectWorld(wx, 1.3, wz)
+      anchor = resolveFence3DAnchor(fence, 1.3, true) ?? undefined
     }
   }
-  if (!anchor) return
+  if (!anchor || !anchor.visible) {
+    popupVisible.value = false
+    return
+  }
 
+  popupVisible.value = true
   const useLeft = anchor.x + reserveW + 24 > w
   const rawLeft = useLeft ? anchor.x - reserveW - 18 : anchor.x + 24
   const left = Math.max(12, Math.min(rawLeft, w - reserveW - 12))
@@ -966,6 +979,13 @@ onUnmounted(() => {
   }
   curtainTexture?.dispose()
   curtainTexture = null
+  sunLight?.shadow?.map?.dispose()
+  sunLight?.dispose()
+  sunLight = null
+  hemiLight?.dispose()
+  hemiLight = null
+  rimLight?.dispose()
+  rimLight = null
   renderer?.dispose()
   renderer = null
   scene = null
@@ -1005,6 +1025,7 @@ watch(
     () => props.showLabels,
     () => props.selectedPersonId,
     () => props.selectedEquipmentId,
+    () => props.selectedFenceId,
     () => props.highlightedEquipmentIds,
     () => props.showOverlay,
     hoveredPersonId,
@@ -1109,7 +1130,7 @@ watch(
         </span>
       </button>
 
-      <slot v-if="showOverlay" name="overlay" :popup-style="popupStyle3d" />
+      <slot v-if="showOverlay && popupVisible" name="overlay" :popup-style="popupStyle3d" />
     </div>
 
     <!-- 高德风格指北针与 3D 视角快捷控制 -->

@@ -228,9 +228,9 @@ async function onSubmitted(): Promise<void> {
       <h4>紧急联动状态（只读）</h4>
       <ul>
         <li :data-state="incident.linkage?.soundLight === 'done' ? 'done' : incident.linkage?.soundLight === 'failed' ? 'fail' : 'wait'">现场声光提醒</li>
-        <li :data-state="incident.linkage?.shutdown === 'done' ? 'done' : incident.linkage?.shutdown === 'failed' ? 'fail' : 'wait'">设备停机请求</li>
+        <li :data-state="incident.linkage?.shutdown === 'done' ? 'done' : incident.linkage?.shutdown === 'failed' ? 'fail' : 'wait'">推送紧急防护告警通知（非停机指令）</li>
         <li :data-state="incident.linkage?.plc === 'done' ? 'done' : incident.linkage?.plc === 'running' ? 'run' : incident.linkage?.plc === 'failed' ? 'fail' : 'wait'">
-          PLC 回执{{ incident.linkage?.plc === 'running' ? '（确认中）' : incident.linkage?.plc === 'failed' ? '（超时，需人工接管）' : '' }}
+          等待本地 PLC 本体保护回执{{ incident.linkage?.plc === 'running' ? '（确认中）' : incident.linkage?.plc === 'failed' ? '（超时，需人工接管）' : '' }}
         </li>
       </ul>
       <button
@@ -240,9 +240,9 @@ async function onSubmitted(): Promise<void> {
         :disabled="acting || incident.linkage?.requested"
         @click="requestLinkage"
       >
-        <el-icon><Promotion /></el-icon>{{ incident.linkage?.requested ? '联动请求已发送' : '请求紧急联动' }}
+        <el-icon><Promotion /></el-icon>{{ incident.linkage?.requested ? '防护告警通知已推送' : '推送紧急防护告警通知' }}
       </button>
-      <p class="m-linkage-note">移动端不直接控制设备，仅发起联动请求，由边缘与管理端执行。</p>
+      <p class="m-linkage-note">系统严守业务管控层边界，仅推送紧急防护告警通知（非停机指令），本体保护由本地 PLC 独立执行并等待回执。</p>
     </section>
 
     <details class="m-info-card m-disclosure">

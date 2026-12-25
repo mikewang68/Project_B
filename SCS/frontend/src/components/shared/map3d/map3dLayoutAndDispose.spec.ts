@@ -12,6 +12,10 @@ import { buildSitePlan3DGroup, disposeObject3D } from './sitePlan3dGeometry'
 import {
   buildDynamicEntities3DGroup,
   buildFences3DGroup,
+  clampCraneHookWorldY,
+  CRANE_TROLLEY_TOP_Y,
+  MAX_CRANE_HOOK_WORLD_Y,
+  resolveEquipmentElevationMaps,
 } from './fence3dBuilder'
 
 function boxesOverlap(
@@ -253,6 +257,97 @@ describe('2.5D Three.js models, elevation gauge, and resource disposal', () => {
       disposeObject3D(fencesGroup)
       expect(sharedDispose).not.toHaveBeenCalled()
       sharedTex.dispose()
+    } finally {
+      ctxSpy.mockRestore()
+    }
+  })
+
+  it('isolates dual-crane and multi-pair hookHeight/vehicleHeight mappings without cross-overwriting and clamps extreme hookY below trolley top (P2-05)', () => {
+    const ctxSpy = mockCanvas2D()
+    try {
+      const equipment: EquipmentPoint[] = [
+        { id: 'CRANE-01', name: '龙门吊 01', type: 'crane', state: 'normal', x: 25, y: 56 },
+        { id: 'CRANE-02', name: '龙门吊 02', type: 'crane', state: 'warning', x: 45, y: 56 },
+        { id: 'VEH-01', name: '转运车 01', type: 'vehicle', state: 'normal', x: 26, y: 40 },
+        { id: 'VEH-02', name: '转运车 02', type: 'vehicle', state: 'danger', x: 46, y: 40 },
+      ]
+      const pairs: MapCollisionPair[] = [
+        {
+          id: 'CRANE-01:VEH-01',
+          fromId: 'CRANE-01',
+          toId: 'VEH-01',
+          distance: 9.2,
+          risk: '一般',
+          state: 'normal',
+          radarDown: false,
+          hookHeight: 11.4,
+          vehicleHeight: 3.7,
+        },
+        {
+          id: 'VEH-02:CRANE-02',
+          fromId: 'VEH-02',
+          toId: 'CRANE-02',
+          distance: 4.8,
+          risk: '严重',
+          state: 'danger',
+          radarDown: false,
+          hookHeight: 6.5,
+          vehicleHeight: 4.2,
+        },
+        {
+          // 同轨双门机配对：绝不能用 7.9 覆盖 CRANE-01(11.4) 或 CRANE-02(6.5)
+          id: 'CRANE-01:CRANE-02',
+          fromId: 'CRANE-01',
+          toId: 'CRANE-02',
+          distance: 14.0,
+          risk: '一般',
+          state: 'normal',
+          radarDown: false,
+          hookHeight: 7.9,
+        },
+      ]
+
+      const { hookHeightMap, vehicleHeightMap } = resolveEquipmentElevationMaps(equipment, pairs)
+      expect(hookHeightMap.get('CRANE-01')).toBe(11.4)
+      expect(hookHeightMap.get('CRANE-02')).toBe(6.5)
+      expect(hookHeightMap.has('VEH-01')).toBe(false)
+      expect(hookHeightMap.has('VEH-02')).toBe(false)
+      expect(vehicleHeightMap.get('VEH-01')).toBe(3.7)
+      expect(vehicleHeightMap.get('VEH-02')).toBe(4.2)
+      expect(vehicleHeightMap.has('CRANE-01')).toBe(false)
+      expect(vehicleHeightMap.has('CRANE-02')).toBe(false)
+
+      // 极端上报 hookHeight >= 14.0m 时钳制在 topY - 0.32，防止滑轮组与钢丝绳穿顶倒挂
+      expect(clampCraneHookWorldY(14.5)).toBeLessThanOrEqual(MAX_CRANE_HOOK_WORLD_Y)
+      expect(clampCraneHookWorldY(25.0)).toBe(CRANE_TROLLEY_TOP_Y - 0.32)
+
+      const extremeGroup = buildDynamicEntities3DGroup({
+        people: [],
+        showPeople: false,
+        equipment: [{ id: 'CRANE-MAX', name: '极限门吊', type: 'crane', state: 'danger', x: 30, y: 55, hookHeight: 22.0 }],
+        showEquipment: true,
+        collisionPairs: [],
+        showCollision: false,
+        track: [],
+        trackIndex: 0,
+        showTrack: false,
+        theme: 'dark',
+      })
+
+      // 校验四根钢丝绳起点 Y > 终点 Y（始终向下垂降，零倒挂）
+      let ropeLinesChecked = 0
+      extremeGroup.traverse((obj) => {
+        const line = obj as THREE.Line
+        if (line.isLine && !(line.material as THREE.LineDashedMaterial).isLineDashedMaterial) {
+          const pos = line.geometry.getAttribute('position')
+          if (pos && pos.count === 2) {
+            expect(pos.getY(0)).toBeGreaterThan(pos.getY(1))
+            ropeLinesChecked++
+          }
+        }
+      })
+      expect(ropeLinesChecked).toBe(4)
+      disposeObject3D(extremeGroup)
     } finally {
       ctxSpy.mockRestore()
     }

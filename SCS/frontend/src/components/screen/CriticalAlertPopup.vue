@@ -1,21 +1,49 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import { Aim, CircleCheck, WarningFilled } from '@element-plus/icons-vue'
 import type { MobileIncident } from '@/types/incident'
 
 const props = defineProps<{ incident: MobileIncident | null; showMap?: boolean }>()
 const emit = defineEmits<{ acknowledge: []; locate: [incident: MobileIncident] }>()
 
-const duration = ref(0)
-let timer: number | undefined
+const duration = shallowRef(0)
+let timer: number | null = null
 
-watch(() => props.incident?.id, () => {
-  duration.value = props.incident ? 8 : 0
-  window.clearInterval(timer)
-  if (props.incident) {
-    timer = window.setInterval(() => { duration.value += 1 }, 1000)
+function clearDurationTimer(): void {
+  if (timer !== null) {
+    window.clearInterval(timer)
+    timer = null
   }
-}, { immediate: true })
+}
+
+function computeInitialDuration(incident: MobileIncident | null): number {
+  if (!incident) return 0
+  if (incident.occurredAt) {
+    const occurredMs = Date.parse(incident.occurredAt)
+    if (Number.isFinite(occurredMs)) {
+      return Math.max(0, Math.floor((Date.now() - occurredMs) / 1000))
+    }
+  }
+  return 0
+}
+
+watch(
+  () => [props.incident?.id, props.incident?.occurredAt] as const,
+  () => {
+    clearDurationTimer()
+    duration.value = computeInitialDuration(props.incident)
+    if (props.incident) {
+      timer = window.setInterval(() => {
+        duration.value += 1
+      }, 1000)
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  clearDurationTimer()
+})
 </script>
 
 <template>
@@ -43,7 +71,7 @@ watch(() => props.incident?.id, () => {
             <el-icon><CircleCheck /></el-icon>确认已读
           </button>
         </footer>
-        <p class="bs-critical__note">大屏端为只读展示，设备停机与规则变更请在管理端执行</p>
+        <p class="bs-critical__note">大屏端为只读展示，告警分派处置与规则配置请在管理端执行</p>
       </div>
     </div>
   </Transition>

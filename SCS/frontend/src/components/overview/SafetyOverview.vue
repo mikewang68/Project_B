@@ -48,6 +48,7 @@ const equipment = ref<EquipmentPoint[]>([])
 const collisionPairs = ref<MapCollisionPair[]>([])
 const fences = ref<FenceRecord[]>([])
 const liveOverlay = ref(false)
+const simulatorEnabled = shallowRef(false)
 const alerts = ref<OverviewAlert[]>([])
 const trend = ref<OverviewTrendDto>({ demo: true, points: [] })
 const distribution = ref<OverviewDistributionDto>({ items: [] })
@@ -82,6 +83,7 @@ async function loadMap(): Promise<void> {
   collisionPairs.value = map.collisionPairs ?? []
   fences.value = mapFences(map)
   liveOverlay.value = map.liveOverlay
+  simulatorEnabled.value = Boolean(map.simulatorEnabled)
   syncRecoverTimer()
 }
 async function loadFeed(): Promise<void> {
@@ -147,10 +149,14 @@ async function toggleEquipmentStatus(equipmentId: string, nextStatus: string): P
   togglingEquipmentId.value = equipmentId
   try {
     const updated = await collisionApi.setDeviceStatus(equipmentId, nextStatus)
-    ElMessage.success(`${updated.name} 已切换为「${updated.status}」`)
+    ElMessage.success(
+      nextStatus === 'auto'
+        ? `${updated.name} 已恢复自动采信遥测状态（当前：${updated.status}）`
+        : `${updated.name} 模拟状态已标记为「${updated.status}」（仅演示）`,
+    )
     void refreshAll()
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '设备状态切换失败')
+    ElMessage.error(error instanceof ApiError ? error.message : '模拟状态标记更新失败')
   } finally {
     togglingEquipmentId.value = ''
   }
@@ -280,7 +286,8 @@ onUnmounted(() => {
 
     <div class="safety-core-grid">
       <SafetyMap :people="people" :equipment="equipment" :collision-pairs="collisionPairs" :fences="fences"
-        :data-available="mapAvailable" :live-overlay="liveOverlay" :location="location ?? null" :location-message="locationMessage"
+        :data-available="mapAvailable" :live-overlay="liveOverlay" :simulator-enabled="simulatorEnabled"
+        :location="location ?? null" :location-message="locationMessage"
         :focus-equipment-id="focusEquipmentId" :reviewing-person-id="reviewingPersonId" :toggling-equipment-id="togglingEquipmentId"
         @review-person="reviewPersonZone" @toggle-equipment-status="toggleEquipmentStatus" />
       <RealtimeAlertFeed :alerts="alerts" :pending="summary.processingAlerts" @select="openAlert" />

@@ -355,8 +355,6 @@ onUnmounted(() => {
   if (searchTimer) clearTimeout(searchTimer)
   if (edgePollTimer) clearInterval(edgePollTimer)
 })
-
-const listCountText = computed(() => (loading.value ? '加载中…' : `共 <b>${total.value}</b> 条事件`))
 </script>
 
 <template>
@@ -416,7 +414,8 @@ const listCountText = computed(() => (loading.value ? '加载中…' : `共 <b>$
     </div>
 
     <div class="ai-list-meta">
-      <span v-html="listCountText"></span>
+      <span v-if="loading">加载中…</span>
+      <span v-else>共 <b>{{ total }}</b> 条事件</span>
       <span v-if="modelFilter" class="ai-model-filter-chip">模型：{{ modelFilter }}
         <button type="button" aria-label="清除模型筛选" @click="clearModelFilter">×</button>
       </span>

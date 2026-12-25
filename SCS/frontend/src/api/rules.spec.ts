@@ -55,7 +55,7 @@ describe('rule api client', () => {
   })
 
   it('posts simulation and conflict-check at static paths', async () => {
-    mockFetchOnce({ level: '紧急风险', actions: ['设备停机'] })
+    mockFetchOnce({ level: '紧急风险', actions: ['推送紧急防护告警通知（非停机指令）'] })
     await ruleApi.simulate({ ruleId: 'RULE-DEV-003', distance: 2.8, relSpeed: 1.8, direction: '接近', radarQuality: 97, weather: '晴' })
     expect(String(lastCall()[0])).toBe('/api/v1/rules/simulate')
     await ruleApi.conflictCheck()

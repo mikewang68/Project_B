@@ -71,8 +71,8 @@ describe('mapAlertToMobileIncident', () => {
       linkageAvailable: true,
       linkage: [
         { id: 'sound-light', label: '现场声光', state: 'success' },
-        { id: 'shutdown', label: '设备停机', state: 'failed' },
-        { id: 'plc', label: 'PLC回执', state: 'wait' },
+        { id: 'shutdown', label: '推送紧急防护告警通知（非停机指令）', state: 'failed' },
+        { id: 'plc', label: '等待本地 PLC 本体保护回执', state: 'wait' },
       ],
     }))
     expect(m.linkage?.soundLight).toBe('done')

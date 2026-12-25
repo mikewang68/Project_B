@@ -172,7 +172,7 @@ export function buildLinkageTemplate(): LinkageStep[] {
     { id: 'safety-officer', label: '安全员通知', state: 'wait', detail: '等待送达' },
     { id: 'dispatcher', label: '调度员通知', state: 'wait', detail: '等待送达' },
     { id: 'slowdown', label: '减速请求', state: 'wait', detail: '等待发送' },
-    { id: 'shutdown', label: '设备停机', state: 'wait', detail: '等待执行' },
-    { id: 'plc', label: 'PLC 回执', state: 'wait', detail: '等待回执' },
+    { id: 'shutdown', label: '推送紧急防护告警通知（非停机指令）', state: 'wait', detail: '等待推送' },
+    { id: 'plc', label: '等待本地 PLC 本体保护回执', state: 'wait', detail: '等待回执' },
   ]
 }
