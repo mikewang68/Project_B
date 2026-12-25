@@ -21,10 +21,20 @@ public class AlertReviewService {
     private static final int EXPORT_LIMIT = 1000;
     private final AlertRepository alerts;
     private final ObjectProvider<ContextSource> contextSource;
+    /** 视频索引适配层（可选）：向后兼容地补充公共视频函数入参字段，不改变原有字段与语义。 */
+    private final ObjectProvider<com.bproject.safety.module.video.VideoSegmentService> videoSegments;
 
     public AlertReviewService(AlertRepository alerts, ObjectProvider<ContextSource> contextSource) {
+        this(alerts, contextSource, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AlertReviewService(AlertRepository alerts, ObjectProvider<ContextSource> contextSource,
+                              @org.springframework.lang.Nullable
+                              ObjectProvider<com.bproject.safety.module.video.VideoSegmentService> videoSegments) {
         this.alerts = alerts;
         this.contextSource = contextSource;
+        this.videoSegments = videoSegments;
     }
 
     public byte[] export(AlertQuery query) {
@@ -55,7 +65,8 @@ public class AlertReviewService {
         if (context.isPresent()) {
             Context linked = context.get();
             return new ReviewPack(a.id, a.eventType, a.target, a.occurredAt,
-                    linked.workOrder(), linked.deviceSnapshot(), handling, linked.videoIndex());
+                    linked.workOrder(), linked.deviceSnapshot(), handling,
+                    enrichVideoIndex(linked.videoIndex(), a));
         }
         Section snapshot = a.evidence == null ? Section.unavailable("该事件未记录设备触发证据")
                 : Section.available(a.evidence);
@@ -64,7 +75,28 @@ public class AlertReviewService {
                 ? Section.available(Map.of("snapshots", List.of(ai.snapshotUrl())))
                 : Section.unavailable("该事件暂无已关联的视频索引");
         return new ReviewPack(a.id, a.eventType, a.target, a.occurredAt,
-                Section.unavailable("该事件未关联工单"), snapshot, handling, videos);
+                Section.unavailable("该事件未关联工单"), snapshot, handling, enrichVideoIndex(videos, a));
+    }
+
+    /**
+     * 向后兼容增强 videoIndex：保留 Section 的 status / reason 以及 data 内全部原有字段，
+     * 仅追加公共视频函数入参字段（systemCode / cameraCode / startTime / endTime / streamUrl /
+     * playbackAvailable / sourceStatus / fallbackHint / attributionFallback）。
+     */
+    private Section enrichVideoIndex(Section original, DemoAlert alert) {
+        if (original == null) {
+            return original;
+        }
+        var service = videoSegments == null ? null : videoSegments.getIfAvailable();
+        if (service == null) {
+            return original;
+        }
+        try {
+            Object enriched = service.enrichReviewVideoIndex(original.data(), alert.target, alert.occurredAt);
+            return new Section(original.status(), original.reason(), enriched);
+        } catch (RuntimeException ex) {
+            return original;
+        }
     }
 
     private static OffsetDateTime eventAt(DemoAlert alert, String type) {

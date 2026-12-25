@@ -4,6 +4,7 @@ import { alertApi, type AlertReviewPack, type ReviewSection } from '@/api/alerts
 import { downloadFile } from '@/api/download'
 import type { TimelineNode, TreatmentResult } from '@/types/alert'
 import AlertTimeline from './AlertTimeline.vue'
+import VideoSegmentGrid, { type VideoSegmentCard } from '@/components/video/VideoSegmentGrid.vue'
 
 const props = defineProps<{ eventId: string }>()
 const pack = shallowRef<AlertReviewPack>()
@@ -13,7 +14,7 @@ const error = shallowRef('')
 
 type OrderEvent = { event_id: string; occurred_at?: string; event_type: string; result?: string; decision?: string }
 type Condition = { condition_key: string; observed: unknown; result: string; quality_code?: string; evidence_ref?: string; ts_event?: string }
-type Clip = { cameraId: string; clipId?: string; status: string; from?: string; to?: string; reason?: string }
+type Clip = VideoSegmentCard & { cameraId: string; status: string }
 const order = computed(() => pack.value?.workOrder.data as {
   task_id?: string; task_revision?: number; events?: OrderEvent[]; psms_timeline_status?: string
 } | undefined)
@@ -86,11 +87,10 @@ function save(): void {
         <details>
           <summary><span>视频索引</span><small :data-status="pack.videoIndex.status">{{ status(pack.videoIndex) }}</small></summary>
           <p v-if="pack.videoIndex.reason">{{ pack.videoIndex.reason }}</p>
-          <ul v-if="video?.cameras?.length">
-            <li v-for="clip in video.cameras" :key="clip.cameraId">
-              {{ clip.cameraId }} · {{ clip.clipId || clip.reason }} {{ clip.from || '' }} {{ clip.to || '' }}
-            </li>
-          </ul>
+          <VideoSegmentGrid
+            :segments="video?.cameras ?? []"
+            empty-text="该事件暂无关联监控片段（现场摄像头未部署时按默认 CAD 锚点兜底展示点位与时段）"
+          />
           <p v-if="video?.snapshots?.length">关联抓拍 {{ video.snapshots.length }} 张</p>
         </details>
       </template>
