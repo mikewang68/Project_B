@@ -11,7 +11,7 @@ BEGIN
        OR (cad->'scope_and_deeplink_contract'->>'project_id') IS DISTINCT FROM 'PROJECT_B'
        OR (cad->'scope_and_deeplink_contract'->>'default_region_id') IS DISTINCT FROM 'SHEN_TIE'
        OR jsonb_array_length(cad->'fences') IS DISTINCT FROM 4
-       OR jsonb_array_length(cad->'cameras') IS DISTINCT FROM 6 THEN
+       OR jsonb_array_length(cad->'cameras') IS DISTINCT FROM 8 THEN
         RAISE EXCEPTION 'CAD package does not match the signed site, version, units or inventory';
     END IF;
 END;
