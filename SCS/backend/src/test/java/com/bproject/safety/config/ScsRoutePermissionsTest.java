@@ -103,6 +103,11 @@ class ScsRoutePermissionsTest {
     assertEquals("safety:module:alert:view", ScsRoutePermissions.required("GET", "/api/v1/psms/work-orders/TL-GY000101/timeline"));
     assertEquals("safety:module:ops:view", ScsRoutePermissions.required("GET", "/api/v1/psms/permits/P-101"));
     assertEquals("safety:module:ops:execute", ScsRoutePermissions.required("POST", "/api/v1/psms/permits/requests"));
+    assertEquals("safety:module:ops:view", ScsRoutePermissions.required("GET", "/api/v1/wms/status"));
+    assertEquals("safety:module:ops:view", ScsRoutePermissions.required("GET", "/api/v1/wms/evidence/steel-location"));
+    assertEquals("safety:module:ops:view", ScsRoutePermissions.required("GET", "/api/v1/wms/evidence/silo-metering"));
+    assertEquals("safety:module:ops:view", ScsRoutePermissions.required("GET", "/api/v1/wms/verdicts"));
+    assertEquals(null, ScsRoutePermissions.required("POST", "/api/v1/wms/evidence/steel-location"));
   }
 
   @Test

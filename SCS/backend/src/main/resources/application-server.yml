@@ -83,6 +83,25 @@ app:
     coordinate-version: ${SCS_DTS_COORDINATE_VERSION:CAD-ZSB-V1.1}
     default-project-id: ${SCS_DTS_DEFAULT_PROJECT_ID:PROJECT_B}
     default-region-id: ${SCS_DTS_DEFAULT_REGION_ID:SHEN_TIE}
+  wms-integration:
+    enabled: ${APP_WMS_INTEGRATION_ENABLED:false}
+    project-id: ${WMS_PROJECT_ID:PROJECT_B}
+    region-id: ${WMS_REGION_ID:SHEN_TIE}
+    site-id: ${WMS_SITE_ID:SITE-ZSB-01}
+    base-url: ${WMS_BASE_URL:}
+    jwt-secret: ${WMS_JWT_SECRET:}
+    jwt-issuer: ${WMS_JWT_ISSUER:scs}
+    jwt-subject: ${WMS_JWT_SUBJECT:svc-scs}
+    jwt-audience: ${WMS_JWT_AUDIENCE:wms}
+    jwt-scope: ${WMS_JWT_SCOPE:wms:scs:read}
+    jwt-ttl-seconds: ${WMS_JWT_TTL_SECONDS:120}
+    timeout-ms: ${WMS_TIMEOUT_MS:2000}
+    max-response-bytes: ${WMS_MAX_RESPONSE_BYTES:65536}
+    steel-max-age-ms: ${WMS_STEEL_MAX_AGE_MS:3000}
+    level-max-age-ms: ${WMS_LEVEL_MAX_AGE_MS:5000}
+    weight-max-age-ms: ${WMS_WEIGHT_MAX_AGE_MS:1000}
+    reweigh-tolerance-kg: ${WMS_REWEIGH_TOLERANCE_KG:60}
+    max-verdict-history: ${WMS_MAX_VERDICT_HISTORY:500}
 
 # review-#8：生产关闭 API 文档端点（/v3/api-docs 与 /swagger-ui 匿名可枚举全部接口契约）
 springdoc:

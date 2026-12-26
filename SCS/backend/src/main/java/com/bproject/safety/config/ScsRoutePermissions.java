@@ -18,6 +18,7 @@ public final class ScsRoutePermissions {
     if(read&&p.matches("psms/(active-orders|site-mappings)"))return "safety:home:map:view";
     if(read&&p.matches("psms/work-orders(?:/[^/]+)?/timeline"))return "safety:module:alert:view";
     if(p.startsWith("psms/"))return read?"safety:module:ops:view":"safety:module:ops:execute";
+    if(read&&p.matches("wms/(status|verdicts|evidence/(steel-location|silo-metering))"))return "safety:module:ops:view";
     if(method.equals("POST")&&p.matches("mobile/(attachments|hazards|incidents/[^/]+/confirm)"))return "safety:module:alert:handle";
     if(read&&p.matches("shared-dispatch/(plans|work-orders)(/[-_a-zA-Z0-9]{1,128})?"))return "safety:module:rule:view";
     String module;

@@ -129,6 +129,7 @@ public final class ScsCentralScope {
     if(read&&p.matches("psms/work-orders(?:/[^/]+)?/timeline"))return action(c,"VIEW","SCS:alarms","SCS:operations","SCS:overview");
     if(read&&p.matches("psms/(permits/[^/]+(?:/reviews)?|zone-signals|revocations/outbox|inspections(?:/[^/]+)?)"))return action(c,"VIEW","SCS:operations");
     if(post&&p.matches("psms/(permits/requests|permits/late-status-check|permits/[^/]+/(revoke|reviews)|zone-signals|revocations/outbox/dispatch)"))return action(c,"CONFIRM","SCS:operations");
+    if(read&&p.matches("wms/(status|verdicts|evidence/(steel-location|silo-metering))"))return action(c,"VIEW","SCS:operations");
     if(post&&p.matches("mobile/(attachments|hazards)"))return action(c,"EDIT","SCS:mobile-alerts");
     if(post&&p.matches("mobile/incidents/[^/]+/confirm"))return action(c,"CONFIRM","SCS:mobile-alerts");
     if(post&&p.matches("mobile/incidents/[^/]+/(accept|arrive)"))return action(c,"CONFIRM","SCS:mobile-alerts");
