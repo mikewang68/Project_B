@@ -13,7 +13,8 @@ const form=reactive({domainName:'',publicScheme:'https',publicPort:443 as number
   originScheme:'http',originIp:'',originPort:null as number|null,modulePath:'/'})
 async function action(task:()=>Promise<void>){busy.value=true;error.value='';try{await task()}catch(e){error.value=e instanceof Error?e.message:'操作失败'}finally{busy.value=false}}
 async function refresh(){rows.value=await api.request<AddressRow[]>('/navigation/addresses');
-  if(selected.value){const current=rows.value.find(r=>r.app_code===selected.value!.app_code);if(current)await select(current)}}
+  if(selected.value){const current=rows.value.find(r=>r.app_code===selected.value!.app_code);if(current){await select(current);return}}
+  if(rows.value.length===1){await select(rows.value[0])}}
 async function select(row:AddressRow){selected.value=row;Object.assign(form,{domainName:row.domain_name,publicScheme:row.public_scheme,
   publicPort:row.public_port,originScheme:row.origin_scheme,originIp:row.origin_ip,originPort:row.origin_port,modulePath:row.module_path});
   history.value=await api.request<Revision[]>(`/navigation/addresses/${row.app_code}/history`)}
@@ -30,7 +31,7 @@ onMounted(()=>void action(refresh))
 <template>
   <section v-loading="busy">
     <h2>系统访问地址</h2>
-    <el-alert type="info" :closable="false" title="域名优先；公开访问端口与回源端口分别维护。保存草稿后先校验，再发布；失败时继续使用当前版本。" />
+    <el-alert type="info" :closable="false" title="域名优先（支持 bpoc.internal / bproject.de5.net），可灵活调整本系统回源 IP、端口与模块路径；保存草稿后先经 /sso/readiness 校验，再发布，失败时继续使用当前版本。" />
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
     <el-table :data="rows" highlight-current-row @row-click="selectRow">
       <el-table-column prop="app_code" label="系统" width="100" />

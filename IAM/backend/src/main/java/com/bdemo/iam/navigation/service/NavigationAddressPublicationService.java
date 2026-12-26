@@ -46,8 +46,12 @@ public class NavigationAddressPublicationService {
   }
   private String app(String value){String key=value==null?"":value.toUpperCase(Locale.ROOT);
     if(!(registry==null?APPS.contains(key):registry.registered(key)))throw new BizException(400,40001,"未知系统");return key;}
-  private LoginUser administrator(){var user=JwtAuthFilter.currentUser();
-    if(user==null||!user.isSuperAdmin()||user.isReadOnly())throw new BizException(403,40301,"仅平台全权管理员可管理访问地址");return user;}
+  private LoginUser administrator(){
+    return NavigationScopeAccess.requireWriter("仅平台管理员、项目管理员或对应系统负责人可管理访问地址");
+  }
+  private LoginUser administratorForApp(String appCode){
+    return NavigationScopeAccess.requireAppWriter(appCode, db, "仅平台管理员、项目管理员或对应系统负责人可管理访问地址");
+  }
   private Map<String,Object> current(String app,boolean lock){
     var rows=db.queryForList("SELECT app_code,domain_name,public_scheme,public_port,origin_scheme,origin_ip,origin_port,module_path,address_version FROM iam.iam_navigation_app WHERE app_code=? AND valid=1"+(lock?" FOR UPDATE":""),app);
     if(rows.size()!=1)throw new BizException(404,40401,"系统地址不存在");return rows.get(0);
@@ -61,8 +65,17 @@ public class NavigationAddressPublicationService {
   }
   private String encode(Address value){try{return json.writeValueAsString(value);}catch(Exception invalid){throw new IllegalArgumentException(invalid);}}
   private Address decode(Object value){try{return json.readValue(value.toString(),Address.class);}catch(Exception invalid){throw new BizException(500,50001,"地址版本记录无法读取");}}
-  public List<Map<String,Object>> list(){administrator();return db.queryForList("SELECT app_code,domain_name,public_scheme,public_port,origin_scheme,origin_ip,origin_port,module_path,address_version FROM iam.iam_navigation_app WHERE valid=1 AND in_nav_scope=1 ORDER BY sort_order");}
-  public List<Map<String,Object>> history(String code){administrator();return db.queryForList("SELECT * FROM iam.iam_navigation_address_revision WHERE app_code=? ORDER BY created_at DESC",app(code));}
+  public List<Map<String,Object>> list(){
+    var user=administrator();
+    var allowed=NavigationScopeAccess.manageableApps(user, db, false);
+    var rows=db.queryForList("SELECT app_code,domain_name,public_scheme,public_port,origin_scheme,origin_ip,origin_port,module_path,address_version FROM iam.iam_navigation_app WHERE valid=1 AND in_nav_scope=1 ORDER BY sort_order");
+    if(allowed==null)return rows;
+    return rows.stream().filter(r->allowed.contains(Objects.toString(r.get("app_code"),"").toUpperCase(Locale.ROOT))).toList();
+  }
+  public List<Map<String,Object>> history(String code){
+    String key=app(code);administratorForApp(key);
+    return db.queryForList("SELECT * FROM iam.iam_navigation_address_revision WHERE app_code=? ORDER BY created_at DESC",key);
+  }
   private Map<String,Object> revision(String id){var rows=db.queryForList("SELECT * FROM iam.iam_navigation_address_revision WHERE revision_id=?",id);
     if(rows.size()!=1)throw new BizException(404,40401,"地址版本不存在");return rows.get(0);}
   private void lockRevision(String id){
@@ -71,7 +84,7 @@ public class NavigationAddressPublicationService {
   }
   @Transactional
   public Map<String,Object> draft(String code,long expected,Address proposed){
-    var user=administrator();String key=app(code);var active=current(key,false);
+    String key=app(code);var user=administratorForApp(key);var active=current(key,false);
     if(((Number)active.get("address_version")).longValue()!=expected)throw new BizException(409,40901,"地址已被更新，请刷新后重试");
     if(proposed==null)throw new BizException(400,40001,"缺少地址配置");
     // Validate the origin transport even when the browser address uses a domain.
@@ -122,6 +135,7 @@ public class NavigationAddressPublicationService {
   }
   @Transactional
   public Map<String,Object> validate(String id){administrator();lockRevision(id);var row=revision(id);
+    administratorForApp(row.get("app_code").toString());
     if(!Set.of("DRAFT","VALIDATED").contains(row.get("state")))throw new BizException(409,40901,"该版本不可再次校验");
     try{probe(row.get("app_code").toString(),decode(row.get("address_json")));}
     catch(BizException failure){db.update("UPDATE iam.iam_navigation_address_revision SET state='FAILED',validated_at=CURRENT_TIMESTAMP,validation_message=? WHERE revision_id=?",failure.getMessage(),id);return revision(id);}
@@ -129,9 +143,9 @@ public class NavigationAddressPublicationService {
     return revision(id);
   }
   @Transactional
-  public Map<String,Object> publish(String id){var user=administrator();lockRevision(id);var draft=revision(id);
+  public Map<String,Object> publish(String id){administrator();lockRevision(id);var draft=revision(id);
     if(!"VALIDATED".equals(draft.get("state")))throw new BizException(409,40901,"请先完成地址校验");
-    String code=draft.get("app_code").toString();Address next=decode(draft.get("address_json"));probe(code,next);
+    String code=draft.get("app_code").toString();var user=administratorForApp(code);Address next=decode(draft.get("address_json"));probe(code,next);
     var active=current(code,true);long version=((Number)active.get("address_version")).longValue();
     if(((Number)draft.get("base_version")).longValue()!=version)throw new BizException(409,40901,"地址版本已变化，请重新创建草稿");
     if(hasAddress(active)&&db.queryForObject("SELECT count(*) FROM iam.iam_navigation_address_revision WHERE app_code=? AND published_version=?",Long.class,code,version)==0)
@@ -148,7 +162,7 @@ public class NavigationAddressPublicationService {
   @Transactional
   public Map<String,Object> rollback(String id){administrator();var old=revision(id);
     if(old.get("published_version")==null)throw new BizException(400,40001,"只能回退到曾发布的版本");
-    String code=old.get("app_code").toString();long current=((Number)current(code,false).get("address_version")).longValue();
+    String code=old.get("app_code").toString();administratorForApp(code);long current=((Number)current(code,false).get("address_version")).longValue();
     String draftId=draft(code,current,decode(old.get("address_json"))).get("revision_id").toString();validate(draftId);return publish(draftId);
   }
   public Map<String,Object> runtime(String code,Long requestedVersion){String key=app(code);var current=current(key,false);

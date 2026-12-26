@@ -41,6 +41,12 @@ export const useAuthStore = defineStore('auth', () => {
   const isSuperAdmin = computed(() =>
     fullAdmin.value && !readOnly.value,
   )
+  const canManageNavigation = computed(() =>
+    isSuperAdmin.value
+    || (!readOnly.value && !!userContext.value
+      && userContext.value.scopeMode !== 'DENY'
+      && ['L2_PROJECT', 'L3_SUBSYSTEM'].includes(userContext.value.adminLevel)),
+  )
 
   /** 登录后默认落地页：取第一个有权限的 IAM 页面，都没有则去 403 */
   const landingPath = computed(() => {
@@ -190,6 +196,7 @@ export const useAuthStore = defineStore('auth', () => {
     selectScope,
     refreshScopeState,
     canManageScope,
+    canManageNavigation,
     currentUser,
     userRoles,
     permCodes,

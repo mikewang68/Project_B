@@ -301,8 +301,10 @@ class ScopeDatabaseTest {
         "WMS","WMS:v21-page","APP:WMS","PAGE","duplicate","/v21","/wms/v21")));
     assertThrows(BizException.class,()->com.bdemo.iam.navigation.service.NavigationMenuWriteService.path("//outside.invalid"));
     actor("v21testl3");
+    assertDoesNotThrow(()->writes.create(new com.bdemo.iam.navigation.service.NavigationMenuWriteService.Create(
+        "WMS","WMS:l3-owned","APP:WMS","DIRECTORY","l3 owned","","")));
     assertThrows(BizException.class,()->writes.create(new com.bdemo.iam.navigation.service.NavigationMenuWriteService.Create(
-        "WMS","WMS:forbidden","APP:WMS","DIRECTORY","forbidden","","")));
+        "PSMS","PSMS:forbidden","APP:PSMS","DIRECTORY","forbidden","","")));
   }
   @Test void editingLegacyQueryEntryPreservesItButCannotIntroduceANewUnsafePath() {
     actor("v21testl1");
@@ -314,6 +316,9 @@ class ScopeDatabaseTest {
     assertThrows(BizException.class,()->writes.validateEdit(prior,null,"/other/stock",null,null,null,null,null));
     assertThrows(BizException.class,()->writes.validateEdit(prior,null,null,null,2,null,null,null));
     actor("v21testl3");
-    assertThrows(BizException.class,()->writes.validateEdit(prior,"renamed",null,null,null,null,null,null));
+    assertDoesNotThrow(()->writes.validateEdit(prior,"renamed",null,null,null,null,null,null));
+    var otherPrior=java.util.Map.<String,Object>of("navigation_app_code","PSMS","menu_kind","PAGE",
+        "entry_path","/production-dispatch/plan","route_path","/plan");
+    assertThrows(BizException.class,()->writes.validateEdit(otherPrior,"renamed",null,null,null,null,null,null));
   }
 }

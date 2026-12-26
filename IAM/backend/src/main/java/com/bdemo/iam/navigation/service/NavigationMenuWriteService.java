@@ -34,10 +34,16 @@ public class NavigationMenuWriteService {
     }
   }
 
-  private void administrator() {
-    var user = JwtAuthFilter.currentUser();
-    if (user == null || !user.isSuperAdmin() || user.isReadOnly())
-      throw BizException.forbidden("仅全局管理员可维护菜单结构");
+  private void administratorForApp(String appCode) {
+    NavigationScopeAccess.requireAppWriter(appCode, db, "仅平台管理员、项目管理员或对应系统负责人可维护该系统菜单结构");
+  }
+
+  public com.bdemo.iam.security.LoginUser requireReader() {
+    return NavigationScopeAccess.requireMenuReader();
+  }
+
+  public Set<String> readableApps(com.bdemo.iam.security.LoginUser user) {
+    return NavigationScopeAccess.manageableApps(user, db, true);
   }
 
   private Map<String, Object> menu(String key) {
@@ -68,7 +74,7 @@ public class NavigationMenuWriteService {
 
   public void validateEdit(Map<String, Object> prior, String name, String entry, String route,
       Integer visible, Integer enabled, Integer navigable, String feature) {
-    administrator();
+    administratorForApp(Objects.toString(prior.get("navigation_app_code"), ""));
     if (name != null && (name.isBlank() || name.length() > 128)) throw BizException.badRequest("菜单名无效");
     for (Integer value : Arrays.asList(visible, enabled, navigable))
       if (value != null && value != 0 && value != 1) throw BizException.badRequest("菜单开关只允许0或1");
@@ -92,7 +98,7 @@ public class NavigationMenuWriteService {
   }
 
   public void create(Create input) {
-    administrator();
+    administratorForApp(input == null ? "" : input.appCode());
     if (input.appCode() == null || input.stableMenuKey() == null
         || input.stableMenuKey().length() > 128
         || !input.stableMenuKey().startsWith(input.appCode() + ":")
@@ -137,7 +143,7 @@ public class NavigationMenuWriteService {
         Objects.toString(input.pageKey(), ""), Objects.toString(input.tabKey(), ""),
         Objects.toString(input.icon(), ""), Objects.toString(input.componentPath(), ""),
         Objects.toString(input.groupLabel(), ""),
-        "L1 menu management", "0".repeat(64), JwtAuthFilter.currentUser().getUserId());
+        "ADMIN_UI menu management", "0".repeat(64), JwtAuthFilter.currentUser().getUserId());
   }
 
   private int nextOrder(String app, String parent) {
@@ -153,8 +159,8 @@ public class NavigationMenuWriteService {
 
   public void move(String key, String parentKey) {
     if (parentKey == null) return;
-    administrator();
     var current = menu(key);
+    administratorForApp(Objects.toString(current.get("navigation_app_code"), ""));
     if (Objects.equals(parentKey, current.get("parent_stable_menu_key"))) return;
     if ("APP".equals(current.get("menu_kind"))) throw BizException.badRequest("系统根节点不可移动");
     String app = current.get("navigation_app_code").toString();
@@ -185,10 +191,10 @@ public class NavigationMenuWriteService {
 
   /** 同级菜单上移 / 下移排序（避开 uq_iam_nav_menu_sibling_sort_v2 唯一索引冲突）。 */
   public void reorder(String key, String direction) {
-    administrator();
     if (!Set.of("UP", "DOWN").contains(Objects.toString(direction, "").toUpperCase(Locale.ROOT)))
       throw BizException.badRequest("排序方向仅支持 UP 或 DOWN");
     var current = menu(key);
+    administratorForApp(Objects.toString(current.get("navigation_app_code"), ""));
     if ("APP".equals(current.get("menu_kind"))) throw BizException.badRequest("系统根节点不支持排序");
     String app = current.get("navigation_app_code").toString();
     String parent = (String) current.get("parent_stable_menu_key");
@@ -223,8 +229,8 @@ public class NavigationMenuWriteService {
 
   /** 逻辑归档导航菜单（非物理删除，留存审计）；禁止归档系统根节点或仍含有效子节点的目录。 */
   public void archive(String key) {
-    administrator();
     var current = menu(key);
+    administratorForApp(Objects.toString(current.get("navigation_app_code"), ""));
     if ("APP".equals(current.get("menu_kind"))) throw BizException.badRequest("系统根节点不可归档删除");
     int children = db.queryForObject(
         "SELECT count(*) FROM iam.iam_navigation_menu WHERE parent_stable_menu_key=? AND valid=1",
@@ -236,10 +242,11 @@ public class NavigationMenuWriteService {
         + " WHERE stable_menu_key=? AND valid=1", actor, key);
   }
 
-  /** 一站式批量维护菜单可选动作（iam_menu_operation）。 */
+  /** 一站式批量维护菜单可选动作（iam_menu_operation），并对 L3/L2 自身作用域自动开放岗位可分配授权。 */
   public List<String> batchActions(String key, List<String> opCodes) {
-    administrator();
     var current = menu(key);
+    String appCode = Objects.toString(current.get("navigation_app_code"), "");
+    administratorForApp(appCode);
     if (!"PAGE".equals(current.get("menu_kind"))) throw BizException.badRequest("仅页面节点可绑定操作动作");
     List<String> normalized = opCodes == null ? List.of() : opCodes.stream()
         .filter(Objects::nonNull).map(s -> s.trim().toUpperCase(Locale.ROOT))
@@ -266,6 +273,58 @@ public class NavigationMenuWriteService {
         db.update("INSERT INTO iam.iam_menu_operation(stable_menu_key,op_code,enabled) VALUES(?,?,TRUE)", key, op);
       }
     }
+    autoGrantScopedMenuActions(appCode, key, normalized);
     return normalized;
+  }
+
+  /**
+   * 闭环授权：当 L3 系统负责人或 L2 项目管理员在导航菜单维护中为本系统菜单绑定动作时，
+   * 自动在其当前项目/区域作用域的 iam_project_menu_grant 中开启（l1_allowed=TRUE, l2_checked=TRUE），
+   * 使其在「分级人员与权限 → 业务岗位」即可直接将该新菜单/动作分配给下属岗位。
+   */
+  private void autoGrantScopedMenuActions(String appCode, String menuKey, List<String> ops) {
+    var user = JwtAuthFilter.currentUser();
+    if (user == null || user.getUserContext() == null || ops.isEmpty()) return;
+    var ctx = user.getUserContext();
+    if (!NavigationScopeAccess.isActiveScopedNavManager(ctx)) return;
+    String projectId = ctx.projectId();
+    if (projectId == null || projectId.isBlank()) return;
+    List<String> regionIds = new ArrayList<>();
+    if ("L3_SUBSYSTEM".equals(ctx.adminLevel())) {
+      if (ctx.regionId() != null && !ctx.regionId().isBlank()) regionIds.add(ctx.regionId());
+    } else if ("L2_PROJECT".equals(ctx.adminLevel())) {
+      try {
+        var grantedRegions = db.queryForList(
+            "SELECT DISTINCT region_id FROM iam.iam_project_system_grant"
+                + " WHERE project_id=? AND subsystem_code=? AND l1_allowed=TRUE",
+            String.class, projectId, appCode);
+        if (grantedRegions != null) regionIds.addAll(grantedRegions);
+      } catch (Exception ignored) {
+        // 测试桩无该表时静默跳过
+      }
+    }
+    if (regionIds.isEmpty()) return;
+    String actorId = user.getUserId() == null ? user.getUsername() : user.getUserId();
+    for (String regionId : regionIds) {
+      for (String op : ops) {
+        var prior = db.queryForList(
+            "SELECT l1_allowed FROM iam.iam_project_menu_grant"
+                + " WHERE project_id=? AND region_id=? AND subsystem_code=? AND stable_menu_key=? AND op_code=?",
+            projectId, regionId, appCode, menuKey, op);
+        if (prior.isEmpty()) {
+          db.update(
+              "INSERT INTO iam.iam_project_menu_grant(project_id,region_id,subsystem_code,stable_menu_key,op_code,l1_allowed,l2_checked,updated_by)"
+                  + " VALUES(?,?,?,?,?,TRUE,TRUE,?)",
+              projectId, regionId, appCode, menuKey, op, actorId);
+        } else {
+          db.update(
+              "UPDATE iam.iam_project_menu_grant SET l1_allowed=TRUE,l2_checked=TRUE,updated_by=?,updated_at=CURRENT_TIMESTAMP"
+                  + " WHERE project_id=? AND region_id=? AND subsystem_code=? AND stable_menu_key=? AND op_code=?",
+              actorId, projectId, regionId, appCode, menuKey, op);
+        }
+      }
+    }
+    db.update("UPDATE iam.iam_project_preset SET authz_version=authz_version+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+        projectId);
   }
 }
