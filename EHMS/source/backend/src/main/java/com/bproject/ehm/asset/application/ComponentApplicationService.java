@@ -36,6 +36,10 @@ public class ComponentApplicationService {
         this.clock = clock;
     }
 
+    public PageResult<ComponentView> catalog(PageQuery page) {
+        return components.catalog(page).map(ComponentView::from);
+    }
+
     public PageResult<ComponentView> list(String assetCode, PageQuery page, String keyword) {
         String normalizedAsset = Asset.normalizeCode(assetCode);
         requireAsset(normalizedAsset);

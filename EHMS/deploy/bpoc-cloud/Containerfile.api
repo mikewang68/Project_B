@@ -1,0 +1,20 @@
+ARG JAVA_BASE
+FROM ${JAVA_BASE}
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.title="bpoc-ehms-api" bpoc.ehms.source-tree-sha256=$SOURCE_TREE bpoc.mq.rocketmq="removed"
+WORKDIR /app
+COPY zulu-jre/ /opt/java/
+COPY bpoc-root.cer /tmp/bpoc-root.cer
+RUN cp /opt/java/lib/security/cacerts /app/bpoc-truststore.jks && \
+    /opt/java/bin/keytool -importcert -noprompt -trustcacerts -alias bpoc-dev-ca -file /tmp/bpoc-root.cer -keystore /app/bpoc-truststore.jks -storepass changeit && \
+    chmod 0444 /app/bpoc-truststore.jks && rm /tmp/bpoc-root.cer
+COPY --chmod=0444 ehm-demo.jar /app/ehm-demo.jar
+ENV JAVA_HOME=/opt/java JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/app/bpoc-truststore.jks \
+    SPRING_PROFILES_ACTIVE=server SPRING_SQL_INIT_MODE=never EHM_AUTH_MODE=iam EHM_SERVER_PORT=18083 SERVER_ADDRESS=0.0.0.0 \
+    EHM_OPENGAUSS_AUTO_DDL=false EHM_OPENGEMINI_WRITE_ENABLED=false EHM_SIMULATION_ENABLED=false EHM_SAMPLE_DATA_ENABLED=false \
+    EHM_DEMO_WORKSPACE_ENABLED=false EHM_LOCAL_EQUIPMENT_CATALOG_ENABLED=false EHM_PSMS_ENABLED=false EHM_PSMS_PUSH=false \
+    EHM_AUTH_COOKIE_SECURE=true EHM_ALLOWED_ORIGINS=https://ehms.bproject.de5.net,https://ehms.bpoc.internal
+USER 10001:10001
+EXPOSE 18083
+ENTRYPOINT ["/opt/java/bin/java","-jar","/app/ehm-demo.jar"]
+CMD []

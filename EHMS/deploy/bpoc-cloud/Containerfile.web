@@ -1,0 +1,10 @@
+ARG NGINX_BASE
+FROM ${NGINX_BASE}
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.title="bpoc-ehms-web" bpoc.ehms.source-tree-sha256=$SOURCE_TREE
+COPY --chmod=0444 nginx.conf /etc/nginx/ehms.conf
+COPY web/ /srv/ehms/ehm/
+USER 65534:65534
+EXPOSE 8080
+ENTRYPOINT ["/usr/sbin/nginx","-c","/etc/nginx/ehms.conf","-g","daemon off;"]
+CMD []

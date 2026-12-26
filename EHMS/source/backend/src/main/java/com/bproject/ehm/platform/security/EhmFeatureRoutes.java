@@ -34,6 +34,23 @@ public final class EhmFeatureRoutes {
     public static Rule resolve(String method,String path){
         if(!path.startsWith("/api/ehm/v1/"))return null;
         String p=path.substring("/api/ehm/v1/".length());boolean read=Set.of("GET","HEAD").contains(method);
+        if(p.startsWith("psms/")){
+            if(read&&p.equals("psms/availability"))return rule("realtime","VIEW","ehealth:psms:availability:view");
+            if(read&&p.equals("psms/recheck"))return rule("inspection","VIEW","ehealth:psms:recheck:view");
+            if(!method.equals("POST"))return null;
+            return switch(p){
+                case "psms/observations" -> rule("realtime","ADD","ehealth:psms:observation:add");
+                case "psms/performance" -> rule("inspection","ADD","ehealth:psms:performance:add");
+                case "psms/faults" -> rule("alarm-center","CONFIRM","ehealth:psms:fault:confirm");
+                case "psms/reviews" -> rule("inspection","CONFIRM","ehealth:psms:review:confirm");
+                case "psms/deliver" -> rule("inspection","CONFIRM","ehealth:psms:deliver:execute");
+                default -> null;
+            };
+        }
+        if(p.equals("process-checks")){
+            if(read)return rule("inspection","VIEW","ehealth:maint:check:view");
+            if(method.equals("POST"))return rule("inspection","CONFIRM","ehealth:maint:check:execute");
+        }
         if(p.matches("devices/[^/]+/dossier(?:/maintenance-due|/documents(?:/[^/]+(?:/content)?)?)?")) {
             if(read)return rule("fleet,asset-tree,asset-profile","VIEW","ehealth:asset:archive:view");
             if(method.equals("PUT")&&p.matches("devices/[^/]+/dossier"))return rule("fleet","EDIT","ehealth:asset:archive:edit");
@@ -44,6 +61,9 @@ public final class EhmFeatureRoutes {
         if(read&&p.matches("devices(?:/[^/]+)?")&&!p.matches("devices/(export|download|backup)"))
             return rule("fleet,asset-tree,asset-profile","VIEW","ehealth:asset:archive:view");
         if(p.equals("analytics/overview")&&read)return rule(ANALYTICS,"VIEW","ehealth:wb:cockpit:view");
+        if(p.equals("data-quality/catalog-board")&&read)return rule("data-quality","VIEW","ehealth:edge:quality:view");
+        if(p.equals("data-quality/catalog-preview")&&read)return rule("data-quality","VIEW","ehealth:edge:quality:view");
+        if(p.matches("telemetry/points/[^/]+/catalog-samples")&&read)return rule("realtime,diagnosis","VIEW","ehealth:rt:realtime:view");
         if(p.matches("telemetry/points/[^/]+/samples")&&read)return rule("realtime,diagnosis","VIEW","ehealth:rt:realtime:view");
         if(p.matches("telemetry/points/[^/]+/observations/[a-f0-9]{64}")&&read)return rule("realtime,diagnosis","VIEW","ehealth:rt:realtime:view");
         if(p.matches("assistant/(status|models|sessions/[^/]+)")&&read)
@@ -54,6 +74,8 @@ public final class EhmFeatureRoutes {
             return rule("ai-assistant","VIEW","ehealth:wb:assistant:view"); // only the caller's own conversation
         if(p.equals("system/activity")&&read)return rule(ANALYTICS+",sample-workbench","VIEW","ehealth:wb:cockpit:view");
         if(p.equals("system/audit-logs")&&read)return rule("audit-logs","VIEW","ehealth:system:log:view");
+        if(read&&p.equals("components"))return rule("bom,asset-tree","VIEW","ehealth:asset:bom:view");
+        if(read&&p.equals("measurement-points"))return rule("measurement","VIEW","ehealth:asset:point:view");
         if(p.matches("assets/[^/]+/components|components/[^/]+")){
             if(read)return rule("bom,asset-tree","VIEW","ehealth:asset:bom:view");
             if(method.equals("POST")&&p.matches("assets/[^/]+/components"))return rule("bom","ADD","ehealth:asset:bom:add");
@@ -76,6 +98,10 @@ public final class EhmFeatureRoutes {
         if(p.matches("work-orders/[^/]+/repair/(plan|executions|retests|close)")&&method.equals("POST"))return rule("repair-retest","CONFIRM","ehealth:maint:record:execute");
         if(p.matches("devices/[^/]+/health-assessments/(run|replay)")&&method.equals("POST"))
             return rule("health","EDIT","ehealth:health:score:execute");
+        if(p.matches("devices/[^/]+/ai-health")&&method.equals("POST"))
+            return rule("health","EDIT","ehealth:health:score:execute");
+        if(p.matches("devices/[^/]+/ai-diagnosis")&&method.equals("POST"))
+            return rule("diagnosis","EDIT","ehealth:rt:diagnosis:view");
         if(p.matches("health-assessments/[^/]+/review")&&method.equals("POST"))
             return rule("maintenance-advice","CONFIRM","ehealth:health:suggest:execute");
         if(p.matches("health-assessments/[^/]+/work-order")&&method.equals("POST"))
@@ -91,7 +117,7 @@ public final class EhmFeatureRoutes {
         if(p.matches("(?:alarms|work-orders)/[^/]+/case")&&read)return rule("evidence,rootcause,repair-retest","VIEW","ehealth:alert:evidence:view");
         if(p.matches("alarms/[^/]+/case(?:/diagnoses)?")&&method.equals("POST"))return rule("rootcause","EDIT","ehealth:alert:rca:edit");
         if(p.matches("case-evidence-windows/[^/]+")&&read)return rule("evidence,rootcause","VIEW","ehealth:alert:evidence:view");
-        if(p.matches("alarms/[^/]+/case/(evidence-windows|diagnoses/[^/]+/revisions)")&&method.equals("POST"))return rule("rootcause","EDIT","ehealth:alert:rca:edit");
+        if(p.matches("alarms/[^/]+/case/(evidence-windows|ai-analysis|diagnoses/[^/]+/revisions)")&&method.equals("POST"))return rule("rootcause","EDIT","ehealth:alert:rca:edit");
         if(p.matches("alarms/[^/]+/case/work-order")&&method.equals("POST"))return rule("rootcause","ADD","ehealth:maint:order:execute");
         if(p.matches("work-orders/[^/]+/case/(execution-records|retests|close|retest-plan)")&&method.equals("POST"))
             return rule("repair-retest","CONFIRM","ehealth:maint:record:execute");

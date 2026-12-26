@@ -110,8 +110,8 @@ public class OpenGaussJsonStore {
     private record TimedPayload(Instant at,String id,String payload){}
     /** Server-side scoped filtering, chronological ordering and LIMIT; never hydrate the full history. */
     public <T> List<T> recent(String type,String field,String value,String timeField,Instant from,Instant to,int limit,Class<T> valueType){
-        if(field!=null&&(!java.util.Set.of("assetCode","pointCode").contains(field)||value==null)
-            ||!java.util.Set.of("generatedAt","sourceTimestamp","occurredAt").contains(timeField)
+        if(field!=null&&(!java.util.Set.of("assetCode","deviceCode","pointCode").contains(field)||value==null)
+            ||!java.util.Set.of("generatedAt","sourceTimestamp","occurredAt","createdAt","submittedAt","updatedAt","discoveredAt").contains(timeField)
             ||limit<1||limit>10000||from!=null&&to!=null&&from.isAfter(to))throw new IllegalArgumentException("Invalid bounded history query");
         String base=" FROM "+qualifiedTable+" o WHERE project_id=? AND aggregate_type=?"+scope();
         if(isH2()){
@@ -147,6 +147,17 @@ public class OpenGaussJsonStore {
         String escaped=prefix.replace("!","!!").replace("%","!%").replace("_","!_");
         return jdbc.query("SELECT payload FROM "+qualifiedTable+" o WHERE project_id=? AND aggregate_type=? AND aggregate_id LIKE ? ESCAPE '!'"+scope(),
                 (r,n)->decode(r.getString(1),valueType),project(),type,escaped+"%");
+    }
+
+    /** Bounded task history; ties are stable and the current project and scope are always applied. */
+    public <T> List<T> findRecentByIdPrefix(String type, String prefix, int limit, Class<T> valueType) {
+        if (prefix == null || prefix.isBlank() || limit < 1 || limit > 100)
+            throw new IllegalArgumentException("Invalid bounded aggregate history query");
+        String escaped=prefix.replace("!","!!").replace("%","!%").replace("_","!_");
+        return jdbc.query("SELECT payload FROM " + qualifiedTable
+                        + " o WHERE project_id = ? AND aggregate_type = ? AND aggregate_id LIKE ? ESCAPE '!'"
+                        + scope() + " ORDER BY updated_at DESC, aggregate_id DESC LIMIT ?",
+                (r,n)->decode(r.getString(1),valueType),project(),type,escaped+"%",limit);
     }
 
     public <T> T save(String type, String id, T value) {

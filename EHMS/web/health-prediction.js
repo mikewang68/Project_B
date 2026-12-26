@@ -52,7 +52,7 @@ function qualityGate(){
 
 function noHealthResult(){
   const q=state.healthFlow.quality;
-  return `<section class="panel"><div class="panel-body"><div class="empty-state"><b>当前设备尚无可追溯评估结果</b><p>运行后会保存数据质量、测点贡献、模型和特征版本、输入时间窗、RUL区间及限制说明，不会只覆盖设备台账里的一个分数。</p>${q?.healthAssessmentAllowed?button('运行一次Demo评估','runHealthAssessment','primary'):'<span class="tag limited">请先修复测点质量</span>'}</div></div></section>`;
+  return `<section class="panel"><div class="panel-body"><div class="empty-state"><b>当前设备尚无可追溯规则评估</b><p>规则评估会保存数据质量、测点贡献、规则版本、输入时间窗及限制说明。</p>${q?.healthAssessmentAllowed?button('运行规则评估','runHealthAssessment'):`<span class="tag limited">${q?.enabledPoints?'未达到测点质量准入条件':'暂无已启用测点或有效监测数据'}</span>`}</div></div></section>`;
 }
 
 function factorTable(value){
@@ -89,10 +89,10 @@ function healthBody(value){
 
 function renderHealthFlow(){
   const s=state.healthFlow;
-  const head=pageHead('健康评估与预测','当前实现规则评估、历史回放与人工审核；真正的寿命预测需设备专用模型与有效标签。',`${healthSelector()}${button('刷新','reloadHealthFlow')}${button('历史样本回放','confirmHealthReplay')}${button('运行当前评估','runHealthAssessment','primary')}`);
+  const head=pageHead('健康评估与预测','可查规则评分、历史回放与人工审核，也可发起按设备的 AI 辅助评估。',`${healthSelector()}${button('刷新','reloadHealthFlow')}${button('历史样本回放','confirmHealthReplay')}${button('运行规则评估','runHealthAssessment')}`);
   if(s.loading)return `<div class="page">${head}${healthTabs()}${panel('正在加载','<div class="empty-state"><b>读取数据质量和评估历史…</b></div>')}</div>`;
   const error=s.error?panel('部分数据暂不可用',`<div class="callout warning"><p>${esc(s.error)}</p>${button('重试','reloadHealthFlow')}</div>`):'';
-  return `<div class="page">${head}${healthTabs()}${error}${qualityGate()}${s.latest?healthBody(s.latest):noHealthResult()}</div>`;
+  return `<div class="page">${head}${healthTabs()}${state.page==='health'?window.EhmDeviceAi?.healthPanel(selectedHealthAsset())||'':''}${error}${qualityGate()}${s.latest?healthBody(s.latest):noHealthResult()}</div>`;
 }
 
 async function runHealthAssessment(){

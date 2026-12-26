@@ -21,7 +21,11 @@ public class MaintenanceCalendarController {
     private final OpenGaussJsonStore store;private final AssetQueryFacade assets;
     public MaintenanceCalendarController(OpenGaussJsonStore store,AssetQueryFacade assets){this.store=store;this.assets=assets;}
     public record Entry(String id,String kind,String assetCode,String title,String recordId,String orderNo,
-        Instant at,String status,String actor,String detail,boolean synthetic){}
+        Instant at,String status,String actor,String detail,boolean synthetic){
+        public Entry {
+            synthetic=synthetic||(recordId!=null&&recordId.startsWith("CSIM-"))||(orderNo!=null&&orderNo.startsWith("CSIM-"));
+        }
+    }
     @GetMapping("/maintenance-calendar")
     public Map<String,Object> get(@RequestParam String assetCode,@RequestParam Instant from,@RequestParam Instant to,HttpServletRequest request){
         String code=assets.get(assetCode).code();

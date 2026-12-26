@@ -7,6 +7,8 @@ import com.bproject.ehm.shared.page.PageResult;
 import java.util.Optional;
 
 public interface ComponentRepository {
+    PageResult<Component> catalog(PageQuery page);
+
     PageResult<Component> findActiveByAssetCode(String assetCode, PageQuery page, String keyword);
 
     Optional<Component> findByCode(String code);

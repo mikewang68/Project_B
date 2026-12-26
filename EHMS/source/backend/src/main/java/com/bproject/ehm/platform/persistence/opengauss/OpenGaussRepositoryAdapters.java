@@ -73,6 +73,12 @@ abstract class OpenGaussAdapterSupport {
         this.store = store;
     }
 
+    // Both the asset set and its children use the current project and region scope.
+    protected Set<String> activeAssetCodes() {
+        return store.findAll("asset", Asset.class).stream().filter(asset -> !asset.archived())
+                .map(Asset::code).collect(java.util.stream.Collectors.toSet());
+    }
+
     protected static boolean contains(String value, String keyword) {
         return keyword == null || keyword.isBlank()
                 || (value != null && value.toLowerCase(Locale.ROOT).contains(keyword.trim().toLowerCase(Locale.ROOT)));
@@ -117,6 +123,14 @@ class OpenGaussComponentRepository extends OpenGaussAdapterSupport implements Co
     private static final String TYPE = "component";
     OpenGaussComponentRepository(OpenGaussJsonStore store) { super(store); }
 
+    public PageResult<Component> catalog(PageQuery query) {
+        Set<String> devices = activeAssetCodes();
+        return page(store.findAll(TYPE, Component.class).stream()
+                .filter(row -> !row.archived() && devices.contains(row.assetCode()))
+                .sorted(Comparator.comparing(Component::assetCode).thenComparing(Component::code))
+                .toList(), query);
+    }
+
     public PageResult<Component> findActiveByAssetCode(String assetCode, PageQuery query, String keyword) {
         List<Component> values = store.findAll(TYPE, Component.class).stream()
                 .filter(value -> assetCode.equals(value.assetCode()) && !value.archived())
@@ -141,6 +155,14 @@ class OpenGaussComponentRepository extends OpenGaussAdapterSupport implements Co
 class OpenGaussMeasurementPointRepository extends OpenGaussAdapterSupport implements MeasurementPointRepository {
     private static final String TYPE = "measurement-point";
     OpenGaussMeasurementPointRepository(OpenGaussJsonStore store) { super(store); }
+
+    public PageResult<MeasurementPoint> catalog(PageQuery query) {
+        Set<String> devices = activeAssetCodes();
+        return page(store.findAll(TYPE, MeasurementPoint.class).stream()
+                .filter(row -> !row.archived() && devices.contains(row.assetCode()))
+                .sorted(Comparator.comparing(MeasurementPoint::assetCode).thenComparing(MeasurementPoint::code))
+                .toList(), query);
+    }
 
     public PageResult<MeasurementPoint> findActiveByAssetCode(String assetCode, PageQuery query, String keyword) {
         List<MeasurementPoint> values = active(assetCode).stream()

@@ -28,14 +28,15 @@ function setup(){
     eventChart:value=>`<svg>${JSON.stringify(value.dailyEvents)}</svg>`});
   c.state.reliability={requestSeq:0};
   for(const name of ['renderMyTasks','renderShiftHandovers','renderDeviceTemplates','renderCalibrationRecords','renderConfigurationChanges','renderReliabilityGovernance'])c[name]=()=>'';
-  vm.createContext(c);vm.runInContext(source,c);
+  vm.createContext(c);vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/cockpit-ux.js'),'utf8'),c);vm.runInContext(source,c);
   return {c,page,requests,summary};
 }
 test('cockpit-only authorization reads true scoped aggregates without probing detail catalogs',async()=>{
   const h=setup();await h.c.loadBackendData();
   assert.deepEqual(h.requests,['/dashboard/summary','/analytics/overview?days=30']);
   assert.equal(h.c.state.summary,h.summary);
-  assert.match(h.page.innerHTML,/登记设备:7/);assert.match(h.page.innerHTML,/活动工单:6/);
+  assert.match(h.page.innerHTML,/登记设备，7台/);assert.match(h.page.innerHTML,/活动工单，6单/);
+  assert.match(h.page.innerHTML,/data-cockpit-drill="registered"[^>]+disabled/);
   assert.match(h.page.innerHTML,/真实作业区/);assert.match(h.page.innerHTML,/83\.2/);
   assert.match(h.page.innerHTML,/<svg>/);assert.match(h.page.innerHTML,/每日告警与工单变化/);
   assert.doesNotMatch(h.page.innerHTML,/3\.4|97\.3|2026-09-02|prototype|999/);
@@ -48,7 +49,7 @@ test('failed cockpit reads clear old summary, charts and point caches',async()=>
   assert.equal(h.c.state.visual.points.length,0);assert.equal(h.c.state.visual.quality,null);
   assert.equal(h.c.state.backendConnected,false);
   assert.match(h.page.innerHTML,/本页数据读取未完成/);assert.match(h.page.innerHTML,/Temporary upstream failure/);
-  assert.doesNotMatch(h.page.innerHTML,/登记设备:7|真实作业区/);
+  assert.doesNotMatch(h.page.innerHTML,/登记设备，7台|真实作业区/);
 });
 
 test('fully authorized fleet loads only the device catalog, never every granted module',async()=>{
@@ -79,7 +80,7 @@ test('changing pages aborts the old request and ignores its late response',async
   let finish,signal;h.c.apiList=(_path,options)=>{signal=options.signal;return new Promise(resolve=>finish=resolve);};
   const old=h.c.loadBackendData();h.c.state.page='dashboard';await h.c.loadBackendData();
   assert.equal(signal.aborted,true);finish([{code:'OLD-SCOPE'}]);await old;
-  assert.equal(h.c.EQUIPMENT.length,0);assert.equal(h.c.state.summary,h.summary);assert.match(h.page.innerHTML,/登记设备:7/);
+  assert.equal(h.c.EQUIPMENT.length,0);assert.equal(h.c.state.summary,h.summary);assert.match(h.page.innerHTML,/登记设备，7台/);
 });
 
 test('live server background refresh retains the editing guard before and after a request',async()=>{

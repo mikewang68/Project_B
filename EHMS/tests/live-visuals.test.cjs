@@ -28,6 +28,27 @@ test('BAD, STALE and missing observations break the normal trend without droppin
 test('line paths never connect across a null observation',()=>{const html=c.lineChart([1,null,4],[],{live:true,times:['2026-01-01','2026-01-02','2026-01-03']});const path=html.match(/<path class="chart-line" fill="none" d="([^"]*)"/)[1];assert.equal((path.match(/M/g)||[]).length,2);assert.doesNotMatch(path,/L/);});
 test('unit mismatches cannot be plotted on a configured unit axis even if the source says GOOD',()=>{const prior=c.lineChart;let normal,bad;c.lineChart=(a,b)=>{normal=a;bad=b;return '';};try{c.state.visual.pointCode='P';c.state.visual.points=[{pointCode:'P',unit:'A'}];c.state.visual.samples=[{value:15,unit:'℃',quality:'GOOD',sourceTimestamp:'2026-11-16T00:00:00Z'}];assert.match(c.telemetryChart(),/单位待核对/);assert.deepEqual(Array.from(normal),[null]);assert.deepEqual(Array.from(bad),[null]);}finally{c.lineChart=prior;c.state.visual.points=[];c.state.visual.samples=[];}});
 test('invalid custom history ranges fail visibly before any HTTP query',async()=>{const prior=c.apiRequest;c.apiRequest=()=>assert.fail('Invalid time window must not issue HTTP');try{c.state.visual.pointCode='P';c.state.visual.hours='custom';c.state.visual.customFrom='2026-11-17T00:00';c.state.visual.customTo='2026-11-16T00:00';await c.loadVisualSamples();assert.match(c.state.visual.telemetryError,/起止时间/);assert.equal(c.state.visual.samplesLoading,false);}finally{c.apiRequest=prior;c.state.visual.hours=24;c.state.visual.telemetryError='';}});
+
+test('custom start/end travel to the API, not a fixed recent 24h range',async()=>{
+ const prior=c.apiRequest;let path;Object.assign(c.state.visual,{pointCode:'SAMPLE-LIVE-P',hours:'custom',customFrom:'2026-10-01T06:00:00Z',customTo:'2026-11-18T06:01:00Z',points:[{pointCode:'SAMPLE-LIVE-P',unit:'℃'}]});
+ c.apiRequest=async url=>{path=url;return [{pointCode:'SAMPLE-LIVE-P',value:41,unit:'℃',quality:'SYNTHETIC_GOOD',sourceTimestamp:'2026-11-17T06:00:00Z'}];};
+ try{await c.loadVisualSamples();const u=new URL(path,'https://example.test');assert.equal(u.searchParams.get('from'),'2026-10-01T06:00:00.000Z');assert.equal(u.searchParams.get('to'),'2026-11-18T06:01:00.000Z');assert.equal(c.state.visual.samples.length,1);const html=c.telemetryChart();assert.match(html,/本次数据库查询/);assert.match(html,/无记录的时段留空/);assert.match(html,/实际返回样本时间/);assert.match(html,/2026\/10\/1/);}finally{c.apiRequest=prior;c.state.visual.loadedQuery=null;c.state.visual.samples=[];c.state.visual.hours=24;}
+});
+
+test('empty custom query clears an old chart and never falls back to recent data',async()=>{
+ const prior=c.apiRequest;Object.assign(c.state.visual,{pointCode:'P',hours:'custom',customFrom:'2026-10-01T00:00Z',customTo:'2026-10-02T00:00Z',points:[{pointCode:'P',unit:'A'}],samples:[{value:88,sourceTimestamp:'2026-11-17T00:00Z'}]});c.apiRequest=async()=>[];
+ try{await c.loadVisualSamples();const html=c.telemetryChart();assert.equal(c.state.visual.samples.length,0);assert.match(html,/没有时序样本/);assert.doesNotMatch(html,/<svg/);assert.match(html,/不使用最近24小时/);}finally{c.apiRequest=prior;c.state.visual.hours=24;c.state.visual.loadedQuery=null;}
+});
+
+test('out-of-window database responses are rejected, not drawn under requested labels',async()=>{
+ const prior=c.apiRequest;Object.assign(c.state.visual,{pointCode:'P',hours:'custom',customFrom:'2026-10-01T00:00Z',customTo:'2026-10-02T00:00Z'});c.apiRequest=async()=>[{pointCode:'P',sourceTimestamp:'2026-11-18T00:00Z',value:66}];
+ try{await c.loadVisualSamples();assert.equal(c.state.visual.samples.length,0);assert.match(c.state.visual.telemetryError,/不属于本测点或查询时间窗/);}finally{c.apiRequest=prior;c.state.visual.hours=24;c.state.visual.telemetryError='';}
+});
+
+test('requested chart domain is not shrunk to the dates of two recent observations',()=>{
+ const html=c.lineChart([41,42],[],{live:true,times:['2026-11-17T00:00Z','2026-11-18T00:00Z'],domainFrom:'2026-10-01T00:00Z',domainTo:'2026-11-18T00:00Z'});
+ assert.match(html,/2026\/10\/1/);const dots=[...html.matchAll(/<circle cx="([^\"]+)"/g)].map(m=>Number(m[1]));assert.ok(dots[0]>600);assert.ok(dots[1]>dots[0]);
+});
 test('legacy fixed arrays cannot masquerade as live charts',()=>{const html=c.lineChart([60,70],[20,30]);assert.match(html,/暂无可用趋势/);assert.doesNotMatch(html,/<svg|polyline/);});
 test('single point and non-100 units produce finite SVG',()=>{const html=c.lineChart([220],[],{live:true,unit:'A',labels:['2026-10-07'],times:['2026-10-07T10:00:00Z']});assert.match(html,/220 A/);assert.doesNotMatch(html,/NaN|Infinity/);assert.match(html,/2026-10-07/);});
 test('units, labels and tooltip names are escaped',()=>{const html=c.lineChart([1,2],[],{live:true,unit:'<img>',labels:['<bad>','now']});assert.doesNotMatch(html,/<img>|<bad>/);assert.match(html,/&lt;img&gt;/);});

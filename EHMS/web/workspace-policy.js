@@ -17,7 +17,7 @@
   }
   function isBusinessWrite(path,method='GET'){
     if(['GET','HEAD','OPTIONS'].includes(String(method).toUpperCase()))return false;
-    return /^\/(?:devices|assets|components|measurement-points|alarms|work-orders|my-tasks|shift-handovers|device-templates|calibration-records|configuration-changes|reliability|maintenance-plans|inspection-tasks|maintenance-defects|maintenance-cases|caseflows|cases|spare-parts|spare-stock|spare-reservations|data-quality|telemetry|health|health-assessments)(?:\/|\?|$)/.test(path);
+    return /^\/(?:devices|assets|components|measurement-points|alarms|work-orders|my-tasks|shift-handovers|device-templates|calibration-records|configuration-changes|reliability|maintenance-plans|inspection-tasks|maintenance-defects|maintenance-cases|caseflows|cases|process-checks|spare-parts|spare-stock|spare-reservations|data-quality|telemetry|health|health-assessments)(?:\/|\?|$)/.test(path);
   }
   function errorMessage(message,status){
     if(/Write requires one authorized tuple/.test(message))return '未提交：当前会话不能写入。请核对是否只读，并在统一门户选择一个已授权的项目和区域。';

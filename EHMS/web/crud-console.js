@@ -24,12 +24,12 @@ function optionList(values,current,allLabel){
 }
 
 function renderDeviceCrud(){
-  const c=state.crud;
+  const c=state.crud,cockpit=window.EhmCockpit,drill=cockpit?.filter(state.page);
   const filtered=EQUIPMENT.filter(item=>{
     const keyword=c.keyword.trim().toLowerCase();
     const hit=!keyword || [item.code,item.name,item.type,item.area,item.owner].some(value=>String(value||'').toLowerCase().includes(keyword));
     const band=item.health==null?'未登记评分':item.health>=80?'健康 80–100':item.health>=60?'关注 60–79':'异常 0–59';
-    return hit && (!c.area||item.area===c.area) && (!c.type||item.type===c.type) && (!c.condition||item.condition===c.condition) && (!c.healthBand||c.healthBand===band);
+    return hit && (!c.area||item.area===c.area) && (!c.type||item.type===c.type) && (!c.condition||item.condition===c.condition) && (!c.healthBand||c.healthBand===band) && (!drill||cockpit.matches(drill,item));
   });
   const pages=Math.max(1,Math.ceil(filtered.length/15));c.page=Math.min(Math.max(1,c.page||1),pages);
   const rows=filtered.slice((c.page-1)*15,c.page*15).map(item=>`<tr>
@@ -44,7 +44,8 @@ function renderDeviceCrud(){
   const title=state.page==='asset-profile'?'设备档案':state.page==='asset-tree'?'资产树与设备台账':'设备台账与态势';
   return `<div class="page">
     ${pageHead(title,'查询运行状态、登记设备资料，进入详情查看健康、部件与维修履历。',`${button('刷新','refreshBackend')}${button('新建设备','newAsset','primary')}`)}
-    <section class="panel">
+    <ehm-catalog-run></ehm-catalog-run>
+    ${cockpit?.filterNotice(state.page)||''}<section class="panel">
       <div class="table-tools"><div class="filters">
         <input class="control search" id="deviceKeyword" value="${esc(c.keyword)}" placeholder="编码 / 名称 / 类型 / 责任组"/>
         <select class="control" id="deviceArea">${optionList(EQUIPMENT.map(x=>x.area),c.area,'全部区域')}</select>
@@ -195,15 +196,10 @@ function handleUnwiredButton(button){
   toast(`“${label}”暂不可用，未执行任何更改。`);
 }
 
-const baseRenderBomEditable=renderBomLive;
-renderBomLive=function(){
-  return baseRenderBomEditable().replace(/<button class="table-action" data-action="archiveComponent" data-id="([^"]+)">归档<\/button>/g,'<button class="table-action" data-action="editComponent" data-id="$1">编辑</button><button class="table-action danger-link" data-action="archiveComponent" data-id="$1">归档</button>');
-};
-
-const baseRenderPointEditable=renderMeasurementLive;
-renderMeasurementLive=function(){
-  return baseRenderPointEditable().replace(/<button class="table-action" data-action="simulatePoint" data-id="([^"]+)">录入样本<\/button><button class="table-action" data-action="archivePoint" data-id="\1">归档<\/button>/g,'<button class="table-action" data-action="simulatePoint" data-id="$1">录入样本</button><button class="table-action" data-action="editPoint" data-id="$1">编辑</button><button class="table-action danger-link" data-action="archivePoint" data-id="$1">归档</button>');
-};
+function structureEditOptions(current,options){
+  return [...new Set([current,...options].filter(Boolean))].map(value=>
+    `<option ${value===current?'selected':''}>${esc(value)}</option>`).join('');
+}
 
 function openEditComponent(code){
   const item=state.structure.components.find(value=>value.code===code);
@@ -214,8 +210,8 @@ function openEditComponent(code){
     <div class="field"><label>部件名称 <em>*</em></label><input id="editComponentName" value="${esc(item.name)}"/></div>
     <div class="field"><label>上级部件</label><select id="editComponentParent"><option value="">设备根节点</option>${parents.map(value=>`<option value="${esc(value.code)}" ${value.code===item.parentCode?'selected':''}>${esc(value.code)} · ${esc(value.name)}</option>`).join('')}</select></div>
     <div class="field"><label>分类</label><input id="editComponentCategory" value="${esc(item.category||'')}"/></div>
-    <div class="field"><label>关键度</label><select id="editComponentCriticality">${['A类','B类','C类'].map(value=>`<option ${value===item.criticality?'selected':''}>${value}</option>`).join('')}</select></div>
-    <div class="field"><label>状态</label><select id="editComponentStatus">${['在役','停用','检修'].map(value=>`<option ${value===item.status?'selected':''}>${value}</option>`).join('')}</select></div>
+    <div class="field"><label>关键度</label><select id="editComponentCriticality">${structureEditOptions(item.criticality,['A类','B类','C类'])}</select></div>
+    <div class="field"><label>状态</label><select id="editComponentStatus">${structureEditOptions(item.status,['在役','停用','检修'])}</select></div>
     <div class="field"><label>安装位置</label><input id="editComponentPosition" value="${esc(item.position||'')}"/></div>
     <div class="field"><label>厂家</label><input id="editComponentManufacturer" value="${esc(item.manufacturer||'')}"/></div>
     <div class="field"><label>型号</label><input id="editComponentModel" value="${esc(item.model||'')}"/></div>
@@ -239,7 +235,7 @@ function openEditPoint(code){
     <div class="field"><label>所属部件 <em>*</em></label><select id="editPointComponent">${state.structure.components.map(value=>`<option value="${esc(value.code)}" ${value.code===item.componentCode?'selected':''}>${esc(value.code)} · ${esc(value.name)}</option>`).join('')}</select></div>
     <div class="field"><label>指标</label><input id="editPointMetric" value="${esc(item.metric||'')}"/></div>
     <div class="field"><label>单位</label><input id="editPointUnit" value="${esc(item.unit||'')}"/></div>
-    <div class="field"><label>协议</label><select id="editPointProtocol">${['OPC UA','Modbus TCP','Modbus RTU','MQTT'].map(value=>`<option ${value===item.sourceProtocol?'selected':''}>${value}</option>`).join('')}</select></div>
+    <div class="field"><label>协议</label><select id="editPointProtocol">${structureEditOptions(item.sourceProtocol,['OPC UA','Modbus TCP','Modbus RTU','MQTT'])}</select></div>
     <div class="field"><label>源地址</label><input id="editPointAddress" value="${esc(item.sourceAddress||'')}"/></div>
     <div class="field"><label>采样周期（秒）</label><input id="editPointInterval" type="number" min="1" value="${esc(item.sampleIntervalSeconds||5)}"/></div>
     <div class="field"><label>量程下限</label><input id="editPointLower" type="number" step="0.1" value="${esc(item.lowerLimit??'')}"/></div>
@@ -254,6 +250,9 @@ async function updatePoint(code){
   if(!name||!componentCode){$('#editPointError').textContent='测点名称和所属部件不能为空。';return false;}
   const valueOrNull=id=>{const value=$(id)?.value;return value===''?null:Number(value);};
   const payload={code,name,componentCode,metric:$('#editPointMetric')?.value,unit:$('#editPointUnit')?.value,sourceProtocol:$('#editPointProtocol')?.value,sourceAddress:$('#editPointAddress')?.value,sampleIntervalSeconds:valueOrNull('#editPointInterval'),lowerLimit:valueOrNull('#editPointLower'),upperLimit:valueOrNull('#editPointUpper'),enabled:$('#editPointEnabled')?.checked};
+  if(payload.enabled&&structureUnmapped(payload)&&!state.structure.points.find(p=>p.code===code)?.enabled){
+    $('#editPointError').textContent='启用测点前请先确认采集协议和源地址。';return false;
+  }
   try{await apiRequest('/measurement-points/'+encodeURIComponent(code),{method:'PUT',body:JSON.stringify(payload)});await loadStructureData();toast(`${code} 测点配置已更新。`);return true;}catch(error){toast('测点更新失败：'+error.message);return false;}
 }
 

@@ -28,6 +28,17 @@ public class MongoMeasurementPointRepositoryAdapter implements MeasurementPointR
     }
 
     @Override
+    public PageResult<MeasurementPoint> catalog(PageQuery page) {
+        List<String> devices = template.findDistinct(Query.query(Criteria.where("archived").ne(true)),
+                "_id", AssetDocument.class, String.class);
+        Criteria active = Criteria.where("assetCode").in(devices).and("archived").ne(true);
+        long total = template.count(Query.query(active), MeasurementPointDocument.class);
+        Query query = Query.query(active).with(PageRequest.of(page.page(), page.size(), Sort.by("assetCode", "_id")));
+        return PageResult.of(template.find(query, MeasurementPointDocument.class).stream()
+                .map(MeasurementPointDocument::toDomain).toList(), page, total);
+    }
+
+    @Override
     public PageResult<MeasurementPoint> findActiveByAssetCode(String assetCode, PageQuery page, String keyword) {
         Criteria criteria = activeCriteria(assetCode);
         if (keyword != null && !keyword.isBlank()) {

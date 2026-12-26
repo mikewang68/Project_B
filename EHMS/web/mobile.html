@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>EHMS 手机工作台</title>
+  <link rel="stylesheet" href="./auth-session.css?v=1.8.0">
+  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-mobile-workbench-20261119-r1">
+</head>
+<body>
+  <noscript><p class="mobile-noscript">手机工作台需要浏览器启用 JavaScript。</p></noscript>
+  <main class="mobile-shell" id="mobileShell" hidden>
+    <header class="mobile-header">
+      <div><div class="mobile-kicker">设备健康管理系统</div><h1>手机工作台</h1></div>
+      <span class="mobile-readonly">只读</span>
+    </header>
+    <section class="mobile-context" aria-label="当前授权范围">
+      <div><strong id="mobileScope">正在核验范围</strong><div id="mobileScopeNote" class="mobile-muted"></div></div>
+      <a id="mobilePortal" href="https://bproject.de5.net/portal/">统一门户</a>
+      <button id="mobileLogout" type="button" class="mobile-quiet">退出登录</button>
+    </section>
+    <nav id="mobileTabs" class="mobile-tabs" aria-label="业务分类"></nav>
+    <div class="mobile-tools">
+      <div><h2 id="mobileListTitle">业务记录</h2><p class="mobile-muted" id="mobileTimestamp" aria-live="polite"></p></div>
+      <button type="button" id="mobileRefresh" class="mobile-primary">刷新</button>
+    </div>
+    <section class="mobile-results" id="mobileResults" aria-labelledby="mobileListTitle"></section>
+    <footer class="mobile-footer">
+      <p>只读查看，不在手机端审批、确认或关闭记录。页面打开时自动读取，未开启系统推送或邮件。</p>
+      <a href="/ehm/?page=dashboard&amp;view=desktop">返回桌面版 EHMS</a>
+    </footer>
+  </main>
+  <script src="./central-scope-policy.js?v=EHMS-admin-history-20261118-r1"></script>
+  <script src="./mobile-entry.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+  <script src="./auth-session.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+  <script src="./mobile-workbench.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+</body>
+</html>

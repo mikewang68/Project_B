@@ -26,6 +26,8 @@ import java.util.*;
 @Service @Profile("server")
 public class IndustrialSampleService {
     public static final String BUNDLE="industrial-sample-v1";
+    @Value("${ehm.local-equipment-catalog.enabled:false}")
+    private boolean catalogOnly;
     private final OpenGaussJsonStore store;private final boolean enabled;private final String telemetryAdapter,storageAdapter;
     public IndustrialSampleService(OpenGaussJsonStore store,@Value("${ehm.sample-data.enabled:false}") boolean enabled,
             @Value("${ehm.telemetry.adapter:openGemini}") String telemetryAdapter,
@@ -33,11 +35,14 @@ public class IndustrialSampleService {
         this.store=store;this.enabled=enabled;this.telemetryAdapter=telemetryAdapter;this.storageAdapter=storageAdapter;
     }
     public Map<String,Object> status(){
+        if(catalogOnly)return Map.of("enabled",false,"bundle",BUNDLE,"synthetic",true,"telemetryAdapter",telemetryAdapter,
+                "storageAdapter",storageAdapter,"imported",false,"message","本地清单模式不安装旧设备样例。");
         return Map.of("enabled",enabled,"bundle",BUNDLE,"synthetic",true,"telemetryAdapter",telemetryAdapter,
                 "storageAdapter",storageAdapter,"imported",store.find("sample-bundle",BUNDLE,Map.class).isPresent(),
                 "message","SAMPLE-前缀均为虚拟演示数据；不代表现场设备、AI预测或真实上链");
     }
     private void allowed(String confirmation){
+        if(catalogOnly)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"本地清单模式已禁用旧设备样例和样例采样");
         if(store.find("simulation-control","control",Object.class).isPresent())throw new ResponseStatusException(HttpStatus.CONFLICT,"本项目使用设备范围运行模拟器，不混装旧8台固定样例");
         if(!enabled)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"样例导入未启用；不会修改生产数据");
         if(!BUNDLE.equals(confirmation))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请确认样例包版本");
@@ -71,7 +76,7 @@ public class IndustrialSampleService {
                 put(counts,"point-quality",point,PointQualitySnapshot.assess(point,code,true,300,0.0,upper[p],base,last,last,null,now));
                 for(int s=0;s<=48;s++){
                     Instant at=last.minus((48-s)*30L,ChronoUnit.MINUTES);double value=Math.round((base*(.90+.1*s/48)+Math.sin(s*.7+p)*base*.025)*100)/100.0;
-                    put(counts,"sample-telemetry",point+":"+at,new TelemetrySeriesPort.TelemetrySample(point,code,metrics[p],units[p],value,"SYNTHETIC_GOOD",at,at.plusMillis(80)));
+                    put(counts,"sample-telemetry",point+":"+at,new TelemetrySeriesPort.TelemetrySample(point,code,metrics[p],units[p],value,"SYNTHETIC_GOOD",at,at.plusMillis(80),null,true,null));
                 }
             }
             if(i<6){
@@ -127,7 +132,7 @@ public class IndustrialSampleService {
             if(!point.code().startsWith("SAMPLE-")||point.archived()||!point.enabled()||point.assetCode().equals("SAMPLE-GT-03"))continue;
             double value=point.metric().equals("温度")?55:point.metric().equals("电流")?110:5.2;
             store.save("point-quality",point.code(),PointQualitySnapshot.assess(point.code(),point.assetCode(),true,point.sampleIntervalSeconds(),point.lowerLimit(),point.upperLimit(),value,now,now,null,now));
-            var sample=new TelemetrySeriesPort.TelemetrySample(point.code(),point.assetCode(),point.metric(),point.unit(),value,"SYNTHETIC_GOOD",now,now);
+            var sample=new TelemetrySeriesPort.TelemetrySample(point.code(),point.assetCode(),point.metric(),point.unit(),value,"SYNTHETIC_GOOD",now,now,null,true,null);
             store.save("sample-telemetry",point.code()+":"+now,sample);count++;
         }
         return Map.of("samplesCreated",count,"synthetic",true,"sourceTimestamp",now,"message","生成一轮虚拟样本，仅写演示样本库和演示测点快照，不发送到现场或openGemini");

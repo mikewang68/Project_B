@@ -1,0 +1,261 @@
+--- a/EHMS/web/app.js
++++ b/EHMS/web/app.js
+@@ -406,7 +406,7 @@
+     <div class="notice-bar warning"><strong>现场接入前置条件未冻结</strong><span>PLC/控制器型号、OPC UA证书、Modbus寄存器、采样率、质量码和时间同步需与甲方、设备厂家共同确认。</span>${tag('采购/接口前置','warn')}</div>
+     <div class="grid cols-4 mb-12">${metric('边缘节点','2','台','开发预选E-01')}${metric('在线网关','7 / 8','','GT-03网关离线','risk')}${metric('今日入库','18.6','M点','峰值42.3万点/min')}${metric('测点可用率','96.8','%','目标≥98%','purple')}</div>
+     <section class="panel"><div class="table-tools"><div class="filters"><input class="control search" placeholder="网关 / 设备 / 接入任务"/><select class="control"><option>全部状态</option><option>在线</option><option>离线</option><option>待验收</option></select><select class="control"><option>全部协议</option><option>OPC UA</option><option>Modbus TCP</option><option>MQTT</option></select></div><button class="button">列配置</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th>节点 / 网关</th><th>关联区域</th><th>协议</th><th>状态</th><th class="num">延迟</th><th class="num">数据完整度</th><th>断网缓存</th><th>时间同步</th><th>配置版本</th><th>最近心跳</th><th>操作</th></tr></thead><tbody><tr class="row-limited"><td><strong>EG-GT03-01</strong><small>关联GT-03</small></td><td>装卸三区</td><td>OPC UA（待实机验收）</td><td>${tag('离线24min','critical')}</td><td class="num">—</td><td class="num">31.6%</td><td>${tag('状态未知','limited')}</td><td>上次偏差 18ms</td><td>edge-cfg 0.9.3</td><td>09:59:42</td><td><button class="table-action" data-action="gatewayDetail">定位</button></td></tr><tr><td><strong>EG-GT01-01</strong><small>关联GT-01 / QC-02</small></td><td>装卸一区</td><td>Modbus TCP + MQTT</td><td>${tag('在线','good')}</td><td class="num">38 ms</td><td class="num">98.6%</td><td>2.1 GB / 24h</td><td>NTP偏差 12ms</td><td>edge-cfg 1.1.0</td><td>10:24:12</td><td><button class="table-action">详情</button></td></tr><tr><td><strong>EG-DF01-01</strong><small>关联DF-01</small></td><td>转运站</td><td>Modbus RTU（经工业网关）</td><td>${tag('在线','good')}</td><td class="num">64 ms</td><td class="num">95.4%</td><td>1.4 GB / 24h</td><td>NTP偏差 21ms</td><td>edge-cfg 1.0.7</td><td>10:24:10</td><td><button class="table-action">详情</button></td></tr></tbody></table></div>${pager('8')}</section>
+-    <div class="grid cols-3 mt-12">${panel('数据质量规则',`<div class="action-list"><div class="action-item"><i class="purple"></i><div><b>断流 / 延迟 / 时间漂移</b><p>触发质量事件并暂停或降级健康评估</p></div></div><div class="action-item"><i></i><div><b>越界 / 单位 / 量程</b><p>校验物理范围和测点字典</p></div></div></div>`)}${panel('断网自治与补传',`<p class="muted no-margin">目标：边缘断网≥24h不丢失；恢复后自动补传、去重、顺序校验和一致性复核。当前E-01为通用服务器，现场工业环境和串口接入不能视为已满足。</p>`)}${panel('数据落点',`<div class="stack-grid"><div class="stack-card"><b>openGemini</b><span>时序遥测</span></div><div class="stack-card"><b>openGauss</b><span>业务关系数据</span></div><div class="stack-card"><b>RocketMQ</b><span>事件与任务</span></div><div class="stack-card"><b>Kvrocks</b><span>缓存与会话</span></div></div>`)}</div>
++    <div class="grid cols-3 mt-12">${panel('数据质量规则',`<div class="action-list"><div class="action-item"><i class="purple"></i><div><b>断流 / 延迟 / 时间漂移</b><p>触发质量事件并暂停或降级健康评估</p></div></div><div class="action-item"><i></i><div><b>越界 / 单位 / 量程</b><p>校验物理范围和测点字典</p></div></div></div>`)}${panel('断网自治与补传',`<p class="muted no-margin">目标：边缘断网≥24h不丢失；恢复后自动补传、去重、顺序校验和一致性复核。当前E-01为通用服务器，现场工业环境和串口接入不能视为已满足。</p>`)}${panel('数据落点',`<div class="stack-grid"><div class="stack-card"><b>openGemini</b><span>时序遥测</span></div><div class="stack-card"><b>openGauss</b><span>业务关系数据</span></div><div class="stack-card"><b>Coreflux MQTT</b><span>事件与任务</span></div><div class="stack-card"><b>Kvrocks</b><span>缓存与会话</span></div></div>`)}</div>
+   </div>`;
+ }
+ 
+@@ -416,7 +416,7 @@
+     <div class="notice-bar warning"><strong>不得把预选型写成已上线</strong><span>A-01尚未部署；CANN、MindSpore、MindSpore Lite、ONNX Runtime、NumPy/SciPy均处于待部署或待实机验证状态。</span>${tag('当前阻断','limited')}</div>
+     <section class="panel mb-12"><div class="panel-head"><h2>分阶段能力路线</h2><span class="mini-badge">以验证结果为准</span></div><div class="maturity-line"><div class="maturity-step done"><b>基础底座</b><small>数据库/消息/时序</small></div><div class="maturity-step current"><b>规则与统计</b><small>当前可开发</small></div><div class="maturity-step blocked"><b>AI推理环境</b><small>待A-01与CANN</small></div><div class="maturity-step blocked"><b>模型验证</b><small>待真实数据与标签</small></div><div class="maturity-step blocked"><b>生产启用</b><small>审批/灰度/回滚</small></div></div></section>
+     <section class="panel"><div class="panel-head"><h2>能力与实现状态</h2><button class="table-action" data-action="openStack">查看开发底座</button></div><div class="panel-body capability-table">
+-      <div class="capability-row"><div><b>固定阈值 / 迟滞 / 持续时长</b><p>Spring Boot + openGemini + RocketMQ</p></div><p>可直接进入规则设计、历史数据回放、审批和版本治理。</p>${tag('可开发','good')}</div>
++      <div class="capability-row"><div><b>固定阈值 / 迟滞 / 持续时长</b><p>Spring Boot + openGemini + Coreflux MQTT</p></div><p>可直接进入规则设计、历史数据回放、审批和版本治理。</p>${tag('可开发','good')}</div>
+       <div class="capability-row"><div><b>统计基线 / 变化率 / 趋势</b><p>Java服务 + 时序查询</p></div><p>数据接入后可落地；需按设备、工况、季节和维修后阶段建立基线。</p>${tag('数据后启用','info')}</div>
+       <div class="capability-row"><div><b>振动FFT / 包络 / 特征</b><p>NumPy 2.5.2 + SciPy 1.18.1</p></div><p>软件待部署并在鲲鹏/AArch64验证12.8kHz波形、数值一致性和性能。</p>${tag('待实机验证','warn')}</div>
+       <div class="capability-row"><div><b>异常检测 / 诊断模型</b><p>MindSpore + MindSpore Lite</p></div><p>需A-01、CANN、真实模型、算子、精度、性能和低置信度复核通过。</p>${tag('基础设施待部署','limited')}</div>
+@@ -473,7 +473,7 @@
+     <div class="notice-bar"><strong>业务闭环已可操作</strong><span>告警/点检异常 → 创建工单 → 审批 → 执行 → 复测 → 关闭。当前不自动改变生产计划。</span>${tag(state.backendConnected?'持久化已启用':'离线只读',state.backendConnected?'good':'warn')}</div>
+     <div class="grid cols-4 mb-12">${metric('待审批',String(WORK_ORDERS.filter(w=>w.status==='待审批').length),'单','等待确认','warn')}${metric('待执行',String(WORK_ORDERS.filter(w=>w.status==='待执行').length),'单','可派工')}${metric('执行中',String(WORK_ORDERS.filter(w=>w.status==='执行中').length),'单','现场执行','good')}${metric('待复测',String(WORK_ORDERS.filter(w=>w.status==='待复测').length),'单','需独立验收','risk')}</div>
+     <section class="kanban">${columns.map(c=>`<div class="kanban-col"><div class="kanban-head"><span>${c[0]}</span><b>${WORK_ORDERS.filter(w=>w.status===c[0]).length}</b></div><p class="muted">${c[1]}</p>${cards(c[0])}</div>`).join('')}</section>
+-    <div class="grid cols-2 mt-12">${panel('当前数据状态',`<p class="muted no-margin">共${WORK_ORDERS.length}张工单，待审批/待执行${pending}张。每次状态推进会写回openGauss，刷新页面后仍保留。</p>`)}${panel('后续接入',`<p class="muted no-margin">后续可通过RocketMQ发布工单事件，与调度窗口、库存备件和移动端执行记录联动。</p>`)}</div></div>`;
++    <div class="grid cols-2 mt-12">${panel('当前数据状态',`<p class="muted no-margin">共${WORK_ORDERS.length}张工单，待审批/待执行${pending}张。每次状态推进会写回openGauss，刷新页面后仍保留。</p>`)}${panel('后续接入',`<p class="muted no-margin">后续可通过Coreflux MQTT发布工单事件，与调度窗口、库存备件和移动端执行记录联动。</p>`)}</div></div>`;
+ }
+ 
+ function renderPage(){
+--- a/EHMS/web/asset-structure.js
++++ b/EHMS/web/asset-structure.js
+@@ -306,7 +306,7 @@
+     <div class="notice-bar ${s.healthAssessmentAllowed?'':'warning'}"><strong>${s.healthAssessmentAllowed?'允许健康评估':'健康评估受限'}</strong><span>${esc(s.assessmentMessage||'尚未形成质量结论')}</span>${tag(s.healthAssessmentAllowed?'门槛通过':'需处置',s.healthAssessmentAllowed?'good':'limited')}</div>
+     <div class="grid cols-4 mb-12">${metric('可用率',String(s.availabilityPercent??0),'%',`${s.goodPoints??0} / ${s.enabledPoints??0} 正常`,s.healthAssessmentAllowed?'good':'risk')}${metric('断流',String(s.missingPoints??0),'点','超过新鲜度窗口','risk')}${metric('延迟',String(s.delayedPoints??0),'点','链路延迟超阈值','warn')}${metric('越界 / 无效',String((s.outOfRangePoints??0)+(s.invalidPoints??0)),'点','量程、时间或内容异常','purple')}</div>
+     <section class="panel"><div class="panel-head"><h2>逐测点质量快照</h2><span class="mini-badge">采样后立即判定</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>测点</th><th>部件</th><th>最新值</th><th>质量</th><th>源时间</th><th>接收时间</th><th>判定说明</th><th>连续异常</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="9">当前设备没有可评价测点。</td></tr>'}</tbody></table></div>${pager(String(state.structure.qualityPoints.length))}</section>
+-    <div class="grid cols-3 mt-12">${panel('判定顺序','<ol class="condition-list"><li>测点是否启用、值和时间戳是否完整。</li><li>源时间是否晚于接收时间。</li><li>是否超过5个采样周期或30秒新鲜度窗口。</li><li>链路延迟是否超过3个采样周期。</li><li>数值是否超出配置量程。</li></ol>')}${panel('健康评估门槛','<p class="muted no-margin">启用测点可用率需达到95%，且不能存在断流或无效数据；未通过时暂停评分或降低置信度。</p>')}${panel('数据落点','<p class="muted no-margin">原始时序写入openGemini，设备、BOM、测点配置和质量事件写入openGauss；质量事件可通过RocketMQ发布，页面接口保持不变。</p>')}</div>
++    <div class="grid cols-3 mt-12">${panel('判定顺序','<ol class="condition-list"><li>测点是否启用、值和时间戳是否完整。</li><li>源时间是否晚于接收时间。</li><li>是否超过5个采样周期或30秒新鲜度窗口。</li><li>链路延迟是否超过3个采样周期。</li><li>数值是否超出配置量程。</li></ol>')}${panel('健康评估门槛','<p class="muted no-margin">启用测点可用率需达到95%，且不能存在断流或无效数据；未通过时暂停评分或降低置信度。</p>')}${panel('数据落点','<p class="muted no-margin">原始时序写入openGemini，设备、BOM、测点配置和质量事件写入openGauss；质量事件可通过Coreflux MQTT发布，页面接口保持不变。</p>')}</div>
+   </div>`;
+ }
+ 
+--- a/EHMS/web/auth-session.js
++++ b/EHMS/web/auth-session.js
+@@ -27,6 +27,9 @@
+         }
+         const signature=()=>JSON.stringify([auth.user,auth.permissions,auth.readOnly,auth.menuOperations,auth.authorizationVersion,auth.projectId,auth.dataScope]);
+         const before=signature(),data=await response.json();
++        if(data.mode!=='iam'||data.enabled===false||!data.user){
++          auth.lock('本环境仅允许统一身份认证，请从项目门户进入。');return false;
++        }
+         auth.enabled=data.enabled!==false;auth.mode=data.mode;auth.user=data.user||null;
+         auth.permissions=Array.isArray(data.permissions)?data.permissions:[];
+         auth.readOnly=stage2LocalSession(data)?!stage2LocalCanWrite(data):data.readOnly!==false;
+@@ -63,16 +66,18 @@
+     if(response.status===401&&!target.pathname.endsWith('/auth/login'))auth.lock('登录已失效，请重新登录');
+     return response;
+   };
+-  document.getElementById('ehmLoginForm').onsubmit=async event=>{
+-    event.preventDefault();const button=document.getElementById('authSubmit'),error=document.getElementById('authError');button.disabled=true;button.textContent='正在验证…';error.textContent='';
+-    try{
+-      const username=document.getElementById('authUsername').value.trim(),password=document.getElementById('authPassword').value;
+-      const result=await auth.request('/login','POST',{username,password});auth.enabled=true;auth.mode=result.mode;auth.user=result.user;auth.csrf=result.csrfToken||'';
+-      if(stage2LocalSession(result))auth.readOnly=!stage2LocalCanWrite(result);
+-      document.getElementById('authPassword').value='';try{sessionStorage.removeItem('ehm-audit-session');}catch{}auth.unlock();
+-    }catch(failure){error.textContent=failure.message;}
+-    finally{button.disabled=false;button.textContent='登录系统';}
+-  };
++  // This shared site only accepts the verified platform session, never a local password.
++  const form=document.getElementById('ehmLoginForm');
++  const alert=document.getElementById('authError');
++  form.replaceChildren();form.hidden=true;
++  form.after(alert);
++  document.getElementById('authScopeTitle').textContent='统一身份认证';
++  container.querySelector('.login-intro').textContent='登录由项目门户提供。若服务未开放，请联系环境负责人。';
++  container.querySelector('.login-permissions').remove();
++  container.querySelector('.login-card > small').remove();
++  const portal=document.createElement('a');
++  portal.href='https://bproject.de5.net/portal/';portal.textContent='返回项目门户';
++  container.querySelector('.login-card').append(portal);
+   document.getElementById('authScopeBack').onclick=()=>{const target=new URL(location.href);target.searchParams.delete('project');location.assign(target.toString());};
+   auth.refresh();
+   let refreshing=false;
+--- a/EHMS/web/index.html
++++ b/EHMS/web/index.html
+@@ -5,29 +5,30 @@
+   <meta name="viewport" content="width=device-width,initial-scale=1" />
+   <title>B项目 · 设备健康管理系统（EHM）</title>
+   <meta name="description" content="设备档案、运行监测、故障处置与维护管理" />
+-  <script src="./mobile-entry.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+-  <script src="./preference.js?v=1.0"></script>
+-  <link rel="stylesheet" href="./styles.css?v=5.0" />
+-  <link rel="stylesheet" href="./closed-loop.css?v=1.0" />
+-  <link rel="stylesheet" href="./health-prediction.css?v=1.0" />
+-  <link rel="stylesheet" href="./maintenance-program.css?v=1.0" />
+-  <link rel="stylesheet" href="./spares-inventory.css?v=1.0" />
+-  <link rel="stylesheet" href="./reliability-governance.css?v=1.0" />
+-  <link rel="stylesheet" href="./delivery-console.css?v=1.7.4" />
+-  <link rel="stylesheet" href="./auth-session.css?v=1.8.0" />
+-  <link rel="stylesheet" href="./unified-theme.css?v=2.0" />
+-  <link rel="stylesheet" href="./ai-assistant.css?v=EHMS-maintenance-ux-20261117-r2" />
+-  <link rel="stylesheet" href="./simulation-console.css?v=1.0.0" />
+-  <link rel="stylesheet" href="./industrial-ux.css?v=20261110-business-r1" />
+-  <link rel="stylesheet" href="./data-scope-context.css?v=20261110-demo-scope-r1" />
+-  <link rel="stylesheet" href="./business-workspace.css?v=point-catalog-1" />
+-<link rel="stylesheet" href="./page-read-feedback.css?v=EHMS-page-read-20261111-r1" />
+-  <link rel="stylesheet" href="./requirements-workflow.css?v=EHMS-requirements-20261117-r1"/>
+-  <link rel="stylesheet" href="./maintenance-workspace.css?v=EHMS-maintenance-ux-20261117-r2"/>
+-  <link rel="stylesheet" href="./integrated-workspace.css?v=EHMS-integrated-demo-20261117-r1"/>
+-  <link rel="stylesheet" href="./cockpit-ux.css?v=EHMS-cockpit-ux-20261118-r1"/>
+-  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-mobile-workbench-20261119-r1"/>
+-  <link rel="stylesheet" href="./equipment-map.css?v=catalog-run-1" />
++  <script src="./mobile-entry.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./preference.js?v=EHMS-public-20261226-r1"></script>
++  <link rel="stylesheet" href="./styles.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./closed-loop.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./health-prediction.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./maintenance-program.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./spares-inventory.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./reliability-governance.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./delivery-console.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./auth-session.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./unified-theme.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./ai-assistant.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./simulation-console.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./industrial-ux.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./data-scope-context.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./business-workspace.css?v=EHMS-public-20261226-r1" />
++<link rel="stylesheet" href="./page-read-feedback.css?v=EHMS-public-20261226-r1" />
++  <link rel="stylesheet" href="./requirements-workflow.css?v=EHMS-public-20261226-r1"/>
++  <link rel="stylesheet" href="./maintenance-workspace.css?v=EHMS-public-20261226-r1"/>
++  <link rel="stylesheet" href="./integrated-workspace.css?v=EHMS-public-20261226-r1"/>
++  <link rel="stylesheet" href="./cockpit-ux.css?v=EHMS-public-20261226-r1"/>
++  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-public-20261226-r1"/>
++  <link rel="stylesheet" href="./equipment-map.css?v=EHMS-public-20261226-r1" />
++<script defer src="./release-marker.js?v=EHMS-public-20261226-r1"></script>
+ </head>
+ <body>
+   <div class="app-shell" id="appShell" data-layout="side">
+@@ -160,33 +161,33 @@
+ 
+   <div class="toast" id="toast" role="status"></div>
+ 
+-  <script src="./central-scope-policy.js?v=EHMS-local-20261217"></script>
+-  <script src="./workspace-policy.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./auth-session.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./governance-console.js?v=1.0"></script>
+-  <script src="./app.js?v=point-catalog-1"></script>
+-  <script src="./project-scope.js?v=1.8.1-project-scope"></script>
+-  <script src="./asset-structure.js?v=catalog-operations-1"></script>
+-  <script src="./closed-loop.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./health-prediction.js?v=EHMS-local-20261217"></script>
+-  <script src="./maintenance-program.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./spares-inventory.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./reliability-governance.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./delivery-console.js?v=1.8.1-project-scope-ehms-r4"></script>
+-  <script src="./audit-browser.js?v=1.8.1-project-scope"></script>
+-  <script src="./ai-assistant.js?v=EHMS-maintenance-ux-20261117-r2"></script>
+-  <script src="./crud-console.js?v=catalog-run-2"></script>
+-  <script src="./catalog-simulation.js?v=catalog-operations-1"></script>
+-  <script src="./live-visuals.js?v=catalog-run-2"></script>
+-  <script src="./audit-events.js?v=1.7.0"></script>
+-  <script src="./asset-detail-data.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./sample-workbench.js?v=catalog-only-20261219"></script>
+-  <script src="./simulation-console.js?v=1.1.0"></script>
+-  <script src="./auth-users.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./business-review.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./central-scope.js?v=point-catalog-1"></script>
+-  <script src="./equipment-dossier.js?v=point-catalog-1"></script>
+-  <script src="./industrial-ux.js?v=20261113-business-workspace-r1"></script>
++  <script src="./central-scope-policy.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./workspace-policy.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./auth-session.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./governance-console.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./app.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./project-scope.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./asset-structure.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./closed-loop.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./health-prediction.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./maintenance-program.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./spares-inventory.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./reliability-governance.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./delivery-console.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./audit-browser.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./ai-assistant.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./crud-console.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./catalog-simulation.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./live-visuals.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./audit-events.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./asset-detail-data.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./sample-workbench.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./simulation-console.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./auth-users.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./business-review.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./central-scope.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./equipment-dossier.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./industrial-ux.js?v=EHMS-public-20261226-r1"></script>
+   <script id="prototype-fallback">
+     document.addEventListener('click', function(event){
+       const button = event.target.closest('button');
+@@ -200,18 +201,18 @@
+       }
+     });
+   </script>
+-  <script src="./data-scope-context.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./live-read.js?v=EHMS-admin-history-20261118-r1"></script>
+-  <script src="./cockpit-ux.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+-  <script src="./business-workspace.js?v=point-catalog-1"></script>
+-  <script src="./requirements-workflow.js?v=catalog-operations-1"></script>
+-  <script src="./maintenance-workspace.js?v=EHMS-cockpit-ux-20261118-r1"></script>
+-  <script src="./integrated-workspace.js?v=EHMS-integrated-demo-20261117-r1"></script>
+-  <script src="./stage2-workflows.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./device-ai-analysis.js?v=EHMS-local-20261217"></script>
+-  <script src="./equipment-schematics.js?v=catalog-2"></script>
+-  <script src="./equipment-map.js?v=catalog-run-1"></script>
+-  <script src="./catalog-operations.js?v=1"></script>
++  <script src="./data-scope-context.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./live-read.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./cockpit-ux.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./business-workspace.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./requirements-workflow.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./maintenance-workspace.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./integrated-workspace.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./stage2-workflows.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./device-ai-analysis.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./equipment-schematics.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./equipment-map.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./catalog-operations.js?v=EHMS-public-20261226-r1"></script>
+ </body>
+ </html>
+ 
+--- a/EHMS/web/mobile.html
++++ b/EHMS/web/mobile.html
+@@ -6,8 +6,9 @@
+   <meta name="referrer" content="no-referrer">
+   <meta name="robots" content="noindex, nofollow">
+   <title>EHMS 手机工作台</title>
+-  <link rel="stylesheet" href="./auth-session.css?v=1.8.0">
+-  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-mobile-workbench-20261119-r1">
++  <link rel="stylesheet" href="./auth-session.css?v=EHMS-public-20261226-r1">
++  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-public-20261226-r1">
++<script defer src="./release-marker.js?v=EHMS-public-20261226-r1"></script>
+ </head>
+ <body>
+   <noscript><p class="mobile-noscript">手机工作台需要浏览器启用 JavaScript。</p></noscript>
+@@ -32,9 +33,9 @@
+       <a href="/ehm/?page=dashboard&amp;view=desktop">返回桌面版 EHMS</a>
+     </footer>
+   </main>
+-  <script src="./central-scope-policy.js?v=EHMS-admin-history-20261118-r1"></script>
+-  <script src="./mobile-entry.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+-  <script src="./auth-session.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+-  <script src="./mobile-workbench.js?v=EHMS-mobile-workbench-20261119-r1"></script>
++  <script src="./central-scope-policy.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./mobile-entry.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./auth-session.js?v=EHMS-public-20261226-r1"></script>
++  <script src="./mobile-workbench.js?v=EHMS-public-20261226-r1"></script>
+ </body>
+ </html>
+--- /dev/null
++++ b/EHMS/web/release-marker.js
+@@ -0,0 +1 @@
++window.EHMS_PUBLIC_RELEASE="EHMS-public-20261226-r1";

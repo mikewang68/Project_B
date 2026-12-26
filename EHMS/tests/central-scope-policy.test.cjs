@@ -15,6 +15,14 @@ test('all ten published governance pages use resource-specific VIEW and actions'
 function user(actions,readOnly=false){return {
   user:{role:'SUPER_ADMIN'},permissions:[],readOnly,menuOperations:{'EHMS:fleet':actions}
 };}
+
+test('evidence navigation and diagnosis export use exact grants, not a blanket administrator bypass',()=>{
+ const a=user([]);assert.equal(policy.action(a,'visualEvidence'),false);
+ a.menuOperations['EHMS:evidence']=['VIEW'];assert.equal(policy.action(a,'visualEvidence'),true);
+ a.menuOperations['EHMS:diagnosis']=['VIEW','EXPORT'];assert.equal(policy.action(a,'exportTelemetry',null,'diagnosis'),true);
+ assert.equal(policy.action(a,'exportTelemetry',null,'realtime'),false);
+ const d=policy.diagnostics(a);assert.equal(d.credentialsIncluded,false);assert.ok(d.commands.find(c=>c.name==='newPoint'&&!c.centralGranted));
+});
 test('native administrator cannot override a missing central page grant',()=>{
   const auth=user(['ADD']);
   assert.equal(policy.page(auth,'fleet'),false);
