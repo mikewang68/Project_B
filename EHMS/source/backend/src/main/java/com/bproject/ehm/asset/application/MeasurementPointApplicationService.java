@@ -38,6 +38,10 @@ public class MeasurementPointApplicationService implements MeasurementPointQuery
         this.clock = clock;
     }
 
+    public PageResult<MeasurementPointView> catalog(PageQuery page) {
+        return points.catalog(page).map(MeasurementPointView::from);
+    }
+
     public PageResult<MeasurementPointView> list(String assetCode, PageQuery page, String keyword) {
         return page(assetCode, page, keyword).map(MeasurementPointView::from);
     }

@@ -1,0 +1,42 @@
+.cockpit-page{display:grid;gap:14px}
+.cockpit-page .page-head{margin-bottom:0}
+.cockpit-page .page-head>div:first-child{flex:1}
+.cockpit-page .notice-bar{margin:0}
+.cockpit-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px}
+.cockpit-metric{position:relative;min-width:0;border-inline-start:3px solid var(--primary);margin:0;overflow:visible}
+.cockpit-metric.cockpit-alarms,.cockpit-metric.cockpit-risk{border-inline-start-color:#b76634}
+.cockpit-metric.cockpit-orders{border-inline-start-color:#6b5ca4}
+.cockpit-metric.cockpit-quality{border-inline-start-color:#1e8769}
+.cockpit-metric-link{width:100%;height:100%;display:grid;gap:5px;text-align:start;padding:14px 14px 12px;border:0;border-radius:inherit;background:none;color:var(--text);font:inherit}
+.cockpit-metric-link:hover:not(:disabled){background:var(--primary-soft);cursor:pointer}
+.cockpit-metric-link:disabled{opacity:1;cursor:default}
+.cockpit-metric-label{font-weight:600;padding-inline-end:25px}
+.cockpit-metric-link strong{font-size:28px;font-variant-numeric:tabular-nums;line-height:1.15}
+.cockpit-metric-link strong small{font-size:13px;font-weight:500;margin-inline-start:4px;color:var(--muted)}
+.cockpit-foot{font-size:12px;color:var(--muted);min-height:1.3em}
+.cockpit-link-label{font-weight:600;font-size:12px;color:var(--primary)}
+.cockpit-metric-link:disabled .cockpit-link-label{color:var(--muted)}
+.cockpit-help{position:absolute;top:8px;inset-inline-end:8px;z-index:1}
+.cockpit-help:hover,.cockpit-help:focus-within,.cockpit-help.help-open{z-index:4}
+.cockpit-help button{width:26px;height:26px;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--primary);font-weight:700;cursor:help}
+.cockpit-help [role=tooltip]{visibility:hidden;position:absolute;top:26px;inset-inline-end:0;width:min(220px,30vw);padding:10px 12px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--text);box-shadow:0 5px 18px #14233829;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.cockpit-help:not(.help-dismissed):is(:hover,:has(button:focus-visible),.help-open) [role=tooltip]{visibility:visible}
+.cockpit-metric:first-child .cockpit-help [role=tooltip]{inset-inline-start:0;inset-inline-end:auto}
+.cockpit-two-col{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cockpit-distribution{display:grid;gap:6px}
+.cockpit-distribution-row{display:grid;width:100%;grid-template-columns:minmax(105px,1.35fr) minmax(28px,2fr) 3ch;align-items:center;gap:10px;padding:6px;border:0;border-radius:5px;background:none;color:var(--text);text-align:start;min-height:35px;font:inherit;font-size:13px}
+.cockpit-distribution-row>span:first-child{overflow-wrap:anywhere}
+button.cockpit-distribution-row{cursor:pointer}
+button.cockpit-distribution-row:hover{background:var(--primary-soft)}
+.cockpit-distribution-row b{text-align:right;font-variant-numeric:tabular-nums}
+.cockpit-bar{height:7px;background:var(--line);border-radius:9px;overflow:hidden}
+.cockpit-bar i{display:block;height:100%;background:#29825f}
+.cockpit-pagination{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:11px 0;color:var(--muted)}
+.cockpit-pagination>div{display:flex;gap:7px}
+.cockpit-events td{font-variant-numeric:tabular-nums}
+.cockpit-filter>div{display:flex;flex-direction:column;gap:3px}
+.business-back-nav{display:flex;align-items:center;gap:8px;margin:0 0 10px}
+.business-back-nav:empty{display:none}
+.cockpit-metric-link:focus-visible,.cockpit-help button:focus-visible,.cockpit-distribution-row:focus-visible,.business-back-nav button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+@media(max-width:850px){.cockpit-two-col{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.cockpit-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.cockpit-help [role=tooltip]{width:min(190px,60vw)}.cockpit-metric:nth-child(odd) .cockpit-help [role=tooltip]{inset-inline-start:0;inset-inline-end:auto}}

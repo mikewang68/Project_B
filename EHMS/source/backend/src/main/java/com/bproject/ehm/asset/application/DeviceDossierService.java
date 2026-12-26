@@ -26,7 +26,7 @@ public class DeviceDossierService {
         var basis=validateBasis(request.maintenanceBasis(),old.documents());
         return repository.save(new DeviceDossier(old.assetCode(),text(request.manufacturer(),120),text(request.model(),120),
             text(request.serialNumber(),120),date(request.commissionedOn()),text(request.processPosition(),160),
-            text(request.externalCode(),120),text(request.notes(),2000),basis,old.documents(),old.version()+1,Instant.now()),old.version());
+            text(request.externalCode(),120),text(request.notes(),2000),basis,old.documents(),old.version()+1,Instant.now(),old.planningReference()),old.version());
     }
     public DeviceDossier upload(String code,long version,String title,String kind,String revision,String filename,byte[] bytes){
         var old=get(code);requireVersion(old,version);
@@ -71,7 +71,7 @@ public class DeviceDossierService {
                 "message","按已登记依据计算；计数读数为人工登记，不是已核验的PLC累计值；不执行设备控制");
     }
     private DeviceDocument findDocument(DeviceDossier value,String id){return value.documents().stream().filter(d->d.id().equals(id)&&d.status().equals("ACTIVE")).findFirst().orElseThrow(()->new ResourceNotFoundException("资料不存在、已归档或不在当前设备范围"));}
-    private DeviceDossier copy(DeviceDossier d,List<DeviceDocument> docs,MaintenanceBasis basis){return new DeviceDossier(d.assetCode(),d.manufacturer(),d.model(),d.serialNumber(),d.commissionedOn(),d.processPosition(),d.externalCode(),d.notes(),basis,docs,d.version()+1,Instant.now());}
+    private DeviceDossier copy(DeviceDossier d,List<DeviceDocument> docs,MaintenanceBasis basis){return new DeviceDossier(d.assetCode(),d.manufacturer(),d.model(),d.serialNumber(),d.commissionedOn(),d.processPosition(),d.externalCode(),d.notes(),basis,docs,d.version()+1,Instant.now(),d.planningReference());}
     private void requireVersion(DeviceDossier old,long version){if(old.version()!=version)throw new DomainConflictException("资料已被其他人修改，请刷新后重试；当前输入尚未保存");}
     private MaintenanceBasis validateBasis(MaintenanceBasis b,List<DeviceDocument> docs){
         if(b==null)return null;

@@ -92,6 +92,14 @@ paths:
       responses:
         '204': {description: 已归档}
         '404': {$ref: '#/components/responses/NotFound'}
+  /components:
+    get:
+      summary: 分页查询授权范围内未归档设备的全部部件配置
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200': {description: 部件分页, content: {application/json: {schema: {$ref: '#/components/schemas/ComponentPage'}}}}
   /assets/{assetCode}/components:
     parameters:
       - {name: assetCode, in: path, required: true, schema: {type: string}}
@@ -133,6 +141,14 @@ paths:
       responses:
         '204': {description: 已归档}
         '409': {$ref: '#/components/responses/Conflict'}
+  /measurement-points:
+    get:
+      summary: 分页查询授权范围内未归档设备的全部测点配置
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200': {description: 测点分页, content: {application/json: {schema: {$ref: '#/components/schemas/MeasurementPointPage'}}}}
   /assets/{assetCode}/measurement-points:
     parameters:
       - {name: assetCode, in: path, required: true, schema: {type: string}}

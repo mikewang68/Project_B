@@ -11,3 +11,6 @@
 *.md text eol=lf
 *.py text eol=lf
 *.env.example text eol=lf
+
+# An empty unified-diff context line deliberately has one leading space.
+deploy/bpoc-cloud/web-public.patch whitespace=-blank-at-eol

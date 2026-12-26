@@ -56,7 +56,7 @@ function caseHeader(){
 }
 
 function caseTabs(){
-  return `<div class="case-tabs"><button data-goto="evidence" class="${state.page==='evidence'?'active':''}">1 证据包</button><button data-goto="rootcause" class="${state.page==='rootcause'?'active':''}">2 人工诊断 / 转工单</button><button data-goto="repair-retest" class="${state.page==='repair-retest'?'active':''}">3 执行 / 复测 / 关闭</button></div>`;
+  return `<div class="case-tabs"><button data-goto="evidence" class="${state.page==='evidence'?'active':''}">1 证据包</button><button data-goto="rootcause" class="${state.page==='rootcause'?'active':''}">2 辅助分析与人工诊断</button><button data-goto="repair-retest" class="${state.page==='repair-retest'?'active':''}">3 执行 / 复测 / 关闭</button></div>`;
 }
 
 function caseLoading(){
@@ -122,7 +122,7 @@ function renderCaseFlowLive(){
   const value=state.caseFlow.value;
   if(!value) return `<div class="page">${caseHeader()}${caseTabs()}${noCaseView(alarm)}</div>`;
   const body=state.page==='evidence' ? evidenceTable(value)
-    : state.page==='rootcause' ? `${diagnosisTable(value)}${orderControl(value)}`
+    : state.page==='rootcause' ? `${window.EhmStage2?.analysisPanel(value)||''}${diagnosisTable(value)}${orderControl(value)}`
     : `${orderControl(value)}${executionTable(value)}${retestTable(value)}`;
   return `<div class="page">${caseHeader()}${caseTabs()}
     <div class="notice-bar"><strong>${esc(value.alarmNo)}</strong><span>${esc(value.deviceCode)} · ${esc(value.component)} · ${esc(value.alarmSummary)}</span>${tag(value.status,statusTone(value.status))}</div>

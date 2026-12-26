@@ -28,7 +28,7 @@
   const api={status,nextStep,transitions,filtered,requirements,repairGate};
   if(typeof module==='object'&&module.exports){module.exports=api;return;}
   const auth=root.EhmAuth,policy=root.EhmCentralPolicy;
-  const pageState={keyword:'',status:'',page:1};
+  const pageState=state.maintenanceList={keyword:'',status:'',page:1};
   const value=id=>document.getElementById(id)?.value?.trim()||'';
   function readiness(){const r=root.EhmWorkspacePolicy.writeReadiness(auth);return r.code==='SERVER_VALIDATION_REQUIRED'?{allowed:false,code:'SCOPE_UNKNOWN',message:'当前服务尚未提供可信区域诊断，不能确定写入区域；请刷新登录范围或核对后端版本。'}:r;}
   function scopeNotice(){const r=readiness(),s=auth.dataScope;
@@ -38,7 +38,7 @@
   }
   function actionButtons(w){const r=readiness();return '<button class="table-action" data-action="openOrderRepair" data-id="'+esc(w.orderNo)+'">维修 / 复测 / 履历</button>'+transitions(w).map(([target,label])=>{const allowed=policy.action(auth,'advanceWork',target,'workorders');return '<button class="button small" data-action="advanceWork" data-id="'+esc(w.orderNo)+'" data-status="'+esc(target)+'" '+(!r.allowed||!allowed?'disabled':'')+' title="'+esc(!r.allowed?r.message:!allowed?'当前账号未获此动作授权':'')+'">'+esc(label)+'</button>';}).join('');}
   const oldMaintenance=renderMaintenanceLive;
-  renderMaintenanceLive=function(){if(state.page!=='workorders')return oldMaintenance();const rows=filtered(WORK_ORDERS,pageState),pages=Math.max(1,Math.ceil(rows.length/20));pageState.page=Math.min(pageState.page,pages);
+  renderMaintenanceLive=function(){if(state.page!=='workorders')return oldMaintenance();const cockpit=root.EhmCockpit,drill=cockpit?.filter('workorders');const rows=filtered(WORK_ORDERS,pageState).filter(w=>!drill||cockpit.matches(drill,w)),pages=Math.max(1,Math.ceil(rows.length/20));pageState.page=Math.min(pageState.page,pages);
     const visible=rows.slice((pageState.page-1)*20,pageState.page*20);
     return '<div class="page maintenance-workspace">'+pageHead('工单中心','先选操作区域，再完成审批、执行、量化复测与复核。每一行都可直接打开维修档案。',button('刷新数据','refreshBackend')+button('新建工单','newWork','primary'))+scopeNotice()+
     '<section class="maintenance-flow" aria-label="维修流程">'+['1 审批通过','2 开始维修','3 记录执行和必测项','4 提交量化复测','5 复核关闭与恢复决定'].map((s,i)=>'<span><b>'+esc(s)+'</b>'+(i<4?' →':'')+'</span>').join('')+'</section>'+

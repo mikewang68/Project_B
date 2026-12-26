@@ -71,7 +71,7 @@ public class MaintenanceReminderService {
         var now=Instant.now();var next=new DeviceDossier.MaintenanceBasis(b.sourceDocumentId(),b.sourceSection(),b.sourceKind(),b.unit(),b.interval(),b.reminderLead(),
             inspection.submittedAt(),b.unit().equals("DAYS")?b.lastServiceReading():reading,b.unit().equals("DAYS")?b.currentReading():reading,b.ownerTeam());
         repository.save(new DeviceDossier(d.assetCode(),d.manufacturer(),d.model(),d.serialNumber(),d.commissionedOn(),d.processPosition(),d.externalCode(),d.notes(),
-            next,d.documents(),d.version()+1,now),d.version());
+            next,d.documents(),d.version()+1,now,d.planningReference()),d.version());
         var task=tasks.findByTaskNo(r.taskNo()).orElseThrow();tasks.save(task.complete(actor,now));
         var done=new Reminder(r.reminderId(),r.assetCode(),r.taskNo(),"COMPLETED",r.sourceDocumentId(),r.sourceSection(),r.sourceKind(),r.unit(),r.interval(),
             r.cycleStartedAt(),r.cycleReading(),r.responsibleTeam(),r.createdBy(),r.createdAt(),inspectionNo,actor,now,coverage.trim());

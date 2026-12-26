@@ -28,6 +28,12 @@ public class ComponentController {
         this.components = components;
     }
 
+    @GetMapping("/components")
+    public PageResult<ComponentView> catalog(@RequestParam(defaultValue = "0") int page,
+                                          @RequestParam(defaultValue = "50") int size) {
+        return components.catalog(new PageQuery(page, size));
+    }
+
     @GetMapping("/assets/{assetCode}/components")
     public PageResult<ComponentView> list(@PathVariable String assetCode,
                                            @RequestParam(defaultValue = "0") int page,

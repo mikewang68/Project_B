@@ -108,6 +108,7 @@
     const points=state.visual.points;
     const selector=`<label>设备 <select class="control" id="scopedQualityAsset" aria-label="质量快照设备">${EQUIPMENT.map(e=>`<option value="${esc(e.code)}" ${state.visual.assetCode===e.code?'selected':''}>${esc(e.code)} · ${esc(e.name)}</option>`).join('')}</select></label>`;
     return `<div class="page">${pageHead('数据质量','显示当前授权设备的实际测点质量快照；缺失、延迟、越限和有效状态分开呈现。',selector+button('刷新','refreshBackend'))}
+      ${window.EhmCockpit.filterNotice('data-quality')}${window.EhmCockpit.qualityOverview()}
       ${state.visual.pointError?`<section class="callout warning" role="alert"><h2>测点质量读取未完成</h2><p>${esc(state.visual.pointError)}</p>${button('重试本页','refreshBackend')}</section>`:''}
       <section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>测点</th><th>设备</th><th>最后值</th><th>质量</th><th>来源时间</th><th>操作</th></tr></thead><tbody>
       ${points.map(point=>`<tr><td>${esc(point.pointCode)}<small>${esc(point.name)}</small></td><td>${esc(point.assetCode)}</td>
@@ -115,30 +116,7 @@
         <td><button class="table-action" data-action="visualSample" data-id="${esc(point.pointCode)}">录入演示样本</button></td></tr>`).join('')||'<tr><td colspan="6">当前范围暂无测点快照</td></tr>'}
       </tbody></table></div></section></div>`;
   }
-  function dashboard(){
-    const summary=state.summary,overview=state.visual.overview;
-    const heading=pageHead('综合驾驶舱','当前授权范围内的设备、告警与工单汇总。',button('刷新数据','refreshBackend'));
-    if(!summary||!overview)return `<div class="page">${heading}<section class="panel"><h2>暂无可用汇总</h2><p>等待授权数据读取；读取失败时清空旧统计。</p></section></div>`;
-    const distribution=(title,values)=>`<section class="panel"><h2>${title}</h2><dl>${Object.entries(values||{})
-      .map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${Number(value)}</dd></div>`).join('')}</dl></section>`;
-    return `<div class="page dashboard-page">${heading}
-      <div class="notice-bar"><strong>授权范围汇总</strong><span>统计时间 ${esc(summary.updatedAt)}；仅包含当前项目、区域和系统的数据。</span></div>
-      <div class="grid kpi-grid">
-        ${metric('登记设备',String(summary.totalDevices),'台','当前范围')}
-        ${metric('在线设备',String(summary.onlineDevices),'台',String(summary.onlineRate)+'%')}
-        ${metric('健康设备',String(summary.healthyDevices),'台','当前评分')}
-        ${metric('高风险设备',String(summary.highRiskDevices),'台','当前风险')}
-        ${metric('活动告警',String(summary.openAlarms),'项','严重告警 '+summary.criticalOpenAlarms)}
-        ${metric('活动工单',String(summary.activeWorkOrders),'单','待审批 / 待执行 '+summary.pendingWorkOrders)}
-        ${metric('数据质量',String(summary.dataQuality),'%','当前质量快照')}
-      </div>
-      <div class="grid cols-2">${panel('设备健康分布',distributionRows(overview.healthDistribution))}
-        ${panel('业务作业区分布',distributionRows(overview.areaDistribution,'visualDrill','area'))}</div>
-      ${panel('每日告警与工单变化',eventChart(overview))}
-      <section class="panel"><h2>每日业务事件</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>日期</th><th>新告警</th><th>新工单</th><th>关闭工单</th></tr></thead><tbody>
-        ${(overview.dailyEvents||[]).map(day=>`<tr><td>${esc(day.date)}</td><td>${Number(day.alarmsCreated)}</td><td>${Number(day.workOrdersCreated)}</td><td>${Number(day.workOrdersClosed)}</td></tr>`).join('')}
-      </tbody></table></div><p>${esc(overview.interpretation)}</p></section></div>`;
-  }
+  function dashboard(){return window.EhmCockpit.dashboard(state.summary,state.visual.overview);}
   function activityBody(){
     return `<section class="panel"><div class="panel-head"><h2>后台数据持续运行</h2>${button('刷新','refreshBackend')}</div><div class="panel-body">
       <p>最近业务写入：${esc(activity?.lastChangedAt||'当前范围暂无记录')}。每5秒检查变化；后台采样不依赖页面打开。</p>
@@ -180,7 +158,8 @@
     for(const [page,entry] of Object.entries(governance))renderers[page]=entry[2];
     for(const page of RELIABILITY_PAGES)renderers[page]=renderReliabilityGovernance;
     const iamNotice=state.page==='audit-logs'?`<div class="notice-bar"><strong>IAM 统一管理</strong><span>用户、角色与数据权限统一由 IAM 管理。<a class="nav-link" href="https://bproject.de5.net/portal/?projectId=PROJECT_B" target="_blank" rel="noopener">打开统一门户 / IAM</a></span></div>`:'';
-    $('#pageView').innerHTML=(state.backendError?`<div class="callout warning" role="alert">${esc(state.backendError)}</div>`:'')+iamNotice+renderers[state.page]();
+    const cockpitFilter=['alarm-center','workorders'].includes(state.page)?window.EhmCockpit.filterNotice(state.page):'';
+    $('#pageView').innerHTML=(state.backendError?`<div class="callout warning" role="alert">${esc(state.backendError)}</div>`:'')+iamNotice+cockpitFilter+renderers[state.page]();
     syncNav();content.scrollTop=preserveScroll?scrollTop:0;bindPageEvents();apply();
     const qualitySelect=document.getElementById('scopedQualityAsset');if(qualitySelect)qualitySelect.onchange=()=>{state.visual.assetCode=qualitySelect.value;state.asset=qualitySelect.value;void loadVisualPoints(true);};
   };
@@ -271,7 +250,7 @@
     }
     if(current!==generation)return;
     if(EQUIPMENT.length){
-      if(state.page!=='asset-detail'&&!EQUIPMENT.some(d=>d.code===state.asset))state.asset=EQUIPMENT[0].code;
+      if(!['asset-detail','bom','measurement'].includes(state.page)&&!EQUIPMENT.some(d=>d.code===state.asset))state.asset=EQUIPMENT[0].code;
       for(const name of ['healthFlow','maintenanceProgram','visual'])if(state[name]&&!EQUIPMENT.some(d=>d.code===state[name].assetCode))state[name].assetCode=state.asset;
     }
     if(restored.has(state.page)){
@@ -294,6 +273,8 @@
     if(auth.user)void loadBackendData();
   });
   async function pulse(){
+    // live-read owns the page cadence; do not run a second 5-second statistics poll.
+    if(window.EhmLiveRead?.managesBusinessPolling)return;
     if(!active()||!auth.user||refreshing||flight||document.hidden||!['dashboard','area-map','kpi','reliability','oee','failure-report','maintenance-cost','coverage-report','resource-forecast','energy-health','period-report','sample-workbench'].includes(state.page)||!policy.page(auth,state.page))return;
     if(document.querySelector('#modal.open, #drawer.open, #contextDrawer.open')||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||''))return;
     refreshing=true;const identity=generation;

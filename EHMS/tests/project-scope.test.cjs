@@ -15,11 +15,12 @@ function browser(search='',response={}){
   const document={body:{classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)},dataset:{},appendChild(){}},
     createElement:element,getElementById:id=>elements.get(id),querySelector:()=>host,
     addEventListener(){},dispatchEvent:event=>events.push(event.type)};
-  const location={search,href:'https://health.example.test/ehm/'+search,assign:url=>assigned.push(url)};
-  const window={fetch:async(url,options)=>{requests.push({url,headers:options.headers});return{
-    ok:response.status===undefined||response.status===200,status:response.status||200,headers:{get:()=>null},
+  const location=new URL('/ehm/'+search,response.origin||'https://health.example.test');
+  location.assign=url=>assigned.push(url);
+  const window={fetch:async(url,options)=>{requests.push({url,headers:options.headers});const status=(url.endsWith('/login')?response.loginStatus:response.status)||200;return{
+    ok:status===200,status,headers:{get:()=>null},
     json:async()=>({enabled:true,mode:'iam',user:{username:'test-user',role:'SUPER_ADMIN'},
-      projectIds:['PROJECT_A','PROJECT_B'],projectId:response.projectId||'PROJECT_A'})};}};
+      projectIds:['PROJECT_A','PROJECT_B'],projectId:response.projectId||'PROJECT_A',...response.session})};}};
   const context={window,document,location,URL,URLSearchParams,Headers,CustomEvent:class{constructor(type){this.type=type;}},sessionStorage:{removeItem(){}},setInterval(){}};
   return{context,elements,requests,events,assigned,classes,run(file){vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),context);}};
 }
@@ -70,4 +71,34 @@ test('selecting the already active project does not reload',async()=>{
   const page=browser();page.context.window.EhmAuth={ready:Promise.resolve(),projectId:'PROJECT_A',projectIds:['PROJECT_A']};
   page.run('project-scope.js');await Promise.resolve();page.elements.get('ehmProjectSelect').listeners.change();
   assert.equal(page.assigned.length,0);
+});
+
+test('dedicated local preview reads explicit write capability for login and session refresh',async()=>{
+  const session={mode:'local',user:{username:'preview-admin',role:'SUPER_ADMIN'},capabilities:{write:true}};
+  const page=browser('',{origin:'http://127.0.0.1:18295',status:401,loginStatus:200,session});
+  page.run('auth-session.js');
+  await new Promise(setImmediate);
+  const auth=page.context.window.EhmAuth;
+  assert.equal(auth.user,null);
+  await page.elements.get('ehmLoginForm').onsubmit({preventDefault(){}});
+  assert.equal(auth.readOnly,false);
+  const refreshed=browser('',{origin:'http://127.0.0.1:18295',session});
+  refreshed.run('auth-session.js');await refreshed.context.window.EhmAuth.ready;
+  assert.equal(refreshed.context.window.EhmAuth.readOnly,false);
+});
+
+test('preview capability cannot grant writes to non-admin, IAM or an external/other-port session',async()=>{
+  const admin={mode:'local',user:{role:'SUPER_ADMIN'},capabilities:{write:true}};
+  const variants=[
+    ['http://127.0.0.1:18295',{...admin,user:{role:'USER'}}],
+    ['http://127.0.0.1:18295',{...admin,capabilities:{}}],
+    ['http://127.0.0.1:18295',{...admin,mode:'iam'}],
+    ['http://127.0.0.1:18294',admin],
+    ['https://health.example.test:18295',admin]
+  ];
+  for(const [origin,session] of variants){
+    const page=browser('',{origin,session});page.run('auth-session.js');
+    await page.context.window.EhmAuth.ready;
+    assert.equal(page.context.window.EhmAuth.readOnly,true);
+  }
 });

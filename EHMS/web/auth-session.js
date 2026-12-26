@@ -1,6 +1,12 @@
 // Same-origin HttpOnly session; no password, role or session bearer is stored in localStorage.
 (function(){
   const requestedProject=new URLSearchParams(location.search).get('project')||'';
+  // The dedicated Stage 2 loopback launcher uses the legacy local auth response.
+  // Its explicit write capability is not interchangeable with IAM's verified scope.
+  function stage2LocalSession(data){
+    return data.mode==='local'&&location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.port==='18295';
+  }
+  function stage2LocalCanWrite(data){return data.user?.role==='SUPER_ADMIN'&&data.capabilities?.write===true;}
   function projectDenied(message){auth.lock();document.getElementById('ehmLoginForm').hidden=true;document.getElementById('authScopeTitle').textContent='项目访问受限';document.getElementById('authScopeFailure').hidden=false;document.getElementById('authScopeMessage').textContent=message;return false;}
   let release;const ready=new Promise(resolve=>release=resolve);const nativeFetch=window.fetch.bind(window);
   const auth=window.EhmAuth={ready,enabled:true,mode:'local',user:null,csrf:'',projectIds:[],projectId:requestedProject,permissions:[],readOnly:true,globalRead:false,menuOperations:null,nativeGlobalRead:false,authorizationVersion:'',canWrite:()=>auth.menuOperations==null&&auth.user?.role==='SUPER_ADMIN',
@@ -10,6 +16,7 @@
       try{
         const response=await nativeFetch('/api/ehm/v1/auth/me',{credentials:'same-origin',cache:'no-store',headers:auth.projectId?{'X-Project-Id':auth.projectId}:{}});
         if(!response.ok){
+          if(response.status===401&&window.EhmMobileEntry?.onMobile){auth.lock();window.EhmMobileEntry.authRequired();return false;}
           if(response.status===401&&response.headers.get('X-Platform-Login-Required')==='1'){
             const p=new URLSearchParams(location.search).get('page')||'dashboard';
             location.assign('/sso/start?page='+encodeURIComponent('EHMS:'+(p==='dashboard'?'cockpit':p)));return false;
@@ -21,7 +28,8 @@
         const signature=()=>JSON.stringify([auth.user,auth.permissions,auth.readOnly,auth.menuOperations,auth.authorizationVersion,auth.projectId,auth.dataScope]);
         const before=signature(),data=await response.json();
         auth.enabled=data.enabled!==false;auth.mode=data.mode;auth.user=data.user||null;
-        auth.permissions=Array.isArray(data.permissions)?data.permissions:[];auth.readOnly=data.readOnly!==false;
+        auth.permissions=Array.isArray(data.permissions)?data.permissions:[];
+        auth.readOnly=stage2LocalSession(data)?!stage2LocalCanWrite(data):data.readOnly!==false;
         auth.menuOperations=data.menuOperations&&typeof data.menuOperations==='object'?data.menuOperations:null;
         auth.authorizationVersion=data.authorizationVersion||'';auth.centralAdminLevel=data.centralAdminLevel||'';
         auth.dataScope=data.dataScope&&typeof data.dataScope==='object'?data.dataScope:null;
@@ -60,6 +68,7 @@
     try{
       const username=document.getElementById('authUsername').value.trim(),password=document.getElementById('authPassword').value;
       const result=await auth.request('/login','POST',{username,password});auth.enabled=true;auth.mode=result.mode;auth.user=result.user;auth.csrf=result.csrfToken||'';
+      if(stage2LocalSession(result))auth.readOnly=!stage2LocalCanWrite(result);
       document.getElementById('authPassword').value='';try{sessionStorage.removeItem('ehm-audit-session');}catch{}auth.unlock();
     }catch(failure){error.textContent=failure.message;}
     finally{button.disabled=false;button.textContent='登录系统';}
@@ -67,5 +76,5 @@
   document.getElementById('authScopeBack').onclick=()=>{const target=new URL(location.href);target.searchParams.delete('project');location.assign(target.toString());};
   auth.refresh();
   let refreshing=false;
-  setInterval(async()=>{if(!auth.user||auth.mode!=='iam'||refreshing)return;refreshing=true;try{await auth.refresh();}finally{refreshing=false;}},15000);
+  setInterval(async()=>{if(!auth.user||auth.mode!=='iam'||refreshing||window.EhmMobileEntry?.onMobile&&document.hidden)return;refreshing=true;try{await auth.refresh();}finally{refreshing=false;}},15000);
 })();

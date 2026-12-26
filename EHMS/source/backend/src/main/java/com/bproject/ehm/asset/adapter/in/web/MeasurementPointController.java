@@ -29,6 +29,12 @@ public class MeasurementPointController {
         this.points = points;
     }
 
+    @GetMapping("/measurement-points")
+    public PageResult<MeasurementPointView> catalog(@RequestParam(defaultValue = "0") int page,
+                                          @RequestParam(defaultValue = "50") int size) {
+        return points.catalog(new PageQuery(page, size));
+    }
+
     @GetMapping("/assets/{assetCode}/measurement-points")
     public PageResult<MeasurementPointView> list(@PathVariable String assetCode,
                                                   @RequestParam(defaultValue = "0") int page,

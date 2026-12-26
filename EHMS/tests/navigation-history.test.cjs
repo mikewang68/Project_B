@@ -9,7 +9,7 @@ for(const file of fs.readdirSync(path.join(__dirname,'../web')).filter(name=>nam
   const match=source.match(file==='business-workspace.js'?/const\s+(\w+)\s*=\s*setPage;\s*(setPage\s*=\s*function\([^)]*\)\{[\s\S]*?\n  \};)/:/const\s+(\w+)\s*=\s*setPage;\s*(setPage\s*=\s*function\([^)]*\)\{[\s\S]*?\};)/);
   if(!match)continue;
   test(file+' forwards replace/fromHistory through its navigation adapter',()=>{
-    const calls=[],context={origin:null,identity:()=>'',state:{},schedule(){},setPage:(page,options)=>calls.push({page,options})};
+    const calls=[],context={state:{},canPage:()=>false,fromHistory:()=>null,recover(){},remember(){},schedule(){},status(){},cadence:()=>'',setPage:(page,options)=>calls.push({page,options})};
     for(const name of match[2].matchAll(/\b([A-Z_]+)\.has\(/g))context[name[1]]={has:()=>false};
     vm.runInNewContext('const '+match[1]+'=setPage;'+match[2],context);
     for(const options of [{replace:true},{fromHistory:true}]){

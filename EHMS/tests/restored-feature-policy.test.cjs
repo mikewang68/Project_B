@@ -22,7 +22,9 @@ test('central refresh is observation only and does not change the existing simul
  assert.match(source,/setInterval\(pulse,5000\)/);assert.match(source,/system\/activity/);
  assert.doesNotMatch(source,/system\/simulation\/(start|install|tick|settings)/);
  assert.match(source,/document\.querySelector\('#modal.open, #drawer.open, #contextDrawer.open'\)/);
- assert.match(source,/eventChart\(overview\)/);assert.match(source,/distributionRows\(overview\.healthDistribution\)/);
+ assert.match(source,/EhmCockpit\.dashboard\(state\.summary,state\.visual\.overview\)/);
+ const cockpit=fs.readFileSync(require.resolve('../web/cockpit-ux.js'),'utf8');
+ assert.match(cockpit,/eventChart\(\{\.\.\.overview,dailyEvents:/);assert.match(cockpit,/distributions\(overview\.healthDistribution/);
 });
 
 test('access diagnosis distinguishes a missing central action from a native binding mismatch without granting anything',()=>{

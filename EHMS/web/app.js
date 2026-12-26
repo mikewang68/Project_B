@@ -144,7 +144,8 @@ async function loadBackendData(showMessage=false){
     state.summary=summary;EQUIPMENT=deviceItems.map(mapDevice);ALARMS=alarmItems;WORK_ORDERS=orderItems;state.backendConnected=true;state.backendError='';
     const status=$('#runtimeStatus');if(status){status.classList.add('connected');status.innerHTML='<span></span>服务器后端已连接';}
     if(typeof refreshAssistantStatus==='function')refreshAssistantStatus();
-    renderPage();
+    if(['bom','measurement'].includes(state.page)&&typeof loadStructureData==='function')await loadStructureData();
+    else renderPage();
     if(showMessage)toast('设备、告警和工单数据已刷新。');
   }catch(error){
     if(!current())return;
@@ -201,7 +202,20 @@ function syncPageUrl(page,replace=false){
   const url=new URL(location.href);url.searchParams.delete('navPageKey');url.searchParams.set('page',page);
   if(page==='asset-detail'){url.searchParams.set('asset',state.asset);url.searchParams.set('tab',state.assetTab||'prediction');}
   else {url.searchParams.delete('asset');url.searchParams.delete('tab');}
-  history[replace?'replaceState':'pushState']({...history.state,ehmPage:page},'',url.pathname+url.search+url.hash);
+  url.searchParams.delete('component');
+  for(const key of ['pointType','pointQuery','pointPage'])url.searchParams.delete(key);
+  if(page==='measurement'&&state.structure&&!state.structure.assetCode){
+    const {pointType,pointQuery,pointPage}=state.structure;
+    if(pointType)url.searchParams.set('pointType',pointType);
+    if(pointQuery)url.searchParams.set('pointQuery',pointQuery);
+    if(pointPage>1)url.searchParams.set('pointPage',pointPage);
+  }
+  if(['bom','measurement'].includes(page)){
+    if(state.structure?.assetCode)url.searchParams.set('asset',state.structure.assetCode);
+    if(page==='measurement'&&state.structure?.componentCode)url.searchParams.set('component',state.structure.componentCode);
+  }
+  const nav=window.EhmBusinessNavigation;
+  history[replace?'replaceState':'pushState']({...history.state,ehmPage:page,...nav?.historyFields(page,replace)},'',url.pathname+url.search+url.hash);
 }
 function setPage(page,options={}){
   if(!menuInfo(page)&&page!=='asset-detail'){
@@ -210,8 +224,18 @@ function setPage(page,options={}){
   }
   state.page=page;if(!options.fromHistory)syncPageUrl(page,Boolean(options.replace));renderPage();return true;
 }
-function restoreAssetRoute(){const q=new URLSearchParams(location.search);if(q.get('page')==='asset-detail'){state.asset=q.get('asset')||'';state.assetTab=['prediction','components','docs','maintenance','history'].includes(q.get('tab'))?q.get('tab'):'prediction';}}
-window.addEventListener('popstate',()=>{restoreAssetRoute();setPage(pageFromLocation(),{fromHistory:true});});
+function restoreAssetRoute(){
+  const q=new URLSearchParams(location.search),page=q.get('page');
+  if(page==='asset-detail'){state.asset=q.get('asset')||'';state.assetTab=['prediction','components','docs','maintenance','history'].includes(q.get('tab'))?q.get('tab'):'prediction';}
+  if(['bom','measurement'].includes(page)&&state.structure){
+    state.asset=state.structure.assetCode=q.get('asset')||'';
+    state.structure.componentCode=page==='measurement'?q.get('component')||'':'';
+    state.structure.pointType=q.get('pointType')||'';
+    state.structure.pointQuery=q.get('pointQuery')||'';
+    state.structure.pointPage=Math.max(1,parseInt(q.get('pointPage'),10)||1);
+  }
+}
+window.addEventListener('popstate',()=>{window.EhmBusinessNavigation?.beforePop();restoreAssetRoute();setPage(pageFromLocation(),{fromHistory:true});});
 window.addEventListener('load',()=>{restoreAssetRoute();setPage(pageFromLocation(),{replace:true});});
 function syncNav(){
   let active=state.page==='asset-detail'?'fleet':state.page;
@@ -461,7 +485,10 @@ function renderPage(){
 }
 
 function bindPageEvents(){
-  $$('[data-goto]','#pageView').forEach(b=>b.addEventListener('click',()=>setPage(b.dataset.goto)));
+  $$('[data-goto]','#pageView').forEach(b=>b.addEventListener('click',()=>{
+    const fromDevice=b.dataset.goto==='measurement'&&['bom','asset-detail'].includes(state.page);
+    setPage(b.dataset.goto,fromDevice?{assetCode:state.asset}:{});
+  }));
   $$('[data-action]','#pageView').forEach(b=>b.addEventListener('click',handleAction));
   $$('.alarm-selector','#pageView').forEach(input=>input.addEventListener('change',()=>{
     if(input.checked)state.selectedAlarmNos.add(input.dataset.alarmNo);else state.selectedAlarmNos.delete(input.dataset.alarmNo);
@@ -605,7 +632,11 @@ function init(){
   renderNav();renderPage();loadBackendData();
   $$('.nav-parent').forEach(b=>b.onclick=()=>b.closest('.nav-group').classList.toggle('open'));
   $$('.nav-child').forEach(b=>b.onclick=()=>setPage(b.dataset.page));
-  document.body.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if(g&&!g.closest('#pageView'))setPage(g.dataset.goto);});
+  // The page-level handler may already have replaced its DOM before the click bubbles here.
+  document.body.addEventListener('click',e=>{
+    const g=e.target.closest('[data-goto]');
+    if(g&&!e.composedPath().includes($('#pageView')))setPage(g.dataset.goto);
+  });
   $('#sidebarToggle').onclick=()=>document.body.classList.toggle('sidebar-collapsed');
   $('#drawerClose').onclick=closeDrawer;$('#backdrop').onclick=closeDrawer;$('#modalClose').onclick=closeModal;
   $('#stackEntry').onclick=openStack;$('#runtimeStatus').onclick=openStack;

@@ -27,6 +27,17 @@ public class MongoComponentRepositoryAdapter implements ComponentRepository {
     }
 
     @Override
+    public PageResult<Component> catalog(PageQuery page) {
+        List<String> devices = template.findDistinct(Query.query(Criteria.where("archived").ne(true)),
+                "_id", AssetDocument.class, String.class);
+        Criteria active = Criteria.where("assetCode").in(devices).and("archived").ne(true);
+        long total = template.count(Query.query(active), ComponentDocument.class);
+        Query query = Query.query(active).with(PageRequest.of(page.page(), page.size(), Sort.by("assetCode", "_id")));
+        return PageResult.of(template.find(query, ComponentDocument.class).stream()
+                .map(ComponentDocument::toDomain).toList(), page, total);
+    }
+
+    @Override
     public PageResult<Component> findActiveByAssetCode(String assetCode, PageQuery page, String keyword) {
         List<Criteria> filters = new ArrayList<>();
         filters.add(Criteria.where("assetCode").is(assetCode));

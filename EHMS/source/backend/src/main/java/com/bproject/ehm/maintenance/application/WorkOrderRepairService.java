@@ -19,6 +19,7 @@ public class WorkOrderRepairService {
     private final OpenGaussJsonStore store;
     private final WorkOrderRepository orders;
     private final MaintenanceCaseRepository cases;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.bproject.ehm.asset.localcatalog.CatalogSimulation catalog;
     private final MeasurementPointRepository points;
     public WorkOrderRepairService(OpenGaussJsonStore store,WorkOrderRepository orders,MaintenanceCaseRepository cases,MeasurementPointRepository points){
         this.store=store;this.orders=orders;this.cases=cases;this.points=points;
@@ -66,7 +67,7 @@ public class WorkOrderRepairService {
             throw new DomainConflictException("本维修轮次所有必测项的最新结果须全部通过");
     }
     private void point(WorkOrder order,String code,String unit){var p=points.findByCode(code).orElseThrow(()->new ValidationException("未登记的复测测点"));
-        if(p.archived()||!p.enabled()||!p.assetCode().equals(order.deviceCode()))throw new ValidationException("测点必须属于该设备且启用");
+        if(p.archived()||(!p.enabled()&&(catalog==null||!catalog.permitsRetest(order.orderNo(),p)))||!p.assetCode().equals(order.deviceCode()))throw new ValidationException("测点必须属于该设备且启用");
         if(unit!=null&&!Objects.equals(unit,p.unit()))throw new ValidationException("复测单位与测点登记不一致");}
     private Repair save(Repair r){return store.save("work-order-repair",r.orderNo(),r);}
     private static String required(String v,String name){if(v==null||v.isBlank())throw new ValidationException(name+"不能为空");return v.trim();}

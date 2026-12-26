@@ -28,6 +28,7 @@ import java.util.List;
 
 @Service
 public class CaseFlowApplicationService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.bproject.ehm.asset.localcatalog.CatalogSimulation catalog;
     private final MaintenanceCaseRepository cases;
     private final AlarmRepository alarms;
     private final WorkOrderRepository workOrders;
@@ -129,7 +130,7 @@ public class CaseFlowApplicationService {
             if(measurementPoints!=null){
                 var point=measurementPoints.findByCode(com.bproject.ehm.asset.domain.model.MeasurementPoint.normalizeCode(pointCode))
                     .orElseThrow(()->new ValidationException("复测测点未登记"));
-                if(point.archived()||!point.enabled()||!point.assetCode().equals(order.deviceCode()))
+                if(point.archived()||(!point.enabled()&&(catalog==null||!catalog.permitsRetest(current.alarmNo(),point)))||!point.assetCode().equals(order.deviceCode()))
                     throw new ValidationException("复测测点必须属于该工单设备且处于启用状态");
                 if(!java.util.Objects.equals(point.unit(),unit))throw new ValidationException("复测单位与测点配置不一致");
                 var plan=current.evidence().stream().filter(e->e.type().equals("RETEST_PLAN")).reduce((a,b)->b);
@@ -150,7 +151,7 @@ public class CaseFlowApplicationService {
         if(codes==null||codes.isEmpty()||codes.size()>100)throw new ValidationException("请选择1至100个必测测点");
         var selected=codes.stream().map(com.bproject.ehm.asset.domain.model.MeasurementPoint::normalizeCode).distinct().toList();
         for(String code:selected){var p=measurementPoints.findByCode(code).orElseThrow(()->new ValidationException("复测测点未登记"));
-            if(p.archived()||!p.enabled()||!p.assetCode().equals(current.deviceCode()))throw new ValidationException("复测计划包含其他设备或未启用测点");}
+            if(p.archived()||(!p.enabled()&&(catalog==null||!catalog.permitsRetest(current.alarmNo(),p)))||!p.assetCode().equals(current.deviceCode()))throw new ValidationException("复测计划包含其他设备或未启用测点");}
         var now=clock.instant();return CaseFlowView.from(cases.save(current.appendEvidence(new EvidenceItem("RETEST_PLAN",
             "必测测点计划；制定人："+operator,String.join(",",selected),orderNo,now),now)));
     }

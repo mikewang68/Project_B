@@ -20,7 +20,8 @@ class RestoredFeaturePermissionsTest {
                 new String[]{"GET","/api/ehm/v1/devices/D/health-summary"},new String[]{"GET","/api/ehm/v1/work-orders/W/repair"},
                 new String[]{"POST","/api/ehm/v1/work-orders/W/repair/close"},new String[]{"POST","/api/ehm/v1/work-orders/W/case/retest-plan"},
                 new String[]{"POST","/api/ehm/v1/devices/D/maintenance-reminders/scan"},new String[]{"POST","/api/ehm/v1/maintenance-reminders/R/complete"},
-                new String[]{"POST","/api/ehm/v1/alarms/A/case/evidence-windows"},new String[]{"POST","/api/ehm/v1/alarms/A/case/diagnoses/I/revisions"})){
+                new String[]{"POST","/api/ehm/v1/alarms/A/case/evidence-windows"},new String[]{"POST","/api/ehm/v1/alarms/A/case/diagnoses/I/revisions"},
+                new String[]{"POST","/api/ehm/v1/alarms/A/case/ai-analysis"})){
             var rule=EhmFeatureRoutes.resolve(request[0],request[1]);assertNotNull(rule);
             var c=context("U","REGION_A",false,Map.of("EHMS:"+rule.menus().get(0),Set.of(rule.action())));
             assertTrue(EhmCentralScope.permits(c,request[0],request[1]),request[1]);
@@ -44,5 +45,14 @@ class RestoredFeaturePermissionsTest {
         var a=new EhmSsoSessions.Actor("U","operator","USER","S",false,Set.of("PROJECT_B"),Set.of(),false,c);
         assertFalse(EhmBusinessPermissions.permits(a,"POST","/api/ehm/v1/assistant/chat"));
         assertFalse(EhmBusinessPermissions.permits(a,"GET","/api/ehm/v1/assistant/models"));
+    }
+    @Test void caseAiRequiresCaseEditorRatherThanGeneralChatOrAlarmAction(){
+        String route="/api/ehm/v1/alarms/A/case/ai-analysis";
+        var c=context("U","REGION_A",false,Map.of("EHMS:rootcause",Set.of("EDIT")));
+        var edit=new EhmSsoSessions.Actor("U","operator","USER","S",false,Set.of("PROJECT_B"),Set.of("ehealth:alert:rca:edit"),false,c);
+        var chat=new EhmSsoSessions.Actor("U","operator","USER","S",false,Set.of("PROJECT_B"),Set.of("ehealth:wb:assistant:view","ehealth:alert:center:execute"),false,c);
+        assertTrue(EhmBusinessPermissions.permits(edit,"POST",route));
+        assertFalse(EhmBusinessPermissions.permits(chat,"POST",route));
+        assertFalse(EhmBusinessPermissions.permits(edit,"GET",route));
     }
 }

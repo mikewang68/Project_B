@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface MeasurementPointRepository {
+    PageResult<MeasurementPoint> catalog(PageQuery page);
+
     PageResult<MeasurementPoint> findActiveByAssetCode(String assetCode, PageQuery page, String keyword);
 
     List<MeasurementPoint> findActiveByCodes(Collection<String> codes);

@@ -11,6 +11,12 @@ config/.lab-model-api-key*
 config/.deepseek-api-key*
 config/.ehm-ai-*
 config/*.local.*
+.local/
+*.mv.db
+*.trace.db
+*.password
+*.private.json
+catalog-readonly-export.tsv
 
 # Credentials and certificates
 *.key

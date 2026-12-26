@@ -18,20 +18,21 @@ lineChart=function(primary=[],secondary=[],opts={}){
   const lower=opts.min??Math.min(0,...all),upper=opts.max??Math.max(...all,opts.threshold??0)*1.1;
   const span=upper-lower||1,count=Math.max(primary.length,secondary.length);
   const times=(opts.times||[]).map(t=>new Date(t).getTime());
-  const first=times[0],last=times[times.length-1];
+  const first=opts.domainFrom?new Date(opts.domainFrom).getTime():times[0],last=opts.domainTo?new Date(opts.domainTo).getTime():times[times.length-1];
   const x=i=>left+(w-left-right)*(Number.isFinite(first)&&last>first?(times[i]-first)/(last-first):count>1?i/(count-1):0.5);
   const y=v=>h-bottom-(v-lower)/span*(h-top-bottom);
   const fmt=v=>Math.abs(v)>=1000?v.toFixed(0):Number(v.toFixed(2)).toString();
   const path=values=>{let open=false;return values.map((v,i)=>{if(!valid(v)){open=false;return '';}const cmd=open?'L':'M';open=true;return `${cmd}${x(i)},${y(v)}`;}).join(' ');};
   const dots=(values,name,color)=>values.map((v,i)=>valid(v)?`<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${color}" tabindex="0"><title>${esc(name)}：${fmt(v)} ${esc(opts.unit||'')}；${esc(opts.labels?.[i]||visualDate(opts.times?.[i]))}</title></circle>`:'').join('');
   const indexes=[...new Set([0,Math.floor((count-1)/2),count-1])];
+  const axis=opts.domainFrom&&opts.domainTo?[0,.5,1].map(r=>({at:left+(w-left-right)*r,label:visualDate(new Date(first+(last-first)*r).toISOString()),anchor:r===0?'start':r===1?'end':'middle'})):indexes.map(i=>({at:x(i),label:opts.labels?.[i]||'',anchor:i===0?'start':i===count-1?'end':'middle'}));
   return `<div class="live-chart"><div class="chart-meta"><span>${esc(opts.caption||'数据库记录')} · ${count}条</span><span>单位：${esc(opts.unit||'项')} · 鼠标停留/键盘聚焦显示数值</span></div>
     <svg class="svg-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(opts.caption||'数据库趋势图')}">
     ${[0,1,2,3,4].map(i=>{const v=lower+span*i/4;return `<line class="chart-grid" x1="${left}" y1="${y(v)}" x2="${w-right}" y2="${y(v)}"/><text class="chart-label" x="4" y="${y(v)+4}">${fmt(v)}</text>`;}).join('')}
     ${opts.threshold!=null?`<line class="threshold" x1="${left}" y1="${y(opts.threshold)}" x2="${w-right}" y2="${y(opts.threshold)}"><title>配置上限 ${opts.threshold}</title></line>`:''}
     <path class="chart-line" fill="none" d="${path(primary)}"/><path class="chart-line secondary" fill="none" d="${path(secondary)}"/>
     ${dots(primary,opts.name||'数值','#2a65c6')}${dots(secondary,opts.secondaryName||'第二序列','#dc8b36')}
-    ${indexes.map(i=>`<text class="chart-label" text-anchor="${i===0?'start':i===count-1?'end':'middle'}" x="${x(i)}" y="${h-10}">${esc(opts.labels?.[i]||'')}</text>`).join('')}
+    ${axis.map(t=>`<text class="chart-label" text-anchor="${t.anchor}" x="${t.at}" y="${h-10}">${esc(t.label)}</text>`).join('')}
     </svg></div>`;
 };
 
@@ -56,9 +57,18 @@ async function loadVisualPoints(showMessage=false){
     &&(!['fleet','asset-tree','asset-profile'].some(page=>window.EhmCentralPolicy.page(window.EhmAuth,page))||!window.EhmCentralPolicy.page(window.EhmAuth,'data-quality')))return;
   const v=state.visual,asset=visualAsset();if(!asset)return;
   v.assetCode=asset.code;const seq=++v.pointSeq;++v.sampleSeq;v.pointsLoading=true;v.samplesLoading=false;v.pointError='';v.telemetryError='';v.samples=[];v.points=[];v.quality=null;renderPage();
-  const results=await Promise.allSettled([apiList(`/data-quality/points?assetCode=${encodeURIComponent(asset.code)}`),apiRequest(`/data-quality/summary?assetCode=${encodeURIComponent(asset.code)}`)]);
+  const sim=['diagnosis','realtime'].includes(state.page)?globalThis.catalogReadings?.(asset.code):null;
+  const results=await Promise.allSettled([apiList(`/data-quality/points?assetCode=${encodeURIComponent(asset.code)}`),apiRequest(`/data-quality/summary?assetCode=${encodeURIComponent(asset.code)}`),sim]);
   if(seq!==v.pointSeq)return;
   v.points=results[0].status==='fulfilled'?results[0].value:[];v.quality=results[1].status==='fulfilled'?results[1].value:null;
+  v.preview=results[2]?.value;
+  if(v.preview){
+    v.points=globalThis.catalogOverlay(v.points,asset.code,v.preview);
+    if(!v.points.some(p=>p.pointCode===v.pointCode)){
+      v.pointCode=v.points.find(p=>p.catalogSim&&p.pointCode.endsWith('-SILO-LEVEL'))?.pointCode
+        ||v.points.find(p=>p.catalogSim&&!['状态'].includes(p.unit))?.pointCode||'';
+    }
+  }
   v.pointError=results.filter(r=>r.status==='rejected').map(r=>r.reason.message).join('；');v.pointsLoading=false;
   if(!v.points.some(p=>p.pointCode===v.pointCode))v.pointCode=v.points[0]?.pointCode||'';
   renderPage();if(showMessage&&!v.pointError)toast(`${asset.code}测点与数据质量已刷新。`);
@@ -68,14 +78,18 @@ async function loadVisualSamples(showMessage=false){
   if(typeof window!=='undefined'&&window.EhmCentralPolicy?.enabled(window.EhmAuth)
     &&!['realtime','diagnosis'].some(page=>window.EhmCentralPolicy.page(window.EhmAuth,page)))return;
   const v=state.visual;if(!v.pointCode)return;
-  const seq=++v.sampleSeq,point=v.points.find(p=>p.pointCode===v.pointCode);v.samplesLoading=true;v.telemetryError='';v.samples=[];renderPage();
+  const seq=++v.sampleSeq,point=v.points.find(p=>p.pointCode===v.pointCode);v.samplesLoading=true;v.telemetryError='';v.samples=[];v.loadedQuery=null;renderPage();
   // Historical range is explicitly anchored to the latest stored source time, not relabelled as current.
   const to=v.hours==='custom'?new Date(v.customTo):v.hours==='stored'&&point?.sourceTimestamp?new Date(new Date(point.sourceTimestamp).getTime()+1000):new Date();
   const hours=v.hours==='stored'?24:Number(v.hours),from=v.hours==='custom'?new Date(v.customFrom):new Date(to.getTime()-hours*3600000);
   if(!Number.isFinite(from.getTime())||!Number.isFinite(to.getTime())||from>=to||to-from>90*86400000){v.samplesLoading=false;v.telemetryError='起止时间须有效、起点早于终点，且单次不超过90天';renderPage();return;}
   v.rangeFrom=from.toISOString();v.rangeTo=to.toISOString();
-  try{const samples=await apiRequest(`/telemetry/points/${encodeURIComponent(v.pointCode)}/samples?from=${encodeURIComponent(v.rangeFrom)}&to=${encodeURIComponent(v.rangeTo)}&limit=2000`);
-    if(seq!==v.sampleSeq)return;v.samples=Array.isArray(samples)?samples:[];
+  const stream=point?.catalogSim?'catalog-samples':'samples';
+  try{const samples=await apiRequest(`/telemetry/points/${encodeURIComponent(v.pointCode)}/${stream}?from=${encodeURIComponent(v.rangeFrom)}&to=${encodeURIComponent(v.rangeTo)}&limit=2000`);
+    if(seq!==v.sampleSeq)return;
+    if(!Array.isArray(samples))throw Error('历史接口返回格式错误，未沿用旧图表');
+    if(samples.some(s=>!s||!Number.isFinite(new Date(s.sourceTimestamp).getTime())||new Date(s.sourceTimestamp)<from||new Date(s.sourceTimestamp)>to||(s.pointCode&&s.pointCode!==v.pointCode)))throw Error('历史接口返回了不属于本测点或查询时间窗的记录，已停止绘图');
+    v.samples=samples;v.loadedQuery={pointCode:v.pointCode,from:v.rangeFrom,to:v.rangeTo,readAt:new Date().toISOString(),count:samples.length};
     if(showMessage)toast(`已读取${v.samples.length}条${telemetrySource(v.pointCode)}记录。`);
   }catch(error){if(seq!==v.sampleSeq)return;v.telemetryError=error.message;}
   finally{if(seq===v.sampleSeq){v.samplesLoading=false;renderPage();}}
@@ -98,29 +112,32 @@ function visualOverviewBody(){
 renderDashboard=function(){return `<div class="page">${pageHead('综合驾驶舱','图表来自数据库；数据不足时明确留空，不伪造健康变化趋势。',`${visualDays()}${button('刷新统计','reloadVisual')}${gotoButton('查看台账','fleet')}`)}${visualOverviewBody()}</div>`;};
 
 function visualControls(){const v=state.visual;return `<select id="visualAsset" class="control" aria-label="监测设备">${EQUIPMENT.map(e=>`<option value="${esc(e.code)}" ${e.code===v.assetCode?'selected':''}>${esc(e.code+' · '+e.name)}</option>`).join('')}</select>${button('刷新测点','reloadVisualPoints')}`;}
-function telemetrySource(point=state.visual.pointCode){return String(point).startsWith('SAMPLE-LIVE-')?'虚拟样本库（独立标记）':String(point).startsWith('MQ-SIM-')?'公共提交事件库（MQ模拟）':'openGemini';}
+function telemetrySource(point=state.visual.pointCode){if(state.visual.points?.some(p=>p.pointCode===point&&p.catalogSim))return '本地模拟库（非现场数据）';return String(point).startsWith('SAMPLE-LIVE-')?'虚拟样本库（独立标记）':String(point).startsWith('MQ-SIM-')?'公共提交事件库（MQ模拟）':'openGemini';}
 function telemetryChart(){
   const v=state.visual,p=v.points.find(p=>p.pointCode===v.pointCode);
   if(v.samplesLoading)return visualEmpty('读取时序历史…',`正在查询${telemetrySource()}，当前图表不会混用旧测点记录。`);
   if(v.telemetryError)return visualError(v.telemetryError,'reloadVisualSamples');
   if(!p)return visualEmpty('未选择测点','请先选择已登记测点。');
   const samples=v.samples.filter(s=>s.sourceTimestamp).sort((a,b)=>new Date(a.sourceTimestamp)-new Date(b.sourceTimestamp));
-  if(!samples.length)return visualEmpty('此时间范围没有时序样本','质量快照与时序历史是不同数据源；旧快照不代表历史已入库。可切换“最近入库时间附近”或手动录入一条明确标注的演示样本。');
+  const query=v.loadedQuery;
+  const windowNote=query?`<div class="notice-bar"><strong>本次数据库查询</strong><span>测点 ${esc(query.pointCode)} · ${visualDate(query.from)} 至 ${visualDate(query.to)} · 返回 ${samples.length} 条</span><span class="mini-badge">读取于 ${visualDate(query.readAt)}</span></div>`:'';
+  if(!samples.length)return windowNote+visualEmpty('此时间范围没有时序样本','所选范围内未查到数据库样本，不使用最近24小时或快照替代。请核对设备、测点和起止时间。');
   const sameUnit=s=>typeof s.unit==='string'&&s.unit===p.unit;
   const usable=s=>Number.isFinite(s.value)&&sameUnit(s)&&['GOOD','SYNTHETIC_GOOD'].includes(s.quality);
-  return `${lineChart(samples.map(s=>usable(s)?s.value:null),samples.map(s=>Number.isFinite(s.value)&&sameUnit(s)&&!usable(s)?s.value:null),{live:true,times:samples.map(s=>s.sourceTimestamp),labels:samples.map(s=>visualDate(s.sourceTimestamp)),unit:p.unit,threshold:p.upperLimit,name:p.name,secondaryName:'质量异常原值（不参与正常趋势）',caption:telemetrySource()+'实际保存的样本'})}<p class="muted">GOOD ${samples.filter(s=>s.quality==='GOOD').length} / ${samples.length}；缺值、BAD、STALE处正常曲线断开；橙色为同单位异常质量原值。单位缺失或不一致的值不绘入此坐标轴。虚拟样本独立标记，不计作现场GOOD。最多2000条，达到上限时不是完整范围。</p><details><summary>样本明细与来源时间（${samples.length}条）</summary><div class="table-wrap"><table class="data-table"><thead><tr><th>源时间</th><th>接收时间</th><th>值</th><th>质量</th></tr></thead><tbody>${samples.map(s=>`<tr><td>${visualDate(s.sourceTimestamp)}</td><td>${visualDate(s.receivedAt)}</td><td>${s.value??'缺失'} ${esc(s.unit||'单位未提供')}</td><td>${esc(s.quality||'UNKNOWN')}${sameUnit(s)?'':' · 单位待核对'}</td></tr>`).join('')}</tbody></table></div></details>`;
+  return `${windowNote}<p class="muted">实际返回样本时间：${visualDate(samples[0].sourceTimestamp)} 至 ${visualDate(samples.at(-1).sourceTimestamp)}。横轴使用所选查询范围，无记录的时段留空，不补造历史。${samples.length>=2000?'本次达到2000条上限，请缩短时间窗查询，不能视为完整历史。':''}</p>${lineChart(samples.map(s=>usable(s)?s.value:null),samples.map(s=>Number.isFinite(s.value)&&sameUnit(s)&&!usable(s)?s.value:null),{live:true,domainFrom:query?.from,domainTo:query?.to,times:samples.map(s=>s.sourceTimestamp),labels:samples.map(s=>visualDate(s.sourceTimestamp)),unit:p.unit,threshold:p.upperLimit,name:p.name,secondaryName:'质量异常原值（不参与正常趋势）',caption:telemetrySource()+'实际保存的样本'})}<p class="muted">GOOD ${samples.filter(s=>s.quality==='GOOD').length} / ${samples.length}；缺值、BAD、STALE处正常曲线断开；橙色为同单位异常质量原值。单位缺失或不一致的值不绘入此坐标轴。虚拟样本独立标记，不计作现场GOOD。最多2000条，达到上限时不是完整范围。</p><details><summary>样本明细与来源时间（${samples.length}条）</summary><div class="table-wrap"><table class="data-table"><thead><tr><th>源时间</th><th>接收时间</th><th>值</th><th>质量</th></tr></thead><tbody>${samples.map(s=>`<tr><td>${visualDate(s.sourceTimestamp)}</td><td>${visualDate(s.receivedAt)}</td><td>${s.value??'缺失'} ${esc(s.unit||'单位未提供')}</td><td>${esc(s.quality||'UNKNOWN')}${s.eventId?.startsWith('CATALOG-INITIAL-')?' · 初始模拟':s.eventId?.startsWith('CATALOG-BACKFILL-')?' · 停机补算':s.eventId?.startsWith('CATALOG-LIVE-')?' · 定时模拟':''}${sameUnit(s)?'':' · 单位待核对'}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
 function visualMonitorBody(){
   const v=state.visual;
   if(v.pointsLoading)return panel('正在读取测点',visualEmpty('加载中','正在读取质量快照及当前新鲜度…'));
   if(v.pointError)return panel('测点读取异常',visualError(v.pointError,'reloadVisualPoints'));
   const q=v.quality;
-  const pointRows=v.points.map(p=>`<tr><td><button class="table-action" data-action="selectVisualPoint" data-id="${esc(p.pointCode)}">${esc(p.pointCode)}</button><small>${esc(p.name)}</small></td><td>${p.lastValue??'—'} ${esc(p.unit)}</td><td>${tag(p.qualityLabel,p.qualityStatus==='GOOD'?'good':'warn')}</td><td>${visualDate(p.sourceTimestamp)}</td><td>${esc(p.message)}</td><td><button class="table-action" data-action="visualSample" data-id="${esc(p.pointCode)}">录入演示样本</button></td></tr>`).join('');
-  return `${q?visualNotice('测点质量快照',q.assessedAt,`启用${q.enabledPoints}点，当前有效${q.goodPoints}点，断流/过期${q.missingPoints}点；${q.assessmentMessage}`):''}
+  const pointRows=v.points.map(p=>`<tr><td><button class="table-action" data-action="selectVisualPoint" data-id="${esc(p.pointCode)}">${esc(p.pointCode)}</button><small>${esc(p.name)}</small></td><td>${p.lastValue??'—'} ${esc(p.unit)}</td><td>${tag(p.qualityLabel,p.qualityStatus==='GOOD'?'good':'warn')}</td><td>${visualDate(p.sourceTimestamp)}</td><td>${esc(p.message)}</td><td>${p.catalogSim?'自动模拟':`<button class="table-action" data-action="visualSample" data-id="${esc(p.pointCode)}">录入演示样本</button>`}</td></tr>`).join('');
+  const simulation=v.points.some(p=>p.catalogSim)?`<div class="notice-bar"><strong>运行模拟 · 非现场数据</strong><span>全场 ${v.preview.devices} 台 / ${v.preview.points} 点 · 当前值每分钟更新，历史每 15 分钟保存。首次模拟和停机补算均不计入现场质量。${v.preview.skippedSlots?' 超出补算窗口，已跳过 '+v.preview.skippedSlots+' 个时段。':''}</span></div>`:'';
+  return `${simulation}${q?visualNotice('测点质量快照',q.assessedAt,`启用${q.enabledPoints}点，当前有效${q.goodPoints}点，断流/过期${q.missingPoints}点；${q.assessmentMessage}`):''}
   <section class="panel"><div class="panel-head"><h2>测点历史</h2><div class="filters"><select id="visualPoint" class="control" aria-label="历史测点">${v.points.map(p=>`<option value="${esc(p.pointCode)}" ${p.pointCode===v.pointCode?'selected':''}>${esc(p.name)} (${esc(p.unit)})</option>`).join('')}</select><select id="visualHours" class="control" aria-label="历史时间范围">${[[1,'最近1小时'],[24,'最近24小时'],[168,'最近7天'],[720,'最近30天'],['stored','最近入库时间附近（历史）']].map(([n,label])=>`<option value="${n}" ${String(n)===String(v.hours)?'selected':''}>${label}</option>`).join('')}</select>${button('查询历史','reloadVisualSamples')}${button('导出样本CSV','exportTelemetry')}</div></div><div class="panel-body">${telemetryChart()}</div></section>
   <section class="panel mt-12"><div class="panel-head"><h2>当前保存的测点快照</h2>${gotoButton('管理测点与质量','data-quality')}</div><div class="table-wrap"><table class="data-table"><thead><tr><th>测点</th><th>最后值</th><th>当前质量</th><th>源时间</th><th>判定原因</th><th>操作</th></tr></thead><tbody>${pointRows||'<tr><td colspan="6">设备尚未登记测点，请先在测点管理中新建。</td></tr>'}</tbody></table></div></section>`;
 }
-function renderVisualMonitor(){return `<div class="page">${pageHead(state.page==='diagnosis'?'诊断分析工作台':'实时监测与时序历史','按设备、测点和时间范围查看数据库样本；没有现场接入时不会标为实时。',visualControls())}${visualMonitorBody()}${state.page==='diagnosis'?panel('诊断能力边界',`<p>当前可核查数值趋势、配置量程与样本质量。FFT、包络谱和阶次分析需要高频原始波形及转速信号，尚未接入，不展示虚构频谱。</p><div class="inline-actions">${gotoButton('查看告警证据与诊断记录','evidence')}${gotoButton('咨询AI设备助手','ai-assistant')}</div>`):''}</div>`;}
+function renderVisualMonitor(){return `<div class="page">${pageHead(state.page==='diagnosis'?'诊断分析工作台':'实时监测与时序历史','按设备、测点和时间范围查看数据库样本；没有现场接入时不会标为实时。',visualControls())}${visualMonitorBody()}${state.page==='diagnosis'?panel('诊断能力边界',`<p>当前可核查数值趋势、配置量程与样本质量。FFT、包络谱和阶次分析需要高频原始波形及转速信号，尚未接入，不展示虚构频谱。</p><div class="inline-actions">${gotoButton('查看告警证据与诊断记录','evidence')}</div>`):''}</div>`;}
 renderDiagnosis=renderVisualMonitor;
 
 function reportCaveat(page){return ({reliability:'MTBF / MTTR需要故障起止和累计运行时长；当前告警数不等同故障次数，不计算伪指标。',oee:'OEE需要计划生产时间、实际运行时间、产量和合格率；尚未获得这些数据，当前不能计算OEE。','maintenance-cost':'费用和工时明细尚未完成接入，工单数量不能代替金额。','coverage-report':'设备接入状态为台账登记字段；实际有效测点覆盖请进入数据质量页按设备核查。','resource-forecast':'只统计已登记的待办工单；没有完整维修工时和班组容量，不做虚构资源预测。','energy-health':'没有同时间窗的能耗、负载和健康特征序列，不能生成相关性或因果结论。'})[page]||'报表按实际业务记录统计；现场业务口径仍需确认。';}
@@ -197,7 +214,7 @@ bindPageEvents=function(){baseVisualBind();const select=(id,fn)=>{const el=$(id)
   select('#visualDays',value=>{state.visual.days=Number(value);loadVisualOverview();});
   select('#visualAsset',value=>{state.visual.assetCode=value;state.asset=value;loadVisualPoints();});
   select('#visualPoint',value=>{state.visual.pointCode=value;loadVisualSamples();});
-  select('#visualHours',value=>{state.visual.hours=value==='stored'?value:Number(value);loadVisualSamples();});
+  select('#visualHours',value=>{state.visual.hours=['stored','custom'].includes(value)?value:Number(value);loadVisualSamples();});
   select('#deviceHealthBand',value=>{state.crud.healthBand=value;state.crud.page=1;renderPage();});
   applyVisualColumns();
   const replay=$('[data-action="runHealthAssessment"]');if(replay&&(!state.healthFlow.quality?.healthAssessmentAllowed||state.healthFlow.loading||state.healthFlow.running)){replay.disabled=true;replay.title='当前数据质量未满足实时评估条件或正在处理；可以使用历史回放核验规则';}

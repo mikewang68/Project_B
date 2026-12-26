@@ -4,7 +4,8 @@ const {chromium}=require('playwright');
 const policy=require('../web/central-scope-policy.js');
 test('central UI restores charts and real feature renderers without probing global simulator', {timeout:90000},async()=>{
  const web=path.resolve(process.env.EHM_TEST_WEB||path.resolve(__dirname,'../web')),now=new Date().toISOString(),errors=[],requests=[],unhandled=[];
- const menus=Object.fromEntries(Object.values(policy.menus).map(([menu])=>[menu,['VIEW','ADD','EDIT','DELETE','CONFIRM']]));
+ const menus=Object.fromEntries(Object.values(policy.menus).map(([menu])=>[menu,['VIEW','ADD','EDIT','DELETE','CONFIRM','EXPORT']]));
+ const historyQueries=[];
  const device={code:'SAMPLE-LIVE-TEST',name:'[虚拟]界面测试设备',type:'virtual',area:'TEST_A',condition:'运行',health:78,
   risk:'关注',riskClass:'warn',quality:100,ready:'虚拟运行',alarm:'虚拟周期提醒',owner:'虚拟班组',updatedAt:now};
  const point={code:device.code+'-TEMP',pointCode:device.code+'-TEMP',assetCode:device.code,metric:'温度',name:'[虚拟]温度',
@@ -15,6 +16,8 @@ test('central UI restores charts and real feature renderers without probing glob
   generatedAt:now,inputWindowStart:now,inputWindowEnd:now,validUntil:now,prediction:{expectedDays:null,limitation:'未接入寿命模型',recommendation:'人工核对'}};
  let summaryReads=0,pulseTick=0,currentMenus=menus,currentScope={mode:'SCOPED',source:'IAM_VERIFIED_CONTEXT',active:[{projectId:'PROJECT_B',regionId:'EHMS_DEMO',subsystemCode:'EHMS'}]},fixtureDevices=[device],rejectOrder=true,orderPosts=0;
  const savedOrders=[];
+ let drillAlarms=[],drillOrders=[];
+ const daily=Array.from({length:22},(_,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),alarmsCreated:i,workOrdersCreated:1,workOrdersClosed:0}));
  let repairRecord=null,rejectRepair=true;
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost'),p=url.pathname;requests.push(p);
@@ -26,7 +29,7 @@ test('central UI restores charts and real feature renderers without probing glob
    if(r==='system/client-events')return send({code:0});
    if(r==='dashboard/summary'){summaryReads++;return send({totalDevices:1,onlineDevices:1,onlineRate:100,healthyDevices:0,highRiskDevices:0,openAlarms:1,criticalOpenAlarms:0,activeWorkOrders:1,pendingWorkOrders:1,dataQuality:100,updatedAt:now});}
    if(r==='analytics/overview')return send({devices:1,alarms:1,workOrders:1,healthDistribution:{'关注 60–79':1},areaDistribution:{TEST_A:1},alarmStatus:{NEW:1},workOrderStatus:{SUBMITTED:1},
-    calculatedAt:now,from:'2026-11-01',to:'2026-11-05',dailyEvents:[{date:'2026-11-04',alarmsCreated:1,workOrdersCreated:1,workOrdersClosed:0},{date:'2026-11-05',alarmsCreated:2,workOrdersCreated:1,workOrdersClosed:0}],interpretation:'合成界面夹具'});
+    calculatedAt:now,from:'2026-11-01',to:'2026-11-22',dailyEvents:daily,interpretation:'合成界面夹具'});
    if(r==='system/activity')return send({lastChangedAt:new Date(Date.now()+ ++pulseTick).toISOString(),metrics:[{type:'sample-telemetry',total:87,lastChangedAt:now}]});
    if(r==='devices')return send({content:fixtureDevices,totalElements:fixtureDevices.length,totalPages:1});
    if(r==='work-orders'&&req.method==='POST'){
@@ -34,7 +37,7 @@ test('central UI restores charts and real feature renderers without probing glob
     if(rejectOrder){res.statusCode=409;return send({detail:'记录已变更',traceId:'TRACE-TEST-409'});}
     const saved={...JSON.parse(raw),orderNo:'WO-UI-TEST',status:'待审批'};savedOrders.push(saved);return send(saved);
    }
-   if(r==='work-orders')return send(savedOrders);
+   if(r==='work-orders')return send([...savedOrders,...drillOrders]);
    if(/^work-orders\/[^/]+\/case$/.test(r)){res.statusCode=404;return send({message:'No alarm case for this manual order'});}
    if(/^work-orders\/[^/]+\/repair(?:\/[^/]+)?$/.test(r)){
     const order=savedOrders[0];repairRecord=repairRecord||{orderNo:order.orderNo,deviceCode:order.deviceCode,requiredPoints:[],executions:[],retests:[]};
@@ -47,7 +50,8 @@ test('central UI restores charts and real feature renderers without probing glob
    }
    if(/^work-orders\/[^/]+\/status$/.test(r)&&req.method==='PATCH'){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);savedOrders[0].status=body.status;return send(savedOrders[0]);}
    if(r==='maintenance-calendar')return send({assetCode:url.searchParams.get('assetCode'),events:[{id:'FIXTURE-EXEC',kind:'EXECUTION',assetCode:url.searchParams.get('assetCode'),title:'合成维修日历记录',recordId:'FIXTURE-EXEC',orderNo:savedOrders[0]?.orderNo||null,at:now,status:'已记录',actor:'fixture',detail:'合成界面测试，非生产记录',synthetic:true}],truncated:false,totalMatched:1,workOrdersIncluded:true,repairDetailsIncluded:true});
-   if(r==='alarms'||r==='system/audit-logs')return send([]);
+   if(r==='alarms')return send(drillAlarms);
+   if(r==='system/audit-logs')return send([]);
    if(r==='data-quality/summary')return send({enabledPoints:1,goodPoints:1,missingPoints:0,invalidPoints:0,availabilityPercent:100,healthAssessmentAllowed:true,assessmentMessage:'虚拟测试'});
    if(r==='data-quality/points')return send({content:[point],totalElements:1,totalPages:1});
    if(r.startsWith('devices/')&&r.endsWith('/dossier/maintenance-due'))return send({status:'UNCONFIGURED',message:'尚未登记维护依据'});
@@ -56,7 +60,7 @@ test('central UI restores charts and real feature renderers without probing glob
    if(r.startsWith('devices/')&&r.endsWith('/health-assessments'))return send([assessment]);
    if(r.startsWith('assets/')&&r.endsWith('/measurement-points')){const assetCode=decodeURIComponent(r.split('/')[1]);return send({content:[{...point,code:assetCode+'-TEMP',assetCode}],totalElements:1,totalPages:1});}
    if(r.startsWith('assets/')&&r.endsWith('/components'))return send({content:[],totalElements:0,totalPages:0});
-   if(r.startsWith('telemetry/points/'))return send([{value:46,quality:'SYNTHETIC_GOOD',sourceTimestamp:now,unit:'℃'}]);
+   if(r.startsWith('telemetry/points/')){historyQueries.push({from:url.searchParams.get('from'),to:url.searchParams.get('to')});return send(new Date(now)>=new Date(url.searchParams.get('from'))&&new Date(now)<=new Date(url.searchParams.get('to'))?[{value:46,quality:'SYNTHETIC_GOOD',sourceTimestamp:now,unit:'℃'}]:[]);}
    if(r==='spare-stock/summary')return send({parts:0,rows:[]});
    if(r==='assistant/models')return send({defaultModelId:'lab-qwen',models:[{id:'lab-qwen',label:'实验室千问',status:{ready:true,model:'Qwen3.8-27B'}},{id:'deepseek',label:'DeepSeek',status:{ready:false,model:'deepseek-chat'}}]});
    if(r==='assistant/status')return send({ready:false,provider:url.searchParams.get('modelId')==='deepseek'?'DeepSeek':'实验室千问',model:'fixture',message:'本测试不调用真实大模型'});
@@ -80,6 +84,48 @@ test('central UI restores charts and real feature renderers without probing glob
   assert.doesNotMatch(await page.locator('#navigation').innerText(),/数据与边缘|算法与模型|集成与系统/);
   const screen=path.resolve(__dirname,'../.local/verification');fs.mkdirSync(screen,{recursive:true});
   await page.screenshot({path:path.join(screen,'scoped-dashboard.png'),fullPage:true});
+  // All seven cockpit cards, actual filters, accessible help, date paging and in-app Back.
+  const cockpit=key=>page.locator('.cockpit-metrics [data-cockpit-drill="'+key+'"]');
+  const back=()=>page.locator('#businessBack').click();
+  const firstDay=()=>page.locator('.cockpit-events tbody tr').first().locator('td').first().innerText();
+  assert.equal(await page.locator('.cockpit-metrics [data-cockpit-drill]').count(),7);
+  const tip=page.locator('#cockpit-help-registered'),question=page.getByRole('button',{name:'登记设备说明'});
+  assert.equal(await tip.isVisible(),false);
+  await question.hover();await tip.waitFor({state:'visible'});assert.match(await tip.innerText(),/未归档/);
+  await page.mouse.move(1,1);await page.keyboard.press('Tab');await question.focus();await tip.waitFor({state:'visible'});
+  await page.keyboard.press('Escape');await tip.waitFor({state:'hidden'});
+  assert.equal(await firstDay(),'2026-11-22');
+  assert.equal(await page.locator('.cockpit-events tbody tr').count(),10);
+  await page.locator('[data-cockpit-page="daily"][data-step="1"]').click();
+  assert.equal(await firstDay(),'2026-11-12');
+  fixtureDevices=[device,{...device,code:'COCKPIT-OFFLINE',health:92,risk:'严重',riskClass:'severe',condition:'离线',quality:null,area:'作业区较长标签 / TEST_B'}];
+  for(const [key,count] of [['registered',2],['online',1],['healthy',1],['risk',1]]){
+    await cockpit(key).click();
+    await page.waitForSelector('#deviceKeyword');
+    assert.equal(await page.locator('#pageView [data-action="openAsset"].table-link').count(),count,key);
+    if(key==='registered')assert.match(await page.locator('#pageView').innerText(),/COCKPIT-OFFLINE/);
+    if(key==='healthy'||key==='risk')assert.match(await page.locator('#pageView').innerText(),/COCKPIT-OFFLINE/);
+    if(key==='online')assert.doesNotMatch(await page.locator('#pageView').innerText(),/COCKPIT-OFFLINE/);
+    await back();await page.waitForSelector('.cockpit-events');assert.equal(await firstDay(),'2026-11-12','returns to original event page');
+  }
+  await cockpit('quality').click();await page.waitForSelector('[data-cockpit-point]');
+  assert.match(await page.locator('#pageView').innerText(),/设备质量快照[\s\S]*未登记/);
+  await page.locator('[data-cockpit-point="'+device.code+'"]').click();
+  await page.waitForFunction(code=>!state.visual.pointsLoading&&state.visual.assetCode===code&&state.visual.points.length>0,device.code);
+  await back();await page.waitForSelector('.cockpit-events');
+  drillAlarms=[{alarmNo:'COCKPIT-OPEN',deviceCode:device.code,status:'待确认',level:'提示',summary:'合成活动告警',occurredAt:now},
+    {alarmNo:'COCKPIT-CLOSED',deviceCode:device.code,status:'已关闭',level:'提示',summary:'合成已关闭告警',occurredAt:now}];
+  drillOrders=[{orderNo:'COCKPIT-ACTIVE',status:'待审批',deviceCode:device.code},{orderNo:'COCKPIT-CANCELLED',status:'已取消',deviceCode:device.code}];
+  await cockpit('alarms').click();await page.waitForSelector('#rwAlarmKeyword');
+  assert.match(await page.locator('#pageView').innerText(),/COCKPIT-OPEN/);assert.doesNotMatch(await page.locator('#pageView').innerText(),/COCKPIT-CLOSED/);
+  await page.locator('[data-cockpit-clear]').click();assert.match(await page.locator('#pageView').innerText(),/COCKPIT-CLOSED/);
+  await back();await page.waitForSelector('.cockpit-events');
+  await cockpit('orders').click();await page.waitForSelector('#mwKeyword');
+  assert.match(await page.locator('#pageView').innerText(),/COCKPIT-ACTIVE/);assert.doesNotMatch(await page.locator('#pageView').innerText(),/COCKPIT-CANCELLED/);
+  await page.goBack();await page.waitForSelector('.cockpit-events');assert.equal(await firstDay(),'2026-11-12');
+  await page.goForward();await page.waitForSelector('#mwKeyword');assert.match(await page.locator('#pageView').innerText(),/驾驶舱筛选/);
+  await back();await page.waitForSelector('.cockpit-events');
+  fixtureDevices=[device];drillAlarms=[];drillOrders=[];
   const pages=await page.evaluate(()=>BUSINESS_SECTIONS.flatMap(g=>g.pages));
   for(const name of pages){
    await page.evaluate(id=>setPage(id),name);await page.waitForTimeout(120);
@@ -87,6 +133,19 @@ test('central UI restores charts and real feature renderers without probing glob
    assert.doesNotMatch(await page.locator('#pageView').innerText(),/当前功能未获授权/,name);
    assert.doesNotMatch(await page.locator('#pageView').innerText(),/加载失败|授权数据读取失败/,name);
   }
+  await page.evaluate(()=>setPage('diagnosis'));await page.waitForSelector('#rwHistoryFrom');
+  await page.locator('#rwHistoryFrom').fill('2020-01-01T00:00');await page.locator('#rwHistoryTo').fill('2020-01-02T00:00');
+  await page.locator('[data-action="applyHistoryWindow"]').click();await page.waitForFunction(()=>!state.visual.samplesLoading&&state.visual.loadedQuery?.count===0);
+  assert.match(await page.locator('#pageView').innerText(),/没有时序样本/);assert.equal(await page.locator('#pageView svg').count(),0);assert.equal(await page.locator('#visualHours').inputValue(),'custom');
+  const windowBounds=await page.evaluate(()=>{const local=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);return [local(new Date(Date.now()-3600000)),local(new Date(Date.now()+3600000))];});
+  await page.locator('#rwHistoryFrom').fill(windowBounds[0]);await page.locator('#rwHistoryTo').fill(windowBounds[1]);await page.locator('[data-action="applyHistoryWindow"]').click();
+  await page.waitForFunction(()=>!state.visual.samplesLoading&&state.visual.loadedQuery?.count===1);
+  assert.equal(await page.locator('#pageView svg').count(),1);assert.match(await page.locator('#pageView').innerText(),/本次数据库查询/);
+  assert.equal(await page.locator('[data-action="exportTelemetry"]').isDisabled(),false);
+  await page.screenshot({path:path.join(screen,'admin-history-custom-range.png'),fullPage:true});
+  await page.locator('#businessAccessDiagnostic').click();await page.waitForSelector('#businessAccessDiagnosticText');
+  const commandDiagnostic=JSON.parse(await page.locator('#businessAccessDiagnosticText').inputValue());assert.equal(commandDiagnostic.credentialsIncluded,false);assert.ok(commandDiagnostic.commands.length>30);assert.ok(!JSON.stringify(commandDiagnostic).includes('fixture-not-a-server-token'));
+  await page.locator('#drawerClose').click();
   await page.locator('#menuFinder').fill('校准');await page.waitForSelector('.nav-search-results [data-page="sensor-cal"]');
   await page.locator('.nav-search-results [data-page="sensor-cal"]').click();await page.waitForTimeout(120);
   assert.equal(await page.evaluate(()=>state.page),'sensor-cal');assert.equal(await page.locator('#navigation').isVisible(),true);
@@ -212,11 +271,19 @@ test('central UI restores charts and real feature renderers without probing glob
   }
   await page.evaluate(()=>setPage('dashboard'));
   await page.waitForFunction(()=>!!state.visual.overview);
-  const beforePulse=summaryReads;await page.waitForTimeout(5200);assert.ok(summaryReads>beforePulse,'authorized data refreshes without a write command');
+  await page.waitForFunction(()=>!state.backendLoading);await page.waitForTimeout(150);
+  const beforePulse=summaryReads;await page.waitForTimeout(5200);assert.equal(summaryReads,beforePulse,'slow pages no longer have a parallel 5-second refresh');
+  assert.equal(await page.evaluate(()=>EhmLiveRead.intervalFor(state.page)),600000);
+  await page.evaluate(()=>EhmLiveRead.refresh());assert.ok(summaryReads>beforePulse,'manual refresh remains immediate');
   assert.ok(!requests.some(p=>p.includes('/system/simulation')||p.includes('/system/sample-data')));
   currentMenus={'EHMS:cockpit':['VIEW']};
   await page.evaluate(async()=>{await EhmAuth.refresh();});
   await page.waitForFunction(()=>document.querySelector('#navigation [data-page="fleet"][data-access-blocked="1"]'));
+  await page.waitForSelector('.cockpit-events');
+  assert.equal(await page.locator('.cockpit-metric-link:disabled').count(),7);
+  const privateReads=requests.filter(p=>p.endsWith('/devices')).length;
+  await cockpit('registered').evaluate(b=>b.click());
+  assert.equal(requests.filter(p=>p.endsWith('/devices')).length,privateReads);
   const assistantReads=requests.filter(p=>p.includes('/assistant/')).length;
   const lastAuthorizedUrl=page.url();
   await page.locator('#navigation [data-group="equipment"] .nav-parent').click();

@@ -57,7 +57,7 @@ public class DeliveryReadinessController {
                         openGeminiActive ? "时序样本读写适配器已启用，现场实时采集待联调" : "时序适配器未启用",
                         "高频测点、波形和趋势数据"),
                 capability("kvrocks", "Kvrocks缓存", "RESERVED", "缓存适配器待实现", "会话、热点状态、限流和幂等"),
-                capability("rocketmq", "RocketMQ事件总线", "RESERVED", "事件适配器待实现", "告警、工单和跨系统事件"),
+                capability("coreflux-mqtt", "Coreflux MQTT事件总线", "RESERVED", "事件适配器待实现", "告警、工单和跨系统事件"),
                 capability("easegress", "Easegress统一网关", "RESERVED", "由六系统统一环境接入", "固定API前缀、限流和路由"),
                 capability("ai", "外部AI推理", aiEnabled ? "ACTIVE" : "DISABLED", "默认使用可审计规则模式", "问答、知识检索和诊断辅助"),
                 capability("jwt", "统一登录令牌", jwtEnabled ? "ACTIVE" : "BLOCKED", "等待统一身份体系", "登录认证和会话管理"),

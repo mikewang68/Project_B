@@ -7,7 +7,7 @@ spring:
     name: ehm-demo
   data:
     mongodb:
-      uri: ${EHM_MONGODB_URI:mongodb://ehm_admin:ehm_demo_change_me@localhost:27017/ehm?authSource=admin}
+      uri: ${EHM_MONGODB_URI:mongodb://localhost:27017/ehm?authSource=admin}
       auto-index-creation: true
   jackson:
     default-property-inclusion: non_null

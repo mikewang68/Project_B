@@ -76,6 +76,8 @@
     newPoint:['EHMS:measurement','ADD','ehealth:asset:point:add'],editPoint:['EHMS:measurement','EDIT','ehealth:asset:point:edit'],archivePoint:['EHMS:measurement','DELETE','ehealth:asset:point:delete'],
     simulatePoint:['EHMS:data-quality','EDIT','ehealth:edge:quality:execute'],
     runHealthAssessment:['EHMS:health','EDIT','ehealth:health:score:execute'],
+    runDeviceAiHealth:['EHMS:health','EDIT','ehealth:health:score:execute'],
+    runDeviceAiDiagnosis:['EHMS:diagnosis','EDIT','ehealth:rt:diagnosis:view'],
     confirmHealthReplay:['EHMS:health','EDIT','ehealth:health:score:execute'],
     reviewHealthAssessment:['EHMS:maintenance-advice','CONFIRM','ehealth:health:suggest:execute'],
     healthToWorkOrder:['EHMS:maintenance-advice','ADD','ehealth:maint:order:execute'],
@@ -85,6 +87,7 @@
     submitInspectionTask:['EHMS:inspection','CONFIRM','ehealth:maint:check:execute'],
     defectToWorkOrder:['EHMS:inspection','ADD','ehealth:maint:order:execute'],
     openCaseFlow:['EHMS:rootcause','EDIT','ehealth:alert:rca:edit'],newCaseDiagnosis:['EHMS:rootcause','EDIT','ehealth:alert:rca:edit'],
+    stage2AnalyzeCase:['EHMS:rootcause','EDIT','ehealth:alert:rca:edit'],
     convertCaseWorkOrder:['EHMS:rootcause','ADD','ehealth:maint:order:execute'],
     newExecutionRecord:['EHMS:repair-retest','CONFIRM','ehealth:maint:record:execute'],newRetest:['EHMS:repair-retest','CONFIRM','ehealth:maint:record:execute'],
     closeCaseLoop:['EHMS:repair-retest','CONFIRM','ehealth:maint:record:execute'],
@@ -118,12 +121,14 @@
     const entry=menus[name];return !!entry&&can(auth,entry[0],'VIEW',entry[1]);
   }
   function action(auth,name,status,currentPage){
+    if(name==='stage2OpenProcess')return page(auth,'inspection');
+    if(name==='visualEvidence')return page(auth,'evidence');
     if(name==='applyHistoryWindow'||name==='readTelemetryObservation')return page(auth,'realtime')||page(auth,'diagnosis');
     if(name==='readEvidenceWindow')return page(auth,'evidence')||page(auth,'rootcause');
     if(name==='openOrderRepair')return page(auth,'repair-retest');
     if(name==='readMaintenanceReminders')return page(auth,'maintenance-plan');
     if(name==='alarmHistory'||name==='alarmPage')return page(auth,'alarm-center');
-    if(name==='exportTelemetry')return can(auth,'EHMS:realtime','EXPORT','ehealth:rt:realtime:export');
+    if(name==='exportTelemetry')return can(auth,'EHMS:'+(currentPage==='diagnosis'?'diagnosis':'realtime'),'EXPORT','ehealth:rt:realtime:export');
     if(name==='exportVisualReport'||name==='generateReport'){
       const entry=menus[currentPage];return !!entry&&can(auth,entry[0],'EXPORT',entry[1].replace(/:view$/,':export'));
     }
@@ -153,7 +158,13 @@
   }
   function diagnostics(auth){return {schema:'EHMS_ACCESS_DIAGNOSTIC_V1',credentialsIncluded:false,
     role:auth?.user?.role||'',centralAdminLevel:auth?.centralAdminLevel||'',readOnly:auth?.readOnly!==false,
-    pages:Object.keys(menus).map(name=>explain(auth,name))};}
+    projectId:auth?.projectId||'',authorizationVersion:auth?.authorizationVersion||'',
+    dataScope:auth?.dataScope||null,
+    pages:Object.keys(menus).map(name=>explain(auth,name)),
+    commands:Object.entries(actions).map(([name,[menu,operation,nativePermission]])=>({name,menu,operation,nativePermission,
+      centralGranted:!enabled(auth)||auth.menuOperations?.[menu]?.includes(operation)===true,
+      nativeGranted:auth?.user?.role==='SUPER_ADMIN'||auth?.permissions?.includes(nativePermission)===true,
+      allowed:action(auth,name)}))};}
   const policy={enabled,can,page,action,menus,explain,diagnostics,isWriteAction:name=>Object.hasOwn(actions,name)};
   if(typeof module==='object'&&module.exports)module.exports=policy;
   else root.EhmCentralPolicy=policy;
