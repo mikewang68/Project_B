@@ -541,30 +541,46 @@ public class RuleService {
         return conflicts;
     }
 
-    /** 记录冲突忽略决策（幂等）：conflict-check 从此排除该配对。 */
+    /** 记录冲突忽略决策（幂等）：conflict-check 从此排除该配对（按字典序归一化规则对）。 */
     public Map<String, Object> ignoreConflict(com.bproject.safety.module.rule.dto.RuleRequests.ConflictIgnoreRequest request) {
         if (request == null || request.ruleA() == null || request.ruleB() == null || request.param() == null
                 || request.ruleA().isBlank() || request.ruleB().isBlank() || request.param().isBlank()) {
             throw ApiException.badRequest("忽略冲突必须指定规则对与冲突参数");
         }
-        get(request.ruleA());
-        get(request.ruleB());
-        boolean inserted = conflictIgnoreStore.ignore(request.ruleA(), request.ruleB(), request.param(),
-                request.operator() == null || request.operator().isBlank() ? "系统" : request.operator());
+        String[] pair = com.bproject.safety.module.rule.repository.RuleConflictIgnoreStore.normalizePair(
+                request.ruleA(), request.ruleB());
+        get(pair[0]);
+        get(pair[1]);
+        String param = request.param().trim();
+        String operator = request.operator() == null || request.operator().isBlank()
+                ? com.bproject.safety.config.ScsRequestActor.displayName().orElse("系统")
+                : request.operator().trim();
+        boolean inserted = conflictIgnoreStore.ignore(pair[0], pair[1], param, operator);
         return Map.of(
                 "ignored", inserted,
-                "ruleA", request.ruleA(),
-                "ruleB", request.ruleB(),
-                "param", request.param());
+                "ruleA", pair[0],
+                "ruleB", pair[1],
+                "param", param);
     }
 
-    /** 当前已忽略的冲突配对（审计与前端展示）。 */
+    /** 当前租户可见规则集内已忽略的冲突配对（阻断跨租户裸查泄密，且统一字典序输出）。 */
     public List<Map<String, Object>> ignoredConflicts() {
+        java.util.Set<String> visibleIds = repository.findAll().stream()
+                .filter(r -> r != null && !r.isDeleted && r.id != null)
+                .map(r -> r.id)
+                .collect(java.util.stream.Collectors.toSet());
         return conflictIgnoreStore.list().stream()
+                .filter(ic -> {
+                    String[] pair = com.bproject.safety.module.rule.repository.RuleConflictIgnoreStore.normalizePair(
+                            ic.ruleA(), ic.ruleB());
+                    return visibleIds.contains(pair[0]) && visibleIds.contains(pair[1]);
+                })
                 .map(ic -> {
+                    String[] pair = com.bproject.safety.module.rule.repository.RuleConflictIgnoreStore.normalizePair(
+                            ic.ruleA(), ic.ruleB());
                     Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("ruleA", ic.ruleA());
-                    m.put("ruleB", ic.ruleB());
+                    m.put("ruleA", pair[0]);
+                    m.put("ruleB", pair[1]);
                     m.put("param", ic.param());
                     m.put("ignoredBy", ic.ignoredBy());
                     m.put("ignoredAt", ic.ignoredAt());

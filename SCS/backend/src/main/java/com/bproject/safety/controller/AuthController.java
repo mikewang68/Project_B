@@ -40,6 +40,8 @@ public class AuthController {
     private final DemoUserProperties user;
     @org.springframework.beans.factory.annotation.Value("${app.security.enabled:true}")
     private boolean securityEnabled;
+    @org.springframework.beans.factory.annotation.Value("${app.demo.simulator-enabled:false}")
+    private boolean simulatorEnabled;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.core.env.Environment environment;
 
@@ -53,9 +55,9 @@ public class AuthController {
         Object sub=request.getAttribute(com.bproject.safety.config.SecurityInterceptor.ATTR_USER_SUB);
         if(!(sub instanceof String subject)||subject.isBlank()) {
             if (!securityEnabled && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("dev")))
-                return new CurrentUser(user.id(),user.name(),user.role(),user.team(),user.shift(),user.online(),"",LOCAL_DEV_PERMISSIONS,false,"",null,null,false);
+                return new CurrentUser(user.id(),user.name(),user.role(),user.team(),user.shift(),user.online(),"",LOCAL_DEV_PERMISSIONS,false,"",null,null,false,null,null,null,null,simulatorEnabled);
             if (!securityEnabled && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("demo", "test")))
-                return new CurrentUser(user.id(),user.name(),user.role(),user.team(),user.shift(),user.online(),"",java.util.Set.of(),false,"",null,null,false);
+                return new CurrentUser(user.id(),user.name(),user.role(),user.team(),user.shift(),user.online(),"",java.util.Set.of(),false,"",null,null,false,null,null,null,null,simulatorEnabled);
             throw new com.bproject.safety.common.error.ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED,"UNAUTHORIZED","请先登录统一入口");
         }
         String name=subject,role="USER";
@@ -71,16 +73,19 @@ public class AuthController {
                         .toList();
         return new CurrentUser(subject,name,role,"","",true,csrf,actor==null?java.util.Set.of():actor.permissions(),actor!=null&&actor.readOnly(),java.util.Objects.toString(request.getAttribute("SCS_AUTHORIZATION_VERSION"),""),
             context==null?null:context.menuOperations(),context==null?null:context.adminLevel(),context!=null&&actor!=null&&com.bproject.safety.common.realtime.ScopedLiveEventPolicy.mayConnect(actor),
-            context==null?null:context.projectId(),context==null?null:context.regionId(),context==null?null:context.scopeMode().name(),allowedScopes);
+            context==null?null:context.projectId(),context==null?null:context.regionId(),context==null?null:context.scopeMode().name(),allowedScopes,simulatorEnabled);
     }
 
     public record ScopeSummary(String projectId, String regionId, String subsystemCode) {
     }
 
-    /** 与 docs/backend-demo-api-inventory.json 中 /auth/me 的 response 字段一致，并增量透出 V2.2 项目/区域范围。 */
-    public record CurrentUser(String id, String name, String role, String team, String shift, boolean online, String csrfToken,java.util.Set<String> permissions,boolean readOnly,String authorizationVersion,java.util.Map<String,java.util.Set<String>> menuOperations,String centralAdminLevel,boolean scopedRealtime,String activeProjectId,String activeRegionId,String scopeMode,java.util.List<ScopeSummary> allowedScopes) {
+    /** 与 docs/backend-demo-api-inventory.json 中 /auth/me 的 response 字段一致，并增量透出 V2.2 项目/区域范围与 simulatorEnabled。 */
+    public record CurrentUser(String id, String name, String role, String team, String shift, boolean online, String csrfToken,java.util.Set<String> permissions,boolean readOnly,String authorizationVersion,java.util.Map<String,java.util.Set<String>> menuOperations,String centralAdminLevel,boolean scopedRealtime,String activeProjectId,String activeRegionId,String scopeMode,java.util.List<ScopeSummary> allowedScopes,Boolean simulatorEnabled) {
+        public CurrentUser(String id, String name, String role, String team, String shift, boolean online, String csrfToken,java.util.Set<String> permissions,boolean readOnly,String authorizationVersion,java.util.Map<String,java.util.Set<String>> menuOperations,String centralAdminLevel,boolean scopedRealtime,String activeProjectId,String activeRegionId,String scopeMode,java.util.List<ScopeSummary> allowedScopes) {
+            this(id, name, role, team, shift, online, csrfToken, permissions, readOnly, authorizationVersion, menuOperations, centralAdminLevel, scopedRealtime, activeProjectId, activeRegionId, scopeMode, allowedScopes, null);
+        }
         public CurrentUser(String id, String name, String role, String team, String shift, boolean online, String csrfToken,java.util.Set<String> permissions,boolean readOnly,String authorizationVersion,java.util.Map<String,java.util.Set<String>> menuOperations,String centralAdminLevel,boolean scopedRealtime) {
-            this(id, name, role, team, shift, online, csrfToken, permissions, readOnly, authorizationVersion, menuOperations, centralAdminLevel, scopedRealtime, null, null, null, null);
+            this(id, name, role, team, shift, online, csrfToken, permissions, readOnly, authorizationVersion, menuOperations, centralAdminLevel, scopedRealtime, null, null, null, null, null);
         }
     }
 }

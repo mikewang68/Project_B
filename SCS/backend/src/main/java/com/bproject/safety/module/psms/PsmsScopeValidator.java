@@ -76,6 +76,49 @@ public class PsmsScopeValidator {
         }
     }
 
+    /**
+     * 校验当前登录用户/操作员的中央多租户作用域是否覆盖 PSMS 配置的 {@code (projectId, regionId, "SCS")}。
+     * 与 {@code TaskReviewService.isPsmsAllowedInCurrentScope()} 语义对齐：
+     * 无中央上下文（如 S1 服务间凭据或未启用中央 scope 的本地测试）与 GLOBAL 放行；
+     * DENY 或不含本场站三元组的 SCOPED 租户一律拒绝。
+     */
+    public boolean isAllowedInCurrentTenantScope() {
+        var ctx = com.bproject.safety.config.ScsCentralScope.current();
+        if (ctx == null) {
+            return true;
+        }
+        if (ctx.scopeMode() == com.bproject.iam.context.ScopeSql.Mode.DENY) {
+            return false;
+        }
+        if (ctx.global()) {
+            return true;
+        }
+        if (ctx.scopeMode() != com.bproject.iam.context.ScopeSql.Mode.SCOPED
+                || ctx.activeScope() == null || ctx.activeScope().isEmpty()) {
+            return false;
+        }
+        if (isBlank(props.getProjectId()) || isBlank(props.getRegionId())) {
+            return false;
+        }
+        for (var tuple : ctx.activeScope()) {
+            if (tuple != null
+                    && props.getProjectId().equals(tuple.projectId())
+                    && props.getRegionId().equals(tuple.regionId())
+                    && "SCS".equals(tuple.subsystemCode())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 校验当前操作端租户作用域匹配本 PSMS 场站，越权直接抛 403 FORBIDDEN_SCOPE_MISMATCH。 */
+    public void requireCurrentTenantScope() {
+        if (!isAllowedInCurrentTenantScope()) {
+            throw ApiException.forbidden(ErrorCodes.FORBIDDEN_SCOPE_MISMATCH,
+                    "当前租户作用域不在本场站工艺联锁（PSMS）授权范围内");
+        }
+    }
+
     private static boolean isBlank(String v) {
         return v == null || v.isBlank();
     }

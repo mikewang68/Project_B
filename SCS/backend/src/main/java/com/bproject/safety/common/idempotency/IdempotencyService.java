@@ -35,13 +35,16 @@ public class IdempotencyService {
         this.ttl = Duration.ofSeconds(ttlSeconds);
     }
 
+    public static final int MAX_KEY_LENGTH = 256;
+
     /** 已完成的重复请求：返回上次结果摘要；处理中或不存在返回 empty。 */
     public Optional<String> getCompletedResult(String key) {
         if (isBlank(key)) {
             return Optional.empty();
         }
+        validateKeyLength(key);
         try {
-            String value = redis.opsForValue().get(storageKey(key));
+            String value = redis.opsForValue().get(resolveStorageKey(key));
             if (value == null || PROCESSING.equals(value)) {
                 return Optional.empty();
             }
@@ -61,8 +64,9 @@ public class IdempotencyService {
         if (isBlank(key)) {
             return true;
         }
+        validateKeyLength(key);
         try {
-            Boolean ok = redis.opsForValue().setIfAbsent(storageKey(key), PROCESSING, ttl);
+            Boolean ok = redis.opsForValue().setIfAbsent(resolveStorageKey(key), PROCESSING, ttl);
             return !Boolean.FALSE.equals(ok);
         } catch (RuntimeException ex) {
             log.warn("Kvrocks 写入幂等键失败，降级放行 key={} cause={}", key, ex.toString());
@@ -75,8 +79,9 @@ public class IdempotencyService {
         if (isBlank(key)) {
             return;
         }
+        validateKeyLength(key);
         try {
-            redis.opsForValue().set(storageKey(key),
+            redis.opsForValue().set(resolveStorageKey(key),
                     resultSummary == null ? "OK" : resultSummary, ttl);
         } catch (RuntimeException ex) {
             log.warn("Kvrocks 写入幂等结果失败 key={} cause={}", key, ex.toString());
@@ -88,8 +93,9 @@ public class IdempotencyService {
         if (isBlank(key)) {
             return;
         }
+        validateKeyLength(key);
         try {
-            redis.delete(storageKey(key));
+            redis.delete(resolveStorageKey(key));
         } catch (RuntimeException ex) {
             log.warn("Kvrocks 释放幂等键失败 key={} cause={}", key, ex.toString());
         }
@@ -103,6 +109,7 @@ public class IdempotencyService {
         if (isBlank(key)) {
             return action.get();
         }
+        validateKeyLength(key);
         Optional<String> cached = getCompletedResult(key);
         if (cached.isPresent()) {
             return cached.get();
@@ -123,17 +130,50 @@ public class IdempotencyService {
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
-    private String storageKey(String key) {
-        var context=com.bproject.safety.config.ScsCentralScope.current();
-        if(context==null)return KEY_PREFIX+key;
-        // L1_SUPER 平台总管理员（GLOBAL/SCOPED 均豁免唯一 scope）：键按用户+URI 维度隔离（与 admin 种子账号行为一致）
-        if(context.adminLevel().equals("L1_SUPER")&&context.scopeMode()!=com.bproject.iam.context.ScopeSql.Mode.DENY)
-          return KEY_PREFIX+"v2:global:"+context.userId()+":"+key;
-        var tuple=com.bproject.safety.config.ScsCentralScope.writeScope();
-        var attrs=(org.springframework.web.context.request.ServletRequestAttributes)org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
-        var request=attrs.getRequest();
-        String identity=context.userId()+"\n"+tuple.projectId()+"\n"+tuple.regionId()+"\n"+tuple.subsystemCode()+"\n"+request.getMethod()+"\n"+request.getRequestURI()+"\n"+key;
-        try{return KEY_PREFIX+"v2:"+java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)));}
-        catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
+
+    private static void validateKeyLength(String key) {
+        if (key != null && key.trim().length() > MAX_KEY_LENGTH) {
+            throw com.bproject.safety.common.error.ApiException.badRequest(
+                    "Idempotency-Key 长度不得超过 " + MAX_KEY_LENGTH + " 字符");
+        }
+    }
+
+    /**
+     * 计算当前上下文与请求维度隔离的定长 SHA-256 存储键：
+     * 安全判空 {@code RequestContextHolder}（防止后台作用域 NPE），并在无上下文、L1_SUPER 与 SCOPED
+     * 全部分支统一拼入 {@code method + requestURI}，彻底杜绝跨接口串键与超长 Header 键注入。
+     */
+    public String resolveStorageKey(String key) {
+        validateKeyLength(key);
+        String trimmedKey = key == null ? "" : key.trim();
+        var reqAttrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        jakarta.servlet.http.HttpServletRequest request =
+                (reqAttrs instanceof org.springframework.web.context.request.ServletRequestAttributes sra)
+                        ? sra.getRequest() : null;
+        String method = (request != null && request.getMethod() != null && !request.getMethod().isBlank())
+                ? request.getMethod() : "BACKGROUND";
+        String uri = (request != null && request.getRequestURI() != null && !request.getRequestURI().isBlank())
+                ? request.getRequestURI() : "BACKGROUND";
+
+        var context = com.bproject.safety.config.ScsCentralScope.current();
+        String identity;
+        if (context == null) {
+            identity = "ANON\nGLOBAL\n" + method + "\n" + uri + "\n" + trimmedKey;
+        } else if (context.adminLevel().equals("L1_SUPER")
+                && context.scopeMode() != com.bproject.iam.context.ScopeSql.Mode.DENY) {
+            identity = "L1_SUPER\n" + context.userId() + "\nGLOBAL\n" + method + "\n" + uri + "\n" + trimmedKey;
+        } else {
+            var tuple = com.bproject.safety.config.ScsCentralScope.writeScope();
+            identity = "SCOPED\n" + context.userId() + "\n" + tuple.projectId() + "\n" + tuple.regionId()
+                    + "\n" + tuple.subsystemCode() + "\n" + method + "\n" + uri + "\n" + trimmedKey;
+        }
+        try {
+            String hex = java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return KEY_PREFIX + "v2:" + hex;
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 }

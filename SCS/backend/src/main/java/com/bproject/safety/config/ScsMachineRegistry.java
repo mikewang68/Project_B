@@ -95,6 +95,7 @@ public class ScsMachineRegistry {
     throw denied();
   }
   public static String sqlObjectFilter(ScsCentralScope.Root root,String alias){
+    if(ScsCentralScope.isBackgroundScopeActive())return "";
     var binding=current();if(binding==null)return "";binding.revalidate();
     // 机器来源派生告警：只放行本来源设备产生的防碰撞告警（dedup 前缀固定），
     // 仍叠加作用域元组过滤；其它根/其它告警仍按绑定对象白名单。

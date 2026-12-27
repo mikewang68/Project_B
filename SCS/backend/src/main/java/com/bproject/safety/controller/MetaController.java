@@ -117,8 +117,28 @@ public class MetaController {
         return iamDirectoryClient.listRegions(projectId, ctx, extractBearer(request));
     }
 
-    private static String extractBearer(HttpServletRequest request) {
+    private static boolean isCookieSsoSession(HttpServletRequest request) {
         if (request == null) {
+            return false;
+        }
+        if (request.getAttribute("SCS_ACTOR") != null) {
+            return true;
+        }
+        var session = request.getSession(false);
+        return session != null && Boolean.TRUE.equals(session.getAttribute("SCS_SSO_ESTABLISHED"));
+    }
+
+    private static String extractBearer(HttpServletRequest request) {
+        // Cookie SSO 会话下严禁提取或透传客户端未验签的 Authorization 头至 IAM / SYS，固定使用服务端 Service-Token
+        if (request == null || isCookieSsoSession(request)) {
+            return null;
+        }
+        Object sub = request.getAttribute(com.bproject.safety.config.SecurityInterceptor.ATTR_USER_SUB);
+        if (sub == null
+                || Boolean.TRUE.equals(request.getAttribute("SCS_LEGACY_MACHINE_INGRESS"))
+                || "svc-dts".equals(sub)
+                || "svc-psms".equals(sub)
+                || com.bproject.safety.config.ScsMachineRegistry.current() != null) {
             return null;
         }
         String auth = request.getHeader("Authorization");

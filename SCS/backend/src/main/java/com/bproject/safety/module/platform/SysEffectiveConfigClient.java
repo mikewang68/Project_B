@@ -139,6 +139,14 @@ public class SysEffectiveConfigClient {
     private record CacheEntry(EffectiveConfigSnapshot snapshot, long expiresAtMillis, boolean negative) {
     }
 
+    private record ScopeCacheState(
+            CacheEntry cacheEntry,
+            EffectiveConfigSnapshot lastKnownGood,
+            Set<String> remoteKeys) {
+    }
+
+    public static final String SOURCE_DEGRADED_LAST_KNOWN_GOOD = "DEGRADED_LAST_KNOWN_GOOD";
+
     private final String baseUrl;
     private final String serviceToken;
     private final String configEndpoint;
@@ -148,10 +156,14 @@ public class SysEffectiveConfigClient {
     private final long negativeCacheTtlMillis;
     private final ObjectMapper mapper;
     private final HttpClient http;
-    private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, EffectiveConfigSnapshot> lastKnownGood = new ConcurrentHashMap<>();
-    /** 记录每次 SYS 成功响应实际下发的键集合，防止 SYS 未预置某键时被 LOCAL_DEFAULTS 反杀本地配置。 */
-    private final ConcurrentHashMap<String, Set<String>> remoteKeysByScope = new ConcurrentHashMap<>();
+    private final Object cacheLock = new Object();
+    /** 有界 LRU（按访问顺序淘汰）：统一收敛正向/负向缓存、lastKnownGood 与 remoteKeys，防止无界增长与全表 clear 抖动。 */
+    private final Map<String, ScopeCacheState> scopeCache = new LinkedHashMap<>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, ScopeCacheState> eldest) {
+            return size() > MAX_CACHE_ENTRIES;
+        }
+    };
     private final ConcurrentHashMap<String, CompletableFuture<EffectiveConfigSnapshot>> inflight = new ConcurrentHashMap<>();
     private final ExecutorService refreshExecutor;
 
@@ -226,19 +238,39 @@ public class SysEffectiveConfigClient {
     }
 
     public void evictCache() {
-        cache.clear();
-        lastKnownGood.clear();
-        remoteKeysByScope.clear();
+        synchronized (cacheLock) {
+            scopeCache.clear();
+        }
+    }
+
+    /** 当前有界 LRU 缓存的作用域条目数（仅供监控与单测断言）。 */
+    public int cachedScopeCount() {
+        synchronized (cacheLock) {
+            return scopeCache.size();
+        }
+    }
+
+    private ScopeCacheState getScopeState(String key) {
+        synchronized (cacheLock) {
+            return scopeCache.get(key);
+        }
     }
 
     /**
-     * 热路径读取慢请求阈值：仅查已命中正向缓存，绝不在请求过滤器里触发同步外呼。
+     * 热路径读取慢请求阈值：仅查已命中正向缓存或 lastKnownGood，绝不在请求过滤器里触发同步外呼。
      */
     public long cachedSlowRequestThresholdMs(String projectId, String regionId) {
         String key = cacheKey(cleanId(projectId), cleanId(regionId));
-        CacheEntry entry = cache.get(key);
+        ScopeCacheState state = getScopeState(key);
+        if (state == null) {
+            return 3000L;
+        }
+        CacheEntry entry = state.cacheEntry();
         if (entry != null && !entry.negative() && entry.expiresAtMillis() > System.currentTimeMillis()) {
             return parsePositiveLong(entry.snapshot().values().get(KEY_SLOW_THRESHOLD_MS), 3000L);
+        }
+        if (state.lastKnownGood() != null) {
+            return parsePositiveLong(state.lastKnownGood().values().get(KEY_SLOW_THRESHOLD_MS), 3000L);
         }
         return 3000L;
     }
@@ -252,9 +284,13 @@ public class SysEffectiveConfigClient {
 
         String key = cacheKey(p, r);
         long now = System.currentTimeMillis();
-        CacheEntry cached = cache.get(key);
+        ScopeCacheState state = getScopeState(key);
+        CacheEntry cached = state == null ? null : state.cacheEntry();
         if (cached != null && cached.expiresAtMillis() > now) {
-            if (cached.negative() || cacheTtlMillis > 0) {
+            if (cached.negative()) {
+                return state.lastKnownGood() != null ? degradedFromGood(state.lastKnownGood()) : cached.snapshot();
+            }
+            if (cacheTtlMillis > 0) {
                 return cached.snapshot();
             }
         }
@@ -264,7 +300,8 @@ public class SysEffectiveConfigClient {
     /**
      * 无 HTTP 会话上下文（机器 ingest / 1~5Hz 热路径 / 后台任务）按业务元组读取 SYS 配置：
      * <ul>
-     *   <li>正向/负向缓存未过期时直接 O(1) 内存返回；</li>
+     *   <li>正向缓存未过期时直接 O(1) 内存返回；</li>
+     *   <li>负向退避窗口内若存在 {@code lastKnownGood}，严格优先返回 {@code lastKnownGood} 而非硬编码 FALLBACK，保住站场自定义阈值；</li>
      *   <li>缓存过期后采用 stale-while-revalidate：立即返回内存快照并在后台单飞异步刷新，绝不阻塞调用方；</li>
      *   <li>首次冷启动失败立即写入短期负缓存（默认 10s），彻底杜绝 SYS 抖动时的逐帧超时雪崩。</li>
      * </ul>
@@ -278,14 +315,18 @@ public class SysEffectiveConfigClient {
 
         String key = cacheKey(p, r);
         long now = System.currentTimeMillis();
-        CacheEntry cached = cache.get(key);
+        ScopeCacheState state = getScopeState(key);
+        CacheEntry cached = state == null ? null : state.cacheEntry();
         if (cached != null) {
             if (cached.expiresAtMillis() > now) {
+                if (cached.negative() && state.lastKnownGood() != null) {
+                    return degradedFromGood(state.lastKnownGood());
+                }
                 return cached.snapshot();
             }
             // 过期后非阻塞异步刷新，热路径立即可得最近可用快照或回退默认值
             triggerAsyncRefresh(key, p, r);
-            EffectiveConfigSnapshot good = lastKnownGood.get(key);
+            EffectiveConfigSnapshot good = state.lastKnownGood();
             return good != null ? good : cached.snapshot();
         }
         return fetchCoalesced(key, p, r, null);
@@ -294,17 +335,25 @@ public class SysEffectiveConfigClient {
     /** 后台定期预刷新活跃作用域的 SYS 配置，避免热路径踩到冷过期。 */
     @Scheduled(fixedDelayString = "${app.sys.background-refresh-ms:25000}")
     public void refreshActiveScopesInBackground() {
-        if (!isConfigured() || cache.isEmpty()) {
+        if (!isConfigured()) {
             return;
         }
+        Map<String, ScopeCacheState> snapshotEntries;
+        synchronized (cacheLock) {
+            if (scopeCache.isEmpty()) {
+                return;
+            }
+            snapshotEntries = new LinkedHashMap<>(scopeCache);
+        }
         long now = System.currentTimeMillis();
-        for (Map.Entry<String, CacheEntry> entry : cache.entrySet()) {
-            CacheEntry ce = entry.getValue();
+        for (Map.Entry<String, ScopeCacheState> entry : snapshotEntries.entrySet()) {
+            ScopeCacheState st = entry.getValue();
+            CacheEntry ce = st == null ? null : st.cacheEntry();
             if (ce == null) continue;
             // 负缓存未到期时保持退避，不提前打爆不可达的 SYS
             if (ce.negative() && ce.expiresAtMillis() > now) continue;
             if (ce.expiresAtMillis() - now <= 5_000L) {
-                EffectiveConfigSnapshot snap = ce.snapshot();
+                EffectiveConfigSnapshot snap = st.lastKnownGood() != null ? st.lastKnownGood() : ce.snapshot();
                 triggerAsyncRefresh(entry.getKey(), snap.projectId(), snap.regionId());
             }
         }
@@ -364,11 +413,10 @@ public class SysEffectiveConfigClient {
                     .timeout(timeout)
                     .header("Accept", "application/json")
                     .GET();
-            if (bearerToken != null && !bearerToken.isBlank()) {
-                req.header("Authorization", "Bearer " + bearerToken.trim());
-            }
             if (!serviceToken.isEmpty()) {
                 req.header("X-SSO-Service-Token", serviceToken);
+            } else if (bearerToken != null && !bearerToken.isBlank()) {
+                req.header("Authorization", "Bearer " + bearerToken.trim());
             }
 
             HttpResponse<String> resp = http.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -433,11 +481,13 @@ public class SysEffectiveConfigClient {
             EffectiveConfigSnapshot snapshot = new EffectiveConfigSnapshot(
                     projectId, regionId, subsystemCode, "SYS",
                     Collections.unmodifiableMap(merged), Instant.now().toString(), configVersion);
-            remoteKeysByScope.put(key, Collections.unmodifiableSet(remoteKeys));
-            if (cacheTtlMillis > 0) {
-                putCacheEntry(key, new CacheEntry(snapshot, now + cacheTtlMillis, false));
+            Set<String> immutableRemoteKeys = Collections.unmodifiableSet(remoteKeys);
+            CacheEntry positiveEntry = cacheTtlMillis > 0
+                    ? new CacheEntry(snapshot, now + cacheTtlMillis, false)
+                    : null;
+            synchronized (cacheLock) {
+                scopeCache.put(key, new ScopeCacheState(positiveEntry, snapshot, immutableRemoteKeys));
             }
-            lastKnownGood.put(key, snapshot);
             return snapshot;
         } catch (Exception ex) {
             log.debug("SYS effective config unavailable for project={} region={}: {}", projectId, regionId, ex.getMessage());
@@ -448,17 +498,29 @@ public class SysEffectiveConfigClient {
     private EffectiveConfigSnapshot storeNegativeFallback(String key, String projectId, String regionId,
                                                           String source, long nowMillis) {
         EffectiveConfigSnapshot fb = fallback(projectId, regionId, source);
-        if (negativeCacheTtlMillis > 0) {
-            putCacheEntry(key, new CacheEntry(fb, nowMillis + negativeCacheTtlMillis, true));
+        EffectiveConfigSnapshot good;
+        synchronized (cacheLock) {
+            ScopeCacheState prev = scopeCache.get(key);
+            good = prev == null ? null : prev.lastKnownGood();
+            Set<String> prevRemoteKeys = prev == null ? null : prev.remoteKeys();
+            CacheEntry negEntry = negativeCacheTtlMillis > 0
+                    ? new CacheEntry(fb, nowMillis + negativeCacheTtlMillis, true)
+                    : (prev == null ? null : prev.cacheEntry());
+            if (negEntry != null || good != null || prevRemoteKeys != null) {
+                scopeCache.put(key, new ScopeCacheState(negEntry, good, prevRemoteKeys));
+            }
         }
-        return fb;
+        return good != null ? degradedFromGood(good) : fb;
     }
 
-    private void putCacheEntry(String key, CacheEntry entry) {
-        if (cache.size() >= MAX_CACHE_ENTRIES && !cache.containsKey(key)) {
-            cache.clear();
-        }
-        cache.put(key, entry);
+    private static EffectiveConfigSnapshot degradedFromGood(EffectiveConfigSnapshot good) {
+        return new EffectiveConfigSnapshot(
+                good.projectId(), good.regionId(), good.subsystemCode(),
+                SOURCE_DEGRADED_LAST_KNOWN_GOOD, good.values(), good.refreshedAt(), good.configVersion());
+    }
+
+    private static boolean isSysBackedSource(String source) {
+        return "SYS".equals(source) || SOURCE_DEGRADED_LAST_KNOWN_GOOD.equals(source);
     }
 
     /**
@@ -512,7 +574,7 @@ public class SysEffectiveConfigClient {
     public long personnelPositionTtlSeconds(String projectId, String regionId, long localFallbackSeconds) {
         long clampedFallback = Math.max(5L, Math.min(300L, localFallbackSeconds));
         EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
-        if (!"SYS".equals(snap.source())) {
+        if (!isSysBackedSource(snap.source())) {
             return clampedFallback;
         }
         Set<String> remoteKeys = remoteKeysFor(projectId, regionId);
@@ -559,7 +621,7 @@ public class SysEffectiveConfigClient {
     public long videoRecordPreEventSeconds(String projectId, String regionId, long localFallbackSeconds) {
         long clampedFallback = Math.max(0L, Math.min(300L, localFallbackSeconds));
         EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
-        if (!"SYS".equals(snap.source())) {
+        if (!isSysBackedSource(snap.source())) {
             return clampedFallback;
         }
         Set<String> remoteKeys = remoteKeysFor(projectId, regionId);
@@ -578,7 +640,7 @@ public class SysEffectiveConfigClient {
     public long videoRecordPostEventSeconds(String projectId, String regionId, long localFallbackSeconds) {
         long clampedFallback = Math.max(0L, Math.min(600L, localFallbackSeconds));
         EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
-        if (!"SYS".equals(snap.source())) {
+        if (!isSysBackedSource(snap.source())) {
             return clampedFallback;
         }
         Set<String> remoteKeys = remoteKeysFor(projectId, regionId);
@@ -616,7 +678,8 @@ public class SysEffectiveConfigClient {
     }
 
     private Set<String> remoteKeysFor(String projectId, String regionId) {
-        return remoteKeysByScope.get(cacheKey(cleanId(projectId), cleanId(regionId)));
+        ScopeCacheState state = getScopeState(cacheKey(cleanId(projectId), cleanId(regionId)));
+        return state == null ? null : state.remoteKeys();
     }
 
     private static String lookupValue(Map<String, String> values, Set<String> remoteKeys,

@@ -215,6 +215,7 @@ app:
     coordinate-version: ${SCS_DTS_COORDINATE_VERSION:CAD-ZSB-V1.1}
     default-project-id: ${SCS_DTS_DEFAULT_PROJECT_ID:PROJECT_B}
     default-region-id: ${SCS_DTS_DEFAULT_REGION_ID:SHEN_TIE}
+    inbound-allowed-scopes: ${SCS_DTS_INBOUND_ALLOWED_SCOPES:}
   wms-integration:
     # 仓储管理系统（WMS）第四阶段正式只读证据接口；默认关闭（fail-closed），与本机仿真完全解耦
     enabled: ${APP_WMS_INTEGRATION_ENABLED:false}

@@ -149,10 +149,10 @@ public class IamDirectoryClient {
                 .timeout(timeout)
                 .header("Accept", "application/json")
                 .GET();
-        if (bearerToken != null && !bearerToken.isBlank()) {
-            req.header("Authorization", "Bearer " + bearerToken.trim());
-        } else if (!serviceToken.isEmpty()) {
+        if (!serviceToken.isEmpty()) {
             req.header("X-SSO-Service-Token", serviceToken);
+        } else if (bearerToken != null && !bearerToken.isBlank()) {
+            req.header("Authorization", "Bearer " + bearerToken.trim());
         }
 
         HttpResponse<String> resp = http.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));

@@ -26,12 +26,32 @@ public class ScsLocalPolicy {
   }
 
   private static final List<String> SCOPE_FIELDS = List.of("company", "org", "domain", "zone");
+  private record CachedBindings(Path path, long mtime, long size, JsonNode root) {}
+  private volatile CachedBindings cachedBindings;
 
   public ScsLocalPolicy(ObjectMapper mapper,@Value("${app.security.sso-bindings-file:}")String file){this.mapper=mapper;this.file=file;}
+
+  private JsonNode readBindings() throws java.io.IOException {
+    if (file == null || file.isBlank()) {
+      throw new IllegalArgumentException("SSO bindings file is not configured");
+    }
+    Path path = Path.of(file);
+    var attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
+    long mtime = attrs.lastModifiedTime().toMillis();
+    long size = attrs.size();
+    CachedBindings current = this.cachedBindings;
+    if (current != null && current.mtime() == mtime && current.size() == size && current.path().equals(path)) {
+      return current.root();
+    }
+    JsonNode parsed = mapper.readTree(Files.readString(path));
+    this.cachedBindings = new CachedBindings(path, mtime, size, parsed);
+    return parsed;
+  }
+
   public Actor resolve(Map<String,Object> claims){
     try{
       var c=mapper.valueToTree(claims);String subject=c.path("sub").asText();
-      var bindings=mapper.readTree(Files.readString(Path.of(file)));var b=bindings.path(subject);
+      var bindings=readBindings();var b=bindings.path(subject);
       String local=c.path("localSubject").asText(),role=b.path("role").asText();
       if(!b.path("enabled").asBoolean(false)||local.isBlank()||!local.equals(b.path("localSubject").asText())
           ||!Set.of("ADMIN","OPERATOR","VIEWER").contains(role)||!c.path("readOnly").isBoolean())
@@ -105,10 +125,15 @@ public class ScsLocalPolicy {
       return actor.admin()||actor.permissions().stream().anyMatch(p->p.endsWith(":view")||p.endsWith(":read"));
     if(safe&&path.equals("/ws/live"))return actor.context()!=null?com.bproject.safety.common.realtime.ScopedLiveEventPolicy.mayConnect(actor):actor.admin() || actor.permissions().stream().anyMatch(p->p.endsWith(":view") || p.endsWith(":read"));
     if(actor.admin())return true;
+    if(method.equals("POST")&&path.equals("/api/v1/rules/conflict-ignore")){
+      return actor.permissions().contains("safety:module:rule:execute")
+          ||actor.permissions().contains("safety:module:rule:edit")
+          ||actor.permissions().contains("safety:module:rule:approve");
+    }
     String required=ScsRoutePermissions.required(method,path);
     if(required!=null)return actor.permissions().contains(required);
     try{
-      var root=mapper.readTree(Files.readString(Path.of(file)));var rules=root.path(actor.subject()).path("routes");
+      var root=readBindings();var rules=root.path(actor.subject()).path("routes");
       for(var rule:rules)if(method.equals(rule.path("method").asText())&&path.matches(rule.path("pathPattern").asText()))
         return actor.permissions().contains(rule.path("permission").asText());
     }catch(Exception ignored){}return false;

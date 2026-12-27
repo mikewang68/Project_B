@@ -26,12 +26,15 @@ public class JdbcRuleConflictIgnoreStore implements RuleConflictIgnoreStore {
 
     @Override
     public boolean ignore(String ruleA, String ruleB, String param, String operator) {
+        String[] pair = RuleConflictIgnoreStore.normalizePair(ruleA, ruleB);
+        String p = param == null ? "" : param.trim();
         int updated = jdbc.update(
                 sql("INSERT INTO safety.rule_conflict_ignore (rule_a, rule_b, param, ignored_by) "
                         + "SELECT :ruleA, :ruleB, :param, :operator "
                         + "WHERE NOT EXISTS (SELECT 1 FROM safety.rule_conflict_ignore "
-                        + "WHERE rule_a=:ruleA AND rule_b=:ruleB AND param=:param)"),
-                Map.of("ruleA", ruleA, "ruleB", ruleB, "param", param,
+                        + "WHERE ((rule_a=:ruleA AND rule_b=:ruleB) OR (rule_a=:ruleB AND rule_b=:ruleA)) "
+                        + "AND param=:param)"),
+                Map.of("ruleA", pair[0], "ruleB", pair[1], "param", p,
                         "operator", operator == null ? "" : operator));
         return updated > 0;
     }
@@ -42,19 +45,27 @@ public class JdbcRuleConflictIgnoreStore implements RuleConflictIgnoreStore {
                 sql("SELECT rule_a, rule_b, param, ignored_by, ignored_at FROM safety.rule_conflict_ignore "
                         + "ORDER BY ignored_at DESC"),
                 Map.of());
-        return rows.stream().map(row -> new IgnoredConflict(
-                String.valueOf(row.get("rule_a")),
-                String.valueOf(row.get("rule_b")),
-                String.valueOf(row.get("param")),
-                row.get("ignored_by") == null ? "" : String.valueOf(row.get("ignored_by")),
-                row.get("ignored_at") == null ? "" : String.valueOf(row.get("ignored_at")))).toList();
+        return rows.stream().map(row -> {
+            String[] pair = RuleConflictIgnoreStore.normalizePair(
+                    String.valueOf(row.get("rule_a")), String.valueOf(row.get("rule_b")));
+            return new IgnoredConflict(
+                    pair[0],
+                    pair[1],
+                    String.valueOf(row.get("param")),
+                    row.get("ignored_by") == null ? "" : String.valueOf(row.get("ignored_by")),
+                    row.get("ignored_at") == null ? "" : String.valueOf(row.get("ignored_at")));
+        }).toList();
     }
 
     @Override
     public boolean isIgnored(String ruleA, String ruleB, String param) {
+        String[] pair = RuleConflictIgnoreStore.normalizePair(ruleA, ruleB);
+        String p = param == null ? "" : param.trim();
         var rows = jdbc.queryForList(
-                sql("SELECT 1 FROM safety.rule_conflict_ignore WHERE rule_a=:ruleA AND rule_b=:ruleB AND param=:param"),
-                Map.of("ruleA", ruleA, "ruleB", ruleB, "param", param));
+                sql("SELECT 1 FROM safety.rule_conflict_ignore "
+                        + "WHERE ((rule_a=:ruleA AND rule_b=:ruleB) OR (rule_a=:ruleB AND rule_b=:ruleA)) "
+                        + "AND param=:param"),
+                Map.of("ruleA", pair[0], "ruleB", pair[1], "param", p));
         return !rows.isEmpty();
     }
 }

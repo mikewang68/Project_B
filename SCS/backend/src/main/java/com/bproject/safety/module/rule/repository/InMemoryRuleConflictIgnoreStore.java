@@ -16,13 +16,17 @@ public class InMemoryRuleConflictIgnoreStore implements RuleConflictIgnoreStore 
     private final Map<String, IgnoredConflict> store = new ConcurrentHashMap<>();
 
     private static String key(String ruleA, String ruleB, String param) {
-        return ruleA + "|" + ruleB + "|" + param;
+        String[] pair = RuleConflictIgnoreStore.normalizePair(ruleA, ruleB);
+        String p = param == null ? "" : param.trim();
+        return pair[0] + "|" + pair[1] + "|" + p;
     }
 
     @Override
     public boolean ignore(String ruleA, String ruleB, String param, String operator) {
-        return store.putIfAbsent(key(ruleA, ruleB, param),
-                new IgnoredConflict(ruleA, ruleB, param, operator, null)) == null;
+        String[] pair = RuleConflictIgnoreStore.normalizePair(ruleA, ruleB);
+        String p = param == null ? "" : param.trim();
+        return store.putIfAbsent(key(pair[0], pair[1], p),
+                new IgnoredConflict(pair[0], pair[1], p, operator, null)) == null;
     }
 
     @Override

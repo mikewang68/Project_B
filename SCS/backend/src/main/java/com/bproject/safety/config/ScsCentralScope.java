@@ -35,6 +35,24 @@ public final class ScsCentralScope {
     return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes a
       ?(UserContext)a.getRequest().getAttribute(ATTRIBUTE):null;
   }
+  /** 当前是否处于 {@link #callInBackgroundScope} 激活的服务端内部同租户背景作用域。 */
+  public static boolean isBackgroundScopeActive(){
+    return BACKGROUND_SCOPE.get()!=null;
+  }
+  /**
+   * 提取当前单租户作用域三元组（具名机器源或单作用域 SCOPED 会话），供跨模块内部只读关联查询切入
+   * {@link #callInBackgroundScope}；若已处于背景作用域、无上下文、GLOBAL 或多作用域会话则返回 {@code null}。
+   */
+  public static ScopeTriple currentSingleScopeOrNull(){
+    if(isBackgroundScopeActive())return null;
+    var machine=ScsMachineRegistry.current();
+    if(machine!=null&&machine.scope()!=null)return machine.scope();
+    var ctx=current();
+    if(ctx!=null&&ctx.scopeMode()==ScopeSql.Mode.SCOPED&&ctx.activeScope()!=null&&ctx.activeScope().size()==1){
+      return ctx.activeScope().get(0);
+    }
+    return null;
+  }
   /**
    * 后台任务（如联锁心跳看门狗）按条目归属元组在严格隔离的作用域中执行，
    * 期间临时解绑任何外层 HTTP 请求上下文，避免跨租户串戳或写入全 NULL 归属列，结束时在 finally 中完整恢复。
@@ -98,8 +116,14 @@ public final class ScsCentralScope {
     if(menu==null)return extendedPermits(context,method,path);
     String action;
     if(Set.of("GET","HEAD").contains(method)&&path.matches("/api/v1/(rules|fences)(?:/[^/]+(?:/versions)?)?"))action="VIEW";
+    else if(method.equals("POST")&&path.equals("/api/v1/rules/conflict-check")){
+      return context.hasAction(menu,"VIEW")||context.hasAction(menu,"EDIT")||context.hasAction(menu,"CONFIRM");
+    }
+    else if(method.equals("POST")&&path.equals("/api/v1/rules/conflict-ignore")){
+      return !context.readOnly()&&(context.hasAction(menu,"CONFIRM")||context.hasAction(menu,"EDIT"));
+    }
     else if(method.equals("POST")&&path.matches("/api/v1/(rules|fences)/[^/]+/(approve|reject|publish|redeliver|rollback|simulate-mismatch)$"))action="CONFIRM";
-    else if(method.equals("POST")&&(path.equals("/api/v1/rules/simulate")||path.equals("/api/v1/rules/conflict-check")||path.equals("/api/v1/rules/conflict-ignore")))action="EXECUTE";
+    else if(method.equals("POST")&&path.equals("/api/v1/rules/simulate"))action="EXECUTE";
     else if(method.equals("POST")&&(path.equals("/api/v1/rules")||path.equals("/api/v1/fences")))action="ADD";
     else if(method.equals("PUT")&&path.matches("/api/v1/(rules|fences)/[^/]+")
         ||method.equals("POST")&&path.matches("/api/v1/(rules|fences)/[^/]+/(submit|submit-review|disable|enable)"))action="EDIT";
@@ -108,7 +132,7 @@ public final class ScsCentralScope {
   }
   /** Read-only POST with no persistence or external model call; CSRF still applies. */
   public static boolean readOnlyQuery(String method,String path){
-    return method.equals("POST")&&path.equals("/api/v1/ai/models/infer");
+    return method.equals("POST")&&(path.equals("/api/v1/ai/models/infer")||path.equals("/api/v1/rules/conflict-check"));
   }
   private static boolean action(UserContext c,String operation,String... menus){
     if(c.readOnly()&&!Set.of("VIEW","DOWNLOAD","EXPORT","AUDIT_VERIFY").contains(operation))return false;
@@ -159,7 +183,7 @@ public final class ScsCentralScope {
     if(post&&p.matches("ai/models/[^/]+/select"))return c.adminLevel().equals("L1_SUPER")&&action(c,"CONFIRM","SCS:ai-models");
     if(method.equals("PUT")&&p.matches("ai/models/[^/]+/config"))return c.adminLevel().equals("L1_SUPER")&&action(c,"EDIT","SCS:ai-models");
     if(read&&p.matches("ops/(overview|topology|edge-nodes(?:/[^/]+)?|devices|interfaces|events)"))return action(c,"VIEW","SCS:operations");
-    if(read&&p.equals("ops/audit-logs/export"))return action(c,"EXPORT","SCS:operations")||action(c,"VIEW","SCS:operations");
+    if(read&&p.equals("ops/audit-logs/export"))return action(c,"EXPORT","SCS:operations");
     if(read&&p.matches("ops/audit-logs(?:/integrity)?"))return action(c,"VIEW","SCS:operations");
     if(read&&p.startsWith("public-data"))return action(c,"VIEW","SCS:operations");
     if(read&&p.matches("edge/(link|local-events|reconcile/rules)"))return action(c,"VIEW","SCS:operations");
@@ -203,7 +227,7 @@ public final class ScsCentralScope {
     return direct||viaDerived;
   }
   public static Stamp beforeWrite(NamedParameterJdbcTemplate db,Root root,String key,Root machineAuthRoot,String machineAuthKey){
-    var machine=ScsMachineRegistry.current();
+    var machine=isBackgroundScopeActive()?null:ScsMachineRegistry.current();
     if(!machineMayWrite(machine,root,machineAuthRoot,machineAuthKey,derivedMachineAuth()))
       throw ScsMachineRegistry.denied();
     var context=current();

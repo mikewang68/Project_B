@@ -74,12 +74,25 @@ public class SecurityInterceptor implements HandlerInterceptor {
     @Value("${app.dts-integration.inbound-service-token:}") private String dtsInboundServiceToken = "";
     @Value("${app.dts-integration.default-project-id:PROJECT_B}") private String dtsDefaultProjectId = "PROJECT_B";
     @Value("${app.dts-integration.default-region-id:SHEN_TIE}") private String dtsDefaultRegionId = "SHEN_TIE";
+    @Value("${app.dts.inbound-allowed-scopes:${app.dts-integration.inbound-allowed-scopes:}}")
+    private String dtsInboundAllowedScopes = "";
     public boolean isUnifiedSessionRequired(){return browserSsoOnly;}
 
     /** 单元测试辅助：配置 DTS 只读服务凭据通道。 */
     void configureDtsIntegration(boolean enabled, String token) {
         this.dtsIntegrationEnabled = enabled;
         this.dtsInboundServiceToken = token == null ? "" : token;
+    }
+
+    /** 单元测试辅助：配置 DTS 服务端固定白名单作用域（如 PROJECT_B:SHEN_TIE）。 */
+    void configureDtsAllowedScopes(String defaultProjectId, String defaultRegionId, String allowedScopes) {
+        if (defaultProjectId != null && !defaultProjectId.isBlank()) {
+            this.dtsDefaultProjectId = defaultProjectId.trim();
+        }
+        if (defaultRegionId != null && !defaultRegionId.isBlank()) {
+            this.dtsDefaultRegionId = defaultRegionId.trim();
+        }
+        this.dtsInboundAllowedScopes = allowedScopes == null ? "" : allowedScopes.trim();
     }
 
     /** 单元测试辅助：切换浏览器统一入口模式。 */
@@ -183,6 +196,14 @@ public class SecurityInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+        String rawUri = request.getRequestURI();
+        if (isMalformedRequestUri(rawUri)) {
+            log.warn("拦截异常或含矩阵参数/未规范化分隔符的 URI: uri={}, method={}, remoteAddr={}",
+                    rawUri, request.getMethod(), request.getRemoteAddr());
+            sendBadRequest(request, response, "请求路径包含非法字符、分号矩阵参数或编码路径分隔符");
+            return false;
+        }
+
         if (!enabled) {
             return true;
         }
@@ -193,7 +214,7 @@ public class SecurityInterceptor implements HandlerInterceptor {
         }
 
         // 2. 白名单路径放行
-        String path = request.getRequestURI();
+        String path = rawUri;
         if (isWhitelisted(path)) {
             return true;
         }
@@ -300,21 +321,45 @@ public class SecurityInterceptor implements HandlerInterceptor {
                                 Map.of("method", request.getMethod(), "path", path));
                         return false;
                     }
-                    String projectId = resolveScopeParam(request, "project_id", "projectId", dtsDefaultProjectId, "PROJECT_B");
-                    String regionId = resolveScopeParam(request, "region_id", "regionId", dtsDefaultRegionId, "SHEN_TIE");
+                    List<ScopeTriple> allowedDtsScopes = resolveConfiguredDtsAllowedScopes();
+                    if (allowedDtsScopes.isEmpty()) {
+                        sendForbidden(request, response, ErrorCodes.FORBIDDEN_SCOPE_MISMATCH,
+                                "服务端未配置合法的 DTS 允许作用域白名单", Map.of());
+                        return false;
+                    }
+                    String snakeProj = request.getParameter("project_id");
+                    String camelProj = request.getParameter("projectId");
+                    String snakeReg = request.getParameter("region_id");
+                    String camelReg = request.getParameter("regionId");
+                    if (hasConflictingParam(snakeProj, camelProj) || hasConflictingParam(snakeReg, camelReg)) {
+                        sendForbidden(request, response, ErrorCodes.FORBIDDEN_SCOPE_MISMATCH,
+                                "DTS 请求的 project_id/projectId 或 region_id/regionId 参数冲突", Map.of());
+                        return false;
+                    }
+                    ScopeTriple defaultTuple = allowedDtsScopes.get(0);
+                    String projectId = firstNonBlankParam(snakeProj, camelProj, defaultTuple.projectId());
+                    String regionId = firstNonBlankParam(snakeReg, camelReg, defaultTuple.regionId());
                     if (!isValidScopeIdentifier(projectId) || !isValidScopeIdentifier(regionId)) {
                         sendForbidden(request, response, ErrorCodes.FORBIDDEN_SCOPE_MISMATCH,
                                 "DTS 请求的项目或区域范围标识非法",
                                 Map.of("projectId", projectId, "regionId", regionId));
                         return false;
                     }
-                    ScopeTriple scope = new ScopeTriple(projectId, regionId, "SCS");
-                    var scopeFilter = ScopeSql.build(ScopeSql.Mode.SCOPED, List.of(scope));
+                    ScopeTriple requestedScope = new ScopeTriple(projectId, regionId, "SCS");
+                    if (!allowedDtsScopes.contains(requestedScope)) {
+                        log.warn("拦截 DTS 服务凭据跨租户越权请求: requested={}/{}, allowed={}",
+                                projectId, regionId, allowedDtsScopes);
+                        sendForbidden(request, response, ErrorCodes.FORBIDDEN_SCOPE_MISMATCH,
+                                "DTS 服务凭据无权访问目标项目或区域作用域",
+                                Map.of("projectId", projectId, "regionId", regionId));
+                        return false;
+                    }
+                    var scopeFilter = ScopeSql.build(ScopeSql.Mode.SCOPED, List.of(requestedScope));
                     UserContext dtsContext = new UserContext(
                             2, "svc-dts", "svc-dts", "svc-dts", "svc-dts",
                             "L4_OPERATOR", true, "SCS",
-                            scope.projectId(), scope.regionId(), scope.subsystemCode(),
-                            ScopeSql.Mode.SCOPED, List.of(scope), List.of(scope),
+                            requestedScope.projectId(), requestedScope.regionId(), requestedScope.subsystemCode(),
+                            ScopeSql.Mode.SCOPED, List.copyOf(allowedDtsScopes), List.of(requestedScope),
                             Set.of(ROLE_PLATFORM_AUDITOR_READONLY), Set.of(), Map.of(), Set.of(),
                             "svc-dts-readonly",
                             scopeFilter.my_info(), scopeFilter.my_project_zone_info(),
@@ -531,19 +576,91 @@ public class SecurityInterceptor implements HandlerInterceptor {
         return DTS_READONLY_PATHS.contains(normalized);
     }
 
-    private static String resolveScopeParam(HttpServletRequest request, String snakeKey, String camelKey,
-                                            String configuredDefault, String fallback) {
-        String value = request.getParameter(snakeKey);
-        if (value == null || value.isBlank()) {
-            value = request.getParameter(camelKey);
+    private static boolean hasConflictingParam(String first, String second) {
+        return first != null && !first.isBlank()
+                && second != null && !second.isBlank()
+                && !first.trim().equals(second.trim());
+    }
+
+    private static String firstNonBlankParam(String first, String second, String fallback) {
+        if (first != null && !first.isBlank()) {
+            return first.trim();
         }
-        if (value == null || value.isBlank()) {
-            value = configuredDefault;
+        if (second != null && !second.isBlank()) {
+            return second.trim();
         }
-        if (value == null || value.isBlank()) {
-            return fallback;
+        return fallback == null ? "" : fallback.trim();
+    }
+
+    private List<ScopeTriple> resolveConfiguredDtsAllowedScopes() {
+        String defProj = (dtsDefaultProjectId == null || dtsDefaultProjectId.isBlank())
+                ? "PROJECT_B" : dtsDefaultProjectId.trim();
+        String defReg = (dtsDefaultRegionId == null || dtsDefaultRegionId.isBlank())
+                ? "SHEN_TIE" : dtsDefaultRegionId.trim();
+        java.util.LinkedHashSet<ScopeTriple> scopes = new java.util.LinkedHashSet<>();
+        if (dtsInboundAllowedScopes != null && !dtsInboundAllowedScopes.isBlank()) {
+            for (String token : dtsInboundAllowedScopes.split("[,;]")) {
+                String entry = token.trim();
+                if (entry.isEmpty()) {
+                    continue;
+                }
+                String[] parts = entry.split("[:/]");
+                if (parts.length < 2 || parts.length > 3) {
+                    continue;
+                }
+                String p = parts[0].trim();
+                String r = parts[1].trim();
+                String s = parts.length == 3 ? parts[2].trim() : "SCS";
+                if (isValidScopeIdentifier(p) && isValidScopeIdentifier(r) && "SCS".equals(s)) {
+                    scopes.add(new ScopeTriple(p, r, "SCS"));
+                }
+            }
+        } else if (isValidScopeIdentifier(defProj) && isValidScopeIdentifier(defReg)) {
+            scopes.add(new ScopeTriple(defProj, defReg, "SCS"));
         }
-        return value.trim();
+        return List.copyOf(scopes);
+    }
+
+    static boolean isMalformedRequestUri(String uri) {
+        if (uri == null || uri.isEmpty() || uri.charAt(0) != '/') {
+            return true;
+        }
+        if (uri.indexOf(';') >= 0 || uri.indexOf('\\') >= 0 || uri.contains("//")
+                || uri.contains("/../") || uri.contains("/./")
+                || uri.endsWith("/..") || uri.endsWith("/.")) {
+            return true;
+        }
+        for (int i = 0; i < uri.length(); i++) {
+            char c = uri.charAt(i);
+            if (c <= 0x1F || c == 0x7F) {
+                return true;
+            }
+        }
+        String lower = uri.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("%2f")
+                || lower.contains("%5c")
+                || lower.contains("%3b")
+                || lower.contains("%2e")
+                || lower.contains("%00")
+                || lower.contains("%252f")
+                || lower.contains("%255c")
+                || lower.contains("%253b");
+    }
+
+    private void sendBadRequest(HttpServletRequest request, HttpServletResponse response, String message) throws IOException {
+        response.setStatus(HttpStatus.BAD_REQUEST.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        String traceId = MDC.get(TraceIdFilter.MDC_KEY);
+        if (traceId == null || traceId.isBlank()) {
+            traceId = request.getHeader(TraceIdFilter.HEADER);
+        }
+        if (traceId == null || traceId.isBlank()) {
+            traceId = UUID.randomUUID().toString();
+        }
+        response.setHeader("X-Trace-Id", traceId);
+        response.getWriter().write(objectMapper.writeValueAsString(
+                ApiError.of(ErrorCodes.BAD_REQUEST, message, traceId, null)));
     }
 
     private static boolean isValidScopeIdentifier(String value) {

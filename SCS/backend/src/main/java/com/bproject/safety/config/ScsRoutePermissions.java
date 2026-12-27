@@ -6,7 +6,7 @@ public final class ScsRoutePermissions {
   public static String required(String method,String path){
     if(!path.startsWith("/api/v1/"))return null;
     String p=path.substring(8);boolean read=method.equals("GET")||method.equals("HEAD");
-    if(ScsCentralScope.readOnlyQuery(method,path))return "safety:module:ai:model:view";
+    if(ScsCentralScope.readOnlyQuery(method,path))return path.equals("/api/v1/rules/conflict-check")?"safety:module:rule:view":"safety:module:ai:model:view";
     if(method.equals("POST")&&p.matches("personnel/[^/]+/(remind|zone-review)"))return "safety:person:detail:execute";
     if(read&&p.matches("safety/dts/(alerts|overlay)"))return "safety:module:alert:view";
     if(read&&p.matches("interlocks/(overview|lines/[GTBC])"))return "safety:module:ops:view";

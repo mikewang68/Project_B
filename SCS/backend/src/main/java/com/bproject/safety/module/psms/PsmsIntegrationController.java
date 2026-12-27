@@ -76,24 +76,28 @@ public class PsmsIntegrationController {
     @GetMapping("/active-orders")
     @Operation(summary = "API_SCS_EX_ACTIVE_WO：拉取/查看工艺在制工单并关联 SCS 安全看板")
     public ActiveOrdersBoardSnapshot activeOrders(@RequestParam(defaultValue = "true") boolean refresh) {
+        scopeValidator.requireCurrentTenantScope();
         return refresh ? activeOrders.syncAndSnapshot() : activeOrders.currentSnapshot();
     }
 
     @GetMapping("/work-orders/timeline")
     @Operation(summary = "API_SCS_EX_WO_TIMELINE：按实际工单号查询工艺工序时间轴（无 taskId 返回 400）")
     public WorkOrderTimelineView timelineByQuery(@RequestParam(required = false) String taskId) {
+        scopeValidator.requireCurrentTenantScope();
         return activeOrders.queryTimeline(taskId);
     }
 
     @GetMapping("/work-orders/{taskId}/timeline")
     @Operation(summary = "API_SCS_EX_WO_TIMELINE：按路径工单号查询工艺工序时间轴")
     public WorkOrderTimelineView timelineByPath(@PathVariable String taskId) {
+        scopeValidator.requireCurrentTenantScope();
         return activeOrders.queryTimeline(taskId);
     }
 
     @GetMapping("/site-mappings")
     @Operation(summary = "查看 SCS ↔ S1 区域、工位、电子围栏与设备静态映射表（CAD-ZSB-V1.1）")
     public List<PsmsSiteCatalog.AreaMapping> siteMappings() {
+        scopeValidator.requireCurrentTenantScope();
         return siteCatalog.all();
     }
 
@@ -104,6 +108,7 @@ public class PsmsIntegrationController {
     public PermitAssessmentResponse requestPermit(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @Valid @RequestBody PermitRequestInput input) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return permitLedger.requestPermit(input);
     }
@@ -116,6 +121,7 @@ public class PsmsIntegrationController {
             @RequestParam String projectId,
             @RequestParam String regionId,
             @RequestParam String siteId) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return permitLedger.lookupPermit(permitId, projectId, regionId, siteId);
     }
@@ -125,6 +131,7 @@ public class PsmsIntegrationController {
     public RevokePermitResponse revokePermit(
             @PathVariable String permitId,
             @Valid @RequestBody RevokePermitInput input) {
+        scopeValidator.requireCurrentTenantScope();
         return permitLedger.revokePermit(permitId, input);
     }
 
@@ -133,6 +140,7 @@ public class PsmsIntegrationController {
     public LateStatusCheckResponse verifyLateStatus(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @Valid @RequestBody LateStatusSignalInput input) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return permitLedger.verifyIncomingStatusMessage(input);
     }
@@ -140,12 +148,14 @@ public class PsmsIntegrationController {
     @GetMapping("/revocations/outbox")
     @Operation(summary = "查看撤销主动回传发件箱（含待确认、已确认与超时升级告警记录）")
     public List<OutboxItemView> revocationOutbox(@RequestParam(defaultValue = "false") boolean unconfirmedOnly) {
+        scopeValidator.requireCurrentTenantScope();
         return unconfirmedOnly ? revocationOutbox.listUnconfirmed() : revocationOutbox.listAll();
     }
 
     @PostMapping("/revocations/outbox/dispatch")
     @Operation(summary = "手动触发一次未确认撤销事件的有界补投")
     public List<OutboxItemView> dispatchRevocationOutbox() {
+        scopeValidator.requireCurrentTenantScope();
         return revocationOutbox.dispatchDue();
     }
 
@@ -154,6 +164,7 @@ public class PsmsIntegrationController {
     public ZoneSignalResponse receiveZoneSignal(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @Valid @RequestBody ZoneSignalInput input) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return zoneSignals.receive(input);
     }
@@ -161,6 +172,7 @@ public class PsmsIntegrationController {
     @GetMapping("/zone-signals")
     @Operation(summary = "查询已接收的工艺侧工位围栏业务信号台账")
     public List<ZoneSignalResponse> listZoneSignals() {
+        scopeValidator.requireCurrentTenantScope();
         return zoneSignals.listAll();
     }
 
@@ -170,6 +182,7 @@ public class PsmsIntegrationController {
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @PathVariable String permitId,
             @Valid @RequestBody OriginalOrderReviewInput input) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return permitLedger.submitOriginalOrderReview(permitId, input);
     }
@@ -182,6 +195,7 @@ public class PsmsIntegrationController {
             @RequestParam String projectId,
             @RequestParam String regionId,
             @RequestParam String siteId) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return permitLedger.listReviews(permitId, projectId, regionId, siteId);
     }
@@ -194,6 +208,7 @@ public class PsmsIntegrationController {
             @RequestParam String projectId,
             @RequestParam String regionId,
             @RequestParam String siteId) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return inspectionService.findBySourceEventId(sourceEventId, projectId, regionId, siteId);
     }
@@ -205,6 +220,7 @@ public class PsmsIntegrationController {
             @RequestParam String projectId,
             @RequestParam String regionId,
             @RequestParam String siteId) {
+        scopeValidator.requireCurrentTenantScope();
         scopeValidator.verifyInboundServiceToken(authorization);
         return inspectionService.list(projectId, regionId, siteId);
     }

@@ -283,7 +283,7 @@ public class PsmsRevocationOutboxService {
                                 new AlertEvidence.MetricItem("已尝试次数", entry.attemptCount + "/" + props.getRevocationMaxAttempts(), "error")),
                         reason,
                         List.of());
-                var created = alertService.createRiskAlert(new AlertService.NewRiskAlert(
+                var draft = new AlertService.NewRiskAlert(
                         "安全联锁",
                         "PSMS_REVOCATION_ACK_TIMEOUT:" + entry.record.eventId() + ":" + entry.record.permitId(),
                         "工艺许可撤销回传超时未确认 · " + entry.record.permitId(),
@@ -299,7 +299,17 @@ public class PsmsRevocationOutboxService {
                         0,
                         evidence,
                         "撤销事件 " + entry.record.eventId() + "（许可 " + entry.record.permitId() + "）未获得 S1 回显确认",
-                        reason + "；请人工确认工艺侧已阻断后续动作启动"));
+                        reason + "；请人工确认工艺侧已阻断后续动作启动");
+                String pid = props.getProjectId();
+                String rid = props.getRegionId();
+                com.bproject.iam.context.ScopeTriple psmsScope =
+                        (pid != null && !pid.isBlank() && rid != null && !rid.isBlank())
+                                ? new com.bproject.iam.context.ScopeTriple(pid.trim(), rid.trim(), "SCS")
+                                : null;
+                var created = psmsScope != null
+                        ? com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(
+                                psmsScope, () -> alertService.createRiskAlert(draft, psmsScope))
+                        : alertService.createRiskAlert(draft);
                 if (created != null) {
                     entry.alertId = created.id;
                 }
