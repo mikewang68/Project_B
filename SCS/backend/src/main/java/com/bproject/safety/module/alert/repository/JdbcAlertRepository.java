@@ -83,11 +83,14 @@ public class JdbcAlertRepository implements AlertRepository {
             FROM safety.safety_alert
             """;
 
+    public static final int IN_CLAUSE_BATCH_SIZE = 1000;
+
     private final NamedParameterJdbcTemplate jdbcTemplate;
     private final NamedParameterJdbcTemplate rawJdbcTemplate;
     private final ObjectMapper objectMapper;
     private final DemoMasterData masterData;
     private final Clock clock;
+    private volatile Boolean pgAdvisoryLockSupported;
 
     public JdbcAlertRepository(NamedParameterJdbcTemplate jdbcTemplate,
                                ObjectMapper objectMapper,
@@ -265,13 +268,20 @@ public class JdbcAlertRepository implements AlertRepository {
         if (keys.isEmpty()) {
             return 0;
         }
-        Long count = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM safety.safety_alert"
-                        + " WHERE dedup_key IN (:keys)"
-                        + " AND status_code <> 'CLOSED' AND status_code <> 'CANCELLED'",
-                Map.of("keys", keys),
-                Long.class);
-        return count == null ? 0 : count.intValue();
+        int total = 0;
+        for (int start = 0; start < keys.size(); start += IN_CLAUSE_BATCH_SIZE) {
+            java.util.List<String> chunk = keys.subList(start, Math.min(start + IN_CLAUSE_BATCH_SIZE, keys.size()));
+            Long count = jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM safety.safety_alert"
+                            + " WHERE dedup_key IN (:keys)"
+                            + " AND status_code <> 'CLOSED' AND status_code <> 'CANCELLED'",
+                    Map.of("keys", chunk),
+                    Long.class);
+            if (count != null) {
+                total += count.intValue();
+            }
+        }
+        return total;
     }
 
     @Override
@@ -284,7 +294,7 @@ public class JdbcAlertRepository implements AlertRepository {
             return Optional.empty();
         }
         String sql = BASE_SELECT_ROOT + " WHERE dedup_key = :dedupKey "
-                + (openOnly ? "AND status_code <> 'CLOSED' " : "")
+                + (openOnly ? "AND status_code <> 'CLOSED' AND status_code <> 'CANCELLED' " : "")
                 + "ORDER BY occurred_at DESC, id DESC LIMIT 1";
         MapSqlParameterSource params = new MapSqlParameterSource().addValue("dedupKey", dedupKey.trim());
 
@@ -522,6 +532,125 @@ public class JdbcAlertRepository implements AlertRepository {
         });
         loadAggregateChildren(alertMap);
         return alertMap.values().stream().map(DemoAlert::copy).toList();
+    }
+
+    @Override
+    public List<DemoAlert> findRecent(int limit) {
+        int capped = Math.max(1, limit);
+        String sql = BASE_SELECT_ROOT + " WHERE status_code <> 'CANCELLED' ORDER BY occurred_at DESC, id DESC LIMIT :limit";
+        Map<UUID, DemoAlert> alertMap = new LinkedHashMap<>();
+        jdbcTemplate.query(sql, Map.of("limit", capped), rs -> {
+            UUID id = (UUID) rs.getObject("id");
+            alertMap.put(id, mapAlertRoot(rs));
+        });
+        loadAggregateChildren(alertMap);
+        return alertMap.values().stream().map(DemoAlert::copy).toList();
+    }
+
+    @Override
+    public List<DemoAlert> findOpenAlerts(int limit) {
+        int capped = Math.max(1, limit);
+        String sql = BASE_SELECT_ROOT
+                + " WHERE status_code <> 'CLOSED' AND status_code <> 'CANCELLED'"
+                + " ORDER BY occurred_at DESC, id DESC LIMIT :limit";
+        Map<UUID, DemoAlert> alertMap = new LinkedHashMap<>();
+        jdbcTemplate.query(sql, Map.of("limit", capped), rs -> {
+            UUID id = (UUID) rs.getObject("id");
+            alertMap.put(id, mapAlertRoot(rs));
+        });
+        loadAggregateChildren(alertMap);
+        return alertMap.values().stream().map(DemoAlert::copy).toList();
+    }
+
+    @Override
+    public Optional<DemoAlert> findLatestOpenByRisk(String riskCode) {
+        if (riskCode == null || riskCode.isBlank()) {
+            return Optional.empty();
+        }
+        String normalized = RiskLevels.normalize(riskCode);
+        if (normalized == null) {
+            return Optional.empty();
+        }
+        String sql = BASE_SELECT_ROOT
+                + " WHERE risk_level_code = :risk"
+                + " AND status_code <> 'CLOSED' AND status_code <> 'CANCELLED'"
+                + " ORDER BY occurred_at DESC, id DESC LIMIT 1";
+        Map<UUID, DemoAlert> alertMap = new LinkedHashMap<>();
+        jdbcTemplate.query(sql, Map.of("risk", normalized), rs -> {
+            UUID id = (UUID) rs.getObject("id");
+            alertMap.put(id, mapAlertRoot(rs));
+        });
+        if (alertMap.isEmpty()) {
+            return Optional.empty();
+        }
+        loadAggregateChildren(alertMap);
+        return alertMap.values().stream().findFirst().map(DemoAlert::copy);
+    }
+
+    @Override
+    public long countOccurredSince(OffsetDateTime since) {
+        if (since == null) {
+            Long val = jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM safety.safety_alert WHERE status_code <> 'CANCELLED'",
+                    Collections.emptyMap(), Long.class);
+            return val != null ? val : 0L;
+        }
+        Long val = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM safety.safety_alert WHERE status_code <> 'CANCELLED' AND occurred_at >= :since",
+                Map.of("since", Timestamp.from(since.toInstant())),
+                Long.class);
+        return val != null ? val : 0L;
+    }
+
+    @Override
+    public void acquireDedupLock(String dedupKey) {
+        if (dedupKey == null || dedupKey.isBlank()) {
+            return;
+        }
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            return;
+        }
+        if (!supportsPgAdvisoryLock()) {
+            return;
+        }
+        var ctx = com.bproject.safety.config.ScsCentralScope.current();
+        String scopeTag = (ctx != null && ctx.projectId() != null && ctx.regionId() != null)
+                ? (ctx.projectId() + ":" + ctx.regionId()) : "GLOBAL";
+        long lockId = advisoryLockId("SCS_ALERT_DEDUP:" + scopeTag + ":" + dedupKey.trim());
+        rawJdbcTemplate.query("SELECT pg_catalog.pg_advisory_xact_lock(:lockId)",
+                Map.of("lockId", lockId), rs -> { });
+    }
+
+    private boolean supportsPgAdvisoryLock() {
+        Boolean cached = this.pgAdvisoryLockSupported;
+        if (cached != null) {
+            return cached;
+        }
+        var ops = rawJdbcTemplate.getJdbcOperations();
+        if (!(ops instanceof org.springframework.jdbc.core.JdbcTemplate jt) || jt.getDataSource() == null) {
+            this.pgAdvisoryLockSupported = false;
+            return false;
+        }
+        boolean supported = false;
+        try (var conn = jt.getDataSource().getConnection()) {
+            String product = conn.getMetaData().getDatabaseProductName();
+            String lower = product == null ? "" : product.toLowerCase(java.util.Locale.ROOT);
+            supported = lower.contains("postgres") || lower.contains("opengauss");
+        } catch (Exception ignored) {
+            supported = false;
+        }
+        this.pgAdvisoryLockSupported = supported;
+        return supported;
+    }
+
+    static long advisoryLockId(String key) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(key.getBytes(StandardCharsets.UTF_8));
+            return java.nio.ByteBuffer.wrap(digest, 0, Long.BYTES).getLong();
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     // ---------- 内部持久化辅助 ----------
@@ -958,104 +1087,117 @@ public class JdbcAlertRepository implements AlertRepository {
         }
     }
 
-    // ---------- 批量加载子表聚合数据（规避 N+1） ----------
+    // ---------- 批量加载子表聚合数据（规避 N+1，且按 <= 1000 分块杜绝 32,767 参数溢出） ----------
 
     private void loadAggregateChildren(Map<UUID, DemoAlert> alertMap) {
+        loadAggregateChildren(alertMap, IN_CLAUSE_BATCH_SIZE);
+    }
+
+    void loadAggregateChildren(Map<UUID, DemoAlert> alertMap, int batchSize) {
         if (alertMap.isEmpty()) {
             return;
         }
+        int stepSize = Math.max(1, Math.min(batchSize, IN_CLAUSE_BATCH_SIZE));
         List<UUID> ids = new ArrayList<>(alertMap.keySet());
-        Map<String, Object> idParam = Map.of("ids", ids);
-
-        // 1. 批量加载时间线
-        jdbcTemplate.query("""
-                SELECT alert_id, sequence_no, event_type, state_code, message, occurred_at
-                FROM safety.safety_alert_timeline
-                WHERE alert_id IN (:ids)
-                ORDER BY alert_id, sequence_no ASC
-                """, idParam, rs -> {
-            UUID alertId = (UUID) rs.getObject("alert_id");
-            DemoAlert a = alertMap.get(alertId);
-            if (a != null) {
-                Timestamp ts = rs.getTimestamp("occurred_at");
-                OffsetDateTime at = ts != null ? ts.toInstant().atZone(ZONE).toOffsetDateTime() : null;
-                String time = at != null ? at.format(HMS) : null;
-                a.timeline.add(TimelineEvent.event(at, time, rs.getString("message"),
-                        rs.getString("state_code"), rs.getString("event_type"), rs.getInt("sequence_no")));
-            }
-        });
-
-        // 2. 批量加载证据
-        jdbcTemplate.query("""
-                SELECT alert_id, evidence_type, source_code, occurred_at, payload
-                FROM safety.safety_alert_evidence
-                WHERE alert_id IN (:ids)
-                """, idParam, rs -> {
-            UUID alertId = (UUID) rs.getObject("alert_id");
-            DemoAlert a = alertMap.get(alertId);
-            if (a != null) {
-                String payload = rs.getString("payload");
-                String evType = rs.getString("evidence_type");
-                a.evidence = deserializeEvidence(payload, evType);
-            }
-        });
-
-        // 3. 批量加载处置记录
-        jdbcTemplate.query("""
-                SELECT alert_id, measures, summary, operator_name_snapshot, attachments, submitted_at
-                FROM safety.safety_alert_treatment
-                WHERE alert_id IN (:ids)
-                ORDER BY id ASC
-                """, idParam, rs -> {
-            UUID alertId = (UUID) rs.getObject("alert_id");
-            DemoAlert a = alertMap.get(alertId);
-            if (a != null) {
-                List<String> measures = deserializeMeasures(rs.getString("measures"));
-                String summary = rs.getString("summary");
-                String handler = rs.getString("operator_name_snapshot");
-                TreatmentAttachments attachments = deserializeAttachments(rs.getString("attachments"));
-                Timestamp subTs = rs.getTimestamp("submitted_at");
-                OffsetDateTime submittedAt = subTs != null ? subTs.toInstant().atZone(ZONE).toOffsetDateTime() : null;
-                String submitTime = submittedAt != null ? submittedAt.format(HMS) : null;
-                a.treatment = new TreatmentRecord(measures, summary, attachments.legacy(), null, submitTime, handler,
-                        attachments.photos(), submittedAt);
-            }
-        });
-
-        // 4. 批量加载联动会话与步骤
         Map<Long, UUID> linkageToAlert = new HashMap<>();
-        jdbcTemplate.query("""
-                SELECT id, alert_id, status_code
-                FROM safety.safety_alert_linkage
-                WHERE alert_id IN (:ids)
-                """, idParam, rs -> {
-            linkageToAlert.put(rs.getLong("id"), (UUID) rs.getObject("alert_id"));
-        });
 
-        if (!linkageToAlert.isEmpty()) {
+        for (int start = 0; start < ids.size(); start += stepSize) {
+            List<UUID> chunk = ids.subList(start, Math.min(start + stepSize, ids.size()));
+            Map<String, Object> idParam = Map.of("ids", chunk);
+
+            // 1. 分块批量加载时间线
             jdbcTemplate.query("""
-                    SELECT linkage_id, step_no, step_name, status_code, action_text
-                    FROM safety.safety_alert_linkage_step
-                    WHERE linkage_id IN (:linkageIds)
-                    ORDER BY linkage_id, step_no ASC
-                    """, Map.of("linkageIds", new ArrayList<>(linkageToAlert.keySet())), rs -> {
-                Long linkageId = rs.getLong("linkage_id");
-                UUID alertId = linkageToAlert.get(linkageId);
+                    SELECT alert_id, sequence_no, event_type, state_code, message, occurred_at
+                    FROM safety.safety_alert_timeline
+                    WHERE alert_id IN (:ids)
+                    ORDER BY alert_id, sequence_no ASC
+                    """, idParam, rs -> {
+                UUID alertId = (UUID) rs.getObject("alert_id");
                 DemoAlert a = alertMap.get(alertId);
                 if (a != null) {
-                    String stepName = rs.getString("step_name");
-                    String stepId = "step-" + rs.getInt("step_no");
-                    String label = stepName;
-                    if (stepName != null && stepName.contains(":")) {
-                        String[] parts = stepName.split(":", 2);
-                        stepId = parts[0];
-                        label = parts[1];
-                    }
-                    String statusCode = rs.getString("status_code");
-                    String state = statusCode != null ? statusCode.toLowerCase() : "wait";
-                    a.linkage.add(new LinkageStep(stepId, label, state, rs.getString("action_text"), null));
+                    Timestamp ts = rs.getTimestamp("occurred_at");
+                    OffsetDateTime at = ts != null ? ts.toInstant().atZone(ZONE).toOffsetDateTime() : null;
+                    String time = at != null ? at.format(HMS) : null;
+                    a.timeline.add(TimelineEvent.event(at, time, rs.getString("message"),
+                            rs.getString("state_code"), rs.getString("event_type"), rs.getInt("sequence_no")));
                 }
             });
+
+            // 2. 分块批量加载证据
+            jdbcTemplate.query("""
+                    SELECT alert_id, evidence_type, source_code, occurred_at, payload
+                    FROM safety.safety_alert_evidence
+                    WHERE alert_id IN (:ids)
+                    """, idParam, rs -> {
+                UUID alertId = (UUID) rs.getObject("alert_id");
+                DemoAlert a = alertMap.get(alertId);
+                if (a != null) {
+                    String payload = rs.getString("payload");
+                    String evType = rs.getString("evidence_type");
+                    a.evidence = deserializeEvidence(payload, evType);
+                }
+            });
+
+            // 3. 分块批量加载处置记录
+            jdbcTemplate.query("""
+                    SELECT alert_id, measures, summary, operator_name_snapshot, attachments, submitted_at
+                    FROM safety.safety_alert_treatment
+                    WHERE alert_id IN (:ids)
+                    ORDER BY id ASC
+                    """, idParam, rs -> {
+                UUID alertId = (UUID) rs.getObject("alert_id");
+                DemoAlert a = alertMap.get(alertId);
+                if (a != null) {
+                    List<String> measures = deserializeMeasures(rs.getString("measures"));
+                    String summary = rs.getString("summary");
+                    String handler = rs.getString("operator_name_snapshot");
+                    TreatmentAttachments attachments = deserializeAttachments(rs.getString("attachments"));
+                    Timestamp subTs = rs.getTimestamp("submitted_at");
+                    OffsetDateTime submittedAt = subTs != null ? subTs.toInstant().atZone(ZONE).toOffsetDateTime() : null;
+                    String submitTime = submittedAt != null ? submittedAt.format(HMS) : null;
+                    a.treatment = new TreatmentRecord(measures, summary, attachments.legacy(), null, submitTime, handler,
+                            attachments.photos(), submittedAt);
+                }
+            });
+
+            // 4. 分块批量加载联动会话
+            jdbcTemplate.query("""
+                    SELECT id, alert_id, status_code
+                    FROM safety.safety_alert_linkage
+                    WHERE alert_id IN (:ids)
+                    """, idParam, rs -> {
+                linkageToAlert.put(rs.getLong("id"), (UUID) rs.getObject("alert_id"));
+            });
+        }
+
+        if (!linkageToAlert.isEmpty()) {
+            List<Long> allLinkageIds = new ArrayList<>(linkageToAlert.keySet());
+            for (int start = 0; start < allLinkageIds.size(); start += stepSize) {
+                List<Long> linkageChunk = allLinkageIds.subList(start, Math.min(start + stepSize, allLinkageIds.size()));
+                jdbcTemplate.query("""
+                        SELECT linkage_id, step_no, step_name, status_code, action_text
+                        FROM safety.safety_alert_linkage_step
+                        WHERE linkage_id IN (:linkageIds)
+                        ORDER BY linkage_id, step_no ASC
+                        """, Map.of("linkageIds", linkageChunk), rs -> {
+                    Long linkageId = rs.getLong("linkage_id");
+                    UUID alertId = linkageToAlert.get(linkageId);
+                    DemoAlert a = alertMap.get(alertId);
+                    if (a != null) {
+                        String stepName = rs.getString("step_name");
+                        String stepId = "step-" + rs.getInt("step_no");
+                        String label = stepName;
+                        if (stepName != null && stepName.contains(":")) {
+                            String[] parts = stepName.split(":", 2);
+                            stepId = parts[0];
+                            label = parts[1];
+                        }
+                        String statusCode = rs.getString("status_code");
+                        String state = statusCode != null ? statusCode.toLowerCase() : "wait";
+                        a.linkage.add(new LinkageStep(stepId, label, state, rs.getString("action_text"), null));
+                    }
+                });
+            }
         }
     }
 

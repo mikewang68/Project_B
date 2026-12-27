@@ -54,6 +54,56 @@ public class InMemoryAlertRepository implements AlertRepository, DemoClearableSt
     }
 
     @Override
+    public List<DemoAlert> findRecent(int limit) {
+        int capped = Math.max(1, limit);
+        return store.values().stream()
+                .filter(a -> !AlertStatuses.CANCELLED.equals(a.statusCode))
+                .sorted(TIME_DESC)
+                .limit(capped)
+                .map(DemoAlert::copy)
+                .toList();
+    }
+
+    @Override
+    public List<DemoAlert> findOpenAlerts(int limit) {
+        int capped = Math.max(1, limit);
+        return store.values().stream()
+                .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode)
+                        && !AlertStatuses.CANCELLED.equals(a.statusCode))
+                .sorted(TIME_DESC)
+                .limit(capped)
+                .map(DemoAlert::copy)
+                .toList();
+    }
+
+    @Override
+    public Optional<DemoAlert> findLatestOpenByRisk(String riskCode) {
+        if (riskCode == null || riskCode.isBlank()) {
+            return Optional.empty();
+        }
+        return store.values().stream()
+                .filter(a -> riskCode.equals(a.riskCode)
+                        && !AlertStatuses.CLOSED.equals(a.statusCode)
+                        && !AlertStatuses.CANCELLED.equals(a.statusCode))
+                .sorted(TIME_DESC)
+                .findFirst()
+                .map(DemoAlert::copy);
+    }
+
+    @Override
+    public long countOccurredSince(OffsetDateTime since) {
+        if (since == null) {
+            return store.values().stream()
+                    .filter(a -> !AlertStatuses.CANCELLED.equals(a.statusCode))
+                    .count();
+        }
+        return store.values().stream()
+                .filter(a -> !AlertStatuses.CANCELLED.equals(a.statusCode))
+                .filter(a -> a.occurredAt != null && !a.occurredAt.isBefore(since))
+                .count();
+    }
+
+    @Override
     public List<DemoAlert> filter(AlertQuery q) {
         return store.values().stream()
                 .map(DemoAlert::copy)

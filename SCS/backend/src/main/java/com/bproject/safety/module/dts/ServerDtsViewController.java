@@ -130,7 +130,7 @@ public class ServerDtsViewController {
                 : SysEffectiveConfigClient.DEFAULT_DTS_PUSH_MIN_LEVEL;
 
         ArrayNode events = mapper.createArrayNode();
-        for (DemoAlert alert : alertRepository.findAll()) {
+        for (DemoAlert alert : alertRepository.findRecent(500)) {
             events.add(toDtsAlert(alert, scope, shenTie, dtsPushMinLevel));
         }
         ObjectNode result = envelope(scope);
@@ -156,7 +156,7 @@ public class ServerDtsViewController {
 
         List<DemoFence> liveFences = fenceService.list(null, null, null);
         List<CameraInfo> liveCameras = aiEventService.cameras();
-        List<DemoAlert> liveAlerts = alertRepository.findAll();
+        List<DemoAlert> liveAlerts = alertRepository.findOpenAlerts(2000);
         List<DemoCollisionDevice> liveDevices = collisionService.devices(null);
 
         ObjectNode result = envelope(scope);

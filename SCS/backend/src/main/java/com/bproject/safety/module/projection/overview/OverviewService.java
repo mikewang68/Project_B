@@ -109,10 +109,11 @@ public class OverviewService {
                 onDutyDemo, deviceDemo, riskyDemo);
     }
 
+    private static final int MAP_OPEN_ALERT_LIMIT = 2000;
+
     /** 首页态势地图：实时雷达风险独立于告警单，人员告警按当前位置叠加。 */
     public OverviewMap map() {
-        List<DemoAlert> openHighRisks = projection.allAlerts().stream()
-                .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode) && !AlertStatuses.CANCELLED.equals(a.statusCode))
+        List<DemoAlert> openHighRisks = projection.openAlerts(MAP_OPEN_ALERT_LIMIT).stream()
                 .filter(a -> com.bproject.safety.module.alert.model.RiskLevels.SEVERE.equals(a.riskCode)
                         || com.bproject.safety.module.alert.model.RiskLevels.URGENT.equals(a.riskCode)
                         || com.bproject.safety.module.alert.model.RiskLevels.WARNING.equals(a.riskCode))

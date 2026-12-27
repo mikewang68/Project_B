@@ -30,7 +30,6 @@ public class ScreenService {
     }
 
     public ScreenOverview overview() {
-        List<DemoAlert> all = projection.allAlerts();
         int processing = (int) projection.processingCount();
         int urgent = (int) projection.countByRiskOpen("紧急");
         int severe = (int) projection.countByRiskOpen("严重");
@@ -49,23 +48,21 @@ public class ScreenService {
         long onDuty = projection.onDutyCount();
         boolean onDutyDemo = projection.onDutyIsDemo();
 
-        // 今日口径：occurredAt 落在今天（服务时区）的事件；数据集不足一天时如实标注
+        // 今日口径：occurredAt 落在今天（服务时区）的事件；存储侧 COUNT 下推避免全表加载
         var todayStart = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toOffsetDateTime();
-        List<DemoAlert> today = all.stream()
-                .filter(a -> a.occurredAt != null && !a.occurredAt.isBefore(todayStart))
-                .toList();
-        boolean todayDemo = today.size() < 5; // 演示数据集稀疏时按 Demo 口径展示
+        int todayCount = (int) projection.countOccurredSince(todayStart);
+        boolean todayDemo = todayCount < 5; // 演示数据集稀疏时按 Demo 口径展示
 
-        // 闭环率：CLOSED / 非取消告警；无告警数据为 null（前端回退 Demo 文案）
-        long closed = all.stream().filter(a -> AlertStatuses.CLOSED.equals(a.statusCode)).count();
-        long total = all.stream().filter(a -> !AlertStatuses.CANCELLED.equals(a.statusCode)).count();
+        // 闭环率：CLOSED / 非取消告警；存储侧 GROUP BY 汇总避免全表加载
+        long closed = projection.closedCount();
+        long total = projection.validTotalCount();
         Double closedRate = total == 0 ? null : Math.round(closed * 1000.0 / total) / 10.0;
 
         return new ScreenOverview(
                 (int) onDuty,
                 health.stream().mapToInt(DeviceHealthItem::online).sum(),
                 health.stream().mapToInt(DeviceHealthItem::total).sum(),
-                today.size(), todayDemo,
+                todayCount, todayDemo,
                 processing, urgent, severe,
                 closedRate,
                 onDutyDemo,
@@ -78,13 +75,9 @@ public class ScreenService {
         return projection.recent(limit, 50).stream().map(this::toFeedItem).toList();
     }
 
-    /** 当前最高优先级的紧急且未关闭事件；不存在返回 null。 */
+    /** 当前最高优先级的紧急且未关闭事件（SQL 层 LIMIT 1 下推）；不存在返回 null。 */
     public ScreenCritical critical() {
-        return projection.allAlerts().stream()
-                .filter(a -> com.bproject.safety.module.alert.model.RiskLevels.URGENT.equals(a.riskCode)
-                        && !AlertStatuses.CLOSED.equals(a.statusCode))
-                .max(Comparator.comparing((DemoAlert a) -> a.occurredAt, Comparator.nullsFirst(Comparator.naturalOrder()))
-                        .thenComparing(a -> a.id))
+        return projection.latestOpenByRisk(com.bproject.safety.module.alert.model.RiskLevels.URGENT)
                 .map(a -> new ScreenCritical(a.id, a.title, a.getRisk(), a.area, a.target, a.getStatus(),
                         a.assignee, a.durationSec,
                         a.occurredAt == null ? null : ISO.format(a.occurredAt), projection.summaryOf(a)))

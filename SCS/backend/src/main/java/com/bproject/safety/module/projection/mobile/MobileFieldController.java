@@ -84,7 +84,11 @@ public class MobileFieldController {
                 "MOBILE_HAZARD", null, 0, evidence, operator + " 提交现场异常", "等待调度确认");
         var actor = ScsCentralScope.current();
         var scope = actor != null && actor.activeScope().size() == 1 ? actor.activeScope().get(0) : null;
-        return alerts.createRiskAlert(draft, scope);
+        DemoAlert created = alerts.createRiskAlert(draft, scope);
+        if (created != null && !attached.isEmpty()) {
+            photos.bindToAlert(attached.stream().map(AlertPhoto::id).toList(), created.id);
+        }
+        return created;
     }
 
     @PostMapping("/api/v1/mobile/incidents/{id}/confirm")

@@ -29,18 +29,22 @@ public class MobileService {
         this.repository = repository;
     }
 
+    private static final int MOBILE_OPEN_ALERT_LIMIT = 500;
+
     public MobileHome home() {
-        List<DemoAlert> all = repository.findAll();
-        List<DemoAlert> pending = all.stream()
+        List<DemoAlert> open = repository.findOpenAlerts(MOBILE_OPEN_ALERT_LIMIT);
+        List<DemoAlert> pending = open.stream()
                 .filter(a -> AlertStatuses.PENDING_PROCESS.equals(a.statusCode))
                 .sorted(occurredDesc()).toList();
-        List<DemoAlert> handling = all.stream()
+        List<DemoAlert> handling = open.stream()
                 .filter(a -> IN_HANDLING.contains(a.statusCode))
                 .sorted(occurredDesc()).toList();
-        int urgent = (int) all.stream()
-                .filter(a -> com.bproject.safety.module.alert.model.RiskLevels.URGENT.equals(a.riskCode)
-                        && !AlertStatuses.CLOSED.equals(a.statusCode)).count();
-        int closed = (int) all.stream().filter(a -> AlertStatuses.CLOSED.equals(a.statusCode)).count();
+        int urgent = repository.countOpenByRisk()
+                .getOrDefault(com.bproject.safety.module.alert.model.RiskLevels.URGENT, 0L)
+                .intValue();
+        int closed = repository.countByStatus()
+                .getOrDefault(AlertStatuses.CLOSED, 0L)
+                .intValue();
 
         // 展示的处置人以当前会话主体为准；无请求上下文（测试/Demo）才回落演示用户
         String userName = com.bproject.safety.config.ScsRequestActor.displayName().orElse("王建国");

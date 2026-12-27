@@ -125,4 +125,52 @@ public interface AlertRepository {
         List<DemoAlert> all = filter(query);
         return all.size() <= limit ? all : all.subList(0, limit);
     }
+
+    /** 按发生时间倒序取最近至多 {@code limit} 条非 CANCELLED 告警（SQL 层 LIMIT 下推，防全表加载）。 */
+    default List<DemoAlert> findRecent(int limit) {
+        int capped = Math.max(1, limit);
+        return filterRecent(new AlertQuery(null, null, null, null, null, null, null,
+                null, null, null, 1, Math.min(200, capped), null), capped);
+    }
+
+    /**
+     * 查询当前活跃未关闭（{@code status_code <> 'CLOSED' AND status_code <> 'CANCELLED'}）的告警，
+     * 按发生时间倒序取至多 {@code limit} 条（供态势地图、移动端首页、人员关联、DTS 叠加层等高频轮询路径 SQL 下推）。
+     */
+    default List<DemoAlert> findOpenAlerts(int limit) {
+        int capped = Math.max(1, limit);
+        return findAll().stream()
+                .filter(a -> !com.bproject.safety.module.alert.model.AlertStatuses.CLOSED.equals(a.statusCode)
+                        && !com.bproject.safety.module.alert.model.AlertStatuses.CANCELLED.equals(a.statusCode))
+                .limit(capped)
+                .toList();
+    }
+
+    /** 按指定风险等级查询最新 1 条未关闭（非 CLOSED / CANCELLED）告警（大屏紧急焦点 SQL LIMIT 1 下推）。 */
+    default Optional<DemoAlert> findLatestOpenByRisk(String riskCode) {
+        if (riskCode == null || riskCode.isBlank()) {
+            return Optional.empty();
+        }
+        return findOpenAlerts(Integer.MAX_VALUE).stream()
+                .filter(a -> riskCode.equals(a.riskCode))
+                .findFirst();
+    }
+
+    /** 统计 {@code occurred_at >= since} 的非 CANCELLED 告警总数（大屏今日事件数 SQL COUNT 下推）。 */
+    default long countOccurredSince(java.time.OffsetDateTime since) {
+        if (since == null) {
+            return count();
+        }
+        return findAll().stream()
+                .filter(a -> !com.bproject.safety.module.alert.model.AlertStatuses.CANCELLED.equals(a.statusCode))
+                .filter(a -> a.occurredAt != null && !a.occurredAt.isBefore(since))
+                .count();
+    }
+
+    /**
+     * 在当前数据库事务内对 {@code dedupKey} 获取事务级排他去重咨询锁（openGauss / PostgreSQL 跨副本并发去重加固；
+     * 内存模式或不支持 PG 咨询锁的数据源安全降级为无操作）。
+     */
+    default void acquireDedupLock(String dedupKey) {
+    }
 }

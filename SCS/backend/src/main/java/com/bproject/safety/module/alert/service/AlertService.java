@@ -322,6 +322,11 @@ public class AlertService {
             String handler = firstNonBlank(alert.assignee, demoUser.name());
             var submittedPhotos = req.photoIds() == null ? List.<com.bproject.safety.module.alert.model.AlertPhoto>of()
                     : photoStore.resolve(req.photoIds(), id);
+            if (!submittedPhotos.isEmpty()) {
+                photoStore.bindToAlert(submittedPhotos.stream()
+                        .map(com.bproject.safety.module.alert.model.AlertPhoto::id)
+                        .toList(), id);
+            }
             var photos = new java.util.LinkedHashSet<com.bproject.safety.module.alert.model.AlertPhoto>();
             if (alert.treatment != null) photos.addAll(alert.treatment.photos());
             photos.addAll(submittedPhotos);
@@ -627,6 +632,7 @@ public class AlertService {
 
     private DemoAlert doCreateRiskAlert(NewRiskAlert draft, ScopeTriple scope) {
         if (draft.dedupKey() != null && !draft.dedupKey().isBlank()) {
+            repository.acquireDedupLock(draft.dedupKey());
             DemoAlert open = draft.dedupKey().startsWith("MOBILE_HAZARD:")
                     ? repository.findByDedupKey(draft.dedupKey()).orElse(null) : findOpenByDedupKey(draft.dedupKey());
             if (open != null) {

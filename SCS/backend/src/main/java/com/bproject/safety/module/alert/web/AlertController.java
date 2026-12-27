@@ -37,9 +37,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class AlertController {
 
     private final AlertService service;
+    private final com.bproject.safety.support.demo.DemoFeatureGuard demoGuard;
 
     public AlertController(AlertService service) {
+        this(service, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AlertController(AlertService service,
+                           @org.springframework.beans.factory.annotation.Autowired(required = false)
+                           com.bproject.safety.support.demo.DemoFeatureGuard demoGuard) {
         this.service = service;
+        this.demoGuard = demoGuard;
     }
 
     @Operation(summary = "顶部统计指标（按当前数据实时计算）")
@@ -136,11 +145,14 @@ public class AlertController {
         return service.takeover(id, body, idemKey);
     }
 
-    @Operation(summary = "发起联动演示（mode=success 成功链路；mode=fail PLC 回执失败）")
+    @Operation(summary = "发起联动演示（mode=success 成功链路；mode=fail 仅模拟开启时可用）")
     @PostMapping("/{id}/linkage")
     public DemoAlert linkage(@PathVariable String id,
                              @RequestBody(required = false) LinkageRequest body,
                              @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        if (body != null && "fail".equalsIgnoreCase(body.mode()) && demoGuard != null) {
+            demoGuard.requireSimulator();
+        }
         return service.linkage(id, body, idemKey);
     }
 }

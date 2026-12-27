@@ -210,9 +210,13 @@ public class StateController {
         }
         snapshot.put("aiEvents", aiList);
 
-        // 6. alarms
+        // 6. alarms（有界最近窗口，与 aiEvents 同口径，杜绝全表加载 32,767 参数溢出与 OOM）
         List<Map<String, Object>> alarmList = new ArrayList<>();
-        List<DemoAlert> alerts = allowed(actor,"safety:module:alert:view")?alertRepository.findAll():List.of();
+        boolean canViewAlarms = allowed(actor,"safety:module:alert:view");
+        List<DemoAlert> alerts = canViewAlarms ? alertRepository.findRecent(200) : List.of();
+        long alertTotal = canViewAlarms ? alertRepository.count() : 0L;
+        snapshot.put("alertWindow", Map.of("limit", 200, "returned", alerts.size(),
+                "total", alertTotal, "truncated", alertTotal > alerts.size()));
         if (alerts.isEmpty()) {
             if(scopedSeedEnabled())alarmList.addAll(defaultAlarms(now));
         } else {

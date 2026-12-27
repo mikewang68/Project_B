@@ -66,6 +66,26 @@ public class SafetyProjectionService {
         return repository.findAll();
     }
 
+    /** 活跃未关闭告警有界列表（SQL 层下推 status <> CLOSED/CANCELLED + LIMIT，防全表加载）。 */
+    public List<DemoAlert> openAlerts(int limit) {
+        return repository.findOpenAlerts(limit);
+    }
+
+    /** 最新 1 条指定风险等级的未关闭告警（大屏紧急焦点 SQL LIMIT 1 下推）。 */
+    public java.util.Optional<DemoAlert> latestOpenByRisk(String riskCode) {
+        return repository.findLatestOpenByRisk(riskCode);
+    }
+
+    /** 指定起始时刻以来的非 CANCELLED 告警计数（大屏今日告警数 SQL COUNT 下推）。 */
+    public long countOccurredSince(java.time.OffsetDateTime since) {
+        return repository.countOccurredSince(since);
+    }
+
+    /** 非 CANCELLED 告警总有效条数（由 countByStatus GROUP BY 汇总，零行对象加载）。 */
+    public long validTotalCount() {
+        return repository.countByStatus().values().stream().mapToLong(Long::longValue).sum();
+    }
+
     /** 告警总量（D-2 指标用：count() 直读，不加载聚合列表）。 */
     public long allAlertCount() {
         return repository.count();
