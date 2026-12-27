@@ -64,11 +64,22 @@ describe('AuditLogView', () => {
     await flushPromises()
     expect(withExport.text()).toContain('导出 CSV')
 
-    // V2 菜单操作权限矩阵：运维员含 ops:export + SCS:operations:VIEW 允许；只读审计员含 ops:export 允许；ADMIN 按菜单权限一致
+    // V2 菜单操作权限矩阵（P1-09 收紧后）：仅 VIEW 不再允许导出，须显式具备 SCS:operations:EXPORT
     auth.setCurrentUser({
       ...baseUser,
       permissions: ['safety:module:ops:view', 'safety:module:ops:export'],
       menuOperations: { 'SCS:operations': ['VIEW'] },
+    })
+    const scopedOpViewOnly = mount(AuditLogView, {
+      global: { stubs: { RouterLink: { template: '<a><slot /></a>' }, ElButton: { template: '<button><slot /></button>' } } },
+    })
+    await flushPromises()
+    expect(scopedOpViewOnly.text()).not.toContain('导出 CSV')
+
+    auth.setCurrentUser({
+      ...baseUser,
+      permissions: ['safety:module:ops:view', 'safety:module:ops:export'],
+      menuOperations: { 'SCS:operations': ['VIEW', 'EXPORT'] },
     })
     const scopedOpWithExport = mount(AuditLogView, {
       global: { stubs: { RouterLink: { template: '<a><slot /></a>' }, ElButton: { template: '<button><slot /></button>' } } },
@@ -81,7 +92,7 @@ describe('AuditLogView', () => {
       role: 'READONLY',
       readOnly: true,
       permissions: ['safety:module:ops:view', 'safety:module:ops:export'],
-      menuOperations: { 'SCS:operations': ['VIEW'] },
+      menuOperations: { 'SCS:operations': ['VIEW', 'EXPORT'] },
     })
     const readonlyAuditor = mount(AuditLogView, {
       global: { stubs: { RouterLink: { template: '<a><slot /></a>' }, ElButton: { template: '<button><slot /></button>' } } },
@@ -94,6 +105,18 @@ describe('AuditLogView', () => {
       role: 'ADMIN',
       permissions: ['safety:module:ops:view'],
       menuOperations: { 'SCS:operations': ['VIEW'] },
+    })
+    const adminViewOnly = mount(AuditLogView, {
+      global: { stubs: { RouterLink: { template: '<a><slot /></a>' }, ElButton: { template: '<button><slot /></button>' } } },
+    })
+    await flushPromises()
+    expect(adminViewOnly.text()).not.toContain('导出 CSV')
+
+    auth.setCurrentUser({
+      ...baseUser,
+      role: 'ADMIN',
+      permissions: ['safety:module:ops:view'],
+      menuOperations: { 'SCS:operations': ['VIEW', 'EXPORT'] },
     })
     const adminWithOps = mount(AuditLogView, {
       global: { stubs: { RouterLink: { template: '<a><slot /></a>' }, ElButton: { template: '<button><slot /></button>' } } },

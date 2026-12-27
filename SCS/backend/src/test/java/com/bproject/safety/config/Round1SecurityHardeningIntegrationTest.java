@@ -403,7 +403,7 @@ class Round1SecurityHardeningIntegrationTest {
     // ---------- P0-06：审计导出全栈权限矩阵 ----------
 
     @Test
-    @DisplayName("P0-06 GET /api/v1/ops/audit-logs/export 权限矩阵：仅 view 拒、带 ops:export 放行、只读审计员带 ops:export 放行、ADMIN 按菜单放行")
+    @DisplayName("P0-06/P1-09 GET /api/v1/ops/audit-logs/export 权限矩阵：收紧为仅 EXPORT 动作（移除 VIEW 放宽），只读审计员与 ADMIN 亦须具备 SCS:operations EXPORT")
     void auditExportPermissionMatrix() {
         UserContext opsViewCtx = userContext("u-op", "L4_OPERATOR", false, ScopeSql.Mode.SCOPED,
                 List.of(new ScopeTriple("PROJECT_B", "SHEN_TIE", "SCS")),
@@ -411,9 +411,12 @@ class Round1SecurityHardeningIntegrationTest {
         UserContext opsExportCtx = userContext("u-op-exp", "L4_OPERATOR", false, ScopeSql.Mode.SCOPED,
                 List.of(new ScopeTriple("PROJECT_B", "SHEN_TIE", "SCS")),
                 Map.of("SCS:operations", Set.of("VIEW", "EXPORT")));
-        UserContext readonlyOpsCtx = userContext("u-ro", "L4_OPERATOR", true, ScopeSql.Mode.SCOPED,
+        UserContext readonlyOpsViewOnlyCtx = userContext("u-ro-view", "L4_OPERATOR", true, ScopeSql.Mode.SCOPED,
                 List.of(new ScopeTriple("PROJECT_B", "SHEN_TIE", "SCS")),
                 Map.of("SCS:operations", Set.of("VIEW")));
+        UserContext readonlyOpsExportCtx = userContext("u-ro", "L4_OPERATOR", true, ScopeSql.Mode.SCOPED,
+                List.of(new ScopeTriple("PROJECT_B", "SHEN_TIE", "SCS")),
+                Map.of("SCS:operations", Set.of("VIEW", "EXPORT")));
         UserContext noOpsMenuCtx = userContext("u-admin-no-ops", "L3_SUBSYSTEM_ADMIN", false, ScopeSql.Mode.SCOPED,
                 List.of(new ScopeTriple("PROJECT_B", "SHEN_TIE", "SCS")),
                 Map.of("SCS:overview", Set.of("VIEW")));
@@ -424,19 +427,25 @@ class Round1SecurityHardeningIntegrationTest {
                 Set.of("safety:module:ops:view", "safety:module:ops:export"), false, false, opsExportCtx);
         var exportOpViewMenu = new ScsLocalPolicy.Actor("u-op", "op", Set.of("OPERATOR"),
                 Set.of("safety:module:ops:view", "safety:module:ops:export"), false, false, opsViewCtx);
+        var readonlyAuditorViewOnly = new ScsLocalPolicy.Actor("u-ro-view", "auditor", Set.of(SecurityInterceptor.ROLE_PLATFORM_AUDITOR_READONLY),
+                Set.of("safety:module:ops:view", "safety:module:ops:export"), true, false, readonlyOpsViewOnlyCtx);
         var readonlyAuditor = new ScsLocalPolicy.Actor("u-ro", "auditor", Set.of(SecurityInterceptor.ROLE_PLATFORM_AUDITOR_READONLY),
-                Set.of("safety:module:ops:view", "safety:module:ops:export"), true, false, readonlyOpsCtx);
-        var adminWithOps = new ScsLocalPolicy.Actor("u-admin", "admin", Set.of("ADMIN"),
+                Set.of("safety:module:ops:view", "safety:module:ops:export"), true, false, readonlyOpsExportCtx);
+        var adminWithOpsViewOnly = new ScsLocalPolicy.Actor("u-admin", "admin", Set.of("ADMIN"),
                 Set.of("safety:module:ops:view"), false, true, opsViewCtx);
+        var adminWithOpsExport = new ScsLocalPolicy.Actor("u-admin-exp", "admin-exp", Set.of("ADMIN"),
+                Set.of("safety:module:ops:view"), false, true, opsExportCtx);
         var adminNoOps = new ScsLocalPolicy.Actor("u-admin-no-ops", "admin2", Set.of("ADMIN"),
                 Set.of("safety:module:ops:view"), false, true, noOpsMenuCtx);
 
         String path = "/api/v1/ops/audit-logs/export";
         assertThat(localPolicy.permits(viewOnlyOp, "GET", path)).isFalse();
         assertThat(localPolicy.permits(exportOp, "GET", path)).isTrue();
-        assertThat(localPolicy.permits(exportOpViewMenu, "GET", path)).isTrue();
+        assertThat(localPolicy.permits(exportOpViewMenu, "GET", path)).isFalse();
+        assertThat(localPolicy.permits(readonlyAuditorViewOnly, "GET", path)).isFalse();
         assertThat(localPolicy.permits(readonlyAuditor, "GET", path)).isTrue();
-        assertThat(localPolicy.permits(adminWithOps, "GET", path)).isTrue();
+        assertThat(localPolicy.permits(adminWithOpsViewOnly, "GET", path)).isFalse();
+        assertThat(localPolicy.permits(adminWithOpsExport, "GET", path)).isTrue();
         assertThat(localPolicy.permits(adminNoOps, "GET", path)).isFalse();
     }
 

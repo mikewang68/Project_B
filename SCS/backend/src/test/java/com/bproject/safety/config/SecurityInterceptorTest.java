@@ -503,13 +503,23 @@ class SecurityInterceptorTest {
     }
 
     @Test
-    @DisplayName("DTS 只读服务凭据：browserSsoOnly 下仅放行白名单 GET/HEAD 并绑定只读区域范围")
+    @DisplayName("DTS 只读服务凭据：browserSsoOnly 下仅放行服务端白名单作用域 GET/HEAD 并阻断跨租户参数自铸与写操作")
     void dtsReadOnlyBearerBindsScopedContextAndBlocksWrites() throws Exception {
         String dtsToken = "unit-dts-readonly-token-0123456789abcdef";
         SecurityInterceptor interceptor = enabledInterceptor();
         interceptor.setBrowserSsoOnly(true);
         interceptor.configureDtsIntegration(true, dtsToken);
 
+        // P1-03：默认白名单仅 (PROJECT_B, SHEN_TIE, SCS)，客户端自传未授权 regionId=XIZANG_TIE 必须 403
+        MockHttpServletRequest crossRegion = new MockHttpServletRequest("GET", "/api/v1/fences");
+        crossRegion.addHeader("Authorization", "Bearer " + dtsToken);
+        crossRegion.setParameter("regionId", "XIZANG_TIE");
+        MockHttpServletResponse crossRegionResp = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(crossRegion, crossRegionResp, new Object())).isFalse();
+        assertThat(crossRegionResp.getStatus()).isEqualTo(403);
+
+        // 显式在服务端白名单开放 PROJECT_B:SHEN_TIE,PROJECT_B:XIZANG_TIE 后可合法切换到 XIZANG_TIE，但跨项目 PROJECT_C 仍 403
+        interceptor.configureDtsAllowedScopes("PROJECT_B", "SHEN_TIE", "PROJECT_B:SHEN_TIE,PROJECT_B:XIZANG_TIE");
         MockHttpServletRequest ok = new MockHttpServletRequest("GET", "/api/v1/fences");
         ok.addHeader("Authorization", "Bearer " + dtsToken);
         ok.setParameter("regionId", "XIZANG_TIE");
@@ -523,6 +533,13 @@ class SecurityInterceptorTest {
         assertThat(ctx.activeScope().get(0).projectId()).isEqualTo("PROJECT_B");
         assertThat(ctx.activeScope().get(0).regionId()).isEqualTo("XIZANG_TIE");
         assertThat(ctx.activeScope().get(0).subsystemCode()).isEqualTo("SCS");
+
+        MockHttpServletRequest crossProject = new MockHttpServletRequest("GET", "/api/v1/fences");
+        crossProject.addHeader("Authorization", "Bearer " + dtsToken);
+        crossProject.setParameter("project_id", "PROJECT_C");
+        MockHttpServletResponse crossProjectResp = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(crossProject, crossProjectResp, new Object())).isFalse();
+        assertThat(crossProjectResp.getStatus()).isEqualTo(403);
 
         for (String method : new String[]{"POST", "PUT", "DELETE", "PATCH"}) {
             MockHttpServletRequest writeReq = new MockHttpServletRequest(method, "/api/v1/fences");

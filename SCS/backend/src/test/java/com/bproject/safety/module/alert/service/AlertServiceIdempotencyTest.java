@@ -38,13 +38,13 @@ import org.springframework.data.redis.core.ValueOperations;
 class AlertServiceIdempotencyTest {
 
     private static final String IDEM_KEY = "idem-confirm-001";
-    private static final String STORE_KEY = IdempotencyService.KEY_PREFIX + IDEM_KEY;
 
     @Mock
     private StringRedisTemplate redis;
     @Mock
     private ValueOperations<String, String> ops;
 
+    private IdempotencyService idempotency;
     private InMemoryAlertRepository repository;
     private AlertService service;
 
@@ -53,7 +53,7 @@ class AlertServiceIdempotencyTest {
         Clock clock = Clock.fixed(Instant.parse("2026-09-04T05:30:00Z"), ZoneOffset.ofHours(8));
         repository = new InMemoryAlertRepository();
         AlertDemoSeeder.buildSeeds(clock).forEach(repository::save);
-        IdempotencyService idempotency = new IdempotencyService(redis, 600);
+        idempotency = new IdempotencyService(redis, 600);
         DemoUserProperties user = new DemoUserProperties("USR-001", "李娜", "安全员", "安全管理组", "夜班", true);
         com.bproject.safety.support.masterdata.DemoMasterData masterData =
                 new com.bproject.safety.support.masterdata.DemoMasterData();
@@ -65,9 +65,10 @@ class AlertServiceIdempotencyTest {
     @DisplayName("相同 Idempotency-Key 重复提交：第二次回放结果，不重复追加时间线")
     void duplicateKeyDoesNotMutateAgain() {
         when(redis.opsForValue()).thenReturn(ops);
+        String storeKey = idempotency.resolveStorageKey(IDEM_KEY);
         // 第一次：Kvrocks 无记录 → 占用成功
-        when(ops.get(STORE_KEY)).thenReturn(null, "confirm:ALM-20260904-002");
-        when(ops.setIfAbsent(eq(STORE_KEY), eq(IdempotencyService.PROCESSING), any())).thenReturn(true);
+        when(ops.get(storeKey)).thenReturn(null, "confirm:ALM-20260904-002");
+        when(ops.setIfAbsent(eq(storeKey), eq(IdempotencyService.PROCESSING), any())).thenReturn(true);
 
         DemoAlert first = service.confirm("ALM-20260904-002", new ConfirmRequest("李娜"), IDEM_KEY);
         assertThat(first.statusCode).isEqualTo(AlertStatuses.PENDING_ASSIGNMENT);
@@ -78,7 +79,7 @@ class AlertServiceIdempotencyTest {
         assertThat(second.statusCode).isEqualTo(AlertStatuses.PENDING_ASSIGNMENT);
         assertThat(second.timeline).hasSize(3);
         // setIfAbsent 只在首次调用一次，重复请求不再尝试占键
-        verify(ops, times(1)).setIfAbsent(eq(STORE_KEY), eq(IdempotencyService.PROCESSING), any());
+        verify(ops, times(1)).setIfAbsent(eq(storeKey), eq(IdempotencyService.PROCESSING), any());
     }
 
     @Test

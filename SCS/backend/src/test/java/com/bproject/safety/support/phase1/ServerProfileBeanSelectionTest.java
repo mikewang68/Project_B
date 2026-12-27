@@ -109,7 +109,10 @@ class ServerProfileBeanSelectionTest {
                     com.bproject.safety.support.number.JdbcAlertNumberGenerator.class,
                     com.bproject.safety.support.demo.DemoAlertNumberGenerator.class,
                     com.bproject.safety.support.number.JdbcAiEventNumberGenerator.class,
-                    com.bproject.safety.support.demo.DemoAiEventNumberGenerator.class
+                    com.bproject.safety.support.demo.DemoAiEventNumberGenerator.class,
+                    // P1-02 现场照片存储（server: JdbcAlertPhotoStore vs !server: AlertPhotoStore）
+                    com.bproject.safety.module.alert.service.AlertPhotoStore.class,
+                    com.bproject.safety.module.alert.service.JdbcAlertPhotoStore.class
             );
 
     @Test
@@ -187,6 +190,11 @@ class ServerProfileBeanSelectionTest {
                     assertThat(context.getBean(com.bproject.safety.module.ai.service.AiEventNumberGenerator.class))
                             .isInstanceOf(com.bproject.safety.support.number.JdbcAiEventNumberGenerator.class);
                     assertThat(context).doesNotHaveBean(com.bproject.safety.support.demo.DemoAiEventNumberGenerator.class);
+
+                    // 11. P1-02 AlertPhotoStore -> JdbcAlertPhotoStore（不写容器只读根盘 ./data/alert-photos）
+                    assertThat(context).hasSingleBean(com.bproject.safety.module.alert.service.AlertPhotoStore.class);
+                    assertThat(context.getBean(com.bproject.safety.module.alert.service.AlertPhotoStore.class))
+                            .isInstanceOf(com.bproject.safety.module.alert.service.JdbcAlertPhotoStore.class);
                 });
     }
 

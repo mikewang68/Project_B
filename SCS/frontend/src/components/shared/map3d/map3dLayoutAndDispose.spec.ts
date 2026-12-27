@@ -16,7 +16,10 @@ import {
   CRANE_TROLLEY_TOP_Y,
   MAX_CRANE_HOOK_WORLD_Y,
   resolveEquipmentElevationMaps,
+  TRACK_CURSOR_NAME,
+  updateTrackCursor3D,
 } from './fence3dBuilder'
+import { disposeSharedDynamicTextures } from './textures3d'
 
 function boxesOverlap(
   a: { x: number; y: number; halfW: number; halfH: number; offsetY?: number },
@@ -227,8 +230,52 @@ describe('2.5D Three.js models, elevation gauge, and resource disposal', () => {
       expect(meshCount).toBeGreaterThanOrEqual(20)
       expect(lineCount).toBeGreaterThanOrEqual(10)
       expect(seenTex.size).toBeGreaterThanOrEqual(2)
+      for (const tex of seenTex) {
+        expect(tex.userData?.shared).toBe(true)
+      }
+
+      // P2-07: trackIndex drives in-place 3D cursor position updates without rebuilding textures
+      const cursor = dynamicGroup.getObjectByName(TRACK_CURSOR_NAME)
+      expect(cursor).toBeTruthy()
+      const prevX = cursor!.position.x
+      const prevZ = cursor!.position.z
+      expect(
+        updateTrackCursor3D(
+          dynamicGroup,
+          [{ x: 30, y: 50, time: '10:00' }, { x: 35, y: 55, time: '10:01' }],
+          0,
+          true,
+        ),
+      ).toBe(true)
+      expect(cursor!.position.x).not.toBe(prevX)
+      expect(cursor!.position.z).not.toBe(prevZ)
+
+      // P2-07: shared shadowTex & spreaderTex are reused across rebuilds and NOT disposed per-frame
+      const secondDynamicGroup = buildDynamicEntities3DGroup({
+        people,
+        showPeople: true,
+        equipment,
+        showEquipment: true,
+        collisionPairs: pairs,
+        showCollision: true,
+        track: [],
+        trackIndex: 0,
+        showTrack: false,
+        theme: 'light',
+      })
+      secondDynamicGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mat = (obj as THREE.Mesh).material
+          const mats = Array.isArray(mat) ? mat : mat ? [mat] : []
+          for (const m of mats) {
+            const map = (m as THREE.MeshStandardMaterial).map
+            if (map) expect(seenTex.has(map)).toBe(true)
+          }
+        }
+      })
+      disposeObject3D(secondDynamicGroup)
       disposeObject3D(dynamicGroup)
-      for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(1)
+      for (const spy of texSpies) expect(spy).not.toHaveBeenCalled()
 
       // Shared curtain texture on fences must NOT be disposed by disposeObject3D
       const sharedTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
@@ -257,7 +304,10 @@ describe('2.5D Three.js models, elevation gauge, and resource disposal', () => {
       disposeObject3D(fencesGroup)
       expect(sharedDispose).not.toHaveBeenCalled()
       sharedTex.dispose()
+      disposeSharedDynamicTextures()
+      for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(1)
     } finally {
+      disposeSharedDynamicTextures()
       ctxSpy.mockRestore()
     }
   })

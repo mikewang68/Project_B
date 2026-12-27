@@ -45,6 +45,7 @@ class AiEventRealtimeTest {
     private AlertRepository alertRepository;
     private StringRedisTemplate redis;
     private ValueOperations<String, String> ops;
+    private IdempotencyService idempotency;
     private final List<String> alertOps = new ArrayList<>();
     private final List<String> aiOps = new ArrayList<>();
     private AiEventService aiService;
@@ -67,7 +68,7 @@ class AiEventRealtimeTest {
         redis = mock(StringRedisTemplate.class);
         ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
-        IdempotencyService idempotency = new IdempotencyService(redis, 600);
+        idempotency = new IdempotencyService(redis, 600);
         DemoUserProperties user = new DemoUserProperties("USR-001", "李娜", "安全员", "安全管理组", "夜班", true);
 
         AlertChangeNotifier alertNotifier = (op, after) -> alertOps.add(op + ":" + after.id);
@@ -109,7 +110,7 @@ class AiEventRealtimeTest {
     @DisplayName("相同 Idempotency-Key 重复确认：第二次回放，只创建一个 Alert、alert.new 只发一次")
     void sameIdempotencyKeyCreatesAlertOnce() {
         String key = "idem-ai-confirm-024";
-        String storeKey = IdempotencyService.KEY_PREFIX + key;
+        String storeKey = idempotency.resolveStorageKey(key);
         when(ops.get(storeKey)).thenReturn(null, "reviewed:AI-E-20260903-024");
         when(ops.setIfAbsent(eq(storeKey), eq(IdempotencyService.PROCESSING), any())).thenReturn(true);
 

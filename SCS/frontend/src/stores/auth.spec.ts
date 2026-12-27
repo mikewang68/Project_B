@@ -152,7 +152,7 @@ describe('useAuthStore', () => {
     expect(store.canAction('SCS:ai-models','FAULT_ALARM','safety:module:ai:model:execute')).toBe(false)
   })
 
-  it('registers safety:module:ops:export in localDevPermissions and maps it to SCS:operations EXPORT/VIEW', () => {
+  it('registers safety:module:ops:export in localDevPermissions and strictly requires SCS:operations EXPORT (P1-09)', () => {
     expect(localDevPermissions).toContain('safety:module:ops:export')
     const store = useAuthStore()
     store.setCurrentUser({
@@ -160,6 +160,14 @@ describe('useAuthStore', () => {
       readOnly: true,
       permissions: ['safety:module:ops:view', 'safety:module:ops:export'],
       menuOperations: { 'SCS:operations': ['VIEW'] },
+    })
+    expect(store.can('safety:module:ops:export')).toBe(false)
+
+    store.setCurrentUser({
+      ...demoUser,
+      readOnly: true,
+      permissions: ['safety:module:ops:view', 'safety:module:ops:export'],
+      menuOperations: { 'SCS:operations': ['VIEW', 'EXPORT'] },
     })
     expect(store.can('safety:module:ops:export')).toBe(true)
 

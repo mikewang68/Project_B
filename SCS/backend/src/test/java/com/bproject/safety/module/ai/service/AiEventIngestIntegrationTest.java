@@ -65,7 +65,7 @@ class AiEventIngestIntegrationTest {
                 "helmet",
                 "RULE-PPE-01",
                 "连续 1.5 秒未检测到安全帽，置信度 96.8%",
-                "/snapshots/20261006/cam01_helmet_violation.jpg",
+                "/api/v1/ai-events/snapshots/cam01_helmet_violation.jpg",
                 List.of(
                         new AiBox("box-1", "PERSON", 98.2, 35.0, 40.0, 20.0, 45.0, "person"),
                         new AiBox("box-2", "NO HELMET", 96.8, 40.0, 41.0, 10.0, 12.0, "violation")
@@ -116,7 +116,7 @@ class AiEventIngestIntegrationTest {
                 "intrusion",
                 "RULE-FENCE-INTRUSION",
                 "人员进入危险区域且滞留超过 2 秒",
-                "/snapshots/20261006/cam03_intrusion.jpg",
+                "/api/v1/ai-events/snapshots/cam03_intrusion.jpg",
                 List.of(
                         new AiBox("box-p1", "PERSON", 95.0, 50.0, 55.0, 18.0, 40.0, "person"),
                         new AiBox("box-z1", "DANGER ZONE", null, 10.0, 30.0, 80.0, 60.0, "zone")
@@ -171,5 +171,25 @@ class AiEventIngestIntegrationTest {
         mvc.perform(post("/api/v1/ai-events/edge-stream/stop"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.running").value(false));
+    }
+
+    @Test
+    @DisplayName("P2-07 抓拍图 URL 同源协议白名单：拒绝跨站外链、伪协议与非受控相对路径（422）")
+    void testIngestRejectsUnwhitelistedSnapshotUrls() throws Exception {
+        for (String illegalUrl : List.of(
+                "https://evil.example.com/beacon.jpg",
+                "//evil.example.com/snap.jpg",
+                "javascript:alert(1)",
+                "/snapshots/20261006/cam01_helmet_violation.jpg",
+                "/api/v1/ai-events/snapshots/../secret.jpg")) {
+            AiIngestRequest badReq = new AiIngestRequest(
+                    "未佩戴安全帽", "CAM-01", "装卸区 1 号枪机", "装卸区 A",
+                    96.8, 80.0, 1.5, "YOLOv8-PPE-v1.0", "HIGH", "helmet", "RULE-PPE-01",
+                    "抓拍白名单测试", illegalUrl, List.of(), null, null, OffsetDateTime.now());
+            mvc.perform(post("/api/v1/ai-events/ingest")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(badReq)))
+                    .andExpect(status().isUnprocessableEntity());
+        }
     }
 }

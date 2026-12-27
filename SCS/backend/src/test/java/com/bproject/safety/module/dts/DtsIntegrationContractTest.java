@@ -49,6 +49,7 @@ import org.springframework.test.web.servlet.MockMvc;
         "app.security.jwt-issuer=iam",
         "app.dts-integration.enabled=true",
         "app.dts-integration.inbound-service-token=test-dts-readonly-service-token-001",
+        "app.dts-integration.inbound-allowed-scopes=PROJECT_B:SHEN_TIE,PROJECT_B:XIZANG_TIE",
         "app.dts-integration.web-origin=https://scs.bpoc.internal"
 })
 @AutoConfigureMockMvc
@@ -338,6 +339,21 @@ class DtsIntegrationContractTest {
         mockMvc.perform(get("/api/v1/fences")
                         .header(HttpHeaders.AUTHORIZATION, DTS_AUTH)
                         .param("project_id", "PROJECT_B;DROP TABLE"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code", is("FORBIDDEN_SCOPE_MISMATCH")));
+
+        // P1-03：未列入服务端 inbound-allowed-scopes 白名单的其他项目/区域参数一律 403 拒绝自铸越权
+        mockMvc.perform(get("/api/v1/safety/dts/alerts")
+                        .header(HttpHeaders.AUTHORIZATION, DTS_AUTH)
+                        .param("project_id", "PROJECT_C")
+                        .param("region_id", "SHEN_TIE"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code", is("FORBIDDEN_SCOPE_MISMATCH")));
+
+        mockMvc.perform(get("/api/v1/safety/dts/overlay")
+                        .header(HttpHeaders.AUTHORIZATION, DTS_AUTH)
+                        .param("project_id", "PROJECT_B")
+                        .param("region_id", "HA_TIE"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is("FORBIDDEN_SCOPE_MISMATCH")));
     }

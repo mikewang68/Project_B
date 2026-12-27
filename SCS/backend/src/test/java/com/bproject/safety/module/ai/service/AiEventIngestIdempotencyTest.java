@@ -40,13 +40,13 @@ import org.springframework.data.redis.core.ValueOperations;
 class AiEventIngestIdempotencyTest {
 
     private static final String IDEM_KEY = "idem-ingest-001";
-    private static final String STORE_KEY = IdempotencyService.KEY_PREFIX + IDEM_KEY;
 
     @Mock
     private StringRedisTemplate redis;
     @Mock
     private ValueOperations<String, String> ops;
 
+    private IdempotencyService idempotency;
     private InMemoryAiEventRepository repository;
     private AiEventService service;
 
@@ -61,7 +61,7 @@ class AiEventIngestIdempotencyTest {
         AiDemoSeeder aiSeeder = new AiDemoSeeder(repository, clock, guard);
         aiSeeder.buildSeeds().forEach(repository::save);
 
-        IdempotencyService idempotency = new IdempotencyService(redis, 600);
+        idempotency = new IdempotencyService(redis, 600);
         DemoUserProperties user = new DemoUserProperties("USR-001", "李娜", "安全员", "安全管理组", "夜班", true);
         InMemoryAlertRepository alertRepo = new InMemoryAlertRepository();
         AlertService alertService = new AlertService(alertRepo, idempotency, user, masterData, clock,
@@ -76,9 +76,10 @@ class AiEventIngestIdempotencyTest {
     @DisplayName("相同 Idempotency-Key 重复上报：第二次回放首次生成的事件，不重复新增")
     void duplicateKeyReplaysSameEvent() {
         when(redis.opsForValue()).thenReturn(ops);
+        String storeKey = idempotency.resolveStorageKey(IDEM_KEY);
         // 第一次调用：Kvrocks 无缓存，占用成功
-        when(ops.get(STORE_KEY)).thenReturn(null);
-        when(ops.setIfAbsent(eq(STORE_KEY), eq(IdempotencyService.PROCESSING), any())).thenReturn(true);
+        when(ops.get(storeKey)).thenReturn(null);
+        when(ops.setIfAbsent(eq(storeKey), eq(IdempotencyService.PROCESSING), any())).thenReturn(true);
 
         AiIngestRequest request = new AiIngestRequest(
                 "未佩戴安全帽", "CAM-01", "装卸区 1 号枪机", "装卸区 A",
@@ -91,13 +92,13 @@ class AiEventIngestIdempotencyTest {
         String generatedId = first.id;
 
         // 第二次调用同 key：Kvrocks 已存有首次结果 generatedId
-        when(ops.get(STORE_KEY)).thenReturn(generatedId);
+        when(ops.get(storeKey)).thenReturn(generatedId);
 
         DemoAiEvent second = service.ingest(request, IDEM_KEY);
         assertThat(second).isNotNull();
         assertThat(second.id).isEqualTo(generatedId);
 
         // setIfAbsent 只在首次占用时调用 1 次
-        verify(ops, times(1)).setIfAbsent(eq(STORE_KEY), eq(IdempotencyService.PROCESSING), any());
+        verify(ops, times(1)).setIfAbsent(eq(storeKey), eq(IdempotencyService.PROCESSING), any());
     }
 }

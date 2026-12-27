@@ -48,7 +48,7 @@ class StateControllerTest {
     try{
       var controller=new StateController(Clock.systemUTC(),people,fences,devices,events,alerts,rules,new DemoFeatureGuard(false,false));
       var state=controller.getState();assertEquals(0L,((Map<?,?>)state.get("aiEventWindow")).get("total"));
-      verify(alerts).findAll();verifyNoInteractions(people,fences,devices,events,rules);
+      verify(alerts).findRecent(200);verifyNoInteractions(people,fences,devices,events,rules);
       for(String field:List.of("people","fences","devices","aiEvents","rules"))assertEquals(List.of(),state.get(field));
     }finally{org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();}
   }
