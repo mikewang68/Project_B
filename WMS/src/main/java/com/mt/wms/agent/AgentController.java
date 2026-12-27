@@ -24,6 +24,19 @@ class AgentController {
     Scope scope(Authentication a,HttpSession s){return service.scope(p(a),s);}
     <T> ApiResponse<T> ok(T data,HttpServletRequest r){return ApiResponse.ok(data,r.getAttribute(RequestIdFilter.ATTRIBUTE).toString());}
     @GetMapping("/status") ApiResponse<?> status(HttpServletRequest r){return ok(Map.of("modelConfigured",model.configured(),"model",model.model(),"mailConfigured",patrol.mailReady(),"timezone","Asia/Shanghai","version","1.0"),r);}
+    @GetMapping("/config") ApiResponse<?> config(HttpServletRequest r){
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("enabled",model.enabled());
+        out.put("baseUrl",model.baseUrl());
+        out.put("model",model.model());
+        out.put("apiKeyConfigured",model.configured());
+        out.put("apiKeyLast4",model.apiKeyLast4());
+        out.put("timeoutSeconds",model.timeoutSeconds());
+        out.put("provider","qwen");
+        out.put("version",1);
+        out.put("source","ENV");
+        return ok(out,r);
+    }
     @PostMapping("/chat") ApiResponse<?> chat(@Valid @RequestBody ChatRequest body,Authentication a,HttpSession s,HttpServletRequest r){return ok(service.chat(body,p(a),s),r);}
     @GetMapping("/history") ApiResponse<?> history(Authentication a,HttpSession s,HttpServletRequest r){return ok(repo.tasks(scope(a,s)),r);}
     @GetMapping("/utilization") ApiResponse<?> utilization(Authentication a,HttpSession s,HttpServletRequest r){return ok(analytics.utilization(scope(a,s),false),r);}

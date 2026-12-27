@@ -91,12 +91,14 @@ public final class WmsCentralScope {
       if(!allowed(c,"WMS:warehouse-agent","VIEW")||!allowed(c,"WMS:inventory","VIEW"))return false;
       if(Set.of("GET","HEAD").contains(method)) {
         if(suffix.equals("/weights"))return allowed(c,"WMS:master-data","VIEW");
-        return Set.of("/status","/history","/utilization","/alerts","/schedules","/mails").contains(suffix);
+        return Set.of("/status","/config","/history","/utilization","/alerts","/schedules","/mails").contains(suffix);
       }
       if(method.equals("PUT")&&suffix.matches("/weights/[0-9]+"))
         return c.adminLevel().equals("L1_SUPER")&&allowed(c,"WMS:master-data","EDIT");
-      if(c.scopeMode()!=ScopeSql.Mode.SCOPED||c.activeScope().size()!=1
-          ||!"WMS".equals(c.activeScope().get(0).subsystemCode()))return false;
+      boolean globalSuper="L1_SUPER".equals(c.adminLevel())&&c.scopeMode()==ScopeSql.Mode.GLOBAL&&!c.readOnly();
+      boolean singleWms=c.scopeMode()==ScopeSql.Mode.SCOPED&&c.activeScope().size()==1
+          &&"WMS".equals(c.activeScope().get(0).subsystemCode());
+      if(!globalSuper&&!singleWms)return false;
       if(method.equals("POST")&&Set.of("/chat","/schedules").contains(suffix))
         return allowed(c,"WMS:warehouse-agent","ADD");
       if(method.equals("PUT")&&suffix.matches("/schedules/[0-9]+")

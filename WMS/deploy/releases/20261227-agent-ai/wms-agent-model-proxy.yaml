@@ -1,0 +1,211 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wms-agent-model-proxy
+  namespace: bpoc-cloud
+  labels:
+    app: wms-agent-model-proxy
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+
+    events {
+      worker_connections 256;
+    }
+
+    http {
+      access_log /dev/stdout;
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      client_max_body_size 4m;
+      client_body_buffer_size 256k;
+
+      server {
+        listen 18047;
+        server_name _;
+
+        location = /healthz {
+          return 200 "ok\n";
+        }
+
+        location = /v1/models {
+          limit_except GET { deny all; }
+          proxy_pass http://192.168.101.11:18047/v1/models;
+          proxy_http_version 1.1;
+          proxy_set_header Host 192.168.101.11:18047;
+          proxy_set_header Connection "";
+          proxy_connect_timeout 5s;
+          proxy_send_timeout 15s;
+          proxy_read_timeout 15s;
+        }
+
+        location = /v1/chat/completions {
+          limit_except POST { deny all; }
+          proxy_pass http://192.168.101.11:18047/v1/chat/completions;
+          proxy_http_version 1.1;
+          proxy_set_header Host 192.168.101.11:18047;
+          proxy_set_header Connection "";
+          proxy_buffering off;
+          proxy_connect_timeout 5s;
+          proxy_send_timeout 30s;
+          proxy_read_timeout 90s;
+        }
+
+        location / {
+          return 404;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wms-agent-model-proxy
+  namespace: bpoc-cloud
+  labels:
+    app: wms-agent-model-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wms-agent-model-proxy
+  template:
+    metadata:
+      labels:
+        app: wms-agent-model-proxy
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: bpoc-node6
+      imagePullSecrets:
+        - name: bpoc-harbor-pull-20261217
+      securityContext:
+        fsGroup: 65534
+        runAsGroup: 65534
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: proxy
+          image: harbor.bpoc.internal/bpoc/wms-web@sha256:a1806190e491ddd54def07e1b2e7ec615d14f857083f3018e76fd904004147da
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/sbin/nginx", "-c", "/etc/agent-proxy/nginx.conf", "-g", "daemon off;"]
+          ports:
+            - name: http
+              containerPort: 18047
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 18047
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 18047
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: proxy-config
+              mountPath: /etc/agent-proxy
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: proxy-config
+          configMap:
+            name: wms-agent-model-proxy
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wms-agent-model-proxy
+  namespace: bpoc-cloud
+  labels:
+    app: wms-agent-model-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app: wms-agent-model-proxy
+  ports:
+    - name: http
+      port: 18047
+      targetPort: 18047
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wms-agent-model-proxy
+  namespace: bpoc-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app: wms-agent-model-proxy
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["wms", "wms-sso"]
+      ports:
+        - protocol: TCP
+          port: 18047
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.168.101.11/32
+      ports:
+        - protocol: TCP
+          port: 18047
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wms-to-agent-model-egress
+  namespace: bpoc-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app: wms
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wms-agent-model-proxy
+      ports:
+        - protocol: TCP
+          port: 18047
+    - to:
+        - ipBlock:
+            cidr: 192.168.101.11/32
+      ports:
+        - protocol: TCP
+          port: 18047

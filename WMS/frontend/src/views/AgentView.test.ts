@@ -3,10 +3,10 @@ import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import AgentView from './AgentView.vue'
 
-const mocks = vi.hoisted(() => ({ status: vi.fn(), chat: vi.fn(), utilization: vi.fn(), history: vi.fn(), alerts: vi.fn(), schedules: vi.fn(), mails: vi.fn(), actions: new Set<string>() }))
+const mocks = vi.hoisted(() => ({ status: vi.fn(), config: vi.fn(), chat: vi.fn(), utilization: vi.fn(), history: vi.fn(), alerts: vi.fn(), schedules: vi.fn(), mails: vi.fn(), actions: new Set<string>() }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { tab: 'alerts' } }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true, canWrite: () => true, canAction: (_menu: string, action: string) => mocks.actions.has(action), centralAuthorization: true, user: { centralAdminLevel: 'L3_SUBSYSTEM', tenant: { currentWarehouse: { name: '测试仓库' }, currentOwner: { name: '测试货主' } } } }) }))
-vi.mock('@/api/agent', () => ({ agentStatus: mocks.status, agentChat: mocks.chat, agentUtilization: mocks.utilization,
+vi.mock('@/api/agent', () => ({ agentStatus: mocks.status, agentProviderConfig: mocks.config, agentChat: mocks.chat, agentUtilization: mocks.utilization,
   agentHistory: mocks.history, agentAlerts: mocks.alerts, agentSchedules: mocks.schedules, agentMails: mocks.mails,
   readAgentAlert: vi.fn(), saveAgentSchedule: vi.fn(), runAgentSchedule: vi.fn(), retryAgentMail: vi.fn(), agentWeights: vi.fn(), saveAgentWeight: vi.fn() }))
 
@@ -15,6 +15,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.actions = new Set(['VIEW', 'ADD', 'EDIT', 'FAULT_ALARM', 'RECEIVE_EMAIL'])
   mocks.status.mockResolvedValue({ modelConfigured: true, model: 'local-test', mailConfigured: false })
+  mocks.config.mockResolvedValue({ enabled: true, baseUrl: 'http://model-gateway.local/v1', model: 'local-test', apiKeyConfigured: true, apiKeyLast4: 'test', timeoutSeconds: 25, provider: 'qwen', version: 1, source: 'ENV' })
   for (const mock of [mocks.history, mocks.alerts, mocks.schedules, mocks.mails]) mock.mockResolvedValue([])
   mocks.utilization.mockResolvedValue({ total_locations: 14, occupied_locations: 12, occupancy_percent: 85.71,
     known_weight_kg: 683300, missing_weight_rows: 5, note: '未知重量不推算承重', locations: [], history: [] })

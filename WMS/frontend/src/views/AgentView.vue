@@ -6,9 +6,9 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { agentStatus, agentChat, agentHistory, agentUtilization, agentAlerts, readAgentAlert, agentSchedules,
   saveAgentSchedule, runAgentSchedule, agentMails, retryAgentMail, agentWeights, saveAgentWeight,
-  agentProviderConfig, saveAgentProviderConfig,
+  agentProviderConfig,
   type AgentRow, type AgentStatus, type ChatResult, type Schedule, type Utilization, type AgentEvent,
-  type AgentProviderConfig, type UpdateAgentProviderConfigRequest } from '@/api/agent'
+  type AgentProviderConfig } from '@/api/agent'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -32,75 +32,19 @@ const viewWeights = computed(() => auth.canAction('WMS:master-data', 'VIEW', 'ma
 const editWeights = computed(() => auth.canAction('WMS:master-data', 'EDIT', 'master:write')
   && (!auth.centralAuthorization || auth.user?.centralAdminLevel === 'L1_SUPER'))
 
-// 仓储智能体模型服务配置：URL / 模型 / 可选密钥入库，保存后动态生效
+// 仓储智能体模型服务状态（只读展示，密钥由服务器/SYS 统一托管，页面仅展示尾号）
 const providerConfig = ref<AgentProviderConfig | null>(null)
-const providerForm = ref<UpdateAgentProviderConfigRequest>({
-  baseUrl: '',
-  model: '',
-  apiKey: '',
-  enabled: true,
-  timeoutSeconds: 30,
-  provider: 'qwen',
-  expectedVersion: 0,
-  reason: '仓储智能体-模型服务配置',
-})
 const providerLoading = ref(false)
-const providerSaving = ref(false)
 const providerError = ref('')
-const canConfig = computed(() => canEdit.value)
-const apiKeyPlaceholder = computed(() =>
-  providerConfig.value?.apiKeyConfigured
-    ? `已配置${providerConfig.value.apiKeyLast4 ? `，尾号 ${providerConfig.value.apiKeyLast4}` : '（环境变量）'}；留空不修改`
-    : '首次配置必须填写 API Key',
-)
-const providerMeta = computed(() => {
-  const cfg = providerConfig.value
-  if (!cfg?.updatedAt) return '尚未保存数据库配置'
-  const updated = new Date(cfg.updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
-  return `更新：${updated}${cfg.updatedBy ? ` / ${cfg.updatedBy}` : ''}`
-})
 async function loadProvider(): Promise<void> {
   providerLoading.value = true
   providerError.value = ''
   try {
-    const cfg = await agentProviderConfig()
-    providerConfig.value = cfg
-    providerForm.value = {
-      baseUrl: cfg.baseUrl,
-      model: cfg.model,
-      apiKey: '',
-      enabled: cfg.enabled,
-      timeoutSeconds: cfg.timeoutSeconds,
-      provider: cfg.provider,
-      expectedVersion: cfg.version,
-      reason: '仓储智能体-模型服务配置',
-    }
+    providerConfig.value = await agentProviderConfig()
   } catch (e) {
-    providerError.value = e instanceof Error ? e.message : '读取模型服务配置失败'
+    providerError.value = e instanceof Error ? e.message : '读取模型服务状态失败'
   } finally {
     providerLoading.value = false
-  }
-}
-async function saveProvider(): Promise<void> {
-  if (!canConfig.value || providerSaving.value) return
-  providerSaving.value = true
-  providerError.value = ''
-  try {
-    const payload: UpdateAgentProviderConfigRequest = {
-      ...providerForm.value,
-      reason: '仓储智能体-模型服务配置',
-    }
-    const key = payload.apiKey?.trim()
-    if (key) payload.apiKey = key
-    else delete payload.apiKey
-    providerConfig.value = await saveAgentProviderConfig(payload)
-    ElMessage.success('模型服务配置已保存')
-    await refresh()
-    await loadProvider()
-  } catch (e) {
-    providerError.value = e instanceof Error ? e.message : '保存模型服务配置失败'
-  } finally {
-    providerSaving.value = false
   }
 }
 const defaults = (): Schedule => ({ name: '每日库存巡检', enabled: true, frequency: 'DAILY', intervalMinutes: 60,
@@ -174,17 +118,19 @@ useLiveRead(refresh, () => !loading.value && !saving.value && !busy.value)
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <div class="agent-status"><el-tag :type="status?.modelConfigured ? 'success' : 'warning'">{{ status?.modelConfigured ? status.model : '模型待配置' }}</el-tag><el-tag :type="status?.mailConfigured ? 'success' : 'warning'">{{ status?.mailConfigured ? '邮件通道已配置' : '邮件待配置 · 站内预警可用' }}</el-tag><span>当前范围：{{ auth.user?.tenant.currentWarehouse.name }} / {{ auth.user?.tenant.currentOwner.name }}</span></div>
     <section v-loading="providerLoading" class="panel agent-config">
-      <div class="section-actions"><div><h2>模型服务配置</h2><p>URL、模型和密钥存入业务库；保存后下一次对话生效，页面只显示密钥后 4 位。</p></div><el-tag :type="providerConfig?.source === 'DB' ? 'success' : 'info'">{{ providerConfig?.source === 'DB' ? '数据库配置' : '环境变量兜底' }}</el-tag></div>
-      <el-alert v-if="providerError" :title="providerError" type="error" :closable="false" show-icon />
-      <div class="provider-grid">
-        <label>接口地址<el-input v-model="providerForm.baseUrl" :disabled="!canConfig" placeholder="http://100.65.200.125:18047/v1" /></label>
-        <label>模型<el-input v-model="providerForm.model" :disabled="!canConfig" placeholder="Qwen3.8-27B" /></label>
-        <label>API 密钥（留空不修改）<el-input v-model="providerForm.apiKey" type="password" show-password :disabled="!canConfig" :placeholder="apiKeyPlaceholder" /></label>
-        <label>启用<el-switch v-model="providerForm.enabled" :disabled="!canConfig" /></label>
-        <label>超时（秒）<el-input-number v-model="providerForm.timeoutSeconds" :min="5" :max="60" :disabled="!canConfig" /></label>
-        <label>提供方<el-input v-model="providerForm.provider" :disabled="!canConfig" placeholder="qwen" /></label>
+      <div class="section-actions">
+        <div><h2>模型服务状态</h2><p>模型地址与密钥由服务器统一托管（后续接入 SYS 动态下发），页面仅展示脱敏尾号，不暴露明文密钥。</p></div>
+        <div class="agent-status">
+          <el-tag :type="providerConfig?.apiKeyConfigured ? 'success' : 'warning'">{{ providerConfig?.apiKeyConfigured ? `已就绪${providerConfig.apiKeyLast4 ? ` · 尾号 ${providerConfig.apiKeyLast4}` : ''}` : '密钥待配置' }}</el-tag>
+          <el-tag type="info">{{ providerConfig?.source === 'DB' ? '数据库配置' : '环境变量托管' }}</el-tag>
+        </div>
       </div>
-      <div class="provider-actions"><el-button type="primary" :loading="providerSaving" :disabled="!canConfig" @click="saveProvider">保存模型配置</el-button><span class="provider-meta">{{ providerMeta }}</span></div>
+      <el-alert v-if="providerError" :title="providerError" type="error" :closable="false" show-icon />
+      <div v-else-if="providerConfig" class="provider-grid">
+        <label><span>模型</span><strong>{{ providerConfig.model || '—' }}</strong></label>
+        <label><span>接口地址</span><strong>{{ providerConfig.baseUrl || '—' }}</strong></label>
+        <label><span>超时上限</span><strong>{{ providerConfig.timeoutSeconds }} 秒 · {{ providerConfig.enabled ? '已启用' : '已停用' }}</strong></label>
+      </div>
     </section>
     <el-tabs v-model="tab">
       <el-tab-pane label="智能查货与分析" name="chat">

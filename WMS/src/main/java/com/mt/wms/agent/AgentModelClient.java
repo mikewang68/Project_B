@@ -28,6 +28,10 @@ class AgentModelClient {
         this.timeout=Math.min(60,Math.max(5,timeout));
     }
     String model() {return model;}
+    String baseUrl() {return base;}
+    boolean enabled() {return enabled;}
+    int timeoutSeconds() {return timeout;}
+    String apiKeyLast4() {return key!=null&&key.length()>=4?key.substring(key.length()-4):null;}
     boolean configured() {return enabled&&!key.isBlank();}
     JsonNode completion(List<Map<String,Object>> messages,List<Map<String,Object>> tools) {
         if(!configured()) throw new IllegalStateException("智能体模型尚未配置或已禁用");

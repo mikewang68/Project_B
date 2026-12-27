@@ -127,4 +127,33 @@ class WmsCentralScopeTest {
     assertFalse(WmsCentralScope.route(invWriter,"POST","/api/v1/panels/trial"));
     assertFalse(WmsCentralScope.route(invWriter,"POST","/api/v1/panels/setting"));
   }
+  @Test void warehouseAgentAllowsGlobalSuperAndSingleWmsScopedButBlocksReadOnly() {
+    var base=context(Set.of("VIEW"),false);
+    var agentOps=Map.of("WMS:warehouse-agent",Set.of("VIEW","ADD","EDIT","FAULT_ALARM"),"WMS:inventory",Set.of("VIEW"));
+    var globalSuper=new UserContext(base.contextVersion(),base.userId(),base.username(),base.userCode(),base.displayName(),
+        "L1_SUPER",false,base.serviceAudience(),null,null,null,ScopeSql.Mode.GLOBAL,
+        List.of(),List.of(),base.roles(),agentOps.keySet(),agentOps,base.managementCapabilities(),base.authorizationVersion(),
+        "","","","",Map.of());
+    var globalReadonly=new UserContext(base.contextVersion(),base.userId(),base.username(),base.userCode(),base.displayName(),
+        "L1_READONLY",true,base.serviceAudience(),null,null,null,ScopeSql.Mode.GLOBAL,
+        List.of(),List.of(),base.roles(),agentOps.keySet(),agentOps,base.managementCapabilities(),base.authorizationVersion(),
+        "","","","",Map.of());
+    var scopedWms=new UserContext(base.contextVersion(),base.userId(),base.username(),base.userCode(),base.displayName(),
+        "L3_SUBSYSTEM",false,base.serviceAudience(),base.projectId(),base.regionId(),base.subsystemCode(),ScopeSql.Mode.SCOPED,
+        base.allowedScopes(),base.activeScope(),base.roles(),agentOps.keySet(),agentOps,base.managementCapabilities(),base.authorizationVersion(),
+        base.my_info(),base.my_project_zone_info(),base.my_info_template(),base.my_project_zone_info_template(),base.scope_params());
+    var multiScope=new UserContext(base.contextVersion(),base.userId(),base.username(),base.userCode(),base.displayName(),
+        "L2_PROJECT",false,base.serviceAudience(),base.projectId(),null,null,ScopeSql.Mode.SCOPED,
+        List.of(new ScopeTriple("PROJECT_B","SHEN_TIE","WMS"),new ScopeTriple("PROJECT_B","SHEN_TIE","SCS")),
+        List.of(new ScopeTriple("PROJECT_B","SHEN_TIE","WMS"),new ScopeTriple("PROJECT_B","SHEN_TIE","SCS")),
+        base.roles(),agentOps.keySet(),agentOps,base.managementCapabilities(),base.authorizationVersion(),
+        base.my_info(),base.my_project_zone_info(),base.my_info_template(),base.my_project_zone_info_template(),base.scope_params());
+    assertTrue(WmsCentralScope.route(globalSuper,"GET","/api/v1/agent/config"));
+    assertTrue(WmsCentralScope.route(globalSuper,"POST","/api/v1/agent/chat"));
+    assertFalse(WmsCentralScope.route(globalSuper,"PUT","/api/v1/agent/config"));
+    assertTrue(WmsCentralScope.route(globalReadonly,"GET","/api/v1/agent/config"));
+    assertFalse(WmsCentralScope.route(globalReadonly,"POST","/api/v1/agent/chat"));
+    assertTrue(WmsCentralScope.route(scopedWms,"POST","/api/v1/agent/chat"));
+    assertFalse(WmsCentralScope.route(multiScope,"POST","/api/v1/agent/chat"));
+  }
 }

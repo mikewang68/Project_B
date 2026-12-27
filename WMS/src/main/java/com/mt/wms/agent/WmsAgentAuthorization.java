@@ -30,10 +30,12 @@ class WmsAgentAuthorization {
     }
     static void require(UserContext context,String operation){
         if(context==null)return;
+        boolean globalSuper="L1_SUPER".equals(context.adminLevel())&&context.scopeMode()==ScopeSql.Mode.GLOBAL;
+        boolean singleWms=context.scopeMode()==ScopeSql.Mode.SCOPED&&context.activeScope().size()==1
+                &&"WMS".equals(context.activeScope().get(0).subsystemCode());
         if(context.readOnly()||!context.hasAction(MENU,"VIEW")
                 ||!context.hasAction(MENU,operation)||!context.hasAction("WMS:inventory","VIEW")
-                ||context.scopeMode()!=ScopeSql.Mode.SCOPED||context.activeScope().size()!=1
-                ||!"WMS".equals(context.activeScope().get(0).subsystemCode()))throw denied();
+                ||(!globalSuper&&!singleWms))throw denied();
     }
     static void requireSave(boolean create,ScheduleRequest request){
         var context=WmsCentralScope.current();

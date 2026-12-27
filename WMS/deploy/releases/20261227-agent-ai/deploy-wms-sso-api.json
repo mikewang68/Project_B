@@ -1,0 +1,11 @@
+[
+  {"op":"test","path":"/spec/template/spec/containers/0/name","value":"wms-sso-api"},
+  {"op":"test","path":"/spec/template/spec/containers/0/image","value":"harbor.bpoc.internal/bpoc/wms-unified@sha256:e97530558190c716738b19d426f8a3eed8e34bace7075e2d12132ac1727e5d3a"},
+  {"op":"test","path":"/spec/template/spec/containers/0/env/8/name","value":"WMS_AGENT_ENABLED"},
+  {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"harbor.bpoc.internal/bpoc/wms-unified@sha256:1397658bebcbcff52860de927722aa7074a6d83b5d4e2cc1e47a3ec6d671f1ca"},
+  {"op":"replace","path":"/spec/template/spec/containers/0/env/8/value","value":"true"},
+  {"op":"add","path":"/spec/template/spec/containers/0/env/-","value":{"name":"WMS_AGENT_BASE_URL","valueFrom":{"secretKeyRef":{"name":"wms-agent-runtime","key":"base-url"}}}},
+  {"op":"add","path":"/spec/template/spec/containers/0/env/-","value":{"name":"WMS_AGENT_API_KEY","valueFrom":{"secretKeyRef":{"name":"wms-agent-runtime","key":"api-key"}}}},
+  {"op":"add","path":"/spec/template/spec/containers/0/env/-","value":{"name":"WMS_AGENT_MODEL","valueFrom":{"secretKeyRef":{"name":"wms-agent-runtime","key":"model"}}}},
+  {"op":"add","path":"/spec/template/spec/containers/0/env/-","value":{"name":"WMS_AGENT_TIMEOUT_SECONDS","value":"55"}}
+]
