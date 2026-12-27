@@ -153,6 +153,7 @@ public class AiEventController {
     @Operation(summary = "控制边缘 AI 连续视频巡检推流 (start/stop)")
     public Map<String, Object> edgeStream(@PathVariable String action,
                                           @RequestParam(required = false, defaultValue = "5") Integer intervalSec) {
+        demoGuard.requireSimulator();
         return service.controlEdgeStream(edgeAiUrl, action, intervalSec);
     }
 

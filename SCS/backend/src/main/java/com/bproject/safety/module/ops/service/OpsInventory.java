@@ -102,7 +102,7 @@ public class OpsInventory {
         putInterface(new OpsInterface("IF-SCHED", "规则下发链路", "规则引擎", "normal", 36, 99.98, now, "最近下发成功"));
         putInterface(new OpsInterface("IF-DATA", "现场数据上报", "数据通道", "normal", 42, 99.95, now, "数据上报正常"));
         putInterface(new OpsInterface("IF-TWIN", "数字孪生同步", "孪生服务", "normal", 58, 99.90, now, "孪生数据同步正常"));
-        putInterface(new OpsInterface("IF-PLC", "PLC 控制链路", "设备控制", "normal", 31, 99.99, now, "PLC 指令通道正常"));
+        putInterface(new OpsInterface("IF-PLC", "设备安全状态只读回读链路", "状态回读", "normal", 31, 99.99, now, "设备状态只读回读通道正常"));
         putInterface(new OpsInterface("IF-VIDEO", "视频流接入", "视频服务", "normal", 120, 99.60, now, "视频流稳定"));
         putInterface(new OpsInterface("IF-AUTH", "权限服务", "基础服务", "normal", 25, 100.0, now, "鉴权服务正常"));
     }

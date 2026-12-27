@@ -565,6 +565,8 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
         return AiTimelineEventTypes.NOTE;
     }
 
+    public static final int IN_CLAUSE_BATCH_SIZE = 1000;
+
     private void loadTimelineChildren(Map<UUID, DemoAiEvent> map) {
         if (map.isEmpty()) {
             return;
@@ -578,22 +580,26 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
                 ORDER BY ai_event_id, sequence_no ASC
                 """;
 
-        MapSqlParameterSource params = new MapSqlParameterSource("eventIds", map.keySet());
-        jdbcTemplate.query(sql, params, rs -> {
-            UUID eventId = (UUID) rs.getObject("ai_event_id");
-            DemoAiEvent event = map.get(eventId);
-            if (event != null) {
-                int seq = rs.getInt("sequence_no");
-                String eventType = rs.getString("event_type");
-                String stateCode = rs.getString("state_code");
-                String msg = rs.getString("message");
-                Timestamp ts = rs.getTimestamp("occurred_at");
-                OffsetDateTime at = ts != null ? ts.toInstant().atZone(ZONE).toOffsetDateTime() : null;
-                String timeStr = at != null ? at.format(HMS) : "";
+        List<UUID> allIds = new ArrayList<>(map.keySet());
+        for (int start = 0; start < allIds.size(); start += IN_CLAUSE_BATCH_SIZE) {
+            List<UUID> chunk = allIds.subList(start, Math.min(start + IN_CLAUSE_BATCH_SIZE, allIds.size()));
+            MapSqlParameterSource params = new MapSqlParameterSource("eventIds", chunk);
+            jdbcTemplate.query(sql, params, rs -> {
+                UUID eventId = (UUID) rs.getObject("ai_event_id");
+                DemoAiEvent event = map.get(eventId);
+                if (event != null) {
+                    int seq = rs.getInt("sequence_no");
+                    String eventType = rs.getString("event_type");
+                    String stateCode = rs.getString("state_code");
+                    String msg = rs.getString("message");
+                    Timestamp ts = rs.getTimestamp("occurred_at");
+                    OffsetDateTime at = ts != null ? ts.toInstant().atZone(ZONE).toOffsetDateTime() : null;
+                    String timeStr = at != null ? at.format(HMS) : "";
 
-                event.timeline.add(new AiTimelineNode(timeStr, msg, stateCode, eventType, seq, at));
-            }
-        });
+                    event.timeline.add(new AiTimelineNode(timeStr, msg, stateCode, eventType, seq, at));
+                }
+            });
+        }
     }
 
     private DemoAiEvent mapEventRoot(ResultSet rs) throws SQLException {

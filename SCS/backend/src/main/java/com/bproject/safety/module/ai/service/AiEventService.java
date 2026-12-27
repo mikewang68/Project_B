@@ -415,7 +415,8 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
                     : String.format("AI 边缘视觉识别到 %s，置信度 %.1f%%，高于 %.1f%% 判定阈值。",
                     type, event.confidence, event.threshold);
 
-            event.snapshotUrl = body.snapshotUrl();
+            event.snapshotUrl = com.bproject.safety.common.web.MediaUrlValidator.validateSnapshotUrlOrThrow(
+                    body.snapshotUrl());
 
             OffsetDateTime occurred = body.occurredAt() != null
                     ? body.occurredAt() : OffsetDateTime.now(clock.withZone(ZONE));

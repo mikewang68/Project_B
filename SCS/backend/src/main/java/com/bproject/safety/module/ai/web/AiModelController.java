@@ -29,10 +29,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiModelController {
 
     private final AiModelService modelService;
+    private final com.bproject.safety.support.demo.DemoFeatureGuard demoGuard;
+
+    public AiModelController(AiModelService modelService) {
+        this(modelService, null);
+    }
 
     @Autowired
-    public AiModelController(AiModelService modelService) {
+    public AiModelController(AiModelService modelService,
+                             @Autowired(required = false) com.bproject.safety.support.demo.DemoFeatureGuard demoGuard) {
         this.modelService = modelService;
+        this.demoGuard = demoGuard;
     }
 
     /** 模型列表 */
@@ -73,10 +80,13 @@ public class AiModelController {
         return modelService.runInference(safeReq);
     }
 
-    /** 一键将识别案例上报为系统正式安全告警 */
+    /** 一键将识别案例上报为系统正式安全告警（仅演示/模拟开启时可用） */
     @PostMapping("/escalate")
     @Operation(summary = "识别案例一键生成系统告警")
     public EscalateCaseResult escalate(@RequestBody EscalateCaseRequest req) {
+        if (demoGuard != null) {
+            demoGuard.requireSimulator();
+        }
         return modelService.escalateCase(req);
     }
 }

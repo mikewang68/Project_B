@@ -59,6 +59,11 @@ public class EquipmentZoneStatusService {
     }
 
     public List<DemoCollisionDevice> currentDevices() {
+        var scope = com.bproject.safety.config.ScsCentralScope.currentSingleScopeOrNull();
+        if (scope != null) {
+            return com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(
+                    scope, collisionRepository::findAll);
+        }
         return collisionRepository.findAll();
     }
 

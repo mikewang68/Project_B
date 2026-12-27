@@ -302,7 +302,8 @@ public class AiModelService {
         }
         String timeStr = OffsetDateTime.now(clock).format(DateTimeFormatter.ofPattern("HH:mm:ss"));
         String imageSource = req.imageSource() != null && !req.imageSource().isBlank()
-                ? req.imageSource() : "/demo-evidence/worker-no-helmet-vest.jpg";
+                ? com.bproject.safety.common.web.MediaUrlValidator.validateSnapshotUrlOrThrow(req.imageSource())
+                : "/demo-evidence/worker-no-helmet-vest.jpg";
         AlertEvidence evidence = AlertEvidence.AiEvidence.of(
                 sceneOfScenario(req.scenario()),
                 evidenceBoxes,

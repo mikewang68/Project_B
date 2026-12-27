@@ -78,10 +78,13 @@ public class CollisionController {
     }
 
     @PostMapping("/linkage")
-    @Operation(summary = "发起联动（success/fail 演示，步骤由后端保存）")
+    @Operation(summary = "发起联动（success 正常链路；fail 仅模拟开启时可用）")
     public Map<String, List<CollisionStep>> linkage(@RequestBody Map<String, String> body) {
         String deviceId = body == null ? "VEH-07" : body.getOrDefault("deviceId", "VEH-07");
         String mode = body == null ? "success" : body.getOrDefault("mode", "success");
+        if ("fail".equalsIgnoreCase(mode)) {
+            demoGuard.requireSimulator();
+        }
         return Map.of("steps", service.linkage(deviceId, mode));
     }
 

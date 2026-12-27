@@ -589,10 +589,7 @@ public class CollisionService {
                 applied[0]++;
             }
             if (runningChanged[0]) {
-                if (personnelPositions != null) {
-                    personnelPositions.ifAvailable(
-                            com.bproject.safety.module.personnel.service.PersonnelPositionService::reEvaluateAllOnline);
-                }
+                reEvaluateOnlinePersonnelInCurrentScope();
                 Map<String, Object> fenceData = new LinkedHashMap<>();
                 fenceData.put("source", "device-status");
                 fenceData.put("deviceIds", reportedDevices);
@@ -607,6 +604,23 @@ public class CollisionService {
             }
         });
         return new IngestResult(applied[0], List.copyOf(ignored));
+    }
+
+    private void reEvaluateOnlinePersonnelInCurrentScope() {
+        if (personnelPositions == null) {
+            return;
+        }
+        var scope = ScsCentralScope.currentSingleScopeOrNull();
+        if (scope != null) {
+            ScsCentralScope.callInBackgroundScope(scope, () -> {
+                personnelPositions.ifAvailable(
+                        com.bproject.safety.module.personnel.service.PersonnelPositionService::reEvaluateAllOnline);
+                return null;
+            });
+        } else {
+            personnelPositions.ifAvailable(
+                    com.bproject.safety.module.personnel.service.PersonnelPositionService::reEvaluateAllOnline);
+        }
     }
 
     private static final Set<String> ALLOWED_MANUAL_STATUSES =
@@ -633,10 +647,7 @@ public class CollisionService {
                 d.lastUpdated = OffsetDateTime.now(clock).toString();
                 repository.save(d);
             }
-            if (personnelPositions != null) {
-                personnelPositions.ifAvailable(
-                        com.bproject.safety.module.personnel.service.PersonnelPositionService::reEvaluateAllOnline);
-            }
+            reEvaluateOnlinePersonnelInCurrentScope();
             Map<String, Object> collisionData = new LinkedHashMap<>();
             collisionData.put("source", "manual-status");
             collisionData.put("deviceId", d.id);

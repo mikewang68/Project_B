@@ -134,15 +134,15 @@ public class PersonnelService {
 
     // ---------- 查询 ----------
 
+    private static final int OPEN_ALERT_SCAN_LIMIT = 2000;
+    private static final int PERSON_ALERT_HISTORY_SCAN_LIMIT = 500;
+
     public PersonnelList list(String keyword, String team, String area, String state,
                               String bracelet, Boolean onlyAbnormal) {
         String kw = keyword == null ? "" : keyword.trim().toLowerCase();
-        List<DemoAlert> openAlerts = alertRepository.findAll().stream()
-                .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode)
-                        && !AlertStatuses.CANCELLED.equals(a.statusCode))
-                .toList();
-        // 坐标/区域优先取 UWB 实时位置；风险叠加未关闭且在当前围栏范围内的告警，筛选与统计都基于同一份投影。
-        List<DemoFence> fences = fenceRepository.findAll();
+        List<DemoAlert> openAlerts = alertRepository.findOpenAlerts(OPEN_ALERT_SCAN_LIMIT);
+        // 坐标/区域优先取 UWB 实时位置；循环外预装饰一次动态设备围栏消除 N+1 collisionRepository.findAll() 查询（P2-03）。
+        List<DemoFence> fences = zoneRisk.currentFences();
         List<DemoPersonnel> all = repository.findAll().stream()
                 .map(positions::overlay)
                 .map(p -> withActiveAlertRisk(p, openAlerts, fences))
@@ -166,11 +166,8 @@ public class PersonnelService {
     }
 
     public DemoPersonnel get(String id) {
-        List<DemoAlert> openAlerts = alertRepository.findAll().stream()
-                .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode)
-                        && !AlertStatuses.CANCELLED.equals(a.statusCode))
-                .toList();
-        DemoPersonnel p = withActiveAlertRisk(positions.overlay(require(id)), openAlerts, fenceRepository.findAll());
+        List<DemoAlert> openAlerts = alertRepository.findOpenAlerts(OPEN_ALERT_SCAN_LIMIT);
+        DemoPersonnel p = withActiveAlertRisk(positions.overlay(require(id)), openAlerts, zoneRisk.currentFences());
         if (p.activeAlertIds == null) {
             p.activeAlertIds = List.of();
         }
@@ -223,7 +220,7 @@ public class PersonnelService {
     }
 
     public List<LivePosition> live(String area) {
-        List<DemoFence> fences = fenceRepository.findAll();
+        List<DemoFence> fences = zoneRisk.currentFences();
         return repository.findAll().stream()
                 .map(positions::overlay)
                 .filter(p -> PersonStatuses.ONLINE.equals(p.statusCode) && !p.missingPosition)
@@ -237,8 +234,7 @@ public class PersonnelService {
     public List<DemoAlert> alerts(String id, Integer limit) {
         DemoPersonnel p = require(id);
         int size = limit == null || limit <= 0 ? 10 : Math.min(limit, 50);
-        return alertRepository.findAll().stream()
-                .filter(a -> !AlertStatuses.CANCELLED.equals(a.statusCode))
+        return alertRepository.findRecent(Math.max(size * 10, PERSON_ALERT_HISTORY_SCAN_LIMIT)).stream()
                 .filter(a -> matchesPersonAlert(a, p))
                 .limit(size).toList();
     }
@@ -268,9 +264,7 @@ public class PersonnelService {
         if (alertService != null) {
             String intrusionPrefix = "PERSON_INTRUSION:" + p.id + ":";
             String bufferPrefix = "PERSON_BUFFER_WARNING:" + p.id + ":";
-            List<DemoAlert> openAlerts = alertRepository.findAll().stream()
-                    .filter(a -> !AlertStatuses.CLOSED.equals(a.statusCode)
-                            && !AlertStatuses.CANCELLED.equals(a.statusCode))
+            List<DemoAlert> openAlerts = alertRepository.findOpenAlerts(OPEN_ALERT_SCAN_LIMIT).stream()
                     .filter(a -> {
                         String key = a.dedupKey == null ? "" : a.dedupKey.trim();
                         return key.startsWith(intrusionPrefix) || key.startsWith(bufferPrefix);
@@ -285,7 +279,7 @@ public class PersonnelService {
                 }
             }
         }
-        zoneRisk.peekApply(p, fenceRepository.findAll());
+        zoneRisk.peekApply(p, zoneRisk.currentFences());
         publishMoved(p);
         return new ZoneReviewResult(result.personnelId(), result.status(), result.reviewedBy(),
                 result.reviewedAt(), result.note(), closedAlertIds);
