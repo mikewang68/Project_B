@@ -18,7 +18,20 @@ import { aiEventApi } from '@/api/aiEvents'
 import { canonicalModelIdForRuntime } from '@/adapters/aiModelLink'
 import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{ modelValue: boolean; alert: AlertEvent | undefined; detailLoading?: boolean; actionPending?: boolean }>()
+const props = withDefaults(
+  defineProps<{
+    modelValue: boolean
+    alert: AlertEvent | undefined
+    detailLoading?: boolean | undefined
+    actionPending?: boolean | undefined
+    simulatorEnabled?: boolean | undefined
+  }>(),
+  {
+    detailLoading: false,
+    actionPending: false,
+    simulatorEnabled: undefined,
+  },
+)
 const emit = defineEmits<{
   'update:modelValue': [v: boolean]
   confirm: []
@@ -64,6 +77,9 @@ function duration(sec: number): string {
 
 // 告警 → AI 原始事件反向查找：AI 复核确认生成的告警可回到原始 AI 识别事件
 const auth = useAuthStore()
+const isSimulatorEnabled = computed(() =>
+  props.simulatorEnabled ?? (auth.simulatorEnabled ?? (import.meta.env.MODE !== 'production')),
+)
 const canViewAi = computed(() => auth.canPage('/ai'))
 const linkedAiEvent = ref<AiEvent>()
 let linkedAiRequest = 0
@@ -183,7 +199,7 @@ const relatedLinks = computed(() => {
         </section>
 
         <template v-if="alert.linkageAvailable">
-          <div v-if="!alert.soundLightOnly && !alert.linkageFinished && !alert.linkageFailed && alert.risk === '紧急'"
+          <div v-if="isSimulatorEnabled && !alert.soundLightOnly && !alert.linkageFinished && !alert.linkageFailed && alert.risk === '紧急'"
             v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:alarms', action: 'CONFIRM' }" class="linkage-demo-bar">
             <el-icon><WarningFilled /></el-icon>
             <span>联动演示：可走正常联动，或模拟 PLC 回执失败场景</span>

@@ -1,8 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { getActivePinia } from 'pinia'
 import { Connection, MagicStick, RefreshLeft, Timer, VideoCamera, Files } from '@element-plus/icons-vue'
 import type { CloudLink } from '@/types/operations'
+import { useAuthStore } from '@/stores/auth'
 
-defineProps<{ link: CloudLink; recovering: boolean }>()
+const props = withDefaults(
+  defineProps<{ link: CloudLink; recovering: boolean; simulatorEnabled?: boolean | undefined }>(),
+  { simulatorEnabled: undefined },
+)
 const emit = defineEmits<{
   disconnect: []
   recover: []
@@ -11,10 +17,15 @@ const emit = defineEmits<{
   cacheAlert: []
   deviceFault: []
 }>()
+
+const auth = getActivePinia() ? useAuthStore() : null
+const isSimulatorEnabled = computed(() =>
+  props.simulatorEnabled ?? (auth ? auth.simulatorEnabled : import.meta.env.MODE !== 'production'),
+)
 </script>
 
 <template>
-  <div class="dashboard-card ops-toolbar">
+  <div v-if="isSimulatorEnabled" class="dashboard-card ops-toolbar">
     <div class="ops-toolbar__title">
       <span>FAULT SIMULATION</span>
       <b>故障与自治演示</b>

@@ -4,7 +4,88 @@ import type { EquipmentPoint, MapCollisionPair, PersonnelPoint } from '@/types/o
 import type { TrackPoint } from '@/types/personnel'
 import { METRE_TO_WORLD_Y, pctToWorld } from './sitePlan3dGeometry'
 import type { Map3DTheme } from './sitePlan3dGeometry'
-import { createContactShadowTexture, createSpreaderStripeTexture } from './textures3d'
+import { getSharedContactShadowTexture, getSharedSpreaderStripeTexture } from './textures3d'
+
+export const TRACK_CURSOR_NAME = 'track-cursor-3d'
+
+function resolveTrackCursorWorldPos(
+  track: readonly TrackPoint[],
+  trackIndex: number,
+): [number, number] | null {
+  if (!track.length) return null
+  const safeIdx = Number.isFinite(trackIndex)
+    ? Math.min(Math.max(0, Math.trunc(trackIndex)), track.length - 1)
+    : 0
+  const pt = track[safeIdx]
+  if (!pt) return null
+  return pctToWorld(pt.x, pt.y)
+}
+
+function buildTrackCursor3D(wx: number, wz: number): THREE.Group {
+  const cursor = new THREE.Group()
+  cursor.name = TRACK_CURSOR_NAME
+  cursor.position.set(wx, 0, wz)
+
+  const ringGeom = new THREE.RingGeometry(0.2, 0.38, 20)
+  ringGeom.rotateX(-Math.PI / 2)
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  })
+  const ring = new THREE.Mesh(ringGeom, ringMat)
+  ring.position.y = 0.11
+  cursor.add(ring)
+
+  const stemGeom = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0.11, 0),
+    new THREE.Vector3(0, 0.34, 0),
+  ])
+  const stemMat = new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.92 })
+  cursor.add(new THREE.Line(stemGeom, stemMat))
+
+  const headGeom = new THREE.SphereGeometry(0.16, 14, 14)
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.55,
+    roughness: 0.3,
+    metalness: 0.15,
+  })
+  const head = new THREE.Mesh(headGeom, headMat)
+  head.position.y = 0.34
+  head.castShadow = true
+  cursor.add(head)
+
+  return cursor
+}
+
+/** 原地更新 3D 历史轨迹回放游标位置，避免 trackIndex 步进时整组销毁重建动态实体层。 */
+export function updateTrackCursor3D(
+  dynamicGroup: THREE.Group | null | undefined,
+  track: readonly TrackPoint[],
+  trackIndex: number,
+  showTrack: boolean,
+): boolean {
+  if (!dynamicGroup) return false
+  const cursor = dynamicGroup.getObjectByName(TRACK_CURSOR_NAME)
+  if (!cursor) return false
+  const pos = showTrack ? resolveTrackCursorWorldPos(track, trackIndex) : null
+  if (!pos) {
+    if (!cursor.visible) return false
+    cursor.visible = false
+    return true
+  }
+  const [wx, wz] = pos
+  const moved = !cursor.visible
+    || Math.abs(cursor.position.x - wx) > 1e-6
+    || Math.abs(cursor.position.z - wz) > 1e-6
+  cursor.visible = true
+  cursor.position.set(wx, 0, wz)
+  return moved
+}
 
 /** 生成垂直渐变光幕纹理（底部高亮、向上柔化淡出、顶缘细光带）。 */
 export function createLightCurtainTexture(): THREE.CanvasTexture | null {
@@ -782,8 +863,8 @@ export function buildDynamicEntities3DGroup(options: {
 
   const hasGroundEquip = options.showEquipment && options.equipment.some(e => e.type !== 'crane')
   const hasCraneEquip = options.showEquipment && options.equipment.some(e => e.type === 'crane')
-  const shadowTex = hasGroundEquip ? createContactShadowTexture('rect', options.theme) : null
-  const spreaderTex = hasCraneEquip ? createSpreaderStripeTexture() : null
+  const shadowTex = hasGroundEquip ? getSharedContactShadowTexture('rect', options.theme) : null
+  const spreaderTex = hasCraneEquip ? getSharedSpreaderStripeTexture() : null
 
   // 1. 人员定位地面锚环 + 细立柱（悬浮 HTML 头像的精准地面锚点）
   if (options.showPeople) {
@@ -895,15 +976,21 @@ export function buildDynamicEntities3DGroup(options: {
     }
   }
 
-  // 4. 人员历史轨迹回放 3D 光带
-  if (options.showTrack && options.track.length > 1) {
-    const pts = options.track.map((pt) => {
-      const [wx, wz] = pctToWorld(pt.x, pt.y)
-      return new THREE.Vector3(wx, 0.22, wz)
-    })
-    const geom = new THREE.BufferGeometry().setFromPoints(pts)
-    const mat = new THREE.LineBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.88 })
-    group.add(new THREE.Line(geom, mat))
+  // 4. 人员历史轨迹回放 3D 光带 + 当前回放帧 3D 游标
+  if (options.showTrack && options.track.length > 0) {
+    if (options.track.length > 1) {
+      const pts = options.track.map((pt) => {
+        const [wx, wz] = pctToWorld(pt.x, pt.y)
+        return new THREE.Vector3(wx, 0.22, wz)
+      })
+      const geom = new THREE.BufferGeometry().setFromPoints(pts)
+      const mat = new THREE.LineBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.88 })
+      group.add(new THREE.Line(geom, mat))
+    }
+    const cursorPos = resolveTrackCursorWorldPos(options.track, options.trackIndex)
+    if (cursorPos) {
+      group.add(buildTrackCursor3D(cursorPos[0], cursorPos[1]))
+    }
   }
 
   return group

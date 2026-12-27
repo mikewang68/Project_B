@@ -23,6 +23,7 @@ import { usePlatformConfigStore } from '@/stores/platformConfig'
 import { useRoute, useRouter } from 'vue-router'
 
 const auth = useAuthStore()
+const isSimulatorEnabled = computed(() => auth.simulatorEnabled)
 const platformConfig = usePlatformConfigStore()
 const collisionThresholds = computed(() => platformConfig.collisionThresholds)
 const router = useRouter()
@@ -253,7 +254,7 @@ async function confirmTakeover(): Promise<void> {
   takeoverOpen.value = false
   const selection = selectionVersion
   try {
-    const result = await collisionApi.takeover(selectedCurrentId.value, auth.displayName || '现场操作员', '现场人工急停确认')
+    const result = await collisionApi.takeover(selectedCurrentId.value, auth.displayName || '现场操作员', '现场停机人工复核登记')
     if (selection !== selectionVersion) return
     controlFailure.value = false
     takeoverDone.value = true
@@ -382,7 +383,7 @@ onBeforeUnmount(() => {
       <label><small>当前设备</small><el-select v-model="selectedCurrentId" aria-label="当前设备"><el-option v-for="item in currentChoices" :key="item.id" :label="item.name" :value="item.id" /></el-select></label>
       <div class="collision-paired-device"><small>关联设备</small><b>{{ relatedEquipment?.name || '暂无配对设备' }}</b></div>
       <div class="filter-device-state"><small>状态</small><StatusBadge :status="currentEquipment?.status ?? '—'" /></div>
-      <div class="collision-demo-actions">
+      <div v-if="isSimulatorEnabled" class="collision-demo-actions">
         <button type="button" class="primary" :disabled="!pair || simulationRunning || radarDown" @click="simulateApproach"><el-icon><VideoPause /></el-icon>{{ simulationRunning ? '模拟进行中' : '模拟接近风险' }}</button>
         <button v-if="pair && !pair.pairId" type="button" :disabled="simulationRunning" @click="simulateFailure">模拟联动失败</button>
         <button type="button" :class="{ warning: radarDown }" :disabled="!pair || simulationRunning" @click="toggleRadar"><el-icon><RefreshRight /></el-icon>{{ radarDown ? '恢复雷达' : '模拟雷达断数' }}</button>

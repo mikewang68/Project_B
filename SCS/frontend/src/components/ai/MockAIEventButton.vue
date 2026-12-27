@@ -1,19 +1,29 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { getActivePinia } from 'pinia'
 import { ArrowDown, Cpu, MagicStick, VideoCamera, VideoPause, VideoPlay, View } from '@element-plus/icons-vue'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon } from 'element-plus/es'
 import type { EdgeScenario } from '@/types/ai'
+import { useAuthStore } from '@/stores/auth'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     edgeOnline?: boolean
     streamRunning?: boolean
     loading?: boolean
+    simulatorEnabled?: boolean | undefined
   }>(),
   {
     edgeOnline: true,
     streamRunning: false,
     loading: false,
+    simulatorEnabled: undefined,
   },
+)
+
+const auth = getActivePinia() ? useAuthStore() : null
+const isSimulatorEnabled = computed(() =>
+  props.simulatorEnabled ?? (auth ? auth.simulatorEnabled : import.meta.env.MODE !== 'production'),
 )
 
 const emit = defineEmits<{
@@ -30,7 +40,7 @@ function handleEdgeCommand(command: string | number | object) {
 </script>
 
 <template>
-  <div class="ai-control-toolbar">
+  <div v-if="isSimulatorEnabled" class="ai-control-toolbar">
     <!-- 边缘视觉推理控制组 -->
     <div class="ai-control-toolbar__group">
       <!-- 边缘引擎健康状态指示 -->

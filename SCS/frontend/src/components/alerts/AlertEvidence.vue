@@ -17,11 +17,13 @@ const trackHead = computed(() => {
 const trendPoints = computed(() => {
   if (props.evidence.kind !== 'collision') return ''
   const data = props.evidence.trend
+  if (!data.length) return ''
   const w = 300
   const h = 70
   const max = 12
   const min = 0
-  return data.map((v, i) => `${(i / (data.length - 1)) * w},${h - ((v - min) / (max - min)) * h}`).join(' ')
+  const denom = Math.max(1, data.length - 1)
+  return data.map((v, i) => `${(i / denom) * w},${h - ((v - min) / (max - min)) * h}`).join(' ')
 })
 </script>
 

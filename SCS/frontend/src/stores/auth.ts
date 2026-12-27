@@ -23,6 +23,7 @@ const localDevUser: CurrentUser = {
   menuOperations: null,
   centralAdminLevel: null,
   scopedRealtime: false,
+  simulatorEnabled: true,
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -43,6 +44,9 @@ export const useAuthStore = defineStore('auth', () => {
   const activeRegionId = computed(() => user.value?.activeRegionId ?? null)
   const scopeMode = computed(() => user.value?.scopeMode ?? null)
   const allowedScopes = computed(() => user.value?.allowedScopes ?? [])
+  const simulatorEnabled = computed(() =>
+    user.value?.simulatorEnabled ?? (import.meta.env.MODE !== 'production'),
+  )
   const readonlyActions = new Set(['VIEW', 'DOWNLOAD', 'EXPORT', 'AUDIT_VERIFY'])
   const canAction = (menu:string, action:string, nativePermission:string, adapted=true, globalManagement=false):boolean => {
     const current=user.value
@@ -66,6 +70,14 @@ export const useAuthStore = defineStore('auth', () => {
     if (current?.menuOperations!=null && groups[permission]) return groups[permission].some(canPage)
     if (!current?.permissions?.includes(permission)) return false
     if (current.menuOperations == null) return true
+    if (permission === 'safety:mobile:view') {
+      return (['SCS:mobile-home', 'SCS:mobile-alerts'] as const)
+        .some(menu => canAction(menu, 'VIEW', permission))
+    }
+    if (permission === 'safety:module:ai:model:edit') {
+      return (['EDIT', 'CONFIRM'] as const)
+        .some(action => canAction('SCS:ai-models', action, permission, true, true))
+    }
     const mappings: Record<string,[string,string[]]> = {
       'safety:module:rule:view':['SCS:rules',['VIEW']],
       'safety:module:rule:edit':['SCS:rules',['ADD','EDIT']],
@@ -75,6 +87,7 @@ export const useAuthStore = defineStore('auth', () => {
       'safety:fence:edit':['SCS:fences',['ADD','EDIT']],
       'safety:fence:publish':['SCS:fences',['CONFIRM']],
       'safety:home:map:view':['SCS:overview',['VIEW']],
+      'safety:home:map:edit':['SCS:overview',['EDIT','CONFIRM']],
       'safety:person:map:view':['SCS:people',['VIEW']],
       'safety:person:config:edit':['SCS:people',['EDIT']],
       'safety:person:detail:execute':['SCS:people',['CONFIRM']],
@@ -84,15 +97,18 @@ export const useAuthStore = defineStore('auth', () => {
       'safety:module:ai:edit':['SCS:ai',['EDIT']],
       'safety:module:ai:assign':['SCS:ai',['EDIT']],
       'safety:module:ai:model:view':['SCS:ai-models',['VIEW']],
+      'safety:module:ai:model:execute':['SCS:ai-models',['FAULT_ALARM','VIEW']],
       'safety:module:alert:view':['SCS:alarms',['VIEW']],
       'safety:module:alert:handle':['SCS:alarms',['EDIT']],
       'safety:module:alert:approve':['SCS:alarms',['CONFIRM']],
+      'safety:module:alert:export':['SCS:alarms',['EXPORT']],
       'safety:module:stat:view':['SCS:analytics',['VIEW']],
       'safety:module:stat:export':['SCS:analytics',['EXPORT']],
       'safety:module:ops:view':['SCS:operations',['VIEW']],
       'safety:module:ops:execute':['SCS:operations',['CONFIRM']],
-      'safety:module:ops:export':['SCS:operations',['EXPORT','VIEW']],
+      'safety:module:ops:export':['SCS:operations',['EXPORT']],
       'safety:screen:view':['SCS:safety-screen',['VIEW']],
+      'safety:mobile:execute':['SCS:mobile-alerts',['CONFIRM','EDIT']],
     }
     const mapped=mappings[permission]
     return !!mapped && mapped[1].some(action=>canAction(mapped[0],action,permission))
@@ -165,6 +181,7 @@ export const useAuthStore = defineStore('auth', () => {
     activeRegionId,
     scopeMode,
     allowedScopes,
+    simulatorEnabled,
     ensureLoaded,
     refresh,
     can,

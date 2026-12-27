@@ -192,3 +192,43 @@ export function createSpreaderStripeTexture(): THREE.CanvasTexture | null {
   tex.needsUpdate = true
   return tex
 }
+
+const sharedContactShadowCache = new Map<string, THREE.CanvasTexture>()
+let sharedSpreaderStripeTex: THREE.CanvasTexture | null = null
+
+/** 获取动态实体层共享缓存的接触底影纹理（标记 userData.shared = true，避免高频重建重复上传纹理）。 */
+export function getSharedContactShadowTexture(
+  shape: 'rect' | 'circle',
+  theme: Map3DTheme,
+): THREE.CanvasTexture | null {
+  const key = `${shape}:${theme}`
+  const cached = sharedContactShadowCache.get(key)
+  if (cached) return cached
+  const created = createContactShadowTexture(shape, theme)
+  if (created) {
+    created.userData = { ...created.userData, shared: true }
+    sharedContactShadowCache.set(key, created)
+  }
+  return created
+}
+
+/** 获取动态实体层共享缓存的龙门吊吊具警示斜纹纹理（标记 userData.shared = true）。 */
+export function getSharedSpreaderStripeTexture(): THREE.CanvasTexture | null {
+  if (sharedSpreaderStripeTex) return sharedSpreaderStripeTex
+  const created = createSpreaderStripeTexture()
+  if (created) {
+    created.userData = { ...created.userData, shared: true }
+    sharedSpreaderStripeTex = created
+  }
+  return created
+}
+
+/** 释放并清空动态层共享纹理缓存（用于测试隔离或全局清理）。 */
+export function disposeSharedDynamicTextures(): void {
+  sharedContactShadowCache.forEach((tex) => tex.dispose())
+  sharedContactShadowCache.clear()
+  if (sharedSpreaderStripeTex) {
+    sharedSpreaderStripeTex.dispose()
+    sharedSpreaderStripeTex = null
+  }
+}

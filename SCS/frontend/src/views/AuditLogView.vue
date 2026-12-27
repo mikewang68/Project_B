@@ -30,7 +30,6 @@ const canExport = computed(() => {
   const opsActions = current.menuOperations?.['SCS:operations']
   return current.menuOperations == null
     || opsActions?.includes('EXPORT') === true
-    || opsActions?.includes('VIEW') === true
 })
 
 function buildFilter() {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
+import { sanitizeStreamUrl } from '@/utils/mediaUrl'
 
 /** 公共视频函数入参对齐的片段描述（字段与后端 VideoSegment / review-pack 增强字段一致）。 */
 export interface VideoSegmentCard {
@@ -44,8 +45,12 @@ function timeRange(card: VideoSegmentCard): string {
   return `${formatTime(start)} ~ ${formatTime(end)}`.trim()
 }
 
+function safeStreamUrl(card: VideoSegmentCard): string | undefined {
+  return sanitizeStreamUrl(card.streamUrl)
+}
+
 function playable(card: VideoSegmentCard): boolean {
-  return card.playbackAvailable === true && !!card.streamUrl
+  return card.playbackAvailable === true && Boolean(safeStreamUrl(card))
 }
 
 function stateText(card: VideoSegmentCard): string {
@@ -87,7 +92,7 @@ function closeDetail(): void {
         </div>
 
         <div v-if="playable(card)" class="video-card__player">
-          <video :src="card.streamUrl ?? undefined" controls preload="none" />
+          <video :src="safeStreamUrl(card)" controls preload="none" />
         </div>
         <div v-else class="video-card__placeholder">
           <span class="video-card__badge">无实时视频</span>

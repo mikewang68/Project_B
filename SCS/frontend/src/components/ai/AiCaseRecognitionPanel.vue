@@ -20,9 +20,20 @@ const auth = useAuthStore()
 const canExecute = computed(() => auth.canAction('SCS:ai-models','VIEW','safety:module:ai:model:view'))
 const canEscalate = computed(() => auth.canAction('SCS:ai-models','FAULT_ALARM','safety:module:ai:model:execute'))
 
-const props = defineProps<{
-  activeModel?: AiModelInfo | undefined
-}>()
+const props = withDefaults(
+  defineProps<{
+    activeModel?: AiModelInfo | undefined
+    simulatorEnabled?: boolean | undefined
+  }>(),
+  {
+    activeModel: undefined,
+    simulatorEnabled: undefined,
+  },
+)
+
+const isSimulatorEnabled = computed(() =>
+  props.simulatorEnabled ?? auth.simulatorEnabled,
+)
 
 defineEmits<{
   modelSelected: [modelId: string]
@@ -130,9 +141,9 @@ async function executeInference(): Promise<void> {
   }
 }
 
-// 一键上报为正式安全告警
+// 一键上报为正式安全告警（仅演示/模拟模式开放）
 async function escalateToAlert(): Promise<void> {
-  if (!canEscalate.value || !inferenceResult.value) return
+  if (!isSimulatorEnabled.value || !canEscalate.value || !inferenceResult.value) return
   isEscalating.value = true
   try {
     const res = await aiModelApi.escalate({
@@ -462,8 +473,8 @@ function goToAlerts(): void {
             </div>
           </div>
 
-          <!-- 业务闭环：一键上报为正式安全告警 -->
-          <div class="escalate-section">
+          <!-- 业务闭环：一键上报为正式安全告警（生产模式随 simulatorEnabled 隐藏） -->
+          <div v-if="isSimulatorEnabled" class="escalate-section">
             <template v-if="escalatedAlertId">
               <div class="escalated-success-card">
                 <el-icon><Check /></el-icon>

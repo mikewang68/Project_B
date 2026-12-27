@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { AiSceneKind, CameraHealth, DetectionBox } from '@/types/ai'
+import { sanitizeSnapshotUrl } from '@/utils/mediaUrl'
 
 const props = defineProps<{
   scene: AiSceneKind
@@ -12,7 +13,8 @@ const props = defineProps<{
   snapshotUrl?: string | undefined
 }>()
 const snapshotFailed = ref(false)
-const hasSnapshot = computed(() => Boolean(props.snapshotUrl) && !snapshotFailed.value)
+const safeSnapshotUrl = computed(() => sanitizeSnapshotUrl(props.snapshotUrl))
+const hasSnapshot = computed(() => Boolean(safeSnapshotUrl.value) && !snapshotFailed.value)
 watch(() => props.snapshotUrl, () => { snapshotFailed.value = false })
 
 const W = 320
@@ -54,8 +56,8 @@ function labelText(b: DetectionBox): string {
         </linearGradient>
       </defs>
 
-      <!-- 真实抓拍底图 -->
-      <image v-if="snapshotUrl" :href="snapshotUrl" x="0" y="0" :width="W" :height="H" preserveAspectRatio="xMidYMid slice" @error="snapshotFailed = true" />
+      <!-- 真实抓拍底图（仅放行同源安全路径） -->
+      <image v-if="safeSnapshotUrl" :href="safeSnapshotUrl" x="0" y="0" :width="W" :height="H" preserveAspectRatio="xMidYMid slice" @error="snapshotFailed = true" />
 
       <!-- 无抓拍图片时：基础场地与场景轮廓 -->
       <template v-else>
@@ -103,7 +105,7 @@ function labelText(b: DetectionBox): string {
       </template>
 
       <!-- 底部暗色遮罩（抓拍时保证 OSD 文本高对比度清晰显示） -->
-      <rect v-if="snapshotUrl" x="0" y="160" :width="W" height="40" :fill="`url(#osd-shade-${camera})`" />
+      <rect v-if="safeSnapshotUrl" x="0" y="160" :width="W" height="40" :fill="`url(#osd-shade-${camera})`" />
 
       <!-- AI 检测框 -->
       <g v-for="b in boxes" :key="b.id" class="det-box" :data-tone="b.tone">

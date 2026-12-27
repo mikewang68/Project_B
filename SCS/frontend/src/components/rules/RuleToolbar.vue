@@ -1,8 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { getActivePinia } from 'pinia'
 import { Plus, VideoPlay, Connection, Warning } from '@element-plus/icons-vue'
 import { RULE_LEVELS, RULE_STATUSES } from '@/types/rule'
+import { useAuthStore } from '@/stores/auth'
 
-defineProps<{ keyword: string; status: string; risk: string }>()
+const props = withDefaults(
+  defineProps<{ keyword: string; status: string; risk: string; simulatorEnabled?: boolean | undefined }>(),
+  { simulatorEnabled: undefined },
+)
 const emit = defineEmits<{
   'update:keyword': [v: string]
   'update:status': [v: string]
@@ -12,6 +18,11 @@ const emit = defineEmits<{
   conflict: []
   mismatch: []
 }>()
+
+const auth = getActivePinia() ? useAuthStore() : null
+const isSimulatorEnabled = computed(() =>
+  props.simulatorEnabled ?? (auth?.simulatorEnabled ?? (import.meta.env.MODE !== 'production')),
+)
 </script>
 
 <template>
@@ -33,13 +44,13 @@ const emit = defineEmits<{
       </el-select>
     </label>
     <div class="rule-toolbar__actions">
-      <button v-permission="{permission:'safety:module:rule:execute',menu:'SCS:rules',action:'CONFIRM',adapted:false}" type="button" class="rule-btn ghost" @click="emit('mismatch')">
+      <button v-if="isSimulatorEnabled" v-permission="{permission:'safety:module:rule:execute',menu:'SCS:rules',action:'CONFIRM',adapted:false}" type="button" class="rule-btn ghost" @click="emit('mismatch')">
         <el-icon><Warning /></el-icon>模拟版本异常
       </button>
-      <button v-permission="{permission:'safety:module:rule:execute',menu:'SCS:rules',action:'VIEW',adapted:false}" type="button" class="rule-btn ghost" @click="emit('conflict')">
+      <button v-permission="{permission:'safety:module:rule:view',menu:'SCS:rules',action:'VIEW'}" type="button" class="rule-btn ghost" @click="emit('conflict')">
         <el-icon><Connection /></el-icon>冲突检查
       </button>
-      <button v-permission="{permission:'safety:module:rule:execute',menu:'SCS:rules',action:'CONFIRM',adapted:false}" type="button" class="rule-btn ghost" @click="emit('simulate')">
+      <button v-if="isSimulatorEnabled" v-permission="{permission:'safety:module:rule:execute',menu:'SCS:rules',action:'CONFIRM',adapted:false}" type="button" class="rule-btn ghost" @click="emit('simulate')">
         <el-icon><VideoPlay /></el-icon>模拟测试
       </button>
       <button v-permission="{permission:'safety:module:rule:edit',menu:'SCS:rules',action:'ADD'}" type="button" class="rule-btn primary" @click="emit('create')">

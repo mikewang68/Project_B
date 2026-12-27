@@ -24,4 +24,5 @@ export interface CurrentUser {
   activeRegionId?: string | null
   scopeMode?: string | null
   allowedScopes?: ScopeSummary[] | null
+  simulatorEnabled?: boolean | null
 }

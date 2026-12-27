@@ -9,6 +9,9 @@ import { useAuthStore } from '@/stores/auth'
 
 const platformConfig = getActivePinia() ? usePlatformConfigStore() : null
 const auth = getActivePinia() ? useAuthStore() : null
+const isSimulatorEnabled = computed(() =>
+  auth ? auth.simulatorEnabled : import.meta.env.MODE !== 'production',
+)
 const canVisit = (path: string): boolean => !auth || !auth.user || auth.canPage(path)
 const pollIntervalMs = computed(() => platformConfig?.heartbeatIntervalMs ?? 5000)
 
@@ -130,7 +133,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       <div class="dashboard-card im-kpi"><span>未关闭关联告警</span><b>{{ overview.openAlerts }}</b></div>
     </div>
 
-    <div class="dashboard-card im-sim-bar">
+    <div v-if="isSimulatorEnabled" class="dashboard-card im-sim-bar">
       <span class="im-sim-title">节点状态模拟（演示）</span>
       <label>设备
         <select v-model="selectedDevice" :disabled="!devices.length">

@@ -23,6 +23,7 @@ import {
   clampCraneHookWorldY,
   createLightCurtainTexture,
   resolveEquipmentElevationMaps,
+  updateTrackCursor3D,
 } from './map3d/fence3dBuilder'
 import {
   estimateTextWidth,
@@ -1013,11 +1014,19 @@ watch(
     () => props.collisionPairs,
     () => props.showCollision,
     () => props.track,
-    () => props.trackIndex,
     () => props.showTrack,
   ],
   () => rebuildDynamicLayer(),
   { deep: true },
+)
+
+watch(
+  () => props.trackIndex,
+  (nextIndex) => {
+    if (updateTrackCursor3D(dynamicGroup, props.track, nextIndex, props.showTrack)) {
+      needsRender = true
+    }
+  },
 )
 
 watch(
