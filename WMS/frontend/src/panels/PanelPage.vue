@@ -7,12 +7,15 @@ import { locationMatchTokens, parseDtsQuery } from '@/utils/dtsDeepLink'
 import SysPreview from './SysPreview.vue'
 import SiloBoard from './SiloBoard.vue'
 import {flows,type Flow} from './spanLayout'
+import {siloDemo} from './siloDemo'
 import {steelDemo} from './steelDemo'
 import SpanBoard from './SpanBoard.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import TrialDrawer from './TrialDrawer.vue'
 import DeviceLab from './DeviceLab.vue'
 import './panels.scss'
+import HealthPanel from './HealthPanel.vue'
+const health=ref<Record<string,string>>()
 
 const route=useRoute(), router=useRouter(), auth=useAuthStore()
 const silo=computed(()=>route.path==='/silos')
@@ -52,7 +55,8 @@ function inspect(data:Board|undefined){
 }
 function toggleDemo(){
   selected.value='';keyword.value=''
-  preview.value=preview.value?undefined:steelDemo()
+  health.value=undefined
+  preview.value=preview.value?undefined:silo.value?siloDemo():steelDemo()
 }
 function reloadSpans(){preview.value=steelDemo()}
 watch([silo,dtsContext,board],()=>{preview.value=undefined})
@@ -125,7 +129,7 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
       <div v-if="!target" class="lab-actions">
         <RouterLink to="/inventory" class="el-button">库存中心</RouterLink>
         <el-button v-if="localDevices && board?.revision" @click="devices=true">设备模拟</el-button>
-        <el-button v-if="isLive && !silo && board?.revision" type="primary" @click="toggleDemo">{{ preview?'返回实时台账':'模拟演示' }}</el-button>
+        <el-button v-if="isLive && board" type="primary" @click="toggleDemo">{{ preview?'返回实时台账':'模拟演示' }}</el-button>
         <el-button v-if="!preview" :loading="busy" @click="refresh">刷新</el-button>
         <el-button v-if="!isLive" :disabled="!board?.revision" @click="history=true">试算记录</el-button>
         <template v-if="writable && board?.revision">
@@ -139,14 +143,17 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
     </el-alert>
     <el-alert v-if="error" type="error" :closable="false" :title="error+'，请刷新重试'" />
     <el-skeleton v-else-if="!board" :rows="10" animated />
-    <el-empty v-else-if="!board.revision" :description="isLive?'当前仓库尚未配置筒仓或钢材跨库位，请切换至含一期库位的仓库':'当前仓库与货主下没有演示数据，请切换至 LAB-01 和 LAB-A'" />
+    <el-empty v-else-if="!board.revision && !preview" :description="isLive?'当前仓库尚未配置筒仓或钢材跨库位，请切换至含一期库位的仓库':'当前仓库与货主下没有演示数据，请切换至 LAB-01 和 LAB-A'" />
     <template v-else>
       <SysPreview v-if="!silo && !preview" :board="board" :active="!!target" @inspect="inspect" />
       <DeviceLab v-if="devices && localDevices && !target" :board="board" :writable="writable" :silo="silo" @close="devices=false" @locate="locateDevice" />
-      <SiloBoard v-if="silo" :board="board" :initial-query="dtsContext.locationCode" @show="show" />
+      <HealthPanel v-if="localDevices && !target && !preview" :silo="silo" :writable="writable" @update="health=$event" />
+      <HealthPanel v-if="preview" browser :silo="silo" writable @update="health=$event" />
+      <el-alert v-else-if="isLive && !target" :closable="false" type="info" title="设备健康 · 尚未接入现场数据，点击「模拟演示」体验故障和检修流程" />
+      <SiloBoard v-if="silo" :health="localDevices||preview?health:undefined" :board="preview??board" :initial-query="dtsContext.locationCode" @show="show" />
       <SpanBoard v-else-if="target" :board="target" @show="show" />
-      <SpanBoard v-else-if="preview" :board="preview" editable @refresh="reloadSpans" @show="show" />
-      <SpanBoard v-else :board="board" :editable="localDevices && auth.canWrite('master:write')" @refresh="refresh" :initial-span="dtsContext.locationCode" :initial-query="dtsContext.batchNo" @show="show" />
+      <SpanBoard v-else-if="preview" :board="preview" :health="health" editable @refresh="reloadSpans" @show="show" />
+      <SpanBoard v-else :health="localDevices?health:undefined" :board="board" :editable="localDevices && auth.canWrite('master:write')" @refresh="refresh" :initial-span="dtsContext.locationCode" :initial-query="dtsContext.batchNo" @show="show" />
       <DetailDrawer v-if="place" :key="place.code" :board="target??preview??board" :p="place" :keyword="keyword" :live-mode="isLive" @close="selected=''" @refresh="refresh" @move="openTrial('MOVE',$event)" />
       <TrialDrawer v-if="trial" :board="board" :mode="trial.mode" :label="trial.label" @refresh="refresh" @close="trial=undefined" />
       <el-drawer v-model="history" size="min(600px,100%)" title="试算记录" append-to-body>

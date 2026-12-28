@@ -7,7 +7,7 @@ import SpanLayoutEditor from './SpanLayoutEditor.vue'
 import {arrange,flows} from './spanLayout'
 import SteelStack from './SteelStack.vue'
 import { locationMatchTokens } from '@/utils/dtsDeepLink'
-const props=defineProps<{board:Board;editable?:boolean;initialSpan?:string;initialQuery?:string}>()
+const props=defineProps<{board:Board;health?:Record<string,string>|undefined;editable?:boolean;initialSpan?:string;initialQuery?:string}>()
 const emit=defineEmits<{show:[p:Place,keyword:string];refresh:[]}>()
 const selected=ref(''), product=ref(''), spec=ref(''), search=ref(props.initialQuery??'')
 const locations=computed(()=>props.board.places.filter(p=>!bulk(p)))
@@ -40,8 +40,8 @@ const spans=computed(()=>{
     const check=total(list,unknown),held=total(list,frozen)
     const limit=list.every(p=>p.limitKg>0)?total(list,p=>p.limitKg):0
     const weight=total(list,known)
-    const blocked=isolated||list.some(p=>p.locked||!p.enabled)
-    const warning=isolated?'整跨隔离':list.some(p=>p.locked)?'有锁定':list.some(p=>!p.enabled)?'有停用':
+    const blocked=!!props.health?.[code]||isolated||list.some(p=>p.locked||!p.enabled)
+    const warning=props.health?.[code]?'设备受限':isolated?'整跨隔离':list.some(p=>p.locked)?'有锁定':list.some(p=>!p.enabled)?'有停用':
       check?check+' 待核':held?'有冻结':!limit?'限重待定':list.some(p=>known(p)>=p.limitKg)?'有满载':'正常'
     const counts=materials.map(name=>total(list,p=>total(p.lots,l=>
       l.name===name?l.available+l.frozen+l.allocated:0)))
@@ -50,7 +50,7 @@ const spans=computed(()=>{
       code, label:code.match(/\d+$/)?.[0]??code,all,list,other:all.filter(p=>!storage(p)),counts,
       crane:all.find(p=>p.crane)?.crane, type, equipment:type===16?'C 型 32 t':type===15?'磁吸 20 t':'桥吊',
       weight,limit,percent:loadPercent(weight,limit,check),check,qty:total(list,qty),frozen:held,
-      free:list.filter(usable).length, warning,color:blocked?'red':warning==='正常'?'green':'amber'
+      free:props.health?.[code]?0:list.filter(usable).length, warning,color:blocked?'red':warning==='正常'?'green':'amber'
     }
   })
 })
@@ -95,7 +95,7 @@ watch([search,product,spec],()=>{
 })
 const summary=computed<[string,string|number,string,string][]>(()=>[
   ['钢材跨 / 桥吊',spans.value.length+' / '+new Set(spans.value.map(s=>s.crane)).size,'','blue'],
-  ['可用存放位',slots.value.filter(usable).length,'/ '+slots.value.length,'green'],
+  ['可用存放位',slots.value.filter(p=>usable(p)&&!props.health?.[p.area]).length,'/ '+slots.value.length,'green'],
   ['在库总量',fmt(total(slots.value,qty)),'捆','blue'],
   ['已知实重',fmt(total(slots.value,known)),'kg','purple'],
   ['冻结库存',fmt(total(slots.value,frozen)),'捆','amber'],
@@ -156,6 +156,7 @@ const summary=computed<[string,string|number,string,string][]>(()=>[
                 <span>{{ name }} {{ s.counts[i] }}</span>
               </span>
               <span class="bay-total"><span><strong>{{ s.qty }}</strong> 捆</span><span>占用 {{ s.percent }}</span></span>
+              <span v-if="health" class="asset-state" :class="{restricted:health[s.code]}">{{ health[s.code]||'桥吊正常' }}</span>
               <span class="bay-free">可用货位 <b>{{ s.free }} / {{ s.list.length }}</b></span>
             </button>
           </div>
@@ -181,6 +182,7 @@ const summary=computed<[string,string|number,string,string][]>(()=>[
           <div class="lab-line">
             <h2>{{ current.label }} 跨</h2>
             <span class="lab-pill" :class="current.color">{{ current.warning }}</span>
+            <span v-if="health" class="asset-state" :class="{restricted:health[current.code]}">{{ health[current.code]||'桥吊正常' }}</span>
             <span>桥吊 {{ current.crane||'待配置' }}<template v-if="current.type"> · {{ current.equipment }}（图示）</template></span>
           </div>
           <div class="lab-hint">共 {{ current.qty }} 捆 · 可用 {{ current.free }}/{{ current.list.length }} 位 · {{ current.check }} 捆待核 · 冻结 {{ current.frozen }} 捆</div>

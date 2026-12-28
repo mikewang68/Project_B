@@ -1,0 +1,97 @@
+const {chromium}=require(process.env.NODE_LIB?process.env.NODE_LIB+'/playwright':'playwright')
+const assert=require('node:assert/strict')
+const url='http://127.0.0.1:18761/'
+async function run(){
+ const browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']})
+ try{
+  const page=await browser.newPage({viewport:{width:1536,height:1020}})
+  page.setDefaultTimeout(8000)
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('response',r=>{if(r.status()>=400&&r.url().includes('/panels/'))console.log(r.url(),r.status())})
+  const loc=s=>page.locator(s)
+  const click=name=>page.getByText(name,{exact:true}).first().click()
+  const wait=(sel,text)=>loc(sel).filter({hasText:text}).first().waitFor()
+  const api=async(path,data)=>{
+    const req=page.request,base=url+'api/v1/'
+    const csrf=(await (await req.get(base+'auth/csrf')).json()).data
+    const r=data?await req.post(base+path,{data,headers:{[csrf.headerName]:csrf.token}}):await req.get(base+path)
+    const json=await r.json()
+    assert.equal(r.status(),200,path+' '+json.message)
+    return json.data
+  }
+  await page.goto(url+'#/silos')
+  await click('筒仓管理 →')
+  await wait('.asset-state','仓阀正常')
+  const before=await api('panels')
+  const health=await api('panels/health')
+  assert.equal(health.devices.length,133)
+  assert.equal(health.devices.filter(d=>d.restriction).length,0,'请先完成上一轮演示复核')
+  const trial=async mode=>(await api('panels/trial',{mode,quantity:'1',product:mode==='STEEL'?before.goods.find(g=>!['ASH','CEM'].includes(g.code)).code:'ASH',trip:'LAB',batch:'LAB',weight:'1000',revision:before.revision})).options
+  const silo='[data-code="SILO-03"]',bay='.yard-bay[data-span="SP-07"]'
+  const baseline=await trial('IN')
+  assert.equal(await loc('.silo-card svg').count(),40)
+  const tone=await loc(silo).getAttribute('class')
+  await wait('[data-code="SILO-14"]','现场故障未解除')
+  await click('故障与检修演示')
+  await loc('.health-lab select').selectOption('SILO-03-IN')
+  await click('模拟故障')
+  await wait(silo,'进料阀故障')
+  assert.match((await trial('IN')).find(x=>x.code==='SILO-03').reason,/进料阀/)
+  assert.doesNotMatch((await trial('OUT')).find(x=>x.code==='SILO-03').reason,/进料阀/)
+  await click('开始检修');await wait(silo,'进料阀检修中')
+  await page.screenshot({path:'.run/health-silo.png'})
+  await click('检修完成');await wait(silo,'进料阀待复核')
+  assert.match((await trial('IN')).find(x=>x.code==='SILO-03').reason,/待复核/)
+  await click('仓储复核');await wait(silo,'仓阀正常')
+  assert.deepEqual(await trial('IN'),baseline)
+  assert.equal(await loc(silo).getAttribute('class'),tone)
+  console.log('PASS 40 silos / inlet vs outlet / maintenance / review / original trial')
+  await page.goto(url+'#/spans')
+  await wait(bay,'桥吊正常')
+  assert.equal(await loc('.yard-bay').count(),13)
+  const n=await loc('.pile-layer').count()
+  assert.ok(n>0)
+  if(!await loc('.health-lab select').isVisible())await click('故障与检修演示')
+  await loc('.health-lab select').selectOption('QC-07')
+  const initial=await trial('STEEL')
+  await click('模拟故障');await wait(bay,'桥吊故障')
+  await wait(bay,'0 / 10')
+  await wait(bay,'设备受限')
+  for(const [src,dest] of [['SP-07','SP-01'],['SP-01','SP-07']]){
+    const label=before.places.filter(p=>p.area===src).flatMap(p=>p.lots.flatMap(l=>l.labels))[0].label
+    const target=before.places.find(p=>p.area===dest&&p.kind==='STEEL_STORAGE').code
+    const move=await api('panels/trial',{mode:'MOVE',label,target,revision:before.revision})
+    assert.equal(move.options[0].ok,false)
+    assert.match(move.options[0].reason,/QC-07/)
+  }
+  const affected=(await trial('STEEL')).filter(x=>x.reason.includes('QC-07'))
+  assert.ok(affected.length>=10&&affected.every(x=>!x.ok))
+  await click('开始检修');await wait(bay,'桥吊检修中')
+  await page.screenshot({path:'.run/health-span.png'})
+  await loc(bay).click()
+  await wait('.bay-info','桥吊检修中')
+  assert.equal(await loc('.slot').count(),10)
+  await click('检修完成');await wait('.bay-info','桥吊待复核')
+  await click('模拟离线');await wait('.bay-info','状态未知')
+  await click('恢复采样');await wait('.bay-info','待复核')
+  await click('仓储复核');await wait('.bay-info','桥吊正常')
+  assert.deepEqual(await trial('STEEL'),initial)
+  assert.deepEqual((await api('panels')).places,before.places)
+  assert.equal((await api('panels/health')).devices.filter(d=>d.restriction).length,0)
+  assert.deepEqual(errors,[])
+  console.log('PASS 13 spans / stacks / QC-07 / 10 slots / offline / review / inventory unchanged')
+  await api('auth/logout',{})
+  await page.goto(url+'?verify=auditor#/silos')
+  await click('只读体验')
+  await wait('.asset-state','仓阀正常')
+  await click('查看设备')
+  assert.equal(await loc('.health-lab .controls button').count(),0)
+  const csrf=await api('auth/csrf')
+  const r=await page.request.post(url+'api/v1/panels/health/events',{headers:{[csrf.headerName]:csrf.token},
+    data:{eventId:'AUDIT',faultId:'AUDIT',assetCode:'QC-07',version:1,type:'FAULT',occurredAt:new Date().toISOString(),evidence:'test'}})
+  assert.equal(r.status(),403)
+  console.log('PASS read-only access / write denied')
+ }finally{await browser.close()}
+}
+run().catch(e=>{console.error(e);process.exitCode=1})

@@ -82,7 +82,7 @@ export function loadPercent(weight:number, limit:number, pending:number) {
   return Number(percent.toFixed(1))+'%'
 }
 export const loadBoard=()=>apiFetch<Board>('/api/v1/panels')
-export async function postPanel<T>(action:'trial'|'setting'|'devices'|'layout', data:unknown) {
+export async function postPanel<T>(action:'trial'|'setting'|'devices'|'layout'|'health/events'|'health/recheck'|'health/signals', data:unknown) {
   const csrf=await apiFetch<{headerName:string;token:string}>('/api/v1/auth/csrf')
   return apiFetch<T>('/api/v1/panels/'+action,{method:'POST',data,headers:{[csrf.headerName]:csrf.token}})
 }

@@ -38,8 +38,11 @@ final class PanelRules {
         if(text==null||text.isBlank()||text.length()>64) throw new IllegalArgumentException("请填写"+field+"（最多 64 字符）");
     }
     static Result run(List<Location> all, Input in, Map<String,String> goods) {
+        return run(all,in,goods,Map.of());
+    }
+    static Result run(List<Location> all, Input in, Map<String,String> goods, Map<String,String> issues) {
         required(in.mode,"操作");
-        if("MOVE".equals(in.mode)) return move(all,in);
+        if("MOVE".equals(in.mode)) return move(all,in,issues);
         boolean bulk=Set.of("IN","OUT").contains(in.mode);
         if(!bulk && !"STEEL".equals(in.mode)) throw new IllegalArgumentException("无效的试算类型");
         required(in.product,"物料");
@@ -53,7 +56,8 @@ final class PanelRules {
         List<Option> options=new ArrayList<>();
         for(Location p:all) {
             if(p.silo()!=bulk) continue;
-            String issue=bulk?siloReason(p,in,kg):steelReason(p,productName,in.product,kg);
+            String issue=issues.get(p.code);
+            if(issue==null) issue=bulk?siloReason(p,in,kg):steelReason(p,productName,in.product,kg);
             boolean empty=p.qty().signum()==0;
             int rank=bulk?(empty?0:1):(empty?1:0);
             String reason=bulk?("OUT".equals(in.mode)?"单仓可满足整车需求":empty?"空仓优先":"同料种，容量充足"):
@@ -103,6 +107,9 @@ final class PanelRules {
         return null;
     }
     static Result move(List<Location> all,Input in) {
+        return move(all,in,Map.of());
+    }
+    static Result move(List<Location> all,Input in,Map<String,String> issues) {
         required(in.label,"单捆标签"); required(in.target,"目标货位");
         Location to=all.stream().filter(p->!p.silo()&&p.code.equals(in.target)).findFirst()
                 .orElseThrow(()->new IllegalArgumentException("未找到目标货位"));
@@ -110,6 +117,8 @@ final class PanelRules {
             if(!b.label.equalsIgnoreCase(in.label.strip()))continue;
             String issue;
             if(from.id==to.id) issue="目标与当前货位相同";
+            else if(issues.containsKey(from.code)) issue=issues.get(from.code);
+            else if(issues.containsKey(to.code)) issue=issues.get(to.code);
             else if(!from.enabled||from.isolated||from.locked) issue="源货位已停用、锁定或隔离";
             else if(l.frozen.signum()>0||l.allocated.signum()>0||l.available.compareTo(BigDecimal.ONE)<0)
                 issue="源批次存在冻结或已分配库存，需核对标签";

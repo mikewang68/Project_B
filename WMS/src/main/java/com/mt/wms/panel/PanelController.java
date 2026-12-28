@@ -21,6 +21,34 @@ import static com.mt.wms.panel.PanelRules.*;
 @Profile("panel")
 @RequestMapping("/api/v1/panels")
 public class PanelController {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private LabHealth health;
+
+    private boolean labUser(WmsPrincipal user,HttpSession session){
+        if(health==null || !"LAB".equals(user.companyCode())) return false;
+        var t=tenants.current(user,session);
+        return "LAB-01".equals(t.currentWarehouse().code()) && "LAB-A".equals(t.currentOwner().code());
+    }
+    private void requireLab(WmsPrincipal user,HttpSession session,HttpServletRequest req,boolean write){
+        if(!labUser(user,session) || (write&&user.readOnly()) ||
+           !Set.of("127.0.0.1","0:0:0:0:0:0:0:1","::1").contains(req.getRemoteAddr()))
+            throw new org.springframework.security.access.AccessDeniedException("仅允许本机演示仓模拟设备健康");
+    }
+    @GetMapping("/health")
+    @PreAuthorize("hasAuthority('inventory:read')")
+    public ApiResponse<LabHealth.Board> health(@AuthenticationPrincipal WmsPrincipal user,HttpSession session,HttpServletRequest req){
+        requireLab(user,session,req,false);
+        return ok(health.board(),req);
+    }
+    @PostMapping("/health/{action:events|recheck|signals}")
+    @PreAuthorize("hasAuthority('inventory:write') and hasAuthority('inventory:read')")
+    public ApiResponse<LabHealth.Receipt> receive(@PathVariable String action,@RequestBody LabHealth.Event event,
+            @AuthenticationPrincipal WmsPrincipal user,HttpSession session,HttpServletRequest req){
+        requireLab(user,session,req,true);
+        if(action.equals("signals") != Arrays.asList("NORMAL","OFFLINE","STALE","OCCUPIED").contains(event.type()))
+            throw new IllegalArgumentException("请选择相应的事件入口");
+        return ok(health.accept(event,action.equals("recheck")),req);
+    }
     private final JdbcClient db;
     private final TenantContextService tenants;
     private final ObjectMapper json;
@@ -97,7 +125,8 @@ public class PanelController {
         checkVersion(s,input.revision());
         Map<String,String> products=new HashMap<>();
         for(Good g:goods(s))products.put(g.code,g.name);
-        var result=run(places(s),input,products);
+        var locations=places(s);
+        var result=run(locations,input,products,labUser(user,session)?health.exclusions(locations,input.mode()):Map.of());
         save(s,user,input.mode(),input,result);
         return ok(result,req);
     }

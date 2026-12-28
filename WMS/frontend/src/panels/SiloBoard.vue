@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { type Board, type Place, total, qty, openSilo, alarm, siloStatus, tone, fmt, pct, num, bulk } from './board'
 import { locationMatchTokens } from '@/utils/dtsDeepLink'
-const props=defineProps<{board:Board;initialQuery?:string}>()
+const props=defineProps<{board:Board;health?:Record<string,string>|undefined;initialQuery?:string}>()
 defineEmits<{show:[p:Place]}>()
 const phase=ref(1), filter=ref('全部状态'), query=ref(props.initialQuery??''), material=ref('')
 watch(()=>props.initialQuery,value=>{
@@ -15,11 +15,12 @@ const active=computed(()=>all.value.filter(openSilo))
 const first=computed(()=>all.value.filter(p=>p.phase===1))
 const capacity=computed(()=>total(active.value,p=>p.limitKg)/1000)
 const count=computed(()=>total(active.value,qty))
+const warning=(p:Place)=>alarm(p)||!!props.health?.[p.code]
 const summary=computed<[string,string|number,string,string][]>(()=>[
   ['在用筒仓',active.value.length,'座','green'],['空仓',active.value.filter(p=>!qty(p)).length,'座','gray'],
   ['正在进料',active.value.filter(p=>p.scenario==='IN').length,'座','blue'],
   ['正在发料',active.value.filter(p=>p.scenario==='OUT').length,'座','purple'],
-  ['预警与异常',active.value.filter(alarm).length,'座','amber']
+  ['预警与异常',active.value.filter(warning).length,'座','amber']
 ])
 const shown=computed(()=>all.value.filter(p=>{
   if(p.phase!==phase.value)return false
@@ -31,7 +32,7 @@ const shown=computed(()=>all.value.filter(p=>{
   }
   if(phase.value===2)return true
   if(material.value && p.material!==material.value && !p.lots.some(l=>l.name.includes(material.value)))return false
-  return filter.value==='全部状态'||(filter.value==='预警与异常'?alarm(p):siloStatus(p)===filter.value)
+  return filter.value==='全部状态'||(filter.value==='预警与异常'?warning(p):siloStatus(p)===filter.value)
 }))
 function reset(){ filter.value='全部状态'; query.value=''; material.value='' }
 function switchPhase(i:number){phase.value=i; reset()}
@@ -62,7 +63,7 @@ const height=(p:Place)=>p.limitKg?Math.min(58,Math.round(58*qty(p)*1000/p.limitK
     <div class="lab-between lab-hint"><span>{{ phase===1?(board.liveMode?'图形表示账面库存占比，点击仓卡查看明细与容量（未接物理雷达料位时留空）。':'图形表示账面库存占比，点击仓卡查看模拟料位与仓重。'):'未启用，不接入测点，不计入容量及选仓。' }}</span><span>共 {{ shown.length }} 座</span></div>
     <div class="silo-grid">
       <button v-for="p in shown" :key="p.code" :data-code="p.code" class="silo-card" :class="tone(p)" @click="$emit('show',p)">
-        <div class="lab-between"><strong>{{ num(p.pos) }}<small> 号仓 · {{ p.code }}</small></strong><span class="lab-pill">{{ siloStatus(p) }}</span></div>
+        <div class="lab-between"><strong :title="p.code">{{ num(p.pos) }}<small> 号仓<template v-if="!health"> · {{ p.code }}</template></small></strong><span class="lab-pill">{{ siloStatus(p) }}</span></div>
         <small v-if="alarm(p)&&['IN','OUT','OCCUPIED'].includes(p.scenario||'')" class="lab-warn">料位或测点异常</small>
         <div v-if="phase===1" class="silo-content">
           <svg viewBox="0 0 48 92" aria-hidden="true">
@@ -87,6 +88,7 @@ const height=(p:Place)=>p.limitKg?Math.min(58,Math.round(58*qty(p)*1000/p.limitK
           <div><span>{{ p.lots[0]?.name || p.material || '未存料' }}</span><b>{{ fmt(qty(p)) }} <small>t</small></b><small>余 {{ fmt(Math.max(0,p.limitKg/1000-qty(p))) }} t</small></div>
         </div>
         <small v-else>未绑定测点</small>
+        <span v-if="phase===1 && health" class="asset-state" :class="{restricted:health[p.code]||p.scenario==='FAULT'}">{{ health[p.code]||(p.scenario==='FAULT'?'现场故障未解除':'仓阀正常') }}</span>
       </button>
     </div>
     <el-empty v-if="!shown.length" description="没有符合条件的筒仓"><el-button @click="reset">清除筛选</el-button></el-empty>

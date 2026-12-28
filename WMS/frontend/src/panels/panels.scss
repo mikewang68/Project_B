@@ -222,3 +222,13 @@
     .steel-board input[type=search]{max-width:100%}
   }
 }
+
+
+
+.asset-state {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  color:#08785f; font-size:12px; line-height:18px; font-weight:600; margin-top:4px;
+  &::before { content:''; width:7px; height:7px; flex:none; border-radius:50%; background:currentColor; }
+  &.restricted { color:#b33420; background:#fff0e9; padding:1px 5px; border-radius:5px; }
+}
+.yard-bay .asset-state { grid-column:1/-1; justify-self:start; }
