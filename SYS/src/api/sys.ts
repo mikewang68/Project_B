@@ -160,4 +160,60 @@ export const sysApi = {
     client.request<Response>(`/sys/logs/task-events/tasks/${encodeURIComponent(taskId)}/export`, { query: params, raw: true }),
   listProjectsDirectory: () =>
     client.request<Array<{ projectId: string; projectName: string; status: string; regions: Array<{ regionId: string; regionName: string; status: string }> }>>('/sys/configs/project-directory'),
+
+  // ---------------- 动态 AI 运行时密钥加密配置 ----------------
+  getAiRuntimeConfig: (params: { scopeKind?: string; projectId?: string; regionId?: string; subsystemCode?: string } = {}) =>
+    client.request<{
+      scopeKind: string
+      projectId?: string | null
+      regionId?: string | null
+      subsystemCode?: string | null
+      hasOverride: boolean
+      masterKeyReady: boolean
+      enabled: boolean
+      provider: string
+      baseUrl: string
+      model: string
+      temperature?: number | null
+      maxTokens?: number | null
+      timeoutMs?: number | null
+      timeoutSeconds?: number | null
+      systemPrompt: string
+      apiKeyConfigured: boolean
+      apiKeyMasked: string
+      apiKeyLast4: string
+      version: number
+      updatedBy?: string | null
+      updatedAt?: string | null
+      effective?: Record<string, any>
+      configuredScopes?: Array<Record<string, any>>
+    }>('/sys/ai-runtime/config', { query: params }),
+  saveAiRuntimeConfig: (payload: {
+    scopeKind: string
+    projectId?: string
+    regionId?: string
+    subsystemCode?: string
+    enabled?: boolean
+    provider?: string
+    baseUrl?: string
+    model?: string
+    temperature?: number
+    maxTokens?: number
+    timeoutSeconds?: number
+    systemPrompt?: string
+    apiKey?: string
+    clearApiKey?: boolean
+  }) => client.request<Record<string, any>>('/sys/ai-runtime/config', { method: 'PUT', body: payload }),
+  deleteAiRuntimeOverride: (params: { scopeKind: string; projectId?: string; regionId?: string; subsystemCode?: string }) =>
+    client.request<{ deleted: boolean; version: number }>('/sys/ai-runtime/config', { method: 'DELETE', query: params }),
+  testAiRuntimeConfig: (payload: {
+    scopeKind?: string
+    projectId?: string
+    regionId?: string
+    subsystemCode?: string
+    baseUrl?: string
+    model?: string
+    apiKey?: string
+    timeoutSeconds?: number
+  }) => client.request<{ reachable: boolean; httpStatus: number; latencyMs: number; testedUrl: string; modelMatched?: boolean; message: string }>('/sys/ai-runtime/config/test', { method: 'POST', body: payload }),
 }

@@ -18,7 +18,9 @@ public class ContextActionInterceptor implements HandlerInterceptor {
     var c=user.getUserContext();
     if(c.scopeMode()==ScopeSql.Mode.DENY)throw BizException.forbidden("当前范围已失效");
     String menu=path.equals("/dict")||path.startsWith("/dict/")?"SYS:dict":
-        path.equals("/configs")||path.startsWith("/configs/")?"SYS:config":
+        path.equals("/configs")||path.startsWith("/configs/")
+            ||path.equals("/ai-runtime/config")||path.startsWith("/ai-runtime/config/")
+            ||path.equals("/ai-credentials")||path.startsWith("/ai-credentials/")?"SYS:config":
         path.equals("/logs")||path.startsWith("/logs/")?"SYS:logs":null;
     if(menu==null)throw BizException.forbidden("接口尚未登记新版范围策略");
     String method=request.getMethod();

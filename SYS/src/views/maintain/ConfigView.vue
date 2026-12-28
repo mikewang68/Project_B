@@ -31,6 +31,146 @@ const draft = reactive<Record<string, string>>({})
 const savingGroup = ref('')
 const seeding = ref(false)
 
+// ---------------- AI 运行时加密密钥配置状态 ----------------
+const aiLoading = ref(false)
+const aiSaving = ref(false)
+const aiTesting = ref(false)
+const aiView = ref<Awaited<ReturnType<typeof sysApi.getAiRuntimeConfig>> | null>(null)
+const aiTestResult = ref<{ reachable: boolean; httpStatus: number; latencyMs: number; testedUrl: string; message: string } | null>(null)
+const aiForm = reactive({
+  enabled: true,
+  provider: 'openai-compatible',
+  baseUrl: '',
+  model: '',
+  temperature: 0.2,
+  maxTokens: 1000,
+  timeoutSeconds: 55,
+  systemPrompt: '',
+  apiKey: '',
+  clearApiKey: false,
+})
+
+const canEditAiSecret = computed(() => auth.isSuperAdmin && canEdit.value)
+
+function aiScopeParams() {
+  if (scopeMode.value === 'GLOBAL') return { scopeKind: 'GLOBAL' as const }
+  if (scopeMode.value === 'PROJECT') {
+    return {
+      scopeKind: 'PROJECT' as const,
+      projectId: selectedProject.value || undefined,
+      subsystemCode: selectedSubsystem.value || undefined,
+    }
+  }
+  return {
+    scopeKind: 'REGION_SYSTEM' as const,
+    projectId: selectedProject.value || undefined,
+    regionId: selectedRegion.value || undefined,
+    subsystemCode: selectedSubsystem.value || 'WMS',
+  }
+}
+
+async function loadAiRuntimeConfig() {
+  if (activeTab.value !== 'AI') return
+  const params = aiScopeParams()
+  if (params.scopeKind === 'PROJECT' && !params.projectId) {
+    aiView.value = null
+    return
+  }
+  if (params.scopeKind === 'REGION_SYSTEM' && (!params.projectId || !params.regionId || !params.subsystemCode)) {
+    aiView.value = null
+    return
+  }
+  aiLoading.value = true
+  aiTestResult.value = null
+  try {
+    const data = await sysApi.getAiRuntimeConfig(params)
+    aiView.value = data
+    aiForm.enabled = data.enabled ?? true
+    aiForm.provider = data.provider || 'openai-compatible'
+    aiForm.baseUrl = data.baseUrl || ''
+    aiForm.model = data.model || ''
+    aiForm.temperature = data.temperature ?? 0.2
+    aiForm.maxTokens = data.maxTokens ?? 1000
+    aiForm.timeoutSeconds = data.timeoutSeconds ?? 55
+    aiForm.systemPrompt = data.systemPrompt || ''
+    aiForm.apiKey = ''
+    aiForm.clearApiKey = false
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '加载 AI 密钥配置失败')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function saveAiRuntimeConfig() {
+  if (aiSaving.value || !canEditAiSecret.value) return
+  const params = aiScopeParams()
+  if (params.scopeKind !== 'GLOBAL' && !params.projectId) {
+    ElMessage.warning('请先选择目标项目')
+    return
+  }
+  if (params.scopeKind === 'REGION_SYSTEM' && (!params.regionId || !params.subsystemCode)) {
+    ElMessage.warning('请先选择目标区域与子系统')
+    return
+  }
+  aiSaving.value = true
+  try {
+    await sysApi.saveAiRuntimeConfig({
+      ...params,
+      enabled: aiForm.enabled,
+      provider: aiForm.provider,
+      baseUrl: aiForm.baseUrl.trim(),
+      model: aiForm.model.trim(),
+      temperature: Number(aiForm.temperature),
+      maxTokens: Number(aiForm.maxTokens),
+      timeoutSeconds: Number(aiForm.timeoutSeconds),
+      systemPrompt: aiForm.systemPrompt,
+      ...(aiForm.clearApiKey ? { clearApiKey: true } : (aiForm.apiKey.trim() ? { apiKey: aiForm.apiKey.trim() } : {})),
+    })
+    aiForm.apiKey = ''
+    aiForm.clearApiKey = false
+    ElMessage.success('AI 密钥与模型配置已加密保存，各子系统将在 15 秒内热同步生效')
+    await loadAiRuntimeConfig()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '保存 AI 密钥配置失败')
+  } finally {
+    aiSaving.value = false
+  }
+}
+
+async function testAiConnectivity() {
+  if (aiTesting.value || !canEditAiSecret.value) return
+  aiTesting.value = true
+  aiTestResult.value = null
+  try {
+    const params = aiScopeParams()
+    aiTestResult.value = await sysApi.testAiRuntimeConfig({
+      ...params,
+      baseUrl: aiForm.baseUrl.trim() || undefined,
+      model: aiForm.model.trim() || undefined,
+      apiKey: aiForm.apiKey.trim() || undefined,
+      timeoutSeconds: 8,
+    })
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '连通性测试请求失败')
+  } finally {
+    aiTesting.value = false
+  }
+}
+
+async function revertAiOverride() {
+  if (!canEditAiSecret.value || scopeMode.value === 'GLOBAL') return
+  const params = aiScopeParams()
+  try {
+    await ElMessageBox.confirm('确认撤销当前作用域的 AI 密钥/模型覆盖，恢复继承上层配置？', '撤销 AI 分层覆盖', { type: 'warning' })
+    await sysApi.deleteAiRuntimeOverride(params)
+    ElMessage.success('已撤销当前作用域 AI 覆盖，并推送新版本号')
+    await loadAiRuntimeConfig()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e instanceof Error ? e.message : '撤销失败')
+  }
+}
+
 // 当前选中的业务参数分类 Tab（默认展示 WMS 仓储，也可切 ALL 全部参数）
 const activeTab = ref<ConfigTabValue>('WMS')
 const keywordFilter = ref('')
@@ -152,6 +292,9 @@ async function loadConfigs() {
       activeItems.value = res.items || []
     }
     syncDraft(activeItems.value)
+    if (activeTab.value === 'AI') {
+      void loadAiRuntimeConfig()
+    }
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '系统配置加载失败')
   } finally {
@@ -168,6 +311,7 @@ function onScopeModeChange() {
 
 function onTabChange() {
   if (scopeMode.value !== 'GLOBAL') void loadConfigs()
+  if (activeTab.value === 'AI') void loadAiRuntimeConfig()
 }
 
 onMounted(async () => {
@@ -449,7 +593,7 @@ function selectPlaceholder(): string {
             <el-option v-for="r in currentProjectRegions" :key="r.regionId" :label="`${r.regionName} (${r.regionId})`" :value="r.regionId" />
           </el-select>
           <el-select
-            v-if="scopeMode === 'REGION_SYSTEM' || (scopeMode === 'PROJECT' && (activeTab === 'ALL' || activeTab === 'PLATFORM'))"
+            v-if="scopeMode === 'REGION_SYSTEM' || (scopeMode === 'PROJECT' && (activeTab === 'ALL' || activeTab === 'PLATFORM' || activeTab === 'AI'))"
             v-model="selectedSubsystem"
             placeholder="子系统(可选)"
             size="small"
@@ -517,6 +661,143 @@ function selectPlaceholder(): string {
       :closable="false"
       show-icon
     />
+
+    <el-card v-if="activeTab === 'AI'" v-loading="aiLoading" shadow="never" class="ai-cred-card">
+      <template #header>
+        <div class="group-header">
+          <span class="panel-title">
+            AI 运行时密钥与模型安全托管（AES-256-GCM 加密）
+            <el-tag v-if="aiView" size="small" :type="aiView.apiKeyConfigured ? 'success' : 'warning'" style="margin-left:8px">
+              {{ aiView.apiKeyConfigured ? `密钥已配置：${aiView.apiKeyMasked}` : '尚未配置密钥' }}
+            </el-tag>
+            <el-tag v-if="aiView" size="small" type="info" style="margin-left:6px">
+              版本 v{{ aiView.version }}
+            </el-tag>
+            <el-tag v-if="scopeMode !== 'GLOBAL' && aiView" size="small" :type="aiView.hasOverride ? 'warning' : 'info'" style="margin-left:6px">
+              {{ aiView.hasOverride ? '当前作用域已覆盖' : '继承上层配置' }}
+            </el-tag>
+          </span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <el-button
+              v-if="canEditAiSecret && scopeMode !== 'GLOBAL' && aiView?.hasOverride"
+              size="small"
+              type="danger"
+              plain
+              @click="revertAiOverride"
+            >撤销覆盖</el-button>
+            <el-button
+              v-if="canEditAiSecret"
+              size="small"
+              :loading="aiTesting"
+              @click="testAiConnectivity"
+            >测试连通性</el-button>
+            <el-button
+              v-if="canEditAiSecret"
+              size="small"
+              type="primary"
+              :loading="aiSaving"
+              @click="saveAiRuntimeConfig"
+            >{{ scopeMode === 'GLOBAL' ? '保存全局 AI 密钥配置' : '保存当前作用域 AI 覆盖' }}</el-button>
+          </div>
+        </div>
+      </template>
+
+      <el-alert
+        type="success"
+        :closable="false"
+        show-icon
+        style="margin-bottom:14px"
+        title="独立加密表 sys.sys_ai_credential 托管 · 管理页永不回显明文 · 审计与哈希链仅记脱敏尾号和版本号 · 仅限集群内网 X-SSO-Service-Token 调 /api/v1/sys/internal/ai-runtime 热同步（公网/HAProxy 已阻断）"
+      />
+      <el-alert
+        v-if="aiView && !aiView.masterKeyReady"
+        type="error"
+        :closable="false"
+        show-icon
+        style="margin-bottom:14px"
+        title="检测到后端尚未配置 SYS_AI_MASTER_KEY 主密钥，请先在 K8s Secret/sys-runtime 注入 32 字节主密钥后再写入 API Key。"
+      />
+      <el-alert
+        v-if="aiTestResult"
+        :type="aiTestResult.reachable ? 'success' : 'error'"
+        show-icon
+        style="margin-bottom:14px"
+        :title="`${aiTestResult.message}（HTTP ${aiTestResult.httpStatus} · ${aiTestResult.latencyMs}ms · ${aiTestResult.testedUrl}）`"
+        @close="aiTestResult = null"
+      />
+
+      <el-form v-if="aiView" label-width="180px" class="config-form">
+        <el-form-item label="启用 AI 运行时">
+          <el-switch v-model="aiForm.enabled" :disabled="!canEditAiSecret" active-text="启用" inactive-text="停用" />
+        </el-form-item>
+        <el-form-item label="模型服务提供方">
+          <el-select v-model="aiForm.provider" :disabled="!canEditAiSecret" style="width:280px">
+            <el-option value="openai-compatible" label="OpenAI 兼容接口（推荐 / 本地代理）" />
+            <el-option value="dashscope" label="阿里云百炼 DashScope" />
+            <el-option value="deepseek" label="DeepSeek" />
+            <el-option value="vllm" label="本地 vLLM / Qwen 推理机" />
+            <el-option value="custom" label="自定义 OpenAI 协议端点" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="模型接口地址 (baseUrl)">
+          <el-input
+            v-model="aiForm.baseUrl"
+            :disabled="!canEditAiSecret"
+            style="max-width:560px"
+            placeholder="例如：http://wms-agent-model-proxy.bpoc-cloud.svc.cluster.local:18047/v1"
+          />
+        </el-form-item>
+        <el-form-item label="模型名称 (model)">
+          <el-input
+            v-model="aiForm.model"
+            :disabled="!canEditAiSecret"
+            style="max-width:360px"
+            placeholder="例如：Qwen3.8-27B"
+          />
+        </el-form-item>
+        <el-form-item label="API 密钥 (AES-256-GCM)">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;width:100%">
+            <el-input
+              v-model="aiForm.apiKey"
+              type="password"
+              show-password
+              autocomplete="new-password"
+              :disabled="!canEditAiSecret || aiForm.clearApiKey"
+              style="max-width:420px"
+              :placeholder="aiView.apiKeyConfigured ? `已加密保存（${aiView.apiKeyMasked}），留空则保持原密钥不变` : '输入新 API Key（如 sk-...），保存后自动 AES-256-GCM 加密'"
+            />
+            <el-checkbox v-if="canEditAiSecret && aiView.apiKeyConfigured" v-model="aiForm.clearApiKey">
+              清空当前层密钥
+            </el-checkbox>
+          </div>
+          <div class="cfg-remark">
+            安全规则：留空提交不改动既有密文；填写新密钥会自动生成全新随机 IV 并推进 <code>version</code>，子系统 15 秒轮询自动热更新。
+          </div>
+        </el-form-item>
+        <el-form-item label="推理参数">
+          <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
+            <span>温度：<el-input-number v-model="aiForm.temperature" :min="0" :max="2" :step="0.1" :precision="2" :disabled="!canEditAiSecret" size="small" /></span>
+            <span>最大 Token：<el-input-number v-model="aiForm.maxTokens" :min="64" :max="131072" :step="100" :disabled="!canEditAiSecret" size="small" /></span>
+            <span>超时(秒)：<el-input-number v-model="aiForm.timeoutSeconds" :min="3" :max="300" :step="5" :disabled="!canEditAiSecret" size="small" /></span>
+          </div>
+        </el-form-item>
+        <el-form-item label="统一系统提示词（可选）">
+          <el-input
+            v-model="aiForm.systemPrompt"
+            type="textarea"
+            :rows="3"
+            :disabled="!canEditAiSecret"
+            style="max-width:640px"
+            placeholder="留空则自动回退读取下方公共参数 ai.llm.systemPrompt"
+          />
+        </el-form-item>
+        <el-form-item v-if="aiView.updatedAt" label="最近更新">
+          <span class="cfg-remark" style="margin-top:0">
+            版本 <code>v{{ aiView.version }}</code> · 操作人：{{ aiView.updatedBy || 'system' }} · 时间：{{ aiView.updatedAt }}
+          </span>
+        </el-form-item>
+      </el-form>
+    </el-card>
 
     <el-empty
       v-if="!loading && filteredGroups.length === 0"
@@ -675,6 +956,8 @@ function selectPlaceholder(): string {
 .tab-label { display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
 .tab-badge :deep(.el-badge__content) { transform: translateY(-2px) scale(0.85); }
 .scope-hint { margin-top: 6px; font-size: 12px; color: var(--iam-text-muted); line-height: 1.6; }
+.ai-cred-card { border: 1px solid #c6e2ff; background: #fbfdff; }
+.ai-cred-card .panel-title { font-size: 15px; font-weight: 600; color: #1d3b73; display: inline-flex; align-items: center; flex-wrap: wrap; }
 .group-card .panel-title { font-size: 15px; font-weight: 600; color: var(--iam-text-strong); }
 .group-count { font-size: 12px; font-weight: 400; color: var(--iam-text-muted); }
 .group-header { display: flex; align-items: center; justify-content: space-between; }
