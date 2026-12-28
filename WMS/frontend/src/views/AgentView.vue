@@ -36,6 +36,15 @@ const editWeights = computed(() => auth.canAction('WMS:master-data', 'EDIT', 'ma
 const providerConfig = ref<AgentProviderConfig | null>(null)
 const providerLoading = ref(false)
 const providerError = ref('')
+const sourceTag = computed(() => {
+  const cfg = providerConfig.value
+  if (!cfg) return { label: '状态同步中', type: 'info' as const }
+  if (cfg.source === 'SYS') return { label: `SYS 动态托管 · v${cfg.version}`, type: 'success' as const }
+  if (cfg.source === 'CACHE') return { label: `SYS 缓存兜底 · v${cfg.version}`, type: 'warning' as const }
+  if (cfg.source === 'LOCAL') return { label: `本地 SYS 同步 · v${cfg.version}`, type: 'info' as const }
+  if (cfg.source === 'DB') return { label: '数据库配置', type: 'info' as const }
+  return { label: '环境变量兜底', type: 'info' as const }
+})
 async function loadProvider(): Promise<void> {
   providerLoading.value = true
   providerError.value = ''
@@ -73,6 +82,7 @@ async function refresh() {
     agentStatus().then(v => status.value = v), agentHistory().then(v => history.value = v),
     agentAlerts().then(v => alerts.value = v), agentSchedules().then(v => schedules.value = v),
     agentMails().then(v => mails.value = v), agentUtilization().then(v => utilization.value = v),
+    loadProvider(),
   ])
   const failed = results.find(r => r.status === 'rejected')
   if (failed?.status === 'rejected') error.value = failed.reason instanceof Error ? failed.reason.message : '部分数据加载失败，请刷新重试'
@@ -119,10 +129,10 @@ useLiveRead(refresh, () => !loading.value && !saving.value && !busy.value)
     <div class="agent-status"><el-tag :type="status?.modelConfigured ? 'success' : 'warning'">{{ status?.modelConfigured ? status.model : '模型待配置' }}</el-tag><el-tag :type="status?.mailConfigured ? 'success' : 'warning'">{{ status?.mailConfigured ? '邮件通道已配置' : '邮件待配置 · 站内预警可用' }}</el-tag><span>当前范围：{{ auth.user?.tenant.currentWarehouse.name }} / {{ auth.user?.tenant.currentOwner.name }}</span></div>
     <section v-loading="providerLoading" class="panel agent-config">
       <div class="section-actions">
-        <div><h2>模型服务状态</h2><p>模型地址与密钥由服务器统一托管（后续接入 SYS 动态下发），页面仅展示脱敏尾号，不暴露明文密钥。</p></div>
+        <div><h2>模型服务状态</h2><p>模型地址与密钥由 SYS 加密托管并每 15 秒热同步（点击右上角「刷新」可立即同步），页面仅展示脱敏尾号，不暴露明文密钥。</p></div>
         <div class="agent-status">
-          <el-tag :type="providerConfig?.apiKeyConfigured ? 'success' : 'warning'">{{ providerConfig?.apiKeyConfigured ? `已就绪${providerConfig.apiKeyLast4 ? ` · 尾号 ${providerConfig.apiKeyLast4}` : ''}` : '密钥待配置' }}</el-tag>
-          <el-tag type="info">{{ providerConfig?.source === 'DB' ? '数据库配置' : '环境变量托管' }}</el-tag>
+          <el-tag :type="providerConfig?.apiKeyConfigured && providerConfig?.enabled ? 'success' : 'warning'">{{ providerConfig?.apiKeyConfigured ? (providerConfig.enabled ? `已就绪${providerConfig.apiKeyLast4 ? ` · 尾号 ${providerConfig.apiKeyLast4}` : ''}` : `已停用${providerConfig.apiKeyLast4 ? ` · 尾号 ${providerConfig.apiKeyLast4}` : ''}`) : '密钥待配置' }}</el-tag>
+          <el-tag :type="sourceTag.type">{{ sourceTag.label }}</el-tag>
         </div>
       </div>
       <el-alert v-if="providerError" :title="providerError" type="error" :closable="false" show-icon />

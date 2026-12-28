@@ -24,7 +24,7 @@ export interface AgentProviderConfig {
   version: number
   updatedBy?: string | null
   updatedAt?: string | null
-  source: 'DB' | 'ENV'
+  source: 'SYS' | 'CACHE' | 'LOCAL' | 'DB' | 'ENV'
 }
 export interface UpdateAgentProviderConfigRequest {
   baseUrl: string

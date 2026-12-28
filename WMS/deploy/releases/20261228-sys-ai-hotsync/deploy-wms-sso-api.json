@@ -1,0 +1,17 @@
+[
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/name",
+    "value": "wms-sso-api"
+  },
+  {
+    "op": "test",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/wms-unified@sha256:1397658bebcbcff52860de927722aa7074a6d83b5d4e2cc1e47a3ec6d671f1ca"
+  },
+  {
+    "op": "replace",
+    "path": "/spec/template/spec/containers/0/image",
+    "value": "harbor.bpoc.internal/bpoc/wms-unified@sha256:0db4afb75738039140adb2cc2c69180c20d715fcbde1313890b1aec691210cca"
+  }
+]

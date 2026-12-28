@@ -23,18 +23,33 @@ class AgentController {
     WmsPrincipal p(Authentication a){return (WmsPrincipal)a.getPrincipal();}
     Scope scope(Authentication a,HttpSession s){return service.scope(p(a),s);}
     <T> ApiResponse<T> ok(T data,HttpServletRequest r){return ApiResponse.ok(data,r.getAttribute(RequestIdFilter.ATTRIBUTE).toString());}
-    @GetMapping("/status") ApiResponse<?> status(HttpServletRequest r){return ok(Map.of("modelConfigured",model.configured(),"model",model.model(),"mailConfigured",patrol.mailReady(),"timezone","Asia/Shanghai","version","1.0"),r);}
-    @GetMapping("/config") ApiResponse<?> config(HttpServletRequest r){
+    @GetMapping("/status") ApiResponse<?> status(HttpServletRequest r){
+        model.refreshFromSys();
+        var s=model.snapshot();
         Map<String,Object> out=new LinkedHashMap<>();
-        out.put("enabled",model.enabled());
-        out.put("baseUrl",model.baseUrl());
-        out.put("model",model.model());
-        out.put("apiKeyConfigured",model.configured());
-        out.put("apiKeyLast4",model.apiKeyLast4());
-        out.put("timeoutSeconds",model.timeoutSeconds());
-        out.put("provider","qwen");
-        out.put("version",1);
-        out.put("source","ENV");
+        out.put("modelConfigured",s.ready());
+        out.put("model",s.model());
+        out.put("mailConfigured",patrol.mailReady());
+        out.put("timezone","Asia/Shanghai");
+        out.put("version","1.0");
+        out.put("configVersion",s.version());
+        out.put("source",s.source());
+        return ok(out,r);
+    }
+    @GetMapping("/config") ApiResponse<?> config(HttpServletRequest r){
+        model.refreshFromSys();
+        var s=model.snapshot();
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("enabled",s.enabled());
+        out.put("baseUrl",s.baseUrl());
+        out.put("model",s.model());
+        out.put("apiKeyConfigured",s.apiKeyConfigured());
+        out.put("apiKeyLast4",s.apiKeyLast4());
+        out.put("timeoutSeconds",s.timeoutSeconds());
+        out.put("provider",s.provider());
+        out.put("version",s.version());
+        out.put("updatedAt",s.updatedAt());
+        out.put("source",s.source());
         return ok(out,r);
     }
     @PostMapping("/chat") ApiResponse<?> chat(@Valid @RequestBody ChatRequest body,Authentication a,HttpSession s,HttpServletRequest r){return ok(service.chat(body,p(a),s),r);}

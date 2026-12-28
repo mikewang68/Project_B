@@ -19,15 +19,33 @@ class SysIntegrationTest {
     SysClient client;
     volatile int status=200;
     volatile int spans=15;
+    volatile long aiVersion=4;
+    volatile String aiKey="sk-sys-live-1111";
+    volatile boolean aiEnabled=true;
+    volatile int aiStatus=200;
+    volatile boolean sawForbiddenHeader;
     final Set<String> ids=Collections.synchronizedSet(new HashSet<>());
     volatile boolean loseReply;
     @BeforeEach void init()throws Exception{
         server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/api/v1/sys/",x->{
+            if(x.getRequestHeaders().containsKey("Cookie")||x.getRequestHeaders().containsKey("Authorization"))sawForbiddenHeader=true;
             int code="fixture".equals(x.getRequestHeaders().getFirst("X-SSO-Service-Token"))?status:403;
             String text="";
-            if(x.getRequestMethod().equals("GET")){
-                if(!x.getRequestURI().toString().equals("/api/v1/sys/configs/business-params?projectId=PROJECT_B&subsystemCode=WMS"))code=404;
+            String uri=x.getRequestURI().toString();
+            if(x.getRequestMethod().equals("GET")&&uri.startsWith("/api/v1/sys/internal/ai-runtime")){
+                code="fixture".equals(x.getRequestHeaders().getFirst("X-SSO-Service-Token"))?aiStatus:403;
+                if(uri.contains("sinceVersion="+aiVersion)){
+                    text="{\"code\":0,\"data\":{\"changed\":false,\"version\":"+aiVersion+",\"updatedAt\":\"2026-12-28T11:25:02\",\"effectiveScope\":\"GLOBAL\"}}";
+                }else{
+                    boolean hasKey=aiKey!=null&&!aiKey.isBlank();
+                    String last4=hasKey&&aiKey.length()>=4?aiKey.substring(aiKey.length()-4):"";
+                    text="""
+                        {"code":0,"data":{"changed":true,"enabled":%s,"provider":"openai-compatible","baseUrl":"http://proxy.local:18047/v1","model":"Qwen3.8-27B","apiKey":"%s","apiKeyConfigured":%s,"apiKeyMasked":"%s","apiKeyLast4":"%s","temperature":0.2,"maxTokens":1000,"timeoutMs":55000,"timeoutSeconds":55,"version":%d,"updatedAt":"2026-12-28T11:25:02","effectiveScope":"GLOBAL"}}
+                        """.formatted(aiEnabled,hasKey?aiKey:"",hasKey,hasKey?"sk-****"+last4:"",last4,aiVersion);
+                }
+            }else if(x.getRequestMethod().equals("GET")){
+                if(!uri.equals("/api/v1/sys/configs/business-params?projectId=PROJECT_B&subsystemCode=WMS"))code=404;
                 text="""
                     {"code":0,"data":{"values":{"wms.steel.spanCount":"%d","wms.steel.slotsPerSpan":12,"wms.inventory.alertExpireDays":20,"security.private":"not-for-ui"}}}
                     """.formatted(spans);
@@ -62,6 +80,38 @@ class SysIntegrationTest {
     @Test void duplicate()throws Exception{
         String one="{\"clientEventId\":\"WMS-X-1\"}";
         assertTrue(client.send(one));assertTrue(client.send(one));assertEquals(1,ids.size());
+    }
+    @Test void aiRuntimeHotSyncAndCacheFallback() {
+        aiStatus=503;client.refreshAiRuntime();
+        assertNull(client.aiRuntime());
+        aiStatus=200;client.refreshAiRuntime();
+        var r1=client.aiRuntime();
+        assertNotNull(r1);
+        assertTrue(r1.enabled());
+        assertTrue(r1.apiKeyConfigured());
+        assertEquals("sk-sys-live-1111",r1.apiKey());
+        assertEquals("1111",r1.apiKeyLast4());
+        assertEquals(4L,r1.version());
+        assertEquals("LOCAL",r1.source());
+        assertFalse(sawForbiddenHeader);
+
+        // Unchanged sinceVersion=4 keeps existing key and stays live
+        client.refreshAiRuntime();
+        assertEquals("sk-sys-live-1111",client.aiRuntime().apiKey());
+        assertEquals("LOCAL",client.aiRuntime().source());
+
+        // Temporary SYS outage keeps cached key with source=CACHE
+        aiStatus=503;client.refreshAiRuntime();
+        assertEquals("sk-sys-live-1111",client.aiRuntime().apiKey());
+        assertEquals("CACHE",client.aiRuntime().source());
+
+        // Rotation to version 5 updates key immediately
+        aiStatus=200;aiVersion=5;aiKey="sk-sys-rotated-2222";
+        client.refreshAiRuntime();
+        assertEquals("sk-sys-rotated-2222",client.aiRuntime().apiKey());
+        assertEquals("2222",client.aiRuntime().apiKeyLast4());
+        assertEquals(5L,client.aiRuntime().version());
+        assertEquals("LOCAL",client.aiRuntime().source());
     }
 
     @Test @EnabledIfEnvironmentVariable(named="WMS_TEST_LAB_PASS",matches=".+")

@@ -15,7 +15,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.actions = new Set(['VIEW', 'ADD', 'EDIT', 'FAULT_ALARM', 'RECEIVE_EMAIL'])
   mocks.status.mockResolvedValue({ modelConfigured: true, model: 'local-test', mailConfigured: false })
-  mocks.config.mockResolvedValue({ enabled: true, baseUrl: 'http://model-gateway.local/v1', model: 'local-test', apiKeyConfigured: true, apiKeyLast4: 'test', timeoutSeconds: 25, provider: 'qwen', version: 1, source: 'ENV' })
+  mocks.config.mockResolvedValue({ enabled: true, baseUrl: 'http://model-gateway.local/v1', model: 'local-test', apiKeyConfigured: true, apiKeyLast4: 'test', timeoutSeconds: 55, provider: 'openai-compatible', version: 5, source: 'SYS' })
   for (const mock of [mocks.history, mocks.alerts, mocks.schedules, mocks.mails]) mock.mockResolvedValue([])
   mocks.utilization.mockResolvedValue({ total_locations: 14, occupied_locations: 12, occupancy_percent: 85.71,
     known_weight_kg: 683300, missing_weight_rows: 5, note: '未知重量不推算承重', locations: [], history: [] })
