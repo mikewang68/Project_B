@@ -79,11 +79,13 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest(properties = {
         "app.psms-integration.enabled=true",
+        "app.psms-integration.allow-loopback-http=true",
         "app.psms-integration.permit-ttl-seconds=120",
         "app.psms-integration.revocation-max-attempts=3",
         "app.psms-integration.revocation-retry-interval-ms=60000",
         "app.psms-integration.revocation-ack-deadline-ms=300000",
-        "app.psms-integration.sensor-max-age-ms=30000"
+        "app.psms-integration.sensor-max-age-ms=30000",
+        "app.dts-integration.inbound-service-token=test-dts-token-distinct-999"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -93,6 +95,7 @@ class PsmsIntegrationContractTest {
     private static final String READ_TOKEN = "test-scs-read-token-001";
     private static final String INBOUND_TOKEN = "test-psms-inbound-token-001";
     private static final String CALLBACK_TOKEN = "test-scs-callback-token-001";
+    private static final String DTS_TOKEN = "test-dts-token-distinct-999";
 
     private static HttpServer mockS1Server;
     private static final AtomicReference<String> activeOrdersBody = new AtomicReference<>("{\"revision\":1,\"data\":[]}");
@@ -194,6 +197,14 @@ class PsmsIntegrationContractTest {
                 reply(exchange, 400, "{\"error\":\"Idempotency-Key must equal eventId\"}");
                 return;
             }
+            if ("MISSING_BLOCKED".equals(mode)) {
+                reply(exchange, 200, "{\"ok\":true,\"eventId\":\"" + eventId + "\",\"permitId\":\"" + permitId + "\",\"subsequentActionBlocked\":false}");
+                return;
+            }
+            if ("OK_FALSE".equals(mode)) {
+                reply(exchange, 200, "{\"ok\":false,\"eventId\":\"" + eventId + "\",\"permitId\":\"" + permitId + "\",\"subsequentActionBlocked\":true}");
+                return;
+            }
             blockedActionTasksInMockS1.add(taskId + ":" + permitId);
             reply(exchange, 200, "{\"ok\":true,\"eventId\":\"" + eventId + "\",\"permitId\":\"" + permitId + "\",\"subsequentActionBlocked\":true}");
         });
@@ -256,6 +267,7 @@ class PsmsIntegrationContractTest {
     void resetState() {
         TEST_CLOCK.set(Instant.parse("2026-12-22T00:35:00Z"));
         int port = mockS1Server.getAddress().getPort();
+        properties.setAllowLoopbackHttp(true);
         properties.setProcessBaseUrl("http://127.0.0.1:" + port);
         properties.setProcessReadToken(READ_TOKEN);
         properties.setInboundServiceToken(INBOUND_TOKEN);
@@ -1042,6 +1054,873 @@ class PsmsIntegrationContractTest {
         java.nio.file.Files.createDirectories(out.getParent());
         objectMapper.writerWithDefaultPrettyPrinter().writeValue(out.toFile(), samples);
         assertTrue(java.nio.file.Files.exists(out));
+    }
+
+    @Test
+    @DisplayName("1228 联调加固（SCS-01/02）：独立读地址校验、禁止旧调度与 DTS 令牌复用、非法 taskId 拒绝")
+    void endpointGuardAntiLegacyDispatchAndTokenSeparation() throws Exception {
+        // 1. 默认 allowLoopbackHttp=false 下拒绝回环、明文 http、.invalid、保留端口 bpoc-node6:18444、历史本地端口与重复 /api 前缀
+        properties.setAllowLoopbackHttp(false);
+        int port = mockS1Server.getAddress().getPort();
+        List<String> forbiddenUrls = List.of(
+                "http://127.0.0.1:" + port,
+                "https://127.0.0.1:" + port,
+                "https://localhost:" + port,
+                "https://psms.invalid",
+                "http://psms.bpoc.internal",
+                "https://bpoc-node6:18444",
+                "https://psms.bpoc.internal/api/v1/process",
+                "https://psms.bpoc.internal/shared-dispatch",
+                "http://127.0.0.1:5182"
+        );
+        for (String badUrl : forbiddenUrls) {
+            lastReadAuthHeader.set(null);
+            properties.setProcessBaseUrl(badUrl);
+            mvc.perform(get("/api/v1/psms/active-orders"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.connectionStatus", is("CONFIG_REJECTED")))
+                    .andExpect(jsonPath("$.safetyInferredFromEmptyOrDisconnect", is(false)));
+            assertEquals(null, lastReadAuthHeader.get(), "不应向被拒地址发起任何外呼: " + badUrl);
+        }
+
+        // 2. 即使开启 allowLoopbackHttp=true，仍必须拦截历史本地端口 5182/5193/20910、bpoc-node6:18444 和 /api 前缀
+        properties.setAllowLoopbackHttp(true);
+        for (String alwaysBad : List.of(
+                "http://127.0.0.1:5182",
+                "http://127.0.0.1:5193",
+                "http://127.0.0.1:20910",
+                "https://bpoc-node6:18444",
+                "http://127.0.0.1:" + port + "/api")) {
+            properties.setProcessBaseUrl(alwaysBad);
+            mvc.perform(get("/api/v1/psms/active-orders"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.connectionStatus", is("CONFIG_REJECTED")));
+        }
+
+        // 3. 禁止复用 DTS 令牌或其他方向令牌作为读工艺令牌（0 外呼、返回 403）
+        properties.setProcessBaseUrl("http://127.0.0.1:" + port);
+        lastReadAuthHeader.set(null);
+        properties.setProcessReadToken(DTS_TOKEN);
+        mvc.perform(get("/api/v1/psms/active-orders"))
+                .andExpect(status().isForbidden());
+        assertEquals(null, lastReadAuthHeader.get());
+
+        properties.setProcessReadToken(INBOUND_TOKEN);
+        mvc.perform(get("/api/v1/psms/active-orders"))
+                .andExpect(status().isForbidden());
+        assertEquals(null, lastReadAuthHeader.get());
+
+        // 4. 禁止 S1 用 DTS 令牌调用 SCS，或将入站令牌误配成 DTS 令牌
+        properties.setProcessReadToken(READ_TOKEN);
+        mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + DTS_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO-DTS-1", "PSMS", "TL-ISO-20261228-01", 1, "A1", "P01", "ENABLE", "2026-12-28T10:00:00+08:00")))
+                .andExpect(status().isForbidden());
+
+        properties.setInboundServiceToken(DTS_TOKEN);
+        mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + DTS_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO-DTS-2", "PSMS", "TL-ISO-20261228-01", 1, "A1", "P01", "ENABLE", "2026-12-28T10:00:00+08:00")))
+                .andExpect(status().isForbidden());
+
+        // 5. 非法 taskId（路径穿越/斜杠）返回 400
+        properties.setInboundServiceToken(INBOUND_TOKEN);
+        mvc.perform(get("/api/v1/psms/work-orders/timeline").param("taskId", ".."))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/psms/work-orders/timeline").param("taskId", "TL/BAD"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("1228 联调加固（SCS-05）：回调缺地址保留待投不默认投递、strict ACK 校验、409/403 立即转人工、禁止回调复用 DTS 令牌")
+    void revocationMissingCallbackStrictAckConflictAuthEscalationAndTokenIsolation() throws Exception {
+        TEST_CLOCK.set(Instant.parse("2026-12-28T02:00:00Z"));
+        mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO-CB-1", "PSMS", "TL-ISO-20261228-02", 1, "A1", "P01", "ENABLE", "2026-12-28T10:00:00+08:00")))
+                .andExpect(status().isOk());
+        zoneStateService.apply("LOADING-A", false, false, 0, "隔离测试清场", true, true, true);
+
+        // 1. 回调地址为空：保留在 PENDING_CALLBACK_CONFIG、0 次外呼、不默认投递；后续配好地址后按原文补投成功
+        properties.setRevocationCallbackUrl("");
+        String p1Json = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO-CB-1", "TL-ISO-20261228-02", "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("VALID")))
+                .andReturn().getResponse().getContentAsString();
+        String p1 = objectMapper.readTree(p1Json).path("permitId").asText();
+
+        mvc.perform(post("/api/v1/psms/permits/{id}/revoke", p1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventId": "REV-ISO-NOCB-1",
+                                  "reason": "回调缺地址测试撤销",
+                                  "evidenceRef": "EV-ISO-NOCB-1",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delivery.deliveryState", is("PENDING_CALLBACK_CONFIG")))
+                .andExpect(jsonPath("$.delivery.attemptCount", is(0)))
+                .andExpect(jsonPath("$.delivery.lastError", containsString("禁止默认投递")));
+        assertEquals(0, receivedRevocationPayloads.size(), "回调缺地址时严禁发起任何默认外呼");
+
+        // 仍留在未确认队列
+        mvc.perform(get("/api/v1/psms/revocations/outbox").param("unconfirmedOnly", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()", is(1)))
+                .andExpect(jsonPath("$[0].eventId", is("REV-ISO-NOCB-1")));
+
+        // 补配回调地址后，按原文和原 eventId 补投成功
+        int port = mockS1Server.getAddress().getPort();
+        properties.setRevocationCallbackUrl("http://127.0.0.1:" + port + "/api/integrations/scs/permit-revocations");
+        mvc.perform(post("/api/v1/psms/revocations/outbox/dispatch"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].eventId", is("REV-ISO-NOCB-1")))
+                .andExpect(jsonPath("$[0].deliveryState", is("ACKNOWLEDGED")))
+                .andExpect(jsonPath("$[0].attemptCount", is(1)));
+        assertEquals(1, receivedRevocationPayloads.size());
+
+        // 2. 200 但 subsequentActionBlocked=false 或 ok=false 严禁记 ACKNOWLEDGED
+        receivedRevocationPayloads.clear();
+        revocationOutboxService.resetForTest();
+        permitLedgerService.resetForTest();
+        String p2Json = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO-ACK-2", "TL-ISO-20261228-02", "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String p2 = objectMapper.readTree(p2Json).path("permitId").asText();
+        revocationCallbackMode.set("MISSING_BLOCKED");
+        mvc.perform(post("/api/v1/psms/permits/{id}/revoke", p2)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventId": "REV-ISO-ACK-2",
+                                  "reason": "未回显阻断字段测试",
+                                  "evidenceRef": "EV-ISO-ACK-2",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delivery.deliveryState", is("RETRYING")))
+                .andExpect(jsonPath("$.delivery.attemptCount", is(1)));
+
+        // 3. HTTP 409 异文冲突 -> 立即转人工 ESCALATED，不继续盲目自动重试
+        revocationCallbackMode.set("ECHO_OK");
+        revocationCallbackStatus.set(409);
+        TEST_CLOCK.advance(Duration.ofSeconds(65));
+        mvc.perform(post("/api/v1/psms/revocations/outbox/dispatch"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].deliveryState", is("ESCALATED")))
+                .andExpect(jsonPath("$[0].lastHttpStatus", is("409")))
+                .andExpect(jsonPath("$[0].attemptCount", is(2)))
+                .andExpect(jsonPath("$[0].alertId", not(nullValue())));
+
+        // 4. HTTP 403 权限错误 -> 首次即立即转人工 ESCALATED，不重试
+        revocationOutboxService.resetForTest();
+        permitLedgerService.resetForTest();
+        revocationCallbackStatus.set(403);
+        zoneStateService.apply("LOADING-A", false, false, 0, "隔离测试清场", true, true, true);
+        String p3Json = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO-403-3", "TL-ISO-20261228-02", "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String p3 = objectMapper.readTree(p3Json).path("permitId").asText();
+        mvc.perform(post("/api/v1/psms/permits/{id}/revoke", p3)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventId": "REV-ISO-403-3",
+                                  "reason": "权限错误转人工测试",
+                                  "evidenceRef": "EV-ISO-403-3",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delivery.deliveryState", is("ESCALATED")))
+                .andExpect(jsonPath("$.delivery.lastHttpStatus", is("403")))
+                .andExpect(jsonPath("$.delivery.attemptCount", is(1)));
+
+        // 5. 回调令牌误配为 DTS 令牌 -> 立即转人工且 0 外呼
+        receivedRevocationPayloads.clear();
+        revocationOutboxService.resetForTest();
+        permitLedgerService.resetForTest();
+        revocationCallbackStatus.set(200);
+        properties.setRevocationCallbackToken(DTS_TOKEN);
+        String p4Json = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO-DTSCB-4", "TL-ISO-20261228-02", "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String p4 = objectMapper.readTree(p4Json).path("permitId").asText();
+        mvc.perform(post("/api/v1/psms/permits/{id}/revoke", p4)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventId": "REV-ISO-DTSCB-4",
+                                  "reason": "禁止回调复用DTS令牌",
+                                  "evidenceRef": "EV-ISO-DTSCB-4",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delivery.deliveryState", is("ESCALATED")))
+                .andExpect(jsonPath("$.delivery.lastError", containsString("DTS")));
+        assertEquals(0, receivedRevocationPayloads.size(), "禁止携带 DTS 令牌发起回调外呼");
+    }
+
+    @Test
+    @DisplayName("1228 联调加固（SCS-04/06/07）：车辆占用阻断、撤销前传感拒闭环、复查过期阻断、originalPermitId 核验、巡检按 dedupKey 去重与排除铁路记录")
+    void vehicleOccupancyPreRevocationSensorReviewExpiryOriginalPermitAndInspectionDedup() throws Exception {
+        TEST_CLOCK.set(Instant.parse("2026-12-28T02:10:00Z"));
+        mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO-04-1", "PSMS", "TL-ISO-20261228-03", 1, "A1", "P01", "ENABLE", "2026-12-28T10:10:00+08:00")))
+                .andExpect(status().isOk());
+
+        // 1. 车辆占用（personnelWorking=false, vehiclePresent=true）必须判 OCCUPIED 并拒绝发证
+        zoneStateService.apply("LOADING-A", false, true, 0, "检测区域存在作业车辆", true, true, true);
+        mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO-VEH-1", "TL-ISO-20261228-03", "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.clearanceConclusion", is("OCCUPIED")))
+                .andExpect(jsonPath("$.permitStatus", is("REJECTED")))
+                .andExpect(jsonPath("$.permitId").doesNotExist());
+
+        // 2. 清场后签发许可并推进时钟后撤销
+        zoneStateService.apply("LOADING-A", false, false, 0, "隔离清场确认无车无人", true, true, true);
+        String issuedJson = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO-OK-1", "TL-ISO-20261228-03", "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("VALID")))
+                .andReturn().getResponse().getContentAsString();
+        String permitId = objectMapper.readTree(issuedJson).path("permitId").asText();
+
+        // 对仍为 VALID 的许可提原单复查 -> 不允许闭环（ORIGINAL_PERMIT_NOT_REVOKED）
+        mvc.perform(post("/api/v1/psms/permits/{id}/reviews", permitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reviewRequestId": "REVW-ISO-NOTREV",
+                                  "taskId": "TL-ISO-20261228-03",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "rectificationEvidenceRefs": ["RECT-1"],
+                                  "fieldVerificationEvidenceRefs": ["FIELD-1"],
+                                  "fieldVerifiedBy": "隔离复核员",
+                                  "fieldVerificationRole": "现场安全复核岗",
+                                  "fieldVerifiedAt": "2026-12-28T10:10:02+08:00",
+                                  "authorizationBasis": "隔离复核单-01"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reapplyAllowed", is(false)))
+                .andExpect(jsonPath("$.blockingReasons", hasItem("ORIGINAL_PERMIT_NOT_REVOKED")));
+
+        // 推进 5 秒后撤销（此时传感快照仍停留在撤销前 5 秒）
+        TEST_CLOCK.advance(Duration.ofSeconds(5));
+        mvc.perform(post("/api/v1/psms/permits/{id}/revoke", permitId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventId": "REV-ISO-06-1",
+                                  "reason": "隔离复查边界测试撤销",
+                                  "evidenceRef": "EV-ISO-06-1",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delivery.deliveryState", is("ACKNOWLEDGED")));
+
+        // 3. 用撤销前的传感观测提交复查 -> 必须拒绝闭环（POST_REVOCATION_SENSOR_OBSERVATION_REQUIRED）
+        TEST_CLOCK.advance(Duration.ofSeconds(3));
+        String verifiedAfterRevoke = java.time.OffsetDateTime.ofInstant(TEST_CLOCK.instant(), ZoneId.of("Asia/Shanghai")).toString();
+        mvc.perform(post("/api/v1/psms/permits/{id}/reviews", permitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reviewRequestId": "REVW-ISO-STALESENSOR",
+                                  "taskId": "TL-ISO-20261228-03",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "rectificationEvidenceRefs": ["RECT-1"],
+                                  "fieldVerificationEvidenceRefs": ["FIELD-1"],
+                                  "fieldVerifiedBy": "隔离复核员",
+                                  "fieldVerificationRole": "现场安全复核岗",
+                                  "fieldVerifiedAt": "%s",
+                                  "authorizationBasis": "隔离复核单-02"
+                                }
+                                """.formatted(verifiedAfterRevoke)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reapplyAllowed", is(false)))
+                .andExpect(jsonPath("$.blockingReasons", hasItem("POST_REVOCATION_SENSOR_OBSERVATION_REQUIRED")));
+
+        // 4. 刷新撤销后传感，完成 10s 有效期复查闭环；然后过期（+15s）后重申必须阻断！
+        zoneStateService.apply("LOADING-A", false, false, 0, "撤销后实测清场", true, true, true);
+        mvc.perform(post("/api/v1/psms/permits/{id}/reviews", permitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reviewRequestId": "REVW-ISO-SHORT",
+                                  "taskId": "TL-ISO-20261228-03",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "rectificationEvidenceRefs": ["RECT-2"],
+                                  "fieldVerificationEvidenceRefs": ["FIELD-2"],
+                                  "fieldVerifiedBy": "隔离复核员",
+                                  "fieldVerificationRole": "现场安全复核岗",
+                                  "fieldVerifiedAt": "%s",
+                                  "authorizationBasis": "隔离复核单-03",
+                                  "reviewValidSeconds": 10
+                                }
+                                """.formatted(verifiedAfterRevoke)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewStatus", is("CLOSED_READY_FOR_REAPPLY")))
+                .andExpect(jsonPath("$.reapplyAllowed", is(true)));
+
+        // 推进 15 秒超过 reviewValidUntil -> 重申必须被拒
+        TEST_CLOCK.advance(Duration.ofSeconds(15));
+        zoneStateService.apply("LOADING-A", false, false, 0, "清场在线", true, true, true);
+        mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "requestId": "REQ-ISO-REVEXP",
+                                  "taskId": "TL-ISO-20261228-03",
+                                  "taskVersion": 2,
+                                  "stage": "工序组织",
+                                  "action": "卸车",
+                                  "areaCode": "A1",
+                                  "workPosition": "P01",
+                                  "deviceId": "CRANE-01",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "requestedAt": "2026-12-28T10:10:25+08:00",
+                                  "originalPermitId": "%s"
+                                }
+                                """.formatted(permitId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("REJECTED")))
+                .andExpect(jsonPath("$.reasonCodes", hasItem("RECOVERY_REVIEW_REQUIRED")));
+
+        // 5. 重新完成有效期内复查；携带错误 originalPermitId 被拒，携带正确 originalPermitId 成功签发不同新许可
+        String verifiedFresh = java.time.OffsetDateTime.ofInstant(TEST_CLOCK.instant(), ZoneId.of("Asia/Shanghai")).toString();
+        mvc.perform(post("/api/v1/psms/permits/{id}/reviews", permitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reviewRequestId": "REVW-ISO-VALID2",
+                                  "taskId": "TL-ISO-20261228-03",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "rectificationEvidenceRefs": ["RECT-3"],
+                                  "fieldVerificationEvidenceRefs": ["FIELD-3"],
+                                  "fieldVerifiedBy": "隔离复核员",
+                                  "fieldVerificationRole": "现场安全复核岗",
+                                  "fieldVerifiedAt": "%s",
+                                  "authorizationBasis": "隔离复核单-04",
+                                  "reviewValidSeconds": 300
+                                }
+                                """.formatted(verifiedFresh)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reapplyAllowed", is(true)));
+
+        mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "requestId": "REQ-ISO-WRONG-ORIG",
+                                  "taskId": "TL-ISO-20261228-03",
+                                  "taskVersion": 2,
+                                  "stage": "工序组织",
+                                  "action": "卸车",
+                                  "areaCode": "A1",
+                                  "workPosition": "P01",
+                                  "deviceId": "CRANE-01",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "requestedAt": "2026-12-28T10:10:25+08:00",
+                                  "originalPermitId": "P-NON-EXISTENT-999"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("REJECTED")))
+                .andExpect(jsonPath("$.reasonCodes", hasItem("ORIGINAL_PERMIT_MISMATCH")));
+
+        mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "requestId": "REQ-ISO-REAPPLY-OK",
+                                  "taskId": "TL-ISO-20261228-03",
+                                  "taskVersion": 2,
+                                  "stage": "工序组织",
+                                  "action": "卸车",
+                                  "areaCode": "A1",
+                                  "workPosition": "P01",
+                                  "deviceId": "CRANE-01",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "requestedAt": "2026-12-28T10:10:25+08:00",
+                                  "originalPermitId": "%s"
+                                }
+                                """.formatted(permitId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("VALID")))
+                .andExpect(jsonPath("$.permitId", not(is(permitId))));
+
+        // 6. SCS-07 巡检按 sourceEventId (dedupKey) 两次读取一致，且严格排除铁路股道/摘挂事件
+        DemoAlert insp = alertService.createRiskAlert(new AlertService.NewRiskAlert(
+                "现场上报", "MOBILE_HAZARD:ISO-20261228-01",
+                "隔离巡检隐患 · CRANE-01", "作业区域异常", RiskLevels.WARNING,
+                "龙门吊作业区", "CRANE-01", null, null,
+                DecisionSources.MANUAL, "MOBILE_HAZARD", null, 0,
+                null, "隔离安全巡检发现临时障碍", "已标记待清"));
+        DemoAlert rail = alertService.createRiskAlert(new AlertService.NewRiskAlert(
+                "铁路股道系统", "RAIL:TRACK-H3-01",
+                "铁路股道摘挂通知", "铁路股道", RiskLevels.WARNING,
+                "龙门吊作业区", "H3", null, null,
+                DecisionSources.RULE, "RAIL_TRACK_COUPLING", null, 0,
+                null, "铁路股道摘挂不属 SCS 巡检口", "铁路侧负责"));
+
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(get("/api/v1/psms/inspections/{id}", "MOBILE_HAZARD:ISO-20261228-01")
+                            .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                            .param("projectId", "PROJECT_B").param("regionId", "SHEN_TIE").param("siteId", "SITE-ZSB-01"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.sourceEventId", is("MOBILE_HAZARD:ISO-20261228-01")))
+                    .andExpect(jsonPath("$.authorityOwner", is("SCS_SAFETY_INSPECTION")))
+                    .andExpect(jsonPath("$.inspectionConclusion", is("HAZARD_FOUND")))
+                    .andExpect(jsonPath("$.conclusion", is("HAZARD_FOUND")))
+                    .andExpect(jsonPath("$.evidenceRefs", hasItem("ALERT:" + insp.id)));
+        }
+        mvc.perform(get("/api/v1/psms/inspections/{id}", rail.id)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .param("projectId", "PROJECT_B").param("regionId", "SHEN_TIE").param("siteId", "SITE-ZSB-01"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("1228 隔离自测取证导出（SCS-01~SCS-07 全本侧正反例，新隔离单号，零凭据脱敏）")
+    void exportSanitizedIsolatedEvidence20261228() throws Exception {
+        TEST_CLOCK.set(Instant.parse("2026-12-28T03:00:00Z")); // 2026-12-28T11:00:00+08:00
+        String taskId = "TL-ISO-20261228-A1";
+        Map<String, Object> report = new java.util.LinkedHashMap<>();
+        report.put("generatedAt", "2026-12-28T11:00:00+08:00");
+        report.put("mode", "SCS_ISOLATED_LOCAL_SELF_TEST_ONLY");
+        report.put("dualSideAccepted", false);
+        report.put("scope", Map.of("projectId", "PROJECT_B", "regionId", "SHEN_TIE", "siteId", "SITE-ZSB-01",
+                "areaCode", "A1", "workPosition", "P01", "deviceId", "CRANE-01"));
+        report.put("note", "仅 SCS 本侧隔离 Mock/MockMvc 实测证据，绝不作为双方验收结论；不含任何凭据明文或历史业务单号");
+
+        // SCS-01: 鉴权拒绝（无凭据 / DTS 令牌）与跨项目 403
+        int s01MissingAuth = mvc.perform(post("/api/v1/psms/zone-signals")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO28-NOAUTH", "PSMS", taskId, 1, "A1", "P01", "ENABLE", "2026-12-28T11:00:00+08:00")))
+                .andExpect(status().isForbidden()).andReturn().getResponse().getStatus();
+        int s01DtsReject = mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + DTS_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO28-DTS", "PSMS", taskId, 1, "A1", "P01", "ENABLE", "2026-12-28T11:00:00+08:00")))
+                .andExpect(status().isForbidden()).andReturn().getResponse().getStatus();
+        int s01ScopeReject = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO28-BADSCOPE", taskId, "A1", "P01", "CRANE-01", "PROJECT_OTHER", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isForbidden()).andReturn().getResponse().getStatus();
+        report.put("SCS-01", Map.of(
+                "localStatus", "本侧通过（双端待联测）",
+                "missingAuthHttp", s01MissingAuth,
+                "dtsTokenRejectedHttp", s01DtsReject,
+                "crossScopeRejectedHttp", s01ScopeReject));
+
+        // SCS-02: 读取在制单与时间轴（含空列表不推断安全）
+        activeOrdersBody.set("""
+                {
+                  "revision": 101,
+                  "data": [
+                    {"taskId":"TL-ISO-20261228-A1","version":1,"cargo":"钢筋","spec":"Φ20","stage":"区域清场","step":2,"node":"区域清场","device":"CRANE-01","workPosition":"P01","storage":"H1","blocked":false,"updatedAt":"2026-12-28T11:00:00+08:00"}
+                  ]
+                }
+                """);
+        String s02Active = mvc.perform(get("/api/v1/psms/active-orders"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ledgerRevision", is(101)))
+                .andExpect(jsonPath("$.activeOrders[0].matchStatus", is("MATCHED")))
+                .andReturn().getResponse().getContentAsString();
+        timelineBody.set("""
+                {
+                  "revision": 101,
+                  "data": [
+                    {"taskId":"TL-ISO-20261228-A1","version":1,"stage":"区域清场","action":"受理任务","node":"区域清场","commandId":"CMD-ISO28-01","occurredAt":"2026-12-28T11:00:00+08:00","receivedAt":"2026-12-28T11:00:01+08:00","location":"P01","exceptionId":null}
+                  ]
+                }
+                """);
+        String s02Timeline = mvc.perform(get("/api/v1/psms/work-orders/{id}/timeline", taskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events.length()", is(1)))
+                .andReturn().getResponse().getContentAsString();
+        report.put("SCS-02", Map.of(
+                "localStatus", "本侧通过（双端待联测）",
+                "taskId", taskId,
+                "activeOrdersResponse", objectMapper.readTree(s02Active),
+                "timelineResponse", objectMapper.readTree(s02Timeline)));
+
+        // SCS-03: 围栏 ENABLE / duplicate / stale / physicalControlLinked=false
+        String s03Enable = mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO28-EN-1", "PSMS", taskId, 2, "A1", "P01", "ENABLE", "2026-12-28T11:00:05+08:00")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applyStatus", is("APPLIED")))
+                .andExpect(jsonPath("$.physicalControlLinked", is(false)))
+                .andReturn().getResponse().getContentAsString();
+        String s03Dup = mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO28-EN-1", "PSMS", taskId, 2, "A1", "P01", "ENABLE", "2026-12-28T11:00:05+08:00")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate", is(true)))
+                .andReturn().getResponse().getContentAsString();
+        String s03Stale = mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO28-OLD-1", "PSMS", taskId, 1, "A1", "P01", "DISABLE", "2026-12-28T10:59:00+08:00")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applyStatus", is("IGNORED_STALE_VERSION")))
+                .andReturn().getResponse().getContentAsString();
+        report.put("SCS-03", Map.of(
+                "localStatus", "本侧通过（双端待联测）",
+                "enable", objectMapper.readTree(s03Enable),
+                "duplicate", objectMapper.readTree(s03Dup),
+                "stale", objectMapper.readTree(s03Stale)));
+
+        // SCS-04: 许可（权威缺失 INDETERMINATE / 占用 REJECTED / 有效 VALID / 过期 EXPIRED）
+        String s04Indet = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO28-INDET", taskId, "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("INDETERMINATE")))
+                .andReturn().getResponse().getContentAsString();
+        zoneStateService.apply("LOADING-A", true, false, 0, "隔离模拟人员占用", true, true, true);
+        String s04Occ = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO28-OCC", taskId, "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("REJECTED")))
+                .andReturn().getResponse().getContentAsString();
+        zoneStateService.apply("LOADING-A", false, false, 0, "隔离清场确认无人无车", true, true, true);
+        String s04Valid = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO28-VALID-1", taskId, "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("VALID")))
+                .andReturn().getResponse().getContentAsString();
+        String firstPermitId = objectMapper.readTree(s04Valid).path("permitId").asText();
+        TEST_CLOCK.advance(Duration.ofSeconds(125));
+        String s04Expired = mvc.perform(get("/api/v1/psms/permits/{id}", firstPermitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .param("projectId", "PROJECT_B").param("regionId", "SHEN_TIE").param("siteId", "SITE-ZSB-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("EXPIRED")))
+                .andReturn().getResponse().getContentAsString();
+        report.put("SCS-04", Map.of(
+                "localStatus", "本侧通过（双端待联测）",
+                "indeterminate", objectMapper.readTree(s04Indet),
+                "occupiedRejected", objectMapper.readTree(s04Occ),
+                "valid", objectMapper.readTree(s04Valid),
+                "expiredLookup", objectMapper.readTree(s04Expired)));
+
+        // SCS-05: 签发新许可 -> 撤销回传 -> GET 原许可 REVOKED -> 迟到 VALID 被抑制
+        zoneStateService.apply("LOADING-A", false, false, 0, "隔离清场确认无人无车", true, true, true);
+        String s05Issued = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-ISO28-VALID-2", taskId, "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String revPermitId = objectMapper.readTree(s05Issued).path("permitId").asText();
+        String s05Revoke = mvc.perform(post("/api/v1/psms/permits/{id}/revoke", revPermitId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventId": "REV-ISO28-01",
+                                  "reason": "隔离演练撤销验证",
+                                  "evidenceRef": "EV-ISO28-01",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "triggeredBy": "隔离值班员"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delivery.deliveryState", is("ACKNOWLEDGED")))
+                .andReturn().getResponse().getContentAsString();
+        String s05GetRevoked = mvc.perform(get("/api/v1/psms/permits/{id}", revPermitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .param("projectId", "PROJECT_B").param("regionId", "SHEN_TIE").param("siteId", "SITE-ZSB-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("REVOKED")))
+                .andReturn().getResponse().getContentAsString();
+        String s05LateValid = mvc.perform(post("/api/v1/psms/permits/late-status-check")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "permitId": "%s",
+                                  "permitRevision": 1,
+                                  "reportedStatus": "VALID",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01"
+                                }
+                                """.formatted(revPermitId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accepted", is(false)))
+                .andReturn().getResponse().getContentAsString();
+        report.put("SCS-05", Map.of(
+                "localStatus", "本侧通过（双端待联测）",
+                "revokedPermitId", revPermitId,
+                "revokeResponse", objectMapper.readTree(s05Revoke),
+                "lookupAfterRevoke", objectMapper.readTree(s05GetRevoked),
+                "lateValidSuppression", objectMapper.readTree(s05LateValid)));
+
+        // SCS-06: 仅照片阻断 -> 复查闭环 -> 重申不同新许可
+        String s06PhotoOnly = mvc.perform(post("/api/v1/psms/permits/{id}/reviews", revPermitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reviewRequestId": "REVW-REQ-ISO28-PHOTO",
+                                  "taskId": "TL-ISO-20261228-A1",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "rectificationEvidenceRefs": ["PHOTO-ISO28-01"]
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reapplyAllowed", is(false)))
+                .andReturn().getResponse().getContentAsString();
+        TEST_CLOCK.advance(Duration.ofSeconds(10));
+        zoneStateService.apply("LOADING-A", false, false, 0, "撤销后实测清场", true, true, true);
+        String verifiedAt = java.time.OffsetDateTime.ofInstant(TEST_CLOCK.instant(), ZoneId.of("Asia/Shanghai")).toString();
+        String s06Closed = mvc.perform(post("/api/v1/psms/permits/{id}/reviews", revPermitId)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reviewRequestId": "REVW-REQ-ISO28-OK",
+                                  "taskId": "TL-ISO-20261228-A1",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "rectificationEvidenceRefs": ["PHOTO-ISO28-01"],
+                                  "fieldVerificationEvidenceRefs": ["FIELD-ISO28-01"],
+                                  "fieldVerifiedBy": "隔离复核主管",
+                                  "fieldVerificationRole": "现场安全复核岗",
+                                  "fieldVerifiedAt": "%s",
+                                  "authorizationBasis": "隔离复核单-20261228-01",
+                                  "reviewValidSeconds": 300
+                                }
+                                """.formatted(verifiedAt)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reapplyAllowed", is(true)))
+                .andReturn().getResponse().getContentAsString();
+        String s06Reissued = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "requestId": "REQ-ISO28-REISSUE",
+                                  "taskId": "TL-ISO-20261228-A1",
+                                  "taskVersion": 3,
+                                  "stage": "工序组织",
+                                  "action": "卸车",
+                                  "areaCode": "A1",
+                                  "workPosition": "P01",
+                                  "deviceId": "CRANE-01",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "requestedAt": "%s",
+                                  "originalPermitId": "%s"
+                                }
+                                """.formatted(verifiedAt, revPermitId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permitStatus", is("VALID")))
+                .andExpect(jsonPath("$.permitId", not(is(revPermitId))))
+                .andReturn().getResponse().getContentAsString();
+        report.put("SCS-06", Map.of(
+                "localStatus", "本侧通过（双端待联测）",
+                "photoOnlyRejected", objectMapper.readTree(s06PhotoOnly),
+                "reviewClosed", objectMapper.readTree(s06Closed),
+                "newPermitReissued", objectMapper.readTree(s06Reissued)));
+
+        // SCS-07: 巡检两次读取去重 + 停用 A1 围栏业务信号 + 确认发件箱无未核项
+        DemoAlert insp = alertService.createRiskAlert(new AlertService.NewRiskAlert(
+                "现场上报", "MOBILE_HAZARD:ISO28-INSP-01",
+                "隔离安全巡检 · CRANE-01", "作业区域异常", RiskLevels.WARNING,
+                "龙门吊作业区", "CRANE-01", null, null,
+                DecisionSources.MANUAL, "MOBILE_HAZARD", null, 0,
+                null, "隔离巡检测试记录", "已登记"));
+        String s07Insp1 = mvc.perform(get("/api/v1/psms/inspections/{id}", "MOBILE_HAZARD:ISO28-INSP-01")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .param("projectId", "PROJECT_B").param("regionId", "SHEN_TIE").param("siteId", "SITE-ZSB-01"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String s07Insp2 = mvc.perform(get("/api/v1/psms/inspections/{id}", "MOBILE_HAZARD:ISO28-INSP-01")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .param("projectId", "PROJECT_B").param("regionId", "SHEN_TIE").param("siteId", "SITE-ZSB-01"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(s07Insp1, s07Insp2);
+        String s07Disable = mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-ISO28-DIS-1", "PSMS", taskId, 4, "A1", "P01", "DISABLE", verifiedAt)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applyStatus", is("APPLIED")))
+                .andExpect(jsonPath("$.operation", is("DISABLE")))
+                .andExpect(jsonPath("$.physicalControlLinked", is(false)))
+                .andReturn().getResponse().getContentAsString();
+        String s07UnconfirmedOutbox = mvc.perform(get("/api/v1/psms/revocations/outbox").param("unconfirmedOnly", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()", is(0)))
+                .andReturn().getResponse().getContentAsString();
+        report.put("SCS-07", Map.of(
+                "localStatus", "本侧通过（双端待联测，未签 A2 前停止）",
+                "inspectionAlertId", insp.id,
+                "inspectionRead1", objectMapper.readTree(s07Insp1),
+                "inspectionRead2Identical", true,
+                "disableA1Signal", objectMapper.readTree(s07Disable),
+                "unconfirmedOutboxAfterFinish", objectMapper.readTree(s07UnconfirmedOutbox)));
+
+        java.nio.file.Path out = java.nio.file.Path.of("target/psms-isolated-evidence-20261228.json");
+        java.nio.file.Files.createDirectories(out.getParent());
+        objectMapper.writerWithDefaultPrettyPrinter().writeValue(out.toFile(), report);
+        assertTrue(java.nio.file.Files.exists(out));
+    }
+
+    @Test
+    @DisplayName("P1-1 回归（Spring 上下文端到端）：LOADING-A 与 LOADING-B 真实单通道传感快照签发许可与原单复查正常通过")
+    void singleChannelZoneSensorsClearanceEndToEnd() throws Exception {
+        TEST_CLOCK.set(Instant.parse("2026-12-28T04:10:00Z"));
+        // 1. LOADING-A 限位开关单通道（personnelWorking=false, vehiclePresent=null）
+        mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-SC-E2E-A", "PSMS", "TL-SC-E2E-A1", 1, "A1", "P01", "ENABLE", "2026-12-28T12:10:00+08:00")))
+                .andExpect(status().isOk());
+        zoneStateService.apply("LOADING-A", false, null, null, "限位开关单通道确认无人", true, true, true);
+        String issuedA = mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-SC-E2E-A", "TL-SC-E2E-A1", "A1", "P01", "CRANE-01", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.clearanceConclusion", is("CLEAR")))
+                .andExpect(jsonPath("$.permitStatus", is("VALID")))
+                .andReturn().getResponse().getContentAsString();
+        String permitA = objectMapper.readTree(issuedA).path("permitId").asText();
+
+        TEST_CLOCK.advance(Duration.ofSeconds(5));
+        mvc.perform(post("/api/v1/psms/permits/{id}/revoke", permitA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventId": "REV-SC-E2E-A",
+                                  "reason": "单通道复查回归撤销",
+                                  "evidenceRef": "EV-SC-E2E-A",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        TEST_CLOCK.advance(Duration.ofSeconds(5));
+        zoneStateService.apply("LOADING-A", false, null, null, "限位开关复查确认无人", true, true, true);
+        String verifiedAt = java.time.OffsetDateTime.ofInstant(TEST_CLOCK.instant(), ZoneId.of("Asia/Shanghai")).toString();
+        mvc.perform(post("/api/v1/psms/permits/{id}/reviews", permitA)
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reviewRequestId": "REVW-SC-E2E-A",
+                                  "taskId": "TL-SC-E2E-A1",
+                                  "projectId": "PROJECT_B",
+                                  "regionId": "SHEN_TIE",
+                                  "siteId": "SITE-ZSB-01",
+                                  "rectificationEvidenceRefs": ["RECT-SC-1"],
+                                  "fieldVerificationEvidenceRefs": ["FIELD-SC-1"],
+                                  "fieldVerifiedBy": "隔离复核员",
+                                  "fieldVerificationRole": "现场安全复核岗",
+                                  "fieldVerifiedAt": "%s",
+                                  "authorizationBasis": "单通道复核单-01",
+                                  "reviewValidSeconds": 300
+                                }
+                                """.formatted(verifiedAt)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewStatus", is("CLOSED_READY_FOR_REAPPLY")))
+                .andExpect(jsonPath("$.reapplyAllowed", is(true)));
+
+        // 2. LOADING-B 位置传感器单通道（personnelWorking=null, vehiclePresent=false）
+        mvc.perform(post("/api/v1/psms/zone-signals")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zoneSignalPayload("SIG-SC-E2E-B", "PSMS", "TL-SC-E2E-B1", 1, "B1", "P03", "ENABLE", verifiedAt)))
+                .andExpect(status().isOk());
+        zoneStateService.apply("LOADING-B", null, false, 8000, "位置传感器单通道确认无车", true, true, true);
+        mvc.perform(post("/api/v1/psms/permits/requests")
+                        .header("Authorization", "Bearer " + INBOUND_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(permitPayload("REQ-SC-E2E-B", "TL-SC-E2E-B1", "B1", "P03", "TIP-02", "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.clearanceConclusion", is("CLEAR")))
+                .andExpect(jsonPath("$.permitStatus", is("VALID")));
     }
 
     private static String permitPayload(String requestId, String taskId, String areaCode,

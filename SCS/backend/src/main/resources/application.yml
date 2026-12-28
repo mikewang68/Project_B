@@ -207,6 +207,7 @@ app:
     revocation-ack-deadline-ms: ${PSMS_REVOCATION_ACK_DEADLINE_MS:6000}
     sensor-max-age-ms: ${PSMS_SENSOR_MAX_AGE_MS:30000}
     physical-control-linkage-enabled: false
+    allow-loopback-http: ${PSMS_ALLOW_LOOPBACK_HTTP:false}
   dts-integration:
     # 数字孪生系统（S5 / DTS）只读服务间聚合通道；inbound-service-token 留空时默认关闭（fail-closed）
     enabled: ${APP_DTS_INTEGRATION_ENABLED:true}

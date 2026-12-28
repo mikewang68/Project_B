@@ -31,3 +31,5 @@ app:
     sensor-max-age-ms: ${PSMS_SENSOR_MAX_AGE_MS:30000}
     # 隔离联调期禁止直接联动现场真实控制回路
     physical-control-linkage-enabled: false
+    # 默认关闭回环明文 HTTP；跨机强制可信 HTTPS，仅本地隔离测试可显式开启
+    allow-loopback-http: ${PSMS_ALLOW_LOOPBACK_HTTP:false}

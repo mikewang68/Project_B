@@ -240,8 +240,8 @@ public class PsmsPermitLedgerService {
             evidenceRefs.add("SIGNAL:" + signalOpt.get().eventId());
         }
 
-        // 4. 电子围栏生效校验
-        List<DemoFence> areaFences = findAreaFences(area);
+        // 4. 电子围栏生效校验（绑定 PSMS 目标租户作用域，防止 svc-psms 跨租户读取围栏）
+        List<DemoFence> areaFences = findAreaFences(area, input.projectId(), input.regionId());
         boolean anyEffectiveFence = areaFences.stream().anyMatch(f -> FenceStatuses.EFFECTIVE.equals(f.statusCode));
         if (!anyEffectiveFence) {
             conditions.add(new ConditionCheck("SCS_FENCE_EFFECTIVE", area.canonicalAreaCode(), "UNKNOWN",
@@ -259,17 +259,19 @@ public class PsmsPermitLedgerService {
         }
 
         // 5. 场站实测清场与权威传感来源校验（区域无人但无权威传感/离线/陈旧 -> 不可判定，绝不放行！）
-        ObservedOccupancyView occupancy = observeOccupancy(area, now);
+        ObservedOccupancyView occupancy = observeOccupancy(area, now, input.projectId(), input.regionId());
         String clearanceConclusion;
         if ("OCCUPIED".equals(occupancy.occupancyConclusion())) {
             clearanceConclusion = "OCCUPIED";
             conditions.add(new ConditionCheck("AUTHORITATIVE_CLEARANCE", area.canonicalAreaCode(), "FAIL",
                     "ZONE_OCCUPIED",
-                    "区域实测存在人员占用（围栏内人数=" + occupancy.fenceInsidePersonCount()
-                            + "，传感 personnelWorking=" + occupancy.personnelWorking() + "）",
+                    "区域实测存在占用（围栏内人数=" + occupancy.fenceInsidePersonCount()
+                            + "，缓冲人数=" + occupancy.fenceBufferPersonCount()
+                            + "，传感 personnelWorking=" + occupancy.personnelWorking()
+                            + "，vehiclePresent=" + occupancy.vehiclePresent() + "）",
                     "OCCUPANCY:" + occupancy.observedAt()));
             reasonCodes.add("ZONE_OCCUPIED");
-            reasons.add("区域存在人员占用，清场未通过");
+            reasons.add("区域存在人员或车辆占用，清场未通过");
             evidenceRefs.add("OCCUPANCY:" + occupancy.observedAt());
         } else if ("CLEAR".equals(occupancy.occupancyConclusion())) {
             clearanceConclusion = "CLEAR";
@@ -288,19 +290,40 @@ public class PsmsPermitLedgerService {
             reasons.add("缺少经确认的许可判定来源，返回不可判定（不得映射为有效）");
         }
 
-        // 6. 前序撤销许可复查闭环校验（撤销后必须复查闭环才可新申许可，不能仅凭照片或直接重申恢复）
+        // 6. 前序撤销许可与显式 originalPermitId 复查闭环校验（撤销后必须复查闭环才可新申许可，不能仅凭照片或直接重申恢复）
         Optional<PermitRecord> lastRevoked = findLatestRevokedForTaskSlot(
                 input.taskId().trim(), area.canonicalAreaCode(), input.workPosition().trim());
-        if (lastRevoked.isPresent()) {
-            PermitRecord revokedPermit = lastRevoked.get();
+        PermitRecord requiredRevoked = lastRevoked.orElse(null);
+        if (!isBlank(input.originalPermitId())) {
+            String origId = input.originalPermitId().trim();
+            PermitRecord referenced = permitsById.get(origId);
+            if (referenced == null
+                    || !"REVOKED".equals(referenced.status)
+                    || !referenced.taskId.equals(input.taskId().trim())
+                    || !referenced.canonicalAreaCode.equalsIgnoreCase(area.canonicalAreaCode())
+                    || !referenced.workPosition.equalsIgnoreCase(input.workPosition().trim())
+                    || (lastRevoked.isPresent() && !lastRevoked.get().permitId.equals(referenced.permitId))) {
+                conditions.add(new ConditionCheck("ORIGINAL_PERMIT_MATCH", origId, "FAIL",
+                        "ORIGINAL_PERMIT_MISMATCH",
+                        "重申携带的 originalPermitId=" + origId + " 与当前工单/工位最新已撤销许可不匹配",
+                        origId));
+                reasonCodes.add("ORIGINAL_PERMIT_MISMATCH");
+                reasons.add("重申携带的原撤销许可号不匹配，拒绝签发新许可");
+                requiredRevoked = null;
+            } else {
+                requiredRevoked = referenced;
+            }
+        }
+        if (requiredRevoked != null) {
+            PermitRecord revokedPermit = requiredRevoked;
             Optional<StoredReviewRequest> closedReview = findValidClosedReview(revokedPermit.permitId, now);
             if (closedReview.isEmpty()) {
                 conditions.add(new ConditionCheck("RECOVERY_REVIEW_CLOSURE", revokedPermit.permitId, "FAIL",
                         "RECOVERY_REVIEW_REQUIRED",
-                        "原许可 " + revokedPermit.permitId + " 已撤销且尚未完成原单复查闭环（含现场实测核实与有效授权），禁止直接恢复或重新放行",
+                        "原许可 " + revokedPermit.permitId + " 已撤销且尚未完成有效期内原单复查闭环（含现场实测核实与有效授权），禁止直接恢复或重新放行",
                         revokedPermit.revocation == null ? null : revokedPermit.revocation.eventId()));
                 reasonCodes.add("RECOVERY_REVIEW_REQUIRED");
-                reasons.add("存在未闭环的撤销许可 " + revokedPermit.permitId + "，须先完成原单复查再申请新许可");
+                reasons.add("存在未闭环或复查已过期的撤销许可 " + revokedPermit.permitId + "，须先完成原单复查再申请新许可");
             } else {
                 String reviewId = closedReview.get().response().reviewId();
                 conditions.add(new ConditionCheck("RECOVERY_REVIEW_CLOSURE", revokedPermit.permitId, "PASS",
@@ -542,10 +565,15 @@ public class PsmsPermitLedgerService {
         Instant now = clock.instant();
         refreshExpiredLocked(now);
         PsmsSiteCatalog.AreaMapping area = catalog.findByAreaCode(permit.canonicalAreaCode).orElseThrow();
-        ObservedOccupancyView occupancy = observeOccupancy(area, now);
+        ObservedOccupancyView occupancy = observeOccupancy(area, now, input.projectId(), input.regionId());
 
         List<ConditionCheck> continuous = new ArrayList<>();
         List<String> blocking = new ArrayList<>();
+
+        // 0. 仅允许针对已撤销许可执行原单复查闭环
+        if (!"REVOKED".equals(permit.status) || permit.revocation == null) {
+            blocking.add("ORIGINAL_PERMIT_NOT_REVOKED");
+        }
 
         // 1. 持续工况：围栏信号与实测占用
         var sigOpt = zoneSignalService.latestFor(permit.taskId, permit.canonicalAreaCode, permit.workPosition);
@@ -558,9 +586,20 @@ public class PsmsPermitLedgerService {
             blocking.add("ZONE_FENCE_SIGNAL_NOT_ENABLED");
         }
 
+        Instant revokedAtInstant = permit.revocation == null ? null
+                : PsmsZoneSignalService.parseTimestamp(permit.revocation.occurredAt(), "revokedAt");
         if ("CLEAR".equals(occupancy.occupancyConclusion())) {
-            continuous.add(new ConditionCheck("OBSERVED_OCCUPANCY", permit.canonicalAreaCode, "PASS",
-                    null, "现场实测无占用且权威传感在线新鲜", "SENSOR:" + occupancy.sensorZoneCode()));
+            Instant observedAtInstant = occupancy.observedAt() == null ? null
+                    : PsmsZoneSignalService.parseTimestamp(occupancy.observedAt(), "observedAt");
+            if (revokedAtInstant != null && (observedAtInstant == null || observedAtInstant.isBefore(revokedAtInstant))) {
+                continuous.add(new ConditionCheck("OBSERVED_OCCUPANCY", permit.canonicalAreaCode, "FAIL",
+                        "POST_REVOCATION_SENSOR_OBSERVATION_REQUIRED",
+                        "复查引用的传感观测早于撤销时刻，须在撤销后重新实测清场", null));
+                blocking.add("POST_REVOCATION_SENSOR_OBSERVATION_REQUIRED");
+            } else {
+                continuous.add(new ConditionCheck("OBSERVED_OCCUPANCY", permit.canonicalAreaCode, "PASS",
+                        null, "现场实测无占用且权威传感在线新鲜", "SENSOR:" + occupancy.sensorZoneCode()));
+            }
         } else if ("OCCUPIED".equals(occupancy.occupancyConclusion())) {
             continuous.add(new ConditionCheck("OBSERVED_OCCUPANCY", permit.canonicalAreaCode, "FAIL",
                     "OCCUPANCY_STILL_PRESENT", "复查实测区域仍存在占用", null));
@@ -583,14 +622,13 @@ public class PsmsPermitLedgerService {
         if (isBlank(input.authorizationBasis())) {
             blocking.add("AUTHORIZATION_BASIS_MISSING");
         }
-        Instant verifiedAtInstant = null;
         if (!isBlank(input.fieldVerifiedAt())) {
-            verifiedAtInstant = PsmsZoneSignalService.parseTimestamp(input.fieldVerifiedAt(), "fieldVerifiedAt");
-            if (permit.revocation != null) {
-                Instant revokedAt = PsmsZoneSignalService.parseTimestamp(permit.revocation.occurredAt(), "revokedAt");
-                if (!verifiedAtInstant.isAfter(revokedAt)) {
-                    blocking.add("POST_REVOCATION_FIELD_VERIFICATION_REQUIRED");
-                }
+            Instant verifiedAtInstant = PsmsZoneSignalService.parseTimestamp(input.fieldVerifiedAt(), "fieldVerifiedAt");
+            if (revokedAtInstant != null && !verifiedAtInstant.isAfter(revokedAtInstant)) {
+                blocking.add("POST_REVOCATION_FIELD_VERIFICATION_REQUIRED");
+            }
+            if (verifiedAtInstant.isAfter(now.plusSeconds(10))) {
+                blocking.add("FIELD_VERIFIED_AT_IN_FUTURE");
             }
         } else {
             blocking.add("FIELD_VERIFIED_AT_MISSING");
@@ -826,9 +864,12 @@ public class PsmsPermitLedgerService {
         return "拒绝";
     }
 
-    private ObservedOccupancyView observeOccupancy(PsmsSiteCatalog.AreaMapping area, Instant now) {
-        // 1. 电子围栏实时在场人数
-        List<ZonePresence> presences = zonePresenceService.list();
+    private ObservedOccupancyView observeOccupancy(PsmsSiteCatalog.AreaMapping area,
+                                                   Instant now,
+                                                   String projectId,
+                                                   String regionId) {
+        // 1. 电子围栏实时在场人数（在 PSMS 目标租户作用域下读库，避免 svc-psms 跨租户串读围栏/人员）
+        List<ZonePresence> presences = callInTenantScope(projectId, regionId, zonePresenceService::list);
         int insideCount = 0;
         int bufferCount = 0;
         for (ZonePresence p : presences) {
@@ -838,7 +879,7 @@ public class PsmsPermitLedgerService {
             }
         }
 
-        // 2. 场站网关传感快照（物理传感事实，非工艺伪造）
+        // 2. 场站网关传感快照（物理传感事实，非工艺伪造；保持在背景作用域之外避免触发 ScsScopedReferenceData JDBC 探测）
         ZoneSnapshot snapshot = null;
         if (area.sensorZoneCode() != null) {
             for (ZoneSnapshot s : zoneStateService.list()) {
@@ -853,12 +894,13 @@ public class PsmsPermitLedgerService {
         Boolean vehiclePresent = snapshot == null ? null : snapshot.vehiclePresent();
 
         String conclusion;
-        if (insideCount > 0 || Boolean.TRUE.equals(personnelWorking)) {
+        if (insideCount > 0 || bufferCount > 0
+                || Boolean.TRUE.equals(personnelWorking) || Boolean.TRUE.equals(vehiclePresent)) {
             conclusion = "OCCUPIED";
-        } else if (sensorOnline && Boolean.FALSE.equals(personnelWorking)) {
+        } else if (isAuthoritativeSensorClear(area, snapshot, sensorOnline)) {
             conclusion = "CLEAR";
         } else {
-            // 即使 insideCount == 0，只要传感未接入/离线/陈旧/未知，严禁推断清场通过！
+            // 即使 insideCount == 0，只要权威传感通道未接入/离线/陈旧/未知，严禁推断清场通过！
             conclusion = "UNKNOWN";
         }
 
@@ -875,6 +917,38 @@ public class PsmsPermitLedgerService {
                 snapshot != null && snapshot.updatedAt() != null ? snapshot.updatedAt() : iso(now));
     }
 
+    /**
+     * 按区域实际绑定的权威传感通道判定清场（对齐 {@link ZoneSnapshot} / {@link ZoneStateService} 单通道建模）：
+     * <ul>
+     *   <li>{@code LOADING-A}（限位开关）：权威通道为 {@code personnelWorking}，须为 {@code false} 且 {@code vehiclePresent} 非 {@code true}；</li>
+     *   <li>{@code LOADING-B}（位置传感器）：权威通道为 {@code vehiclePresent}，须为 {@code false} 且 {@code personnelWorking} 非 {@code true}；</li>
+     *   <li>其余区域：保守要求双通道均为 {@code false}。</li>
+     * </ul>
+     */
+    static boolean isAuthoritativeSensorClear(PsmsSiteCatalog.AreaMapping area,
+                                              ZoneSnapshot snapshot,
+                                              boolean sensorOnline) {
+        if (!sensorOnline || snapshot == null) {
+            return false;
+        }
+        Boolean personnelWorking = snapshot.personnelWorking();
+        Boolean vehiclePresent = snapshot.vehiclePresent();
+        if (Boolean.TRUE.equals(personnelWorking) || Boolean.TRUE.equals(vehiclePresent)) {
+            return false;
+        }
+        String zoneCode = area != null && area.sensorZoneCode() != null
+                ? area.sensorZoneCode().trim().toUpperCase(Locale.ROOT)
+                : (snapshot.code() == null ? "" : snapshot.code().trim().toUpperCase(Locale.ROOT));
+        String sensorType = snapshot.sensorType() == null ? "" : snapshot.sensorType().trim();
+        if ("LOADING-A".equals(zoneCode) || sensorType.contains("限位开关")) {
+            return Boolean.FALSE.equals(personnelWorking);
+        }
+        if ("LOADING-B".equals(zoneCode) || sensorType.contains("位置传感器")) {
+            return Boolean.FALSE.equals(vehiclePresent);
+        }
+        return Boolean.FALSE.equals(personnelWorking) && Boolean.FALSE.equals(vehiclePresent);
+    }
+
     private boolean isFresh(String updatedAtIso, Instant now) {
         if (updatedAtIso == null || updatedAtIso.isBlank()) {
             return false;
@@ -888,10 +962,18 @@ public class PsmsPermitLedgerService {
         }
     }
 
-    private List<DemoFence> findAreaFences(PsmsSiteCatalog.AreaMapping area) {
-        return fenceRepository.findAll().stream()
+    private List<DemoFence> findAreaFences(PsmsSiteCatalog.AreaMapping area, String projectId, String regionId) {
+        return callInTenantScope(projectId, regionId, fenceRepository::findAll).stream()
                 .filter(f -> !f.isDeleted && area.fenceIds().contains(f.id))
                 .toList();
+    }
+
+    private static <T> T callInTenantScope(String projectId, String regionId, java.util.function.Supplier<T> action) {
+        if (isBlank(projectId) || isBlank(regionId)) {
+            return action.get();
+        }
+        var scope = new com.bproject.iam.context.ScopeTriple(projectId.trim(), regionId.trim(), "SCS");
+        return com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(scope, action);
     }
 
     private Optional<PermitRecord> findLatestRevokedForTaskSlot(String taskId, String canonicalAreaCode, String workPosition) {

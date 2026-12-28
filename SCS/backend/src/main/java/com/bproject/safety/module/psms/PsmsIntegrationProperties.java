@@ -43,6 +43,8 @@ public class PsmsIntegrationProperties {
     private long sensorMaxAgeMs = 30_000L;
     /** 隔离测试/安全边界：禁止将工艺围栏信号直接联动现场真实控制回路。 */
     private boolean physicalControlLinkageEnabled = false;
+    /** 默认关闭：跨机/生产强制可信 HTTPS 且拒绝回环与 .invalid；仅隔离本地测试显式开启。 */
+    private boolean allowLoopbackHttp = false;
 
     public boolean isEnabled() {
         return enabled;
@@ -186,5 +188,13 @@ public class PsmsIntegrationProperties {
 
     public void setPhysicalControlLinkageEnabled(boolean physicalControlLinkageEnabled) {
         this.physicalControlLinkageEnabled = physicalControlLinkageEnabled;
+    }
+
+    public boolean isAllowLoopbackHttp() {
+        return allowLoopbackHttp;
+    }
+
+    public void setAllowLoopbackHttp(boolean allowLoopbackHttp) {
+        this.allowLoopbackHttp = allowLoopbackHttp;
     }
 }

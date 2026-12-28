@@ -111,7 +111,7 @@ public final class PsmsIntegrationDtos {
     public record PermitRequestInput(
             @NotBlank @Size(max = 128) String requestId,
             @NotBlank @Size(max = 128) String taskId,
-            @Positive Integer taskVersion,
+            @NotNull @Positive Integer taskVersion,
             @NotBlank @Size(max = 64) String stage,
             @NotBlank @Size(max = 64) String action,
             @NotBlank @Size(max = 64) String areaCode,

@@ -289,6 +289,16 @@ public class SecurityInterceptor implements HandlerInterceptor {
         if (psmsIntegrationEnabled && isPsmsServiceRoute(request.getMethod(), path)) {
             String psmsAuth = request.getHeader("Authorization");
             String expectedPsms = psmsInboundServiceToken == null ? "" : psmsInboundServiceToken.trim();
+            String configuredDts = dtsInboundServiceToken == null ? "" : dtsInboundServiceToken.trim();
+            boolean dtsReused = !expectedPsms.isBlank() && !configuredDts.isBlank()
+                    && MessageDigest.isEqual(
+                            expectedPsms.getBytes(StandardCharsets.UTF_8),
+                            configuredDts.getBytes(StandardCharsets.UTF_8));
+            if (dtsReused) {
+                sendForbidden(request, response, ErrorCodes.FORBIDDEN,
+                        "禁止复用 DTS 令牌作为工艺入站服务凭据（fail-closed）", Map.of("path", path));
+                return false;
+            }
             if (!expectedPsms.isBlank() && psmsAuth != null && psmsAuth.startsWith("Bearer ")) {
                 String supplied = psmsAuth.substring(7).trim();
                 if (!supplied.isBlank() && MessageDigest.isEqual(

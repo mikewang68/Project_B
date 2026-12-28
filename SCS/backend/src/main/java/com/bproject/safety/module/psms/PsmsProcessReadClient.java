@@ -22,8 +22,8 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriUtils;
 
@@ -57,6 +57,8 @@ public class PsmsProcessReadClient {
     private final PsmsIntegrationProperties props;
     private final ObjectMapper mapper;
     private final HttpClient directHttpClient;
+    @Autowired(required = false)
+    private PsmsScopeValidator scopeValidator;
 
     public PsmsProcessReadClient(PsmsIntegrationProperties props, ObjectMapper mapper) {
         this.props = props;
@@ -64,42 +66,66 @@ public class PsmsProcessReadClient {
         this.directHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(Math.max(500, props.getConnectTimeoutMs())))
                 .proxy(ProxySelector.of(null))
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
     }
 
     public ReadResult<RawActiveOrdersEnvelope> fetchActiveOrders() {
-        String baseUrl = normalizedBaseUrl();
-        if (baseUrl == null) {
+        String rawBase = props.getProcessBaseUrl();
+        if (rawBase == null || rawBase.isBlank()) {
             return new ReadResult<>("DISCONNECTED", "未配置工艺只读服务地址（processBaseUrl）", null, null);
         }
-        String token = props.getProcessReadToken();
-        if (token == null || token.isBlank()) {
-            return new ReadResult<>("FORBIDDEN", "未配置工艺只读服务凭据（GY_SCS_READ_TOKEN）", 403, null);
+        String baseUrl;
+        try {
+            baseUrl = PsmsEndpointGuard.validateProcessBaseUrl(rawBase, props.isAllowLoopbackHttp());
+        } catch (IllegalArgumentException ex) {
+            return new ReadResult<>("CONFIG_REJECTED", ex.getMessage(), null, null);
+        }
+        String tokenError = validateReadToken();
+        if (tokenError != null) {
+            return new ReadResult<>("FORBIDDEN", tokenError, 403, null);
         }
         URI uri = URI.create(baseUrl + "/api/v1/process/active-orders");
-        return executeGet(uri, token, this::parseActiveOrdersEnvelope);
+        return executeGet(uri, props.getProcessReadToken(), this::parseActiveOrdersEnvelope);
     }
 
     public ReadResult<RawTimelineEnvelope> fetchTimeline(String taskId) {
-        if (taskId == null || taskId.isBlank()) {
-            throw ApiException.badRequest("查询工艺时间轴必须提供有效的 taskId");
+        if (!PsmsEndpointGuard.isSafeIdentifier(taskId)) {
+            throw ApiException.badRequest("查询工艺时间轴必须提供合法的 taskId（不含空白或路径分隔符）");
         }
         String cleanTaskId = taskId.trim();
-        if (cleanTaskId.length() > 128) {
-            throw ApiException.badRequest("taskId 长度超出限制");
-        }
-        String baseUrl = normalizedBaseUrl();
-        if (baseUrl == null) {
+        String rawBase = props.getProcessBaseUrl();
+        if (rawBase == null || rawBase.isBlank()) {
             return new ReadResult<>("DISCONNECTED", "未配置工艺只读服务地址（processBaseUrl）", null, null);
         }
-        String token = props.getProcessReadToken();
-        if (token == null || token.isBlank()) {
-            return new ReadResult<>("FORBIDDEN", "未配置工艺只读服务凭据（GY_SCS_READ_TOKEN）", 403, null);
+        String baseUrl;
+        try {
+            baseUrl = PsmsEndpointGuard.validateProcessBaseUrl(rawBase, props.isAllowLoopbackHttp());
+        } catch (IllegalArgumentException ex) {
+            return new ReadResult<>("CONFIG_REJECTED", ex.getMessage(), null, null);
+        }
+        String tokenError = validateReadToken();
+        if (tokenError != null) {
+            return new ReadResult<>("FORBIDDEN", tokenError, 403, null);
         }
         String encoded = UriUtils.encodeQueryParam(cleanTaskId, StandardCharsets.UTF_8);
         URI uri = URI.create(baseUrl + "/api/v1/process/timeline?taskId=" + encoded);
-        return executeGet(uri, token, this::parseTimelineEnvelope);
+        return executeGet(uri, props.getProcessReadToken(), this::parseTimelineEnvelope);
+    }
+
+    private String validateReadToken() {
+        if (scopeValidator != null) {
+            return scopeValidator.checkProcessReadTokenIsolation();
+        }
+        String token = props.getProcessReadToken();
+        if (token == null || token.isBlank()) {
+            return "未配置工艺只读服务凭据（GY_SCS_READ_TOKEN）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, props.getInboundServiceToken(), props.getRevocationCallbackToken())) {
+            return "工艺三方向服务凭据必须相互独立，禁止复用（fail-closed）";
+        }
+        return null;
     }
 
     private <T> ReadResult<T> executeGet(URI uri, String token, BodyParser<T> parser) {
@@ -125,7 +151,11 @@ public class PsmsProcessReadClient {
             if (code < 200 || code >= 300) {
                 return new ReadResult<>("UPSTREAM_ERROR", "工艺只读接口返回异常状态 HTTP " + code, code, null);
             }
-            JsonNode root = mapper.readTree(response.body());
+            String bodyText = response.body();
+            if (bodyText != null && !token.isBlank() && bodyText.contains(token)) {
+                return new ReadResult<>("INVALID_RESPONSE", "工艺接口响应异常包含敏感凭据，已拒绝解析", code, null);
+            }
+            JsonNode root = mapper.readTree(bodyText);
             if (root == null || !root.isObject() || !root.path("data").isArray()) {
                 return new ReadResult<>("INVALID_RESPONSE", "工艺接口返回结构缺少 data 数组", code, null);
             }
@@ -198,28 +228,6 @@ public class PsmsProcessReadClient {
                     textOrNull(item, "exceptionId")));
         }
         return new RawTimelineEnvelope(revision, List.copyOf(rows));
-    }
-
-    private String normalizedBaseUrl() {
-        String raw = props.getProcessBaseUrl();
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        String trimmed = raw.trim();
-        while (trimmed.endsWith("/")) {
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
-        }
-        try {
-            URI parsed = URI.create(trimmed);
-            if (!"http".equalsIgnoreCase(parsed.getScheme()) && !"https".equalsIgnoreCase(parsed.getScheme())) {
-                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.SERVICE_UNAVAILABLE,
-                        "工艺只读服务地址协议仅支持 http/https");
-            }
-            return trimmed;
-        } catch (IllegalArgumentException ex) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.SERVICE_UNAVAILABLE,
-                    "工艺只读服务地址配置不合法");
-        }
     }
 
     private static String textOrNull(JsonNode node, String field) {

@@ -5,12 +5,15 @@ import com.bproject.safety.common.error.ErrorCodes;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /**
- * S1 对接边界校验器：统一校验服务凭据（常量时间比对）与项目/区域/场站/作业区范围隔离。
+ * S1 对接边界校验器：统一校验服务凭据（常量时间比对、三方向独立、严禁复用 DTS/IAM/SYS 令牌）
+ * 与项目/区域/场站/作业区范围隔离。
  *
  * <p>严禁在异常消息或日志中输出任何令牌明文。</p>
  */
@@ -19,14 +22,32 @@ import org.springframework.stereotype.Component;
 public class PsmsScopeValidator {
 
     private final PsmsIntegrationProperties props;
+    private final String dtsInboundServiceToken;
+    private final String dtsReadTokenEnv;
+    private final String iamServiceToken;
+    private final String sysServiceToken;
 
     public PsmsScopeValidator(PsmsIntegrationProperties props) {
+        this(props, "", "", "", "");
+    }
+
+    @Autowired
+    public PsmsScopeValidator(
+            PsmsIntegrationProperties props,
+            @Value("${app.dts-integration.inbound-service-token:}") String dtsInboundServiceToken,
+            @Value("${GY_DTS_READ_TOKEN:}") String dtsReadTokenEnv,
+            @Value("${app.security.iam-service-token:}") String iamServiceToken,
+            @Value("${app.sys.service-token:}") String sysServiceToken) {
         this.props = props;
+        this.dtsInboundServiceToken = dtsInboundServiceToken == null ? "" : dtsInboundServiceToken.trim();
+        this.dtsReadTokenEnv = dtsReadTokenEnv == null ? "" : dtsReadTokenEnv.trim();
+        this.iamServiceToken = iamServiceToken == null ? "" : iamServiceToken.trim();
+        this.sysServiceToken = sysServiceToken == null ? "" : sysServiceToken.trim();
     }
 
     /**
      * 校验 S1 调用 SCS 联锁接口时携带的服务凭据。
-     * 若配置了 {@code inboundServiceToken}，缺失或不一致一律 403（遵循契约：缺凭据或身份不符为 403）。
+     * 若配置了 {@code inboundServiceToken}，缺失、复用 DTS/其他方向令牌或不一致一律 403（fail-closed）。
      */
     public void verifyInboundServiceToken(String authorizationHeader) {
         String expected = props.getInboundServiceToken();
@@ -34,17 +55,77 @@ public class PsmsScopeValidator {
             throw new ApiException(HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN,
                     "未配置工艺对接服务凭据，拒绝访问（fail-closed）");
         }
+        String isolationError = checkInboundTokenIsolation();
+        if (isolationError != null) {
+            throw new ApiException(HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN, isolationError);
+        }
         if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
             throw new ApiException(HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN,
                     "缺少工艺服务身份凭据");
         }
         String provided = authorizationHeader.substring(7).trim();
-        if (provided.isBlank() || !MessageDigest.isEqual(
-                provided.getBytes(StandardCharsets.UTF_8),
-                expected.getBytes(StandardCharsets.UTF_8))) {
+        if (provided.isBlank()
+                || PsmsEndpointGuard.equalsAnySecret(provided, dtsInboundServiceToken, dtsReadTokenEnv)
+                || !MessageDigest.isEqual(
+                        provided.getBytes(StandardCharsets.UTF_8),
+                        expected.getBytes(StandardCharsets.UTF_8))) {
             throw new ApiException(HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN,
                     "工艺服务身份凭据不符");
         }
+    }
+
+    /** 校验 S1 入站令牌未复用 DTS/IAM/SYS 或其余两个 PSMS 方向令牌。 */
+    public String checkInboundTokenIsolation() {
+        String token = props.getInboundServiceToken();
+        if (isBlank(token)) {
+            return "未配置工艺对接服务凭据（SCS_PSMS_INBOUND_SERVICE_TOKEN）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, dtsInboundServiceToken, dtsReadTokenEnv)) {
+            return "禁止复用 DTS 令牌作为工艺入站服务凭据（fail-closed）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, iamServiceToken, sysServiceToken)) {
+            return "禁止复用 IAM/SYS 令牌作为工艺入站服务凭据（fail-closed）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, props.getProcessReadToken(), props.getRevocationCallbackToken())) {
+            return "工艺三方向服务凭据必须相互独立，禁止复用（fail-closed）";
+        }
+        return null;
+    }
+
+    /** 校验 SCS 读工艺令牌未复用 DTS/IAM/SYS 或其余两个 PSMS 方向令牌。 */
+    public String checkProcessReadTokenIsolation() {
+        String token = props.getProcessReadToken();
+        if (isBlank(token)) {
+            return "未配置工艺只读服务凭据（GY_SCS_READ_TOKEN）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, dtsInboundServiceToken, dtsReadTokenEnv)) {
+            return "禁止复用 DTS 令牌访问工艺只读接口（fail-closed）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, iamServiceToken, sysServiceToken)) {
+            return "禁止复用 IAM/SYS 令牌访问工艺只读接口（fail-closed）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, props.getInboundServiceToken(), props.getRevocationCallbackToken())) {
+            return "工艺三方向服务凭据必须相互独立，禁止复用（fail-closed）";
+        }
+        return null;
+    }
+
+    /** 校验 SCS 推撤销回调令牌未复用 DTS/IAM/SYS 或其余两个 PSMS 方向令牌。 */
+    public String checkRevocationCallbackTokenIsolation() {
+        String token = props.getRevocationCallbackToken();
+        if (isBlank(token)) {
+            return "未配置 S1 撤销回调服务凭据（PSMS_REVOCATION_CALLBACK_TOKEN）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, dtsInboundServiceToken, dtsReadTokenEnv)) {
+            return "禁止复用 DTS 令牌推送许可撤销回调（fail-closed）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, iamServiceToken, sysServiceToken)) {
+            return "禁止复用 IAM/SYS 令牌推送许可撤销回调（fail-closed）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, props.getProcessReadToken(), props.getInboundServiceToken())) {
+            return "工艺三方向服务凭据必须相互独立，禁止复用（fail-closed）";
+        }
+        return null;
     }
 
     /** 校验项目、区域与场站三元组隔离。 */

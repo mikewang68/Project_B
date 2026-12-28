@@ -84,6 +84,25 @@ app:
     default-project-id: ${SCS_DTS_DEFAULT_PROJECT_ID:PROJECT_B}
     default-region-id: ${SCS_DTS_DEFAULT_REGION_ID:SHEN_TIE}
     inbound-allowed-scopes: ${SCS_DTS_INBOUND_ALLOWED_SCOPES:}
+  psms-integration:
+    enabled: ${APP_PSMS_INTEGRATION_ENABLED:false}
+    project-id: ${PSMS_PROJECT_ID:PROJECT_B}
+    region-id: ${PSMS_REGION_ID:SHEN_TIE}
+    site-id: ${PSMS_SITE_ID:SITE-ZSB-01}
+    process-base-url: ${PSMS_PROCESS_BASE_URL:}
+    process-read-token: ${GY_SCS_READ_TOKEN:}
+    revocation-callback-url: ${PSMS_REVOCATION_CALLBACK_URL:}
+    revocation-callback-token: ${PSMS_REVOCATION_CALLBACK_TOKEN:}
+    inbound-service-token: ${SCS_PSMS_INBOUND_SERVICE_TOKEN:}
+    connect-timeout-ms: ${PSMS_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${PSMS_READ_TIMEOUT_MS:3000}
+    permit-ttl-seconds: ${PSMS_PERMIT_TTL_SECONDS:120}
+    revocation-max-attempts: ${PSMS_REVOCATION_MAX_ATTEMPTS:4}
+    revocation-retry-interval-ms: ${PSMS_REVOCATION_RETRY_INTERVAL_MS:2000}
+    revocation-ack-deadline-ms: ${PSMS_REVOCATION_ACK_DEADLINE_MS:6000}
+    sensor-max-age-ms: ${PSMS_SENSOR_MAX_AGE_MS:30000}
+    physical-control-linkage-enabled: false
+    allow-loopback-http: ${PSMS_ALLOW_LOOPBACK_HTTP:false}
   wms-integration:
     enabled: ${APP_WMS_INTEGRATION_ENABLED:false}
     project-id: ${WMS_PROJECT_ID:PROJECT_B}

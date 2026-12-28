@@ -9,6 +9,7 @@ import com.bproject.safety.module.psms.PsmsIntegrationDtos.SafetyInspectionRecor
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
@@ -43,30 +44,42 @@ public class PsmsInspectionService {
                                                           String regionId,
                                                           String siteId) {
         scopeValidator.verifySiteScope(projectId, regionId, siteId);
-        if (sourceEventId == null || sourceEventId.isBlank()) {
-            throw ApiException.badRequest("须提供安全巡检来源事件号 sourceEventId");
+        if (!PsmsEndpointGuard.isSafeIdentifier(sourceEventId)) {
+            throw ApiException.badRequest("须提供合法的安全巡检来源事件号 sourceEventId");
         }
         String key = sourceEventId.trim();
-        DemoAlert alert = alertRepository.findById(key)
-                .filter(this::isSafetyInspectionAlert)
-                .orElseGet(() -> alertRepository.findAll().stream()
-                        .filter(this::isSafetyInspectionAlert)
-                        .filter(a -> key.equals(a.dedupKey) || (a.dedupKey != null && a.dedupKey.endsWith(":" + key)))
-                        .findFirst()
-                        .orElseThrow(() -> ApiException.notFound("未找到对应的 SCS 安全巡检来源记录: " + key)));
-        return toView(alert);
+        var scope = new com.bproject.iam.context.ScopeTriple(projectId.trim(), regionId.trim(), "SCS");
+        return com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(scope, () -> {
+            Optional<DemoAlert> byId = alertRepository.findById(key).filter(this::isSafetyInspectionAlert);
+            if (byId.isPresent()) {
+                return toView(byId.get(), byId.get().id);
+            }
+            DemoAlert byDedup = alertRepository.findAll().stream()
+                    .filter(this::isSafetyInspectionAlert)
+                    .filter(a -> key.equals(a.dedupKey) || (a.dedupKey != null && a.dedupKey.endsWith(":" + key)))
+                    .findFirst()
+                    .orElseThrow(() -> ApiException.notFound("未找到对应的 SCS 安全巡检来源记录: " + key));
+            String canonicalSourceId = key.equals(byDedup.dedupKey) ? key : byDedup.id;
+            return toView(byDedup, canonicalSourceId);
+        });
     }
 
     public List<SafetyInspectionRecordView> list(String projectId, String regionId, String siteId) {
         scopeValidator.verifySiteScope(projectId, regionId, siteId);
-        return alertRepository.findAll().stream()
-                .filter(this::isSafetyInspectionAlert)
-                .map(this::toView)
-                .toList();
+        var scope = new com.bproject.iam.context.ScopeTriple(projectId.trim(), regionId.trim(), "SCS");
+        return com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(scope, () ->
+                alertRepository.findAll().stream()
+                        .filter(this::isSafetyInspectionAlert)
+                        .map(a -> toView(a, a.id))
+                        .toList());
     }
 
     private boolean isSafetyInspectionAlert(DemoAlert alert) {
         if (alert == null || AlertStatuses.CANCELLED.equals(alert.statusCode)) {
+            return false;
+        }
+        // 铁路股道与摘挂巡检由铁路侧提供，严禁归口为 SCS 安全巡检
+        if (isRailwayBoundaryRecord(alert)) {
             return false;
         }
         return "MOBILE_HAZARD".equals(alert.ruleId)
@@ -75,7 +88,15 @@ public class PsmsInspectionService {
                 || (alert.dedupKey != null && alert.dedupKey.startsWith("MOBILE_HAZARD:"));
     }
 
-    private SafetyInspectionRecordView toView(DemoAlert alert) {
+    private boolean isRailwayBoundaryRecord(DemoAlert alert) {
+        String source = alert.source == null ? "" : alert.source.toUpperCase(java.util.Locale.ROOT);
+        String rule = alert.ruleId == null ? "" : alert.ruleId.toUpperCase(java.util.Locale.ROOT);
+        String dedup = alert.dedupKey == null ? "" : alert.dedupKey.toUpperCase(java.util.Locale.ROOT);
+        return source.contains("RAIL") || source.contains("铁路") || source.contains("摘挂")
+                || rule.startsWith("RAIL") || dedup.startsWith("RAIL:");
+    }
+
+    private SafetyInspectionRecordView toView(DemoAlert alert, String sourceEventId) {
         var areaOpt = catalog.findByAreaCode(alert.area);
         String areaCode = areaOpt.map(PsmsSiteCatalog.AreaMapping::canonicalAreaCode).orElse(alert.area);
         String areaName = areaOpt.map(PsmsSiteCatalog.AreaMapping::areaName).orElse(alert.area);
@@ -125,7 +146,7 @@ public class PsmsInspectionService {
                 ? alert.assignee.trim() : "现场安全巡检岗";
 
         return new SafetyInspectionRecordView(
-                alert.id,
+                sourceEventId,
                 "SCS_MOBILE_HAZARD_INSPECTION",
                 "SCS_SAFETY_INSPECTION",
                 areaCode,

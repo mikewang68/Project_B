@@ -73,6 +73,8 @@ public class PsmsRevocationOutboxService {
     private final HttpClient directHttpClient;
     @Autowired(required = false)
     private AlertService alertService;
+    @Autowired(required = false)
+    private PsmsScopeValidator scopeValidator;
 
     private final Map<String, OutboxEntry> entriesByEventId = new LinkedHashMap<>();
 
@@ -83,6 +85,7 @@ public class PsmsRevocationOutboxService {
         this.directHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(Math.max(500, props.getConnectTimeoutMs())))
                 .proxy(ProxySelector.of(null))
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
     }
@@ -114,9 +117,16 @@ public class PsmsRevocationOutboxService {
     /** 手动或定时触发一轮到期未确认事件的补投（返回本轮处理后的发件箱视图列表）。 */
     public List<OutboxItemView> dispatchDue() {
         Instant now = clock.instant();
+        boolean callbackReady = isCallbackUrlPresent();
         List<OutboxEntry> due = new ArrayList<>();
         synchronized (this) {
             for (OutboxEntry entry : entriesByEventId.values()) {
+                if ("PENDING_CALLBACK_CONFIG".equals(entry.deliveryState)) {
+                    if (callbackReady) {
+                        due.add(entry);
+                    }
+                    continue;
+                }
                 if (("PENDING".equals(entry.deliveryState) || "RETRYING".equals(entry.deliveryState))
                         && entry.nextAttemptAt != null && !now.isBefore(entry.nextAttemptAt)) {
                     due.add(entry);
@@ -159,6 +169,24 @@ public class PsmsRevocationOutboxService {
             if ("ACKNOWLEDGED".equals(entry.deliveryState) || "ESCALATED".equals(entry.deliveryState)) {
                 return;
             }
+            // 回调地址未配置时严禁默认投递或猜测地址：保留待投并上报，待地址配置后按原文补投
+            if (!isCallbackUrlPresent()) {
+                String missingMsg = "未配置 S1 撤销回调地址（revocationCallbackUrl），已保留待投并上报，禁止默认投递";
+                if (maxAttempts <= 1) {
+                    if (entry.firstAttemptAt == null) {
+                        entry.firstAttemptAt = now;
+                    }
+                    entry.attemptCount++;
+                    entry.lastAttemptAt = now;
+                    escalateLocked(entry, now, missingMsg);
+                } else {
+                    entry.deliveryState = "PENDING_CALLBACK_CONFIG";
+                    entry.nextAttemptAt = null;
+                    entry.lastHttpStatus = null;
+                    entry.lastError = missingMsg;
+                }
+                return;
+            }
             if (entry.firstAttemptAt == null) {
                 entry.firstAttemptAt = now;
             }
@@ -183,6 +211,11 @@ public class PsmsRevocationOutboxService {
                 return;
             }
             Instant finishedAt = clock.instant();
+            if (outcome.manualEscalation()) {
+                escalateLocked(entry, finishedAt,
+                        outcome.error() != null ? outcome.error() : "S1 撤销回调返回不可重试冲突或权限错误，转人工核对");
+                return;
+            }
             boolean exhausted = entry.attemptCount >= maxAttempts
                     || !finishedAt.isBefore(entry.firstAttemptAt.plusMillis(ackDeadlineMs));
             if (exhausted) {
@@ -197,31 +230,47 @@ public class PsmsRevocationOutboxService {
         }
     }
 
+    private boolean isCallbackUrlPresent() {
+        String callbackUrl = props.getRevocationCallbackUrl();
+        return callbackUrl != null && !callbackUrl.isBlank();
+    }
+
     private DeliveryOutcome sendHttp(OutboxEntry entry) {
         String callbackUrl = props.getRevocationCallbackUrl();
         if (callbackUrl == null || callbackUrl.isBlank()) {
-            return new DeliveryOutcome(false, null, "未配置 S1 撤销回调地址（revocationCallbackUrl）");
+            return new DeliveryOutcome(false, false, null, "未配置 S1 撤销回调地址（revocationCallbackUrl），已保留待投并上报，禁止默认投递");
         }
         URI uri;
         try {
-            uri = URI.create(callbackUrl);
-            if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
-                return new DeliveryOutcome(false, null, "S1 撤销回调地址协议不合法");
-            }
+            uri = PsmsEndpointGuard.validateRevocationCallbackUrl(callbackUrl, props.isAllowLoopbackHttp());
         } catch (IllegalArgumentException ex) {
-            return new DeliveryOutcome(false, null, "S1 撤销回调地址格式不合法");
+            return new DeliveryOutcome(false, true, null, ex.getMessage());
         }
 
+        String tokenError = validateCallbackToken();
+        if (tokenError != null) {
+            return new DeliveryOutcome(false, true, null, tokenError);
+        }
+
+        if (entry.payloadJson.length() > PsmsEndpointGuard.MAX_REVOCATION_PAYLOAD_CHARS) {
+            return new DeliveryOutcome(false, true, null,
+                    "撤销通知 JSON 超过 16384 字符契约上限，停止投递并转人工核对");
+        }
+        if (entry.record.permitRevision() <= 0
+                || !"撤销".equals(entry.record.status())
+                || !"REVOKED".equals(entry.record.statusCode())) {
+            return new DeliveryOutcome(false, true, null,
+                    "撤销通知关键字段不满足契约（permitRevision>0 / status=撤销 / statusCode=REVOKED），停止投递并转人工核对");
+        }
+
+        String token = props.getRevocationCallbackToken();
         HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofMillis(Math.max(500, props.getReadTimeoutMs())))
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .header("Idempotency-Key", entry.record.eventId())
+                .header("Authorization", "Bearer " + token)
                 .POST(HttpRequest.BodyPublishers.ofString(entry.payloadJson, StandardCharsets.UTF_8));
-        String token = props.getRevocationCallbackToken();
-        if (token != null && !token.isBlank()) {
-            req.header("Authorization", "Bearer " + token);
-        }
         String traceId = MDC.get(TraceIdFilter.MDC_KEY);
         if (traceId != null && !traceId.isBlank()) {
             req.header(TraceIdFilter.HEADER, traceId);
@@ -231,27 +280,56 @@ public class PsmsRevocationOutboxService {
             HttpResponse<String> response = directHttpClient.send(
                     req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();
-            if (status < 200 || status >= 300) {
-                return new DeliveryOutcome(false, String.valueOf(status),
-                        "S1 撤销回调返回非 2xx 状态: HTTP " + status);
+            if (status == 401 || status == 403) {
+                return new DeliveryOutcome(false, true, String.valueOf(status),
+                        "S1 撤销回调权限/凭据错误（HTTP " + status + "），停止自动重试并转人工核对");
             }
-            if (isEchoConfirmed(response.body(), entry.record.eventId(), entry.record.permitId())) {
-                return new DeliveryOutcome(true, String.valueOf(status), null);
+            if (status == 409) {
+                return new DeliveryOutcome(false, true, "409",
+                        "S1 撤销回调返回异文或范围冲突（HTTP 409），停止自动重试并转人工核对");
             }
-            return new DeliveryOutcome(false, String.valueOf(status),
-                    "S1 返回 HTTP " + status + " 但未回显一致的 eventId 与 permitId，视为未确认");
+            if (status == 400 || status == 413) {
+                return new DeliveryOutcome(false, true, String.valueOf(status),
+                        "S1 撤销回调拒绝报文格式或长度（HTTP " + status + "），停止自动重试并转人工核对");
+            }
+            if (status != 200) {
+                return new DeliveryOutcome(false, false, String.valueOf(status),
+                        "S1 撤销回调返回非 200 状态: HTTP " + status);
+            }
+            if (isEchoConfirmed(response.body(), entry.record.eventId(), entry.record.permitId(), token)) {
+                return new DeliveryOutcome(true, false, "200", null);
+            }
+            return new DeliveryOutcome(false, false, "200",
+                    "S1 返回 HTTP 200 但未完整回显 ok=true、eventId、permitId 与 subsequentActionBlocked=true，视为未确认");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return new DeliveryOutcome(false, null, "撤销回传请求被中断");
+            return new DeliveryOutcome(false, false, null, "撤销回传请求被中断");
         } catch (IOException ex) {
             log.warn("许可撤销主动回传失败: eventId={}, permitId={}, attempt={}, err={}",
                     entry.record.eventId(), entry.record.permitId(), entry.attemptCount, ex.getClass().getSimpleName());
-            return new DeliveryOutcome(false, null, "S1 撤销回调不可达或超时: " + ex.getClass().getSimpleName());
+            return new DeliveryOutcome(false, false, null, "S1 撤销回调不可达或超时: " + ex.getClass().getSimpleName());
         }
     }
 
-    private boolean isEchoConfirmed(String body, String expectedEventId, String expectedPermitId) {
+    private String validateCallbackToken() {
+        if (scopeValidator != null) {
+            return scopeValidator.checkRevocationCallbackTokenIsolation();
+        }
+        String token = props.getRevocationCallbackToken();
+        if (token == null || token.isBlank()) {
+            return "未配置 S1 撤销回调服务凭据（PSMS_REVOCATION_CALLBACK_TOKEN）";
+        }
+        if (PsmsEndpointGuard.equalsAnySecret(token, props.getProcessReadToken(), props.getInboundServiceToken())) {
+            return "工艺三方向服务凭据必须相互独立，禁止复用（fail-closed）";
+        }
+        return null;
+    }
+
+    private boolean isEchoConfirmed(String body, String expectedEventId, String expectedPermitId, String token) {
         if (body == null || body.isBlank()) {
+            return false;
+        }
+        if (token != null && !token.isBlank() && body.contains(token)) {
             return false;
         }
         try {
@@ -260,9 +338,14 @@ public class PsmsRevocationOutboxService {
                 return false;
             }
             JsonNode target = root.has("data") && root.path("data").isObject() ? root.path("data") : root;
+            boolean okFlag = target.path("ok").isBoolean() && target.path("ok").booleanValue();
+            boolean blockedFlag = target.path("subsequentActionBlocked").isBoolean()
+                    && target.path("subsequentActionBlocked").booleanValue();
             String echoedEventId = target.path("eventId").asText("");
             String echoedPermitId = target.path("permitId").asText("");
-            return expectedEventId.equals(echoedEventId) && expectedPermitId.equals(echoedPermitId);
+            return okFlag && blockedFlag
+                    && expectedEventId.equals(echoedEventId)
+                    && expectedPermitId.equals(echoedPermitId);
         } catch (IOException ex) {
             return false;
         }
@@ -363,6 +446,6 @@ public class PsmsRevocationOutboxService {
                 .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
-    private record DeliveryOutcome(boolean confirmed, String httpStatus, String error) {
+    private record DeliveryOutcome(boolean confirmed, boolean manualEscalation, String httpStatus, String error) {
     }
 }
