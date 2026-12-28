@@ -280,4 +280,14 @@ class SysApiTest {
                         .content("{\"entries\":[{\"key\":\"cfg-bool\",\"value\":\"maybe\"}]}"))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    void unsupportedHttpMethodOnTaskEventsReturns405WithAllowHeader() throws Exception {
+        // GET /logs/task-events 仅支持 POST 批量写入，误用 GET 必须返回 405 Method Not Allowed 而不是 500
+        mockMvc.perform(get("/logs/task-events").param("projectId", "PROJECT_B")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value(405))
+                .andExpect(jsonPath("$.message", containsString("POST")));
+    }
 }
