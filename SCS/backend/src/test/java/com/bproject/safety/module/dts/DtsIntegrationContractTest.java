@@ -114,6 +114,25 @@ class DtsIntegrationContractTest {
         taskAlert.occurredAt = OffsetDateTime.parse("2026-12-25T09:00:00+08:00");
         taskAlert.updatedAt = OffsetDateTime.parse("2026-12-25T09:00:05+08:00");
         alertRepository.save(taskAlert);
+
+        // 联锁监视告警：带括号展示后缀的 target + 中文紧邻 TaskID 的首条时间线
+        DemoAlert interlockAlert = new DemoAlert();
+        interlockAlert.id = "ALM-DTS-INTERLOCK-003";
+        interlockAlert.title = "CRANE-01检修联锁状态异常";
+        interlockAlert.dedupKey = "COLLISION:CRANE-01:INTERLOCK:L6_MAINTENANCE";
+        interlockAlert.riskCode = RiskLevels.URGENT;
+        interlockAlert.eventType = "六层联锁节点异常";
+        interlockAlert.target = "CRANE-01（检修联锁）";
+        interlockAlert.source = "联锁监视";
+        interlockAlert.statusCode = "PENDING_CONFIRM";
+        interlockAlert.decisionSourceType = DecisionSources.FENCE;
+        interlockAlert.occurredAt = OffsetDateTime.parse("2026-12-28T19:54:36+08:00");
+        interlockAlert.updatedAt = OffsetDateTime.parse("2026-12-28T19:54:36+08:00");
+        interlockAlert.timeline = List.of(com.bproject.safety.module.alert.model.TimelineEvent.event(
+                interlockAlert.occurredAt, "19:54:36",
+                "联锁节点CRANE-01:L6:TASK-SCS-JOINT-20261228状态异常：状态异常",
+                "done", "CREATED", 1));
+        alertRepository.save(interlockAlert);
     }
 
     @Test
@@ -158,7 +177,18 @@ class DtsIntegrationContractTest {
                         everyItem(is("CAM-02"))))
                 .andExpect(jsonPath("$.alerts[?(@.event_id=='ALM-DTS-TASK-002')].camera_refs[1]",
                         everyItem(is("CAM-07"))))
-                .andExpect(jsonPath("$.items", hasSize(greaterThanOrEqualTo(2))));
+                // 联锁监视告警：TaskID 完整不截断，且 asset_id / device_code / asset_ids 均归一化为纯设备编码 CRANE-01
+                .andExpect(jsonPath("$.alerts[?(@.event_id=='ALM-DTS-INTERLOCK-003')].task_id",
+                        everyItem(is("TASK-SCS-JOINT-20261228"))))
+                .andExpect(jsonPath("$.alerts[?(@.event_id=='ALM-DTS-INTERLOCK-003')].detail_deep_link",
+                        everyItem(containsString("taskId=TASK-SCS-JOINT-20261228"))))
+                .andExpect(jsonPath("$.alerts[?(@.event_id=='ALM-DTS-INTERLOCK-003')].asset_id",
+                        everyItem(is("CRANE-01"))))
+                .andExpect(jsonPath("$.alerts[?(@.event_id=='ALM-DTS-INTERLOCK-003')].device_code",
+                        everyItem(is("CRANE-01"))))
+                .andExpect(jsonPath("$.alerts[?(@.event_id=='ALM-DTS-INTERLOCK-003')].asset_ids[0]",
+                        everyItem(is("CRANE-01"))))
+                .andExpect(jsonPath("$.items", hasSize(greaterThanOrEqualTo(3))));
 
         mockMvc.perform(get("/api/v1/safety/dts/overlay")
                         .header(HttpHeaders.AUTHORIZATION, DTS_AUTH)

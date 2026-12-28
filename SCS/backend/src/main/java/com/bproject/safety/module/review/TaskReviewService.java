@@ -4,6 +4,7 @@ import com.bproject.iam.context.ScopeSql;
 import com.bproject.safety.common.error.ApiException;
 import com.bproject.safety.config.ScsCentralScope;
 import com.bproject.safety.module.alert.model.DemoAlert;
+import com.bproject.safety.module.alert.model.DeviceCodeNormalizer;
 import com.bproject.safety.module.alert.model.TaskIdResolver;
 import com.bproject.safety.module.alert.model.TimelineEvent;
 import com.bproject.safety.module.alert.repository.AlertQuery;
@@ -265,9 +266,11 @@ public class TaskReviewService {
         for (DemoAlert alert : candidates) {
             Optional<String> resolved = TaskIdResolver.resolve(alert);
             if (resolved.isEmpty() || !taskId.equalsIgnoreCase(resolved.get().trim())) continue;
+            String normalizedDevice = DeviceCodeNormalizer.normalize(alert.target);
             briefs.add(new AlertBrief(alert.id, alert.title, alert.getRisk(), alert.getStatus(),
                     alert.occurredAt == null ? null : alert.occurredAt.toString(),
-                    alert.target, alert.area, alert.eventType, alert.source));
+                    normalizedDevice != null ? normalizedDevice : alert.target,
+                    alert.area, alert.eventType, alert.source));
             all.add(new TimelineItem(alert.occurredAt == null ? null : alert.occurredAt.toString(),
                     nextSeq(), CATEGORY_ALERT, "ALERT_CREATED",
                     "告警产生：" + safe(alert.title),

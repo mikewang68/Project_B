@@ -997,6 +997,7 @@ public class AlertService {
         if (alert.statusCode != null) params.put("statusCode", alert.statusCode);
         if (alert.eventType != null) params.put("eventType", alert.eventType);
         if (extraParams != null) params.putAll(extraParams);
+        String deviceCode = com.bproject.safety.module.alert.model.DeviceCodeNormalizer.normalize(alert.target);
         taskEventReporter.reportAfterCommit(new com.bproject.safety.module.platform.SysTaskEventReporter.EventInput(
                 null,
                 taskId,
@@ -1006,7 +1007,7 @@ public class AlertService {
                 actionCode,
                 "SAFETY_ALERT",
                 alert.id,
-                alert.target,
+                deviceCode,
                 alert.area,
                 "SUCCESS",
                 summary,

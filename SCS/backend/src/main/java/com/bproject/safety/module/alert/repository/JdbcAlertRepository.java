@@ -1,10 +1,12 @@
 package com.bproject.safety.module.alert.repository;
 
+import com.bproject.safety.infrastructure.database.LegacySequenceSynchronizer;
 import com.bproject.safety.module.alert.model.AlertEvidence;
 import com.bproject.safety.module.alert.model.AlertPageResult;
 import com.bproject.safety.module.alert.model.AlertStatuses;
 import com.bproject.safety.module.alert.model.AlertTimelineEventTypes;
 import com.bproject.safety.module.alert.model.DemoAlert;
+import com.bproject.safety.module.alert.model.DeviceCodeNormalizer;
 import com.bproject.safety.module.alert.model.LinkageStep;
 import com.bproject.safety.module.alert.model.RiskLevels;
 import com.bproject.safety.module.alert.model.TimelineEvent;
@@ -706,7 +708,7 @@ public class JdbcAlertRepository implements AlertRepository {
                 .addValue("areaCode", areaCode)
                 .addValue("areaNameSnapshot", a.area)
                 .addValue("targetObjectType", null)
-                .addValue("targetObjectId", a.target)
+                .addValue("targetObjectId", DeviceCodeNormalizer.normalize(a.target))
                 .addValue("targetObjectNameSnapshot", a.target)
                 .addValue("assigneeUserCode", assigneeCode)
                 .addValue("assigneeNameSnapshot", a.assignee)
@@ -833,54 +835,59 @@ public class JdbcAlertRepository implements AlertRepository {
         if (a.timeline == null || a.timeline.isEmpty()) {
             return;
         }
+        LegacySequenceSynchronizer.executeWithSequenceSelfHeal(
+                rawJdbcTemplate, supportsPgAdvisoryLock(),
+                "safety_alert_timeline", "pk_safety_alert_timeline", "seq_safety_alert_timeline",
+                () -> {
+                    List<Integer> existingSeqs = jdbcTemplate.query(
+                            "SELECT sequence_no FROM safety.safety_alert_timeline WHERE alert_id = :alertId",
+                            Map.of("alertId", rootUuid),
+                            (rs, rowNum) -> rs.getInt(1)
+                    );
+                    Set<Integer> seqSet = new HashSet<>(existingSeqs);
+                    int maxSeq = seqSet.stream().max(Integer::compareTo).orElse(0);
 
-        List<Integer> existingSeqs = jdbcTemplate.query(
-                "SELECT sequence_no FROM safety.safety_alert_timeline WHERE alert_id = :alertId",
-                Map.of("alertId", rootUuid),
-                (rs, rowNum) -> rs.getInt(1)
-        );
-        Set<Integer> seqSet = new HashSet<>(existingSeqs);
-        int maxSeq = seqSet.stream().max(Integer::compareTo).orElse(0);
+                    String insertSql = """
+                            INSERT INTO safety.safety_alert_timeline (
+                                alert_id, sequence_no, event_type, state_code, message, occurred_at, created_at
+                            ) VALUES (
+                                :alertId, :sequenceNo, :eventType, :stateCode, :message, :occurredAt, now()
+                            )
+                            """;
 
-        String insertSql = """
-                INSERT INTO safety.safety_alert_timeline (
-                    alert_id, sequence_no, event_type, state_code, message, occurred_at, created_at
-                ) VALUES (
-                    :alertId, :sequenceNo, :eventType, :stateCode, :message, :occurredAt, now()
-                )
-                """;
+                    for (TimelineEvent event : a.timeline) {
+                        int seq = event.sequenceNo() != null ? event.sequenceNo() : ++maxSeq;
+                        if (seqSet.contains(seq)) {
+                            // 已持久化节点的 message/occurred_at 严格只读（append-only）；
+                            // 复查-D3：state_code 例外同步——内存快照已把前序节点收敛为 done，
+                            // 不回写会导致 DB 中多个节点同时 active 且重启后持续累积
+                            jdbcTemplate.update(
+                                    "UPDATE safety.safety_alert_timeline SET state_code = :state "
+                                            + "WHERE alert_id = :alertId AND sequence_no = :sequenceNo AND state_code <> :state",
+                                    new MapSqlParameterSource()
+                                            .addValue("state", event.state() != null ? event.state() : "done")
+                                            .addValue("alertId", rootUuid)
+                                            .addValue("sequenceNo", seq));
+                            continue;
+                        }
+                        seqSet.add(seq);
 
-        for (TimelineEvent event : a.timeline) {
-            int seq = event.sequenceNo() != null ? event.sequenceNo() : ++maxSeq;
-            if (seqSet.contains(seq)) {
-                // 已持久化节点的 message/occurred_at 严格只读（append-only）；
-                // 复查-D3：state_code 例外同步——内存快照已把前序节点收敛为 done，
-                // 不回写会导致 DB 中多个节点同时 active 且重启后持续累积
-                jdbcTemplate.update(
-                        "UPDATE safety.safety_alert_timeline SET state_code = :state "
-                                + "WHERE alert_id = :alertId AND sequence_no = :sequenceNo AND state_code <> :state",
-                        new MapSqlParameterSource()
-                                .addValue("state", event.state() != null ? event.state() : "done")
+                        String eventType = event.eventType() != null ? event.eventType() : inferTimelineEventType(event.text());
+                        String state = event.state() != null ? event.state() : "done";
+                        Timestamp occurredAtTs = event.at() != null ? Timestamp.from(event.at().toInstant())
+                                : Timestamp.from(OffsetDateTime.now(clock).toInstant());
+
+                        jdbcTemplate.update(insertSql, new MapSqlParameterSource()
                                 .addValue("alertId", rootUuid)
-                                .addValue("sequenceNo", seq));
-                continue;
-            }
-            seqSet.add(seq);
-
-            String eventType = event.eventType() != null ? event.eventType() : inferTimelineEventType(event.text());
-            String state = event.state() != null ? event.state() : "done";
-            Timestamp occurredAtTs = event.at() != null ? Timestamp.from(event.at().toInstant())
-                    : Timestamp.from(OffsetDateTime.now(clock).toInstant());
-
-            jdbcTemplate.update(insertSql, new MapSqlParameterSource()
-                    .addValue("alertId", rootUuid)
-                    .addValue("sequenceNo", seq)
-                    .addValue("eventType", eventType)
-                    .addValue("stateCode", state)
-                    .addValue("message", event.text())
-                    .addValue("occurredAt", occurredAtTs)
-            );
-        }
+                                .addValue("sequenceNo", seq)
+                                .addValue("eventType", eventType)
+                                .addValue("stateCode", state)
+                                .addValue("message", event.text())
+                                .addValue("occurredAt", occurredAtTs)
+                        );
+                    }
+                    return null;
+                });
     }
 
     private void saveEvidence(UUID rootUuid, DemoAlert a) {
@@ -907,19 +914,22 @@ public class JdbcAlertRepository implements AlertRepository {
         );
 
         if (evidenceIds.isEmpty()) {
-            jdbcTemplate.update("""
-                    INSERT INTO safety.safety_alert_evidence (
-                        alert_id, evidence_type, source_code, occurred_at, payload, created_at
-                    ) VALUES (
-                        :alertId, :evidenceType, :sourceCode, :occurredAt, :payload, now()
-                    )
-                    """, new MapSqlParameterSource()
-                    .addValue("alertId", rootUuid)
-                    .addValue("evidenceType", evidenceType)
-                    .addValue("sourceCode", sourceCode)
-                    .addValue("occurredAt", occurredAtTs)
-                    .addValue("payload", payloadPg)
-            );
+            LegacySequenceSynchronizer.executeWithSequenceSelfHeal(
+                    rawJdbcTemplate, supportsPgAdvisoryLock(),
+                    "safety_alert_evidence", "pk_safety_alert_evidence", "seq_safety_alert_evidence",
+                    () -> jdbcTemplate.update("""
+                            INSERT INTO safety.safety_alert_evidence (
+                                alert_id, evidence_type, source_code, occurred_at, payload, created_at
+                            ) VALUES (
+                                :alertId, :evidenceType, :sourceCode, :occurredAt, :payload, now()
+                            )
+                            """, new MapSqlParameterSource()
+                            .addValue("alertId", rootUuid)
+                            .addValue("evidenceType", evidenceType)
+                            .addValue("sourceCode", sourceCode)
+                            .addValue("occurredAt", occurredAtTs)
+                            .addValue("payload", payloadPg)
+                    ));
         } else {
             jdbcTemplate.update("""
                     UPDATE safety.safety_alert_evidence
@@ -960,20 +970,24 @@ public class JdbcAlertRepository implements AlertRepository {
         );
 
         if (treatmentIds.isEmpty()) {
-            jdbcTemplate.update("""
-                    INSERT INTO safety.safety_alert_treatment (
-                        alert_id, measures, summary, operator_name_snapshot, attachments, submitted_at, created_at
-                    ) VALUES (
-                        :alertId, :measures, :summary, :operatorName, :attachments, :submittedAt, now()
-                    )
-                    """, new MapSqlParameterSource()
-                    .addValue("alertId", rootUuid)
-                    .addValue("measures", measuresPg)
-                    .addValue("summary", tr.result())
-                    .addValue("operatorName", tr.handler())
-                    .addValue("attachments", attachmentsPg)
-                    .addValue("submittedAt", submittedAtTs)
-            );
+            Timestamp finalSubmittedAtTs = submittedAtTs;
+            LegacySequenceSynchronizer.executeWithSequenceSelfHeal(
+                    rawJdbcTemplate, supportsPgAdvisoryLock(),
+                    "safety_alert_treatment", "pk_safety_alert_treatment", "seq_safety_alert_treatment",
+                    () -> jdbcTemplate.update("""
+                            INSERT INTO safety.safety_alert_treatment (
+                                alert_id, measures, summary, operator_name_snapshot, attachments, submitted_at, created_at
+                            ) VALUES (
+                                :alertId, :measures, :summary, :operatorName, :attachments, :submittedAt, now()
+                            )
+                            """, new MapSqlParameterSource()
+                            .addValue("alertId", rootUuid)
+                            .addValue("measures", measuresPg)
+                            .addValue("summary", tr.result())
+                            .addValue("operatorName", tr.handler())
+                            .addValue("attachments", attachmentsPg)
+                            .addValue("submittedAt", finalSubmittedAtTs)
+                    ));
         } else {
             jdbcTemplate.update("""
                     UPDATE safety.safety_alert_treatment
@@ -1014,19 +1028,22 @@ public class JdbcAlertRepository implements AlertRepository {
 
         Long linkageId;
         if (linkageIds.isEmpty()) {
-            linkageId = jdbcTemplate.queryForObject("""
-                    INSERT INTO safety.safety_alert_linkage (
-                        alert_id, status_code, started_at, finished_at, created_at
-                    ) VALUES (
-                        :alertId, :statusCode, :startedAt, :finishedAt, now()
-                    ) RETURNING id
-                    """, new MapSqlParameterSource()
-                    .addValue("alertId", rootUuid)
-                    .addValue("statusCode", statusCode)
-                    .addValue("startedAt", startedAtTs)
-                    .addValue("finishedAt", finishedAtTs),
-                    Long.class
-            );
+            linkageId = LegacySequenceSynchronizer.executeWithSequenceSelfHeal(
+                    rawJdbcTemplate, supportsPgAdvisoryLock(),
+                    "safety_alert_linkage", "pk_safety_alert_linkage", "seq_safety_alert_linkage",
+                    () -> jdbcTemplate.queryForObject("""
+                            INSERT INTO safety.safety_alert_linkage (
+                                alert_id, status_code, started_at, finished_at, created_at
+                            ) VALUES (
+                                :alertId, :statusCode, :startedAt, :finishedAt, now()
+                            ) RETURNING id
+                            """, new MapSqlParameterSource()
+                            .addValue("alertId", rootUuid)
+                            .addValue("statusCode", statusCode)
+                            .addValue("startedAt", startedAtTs)
+                            .addValue("finishedAt", finishedAtTs),
+                            Long.class
+                    ));
         } else {
             linkageId = linkageIds.get(0);
             jdbcTemplate.update("""
@@ -1042,48 +1059,55 @@ public class JdbcAlertRepository implements AlertRepository {
         }
 
         if (linkageId != null && a.linkage != null && !a.linkage.isEmpty()) {
-            for (int i = 0; i < a.linkage.size(); i++) {
-                LinkageStep step = a.linkage.get(i);
-                int stepNo = i + 1;
-                String stepName = (step.id() != null ? step.id() + ":" : "") + (step.label() != null ? step.label() : "");
-                String stepStatus = step.state() != null ? step.state().toUpperCase() : "WAIT";
-                String actionText = step.detail();
+            Long finalLinkageId = linkageId;
+            LegacySequenceSynchronizer.executeWithSequenceSelfHeal(
+                    rawJdbcTemplate, supportsPgAdvisoryLock(),
+                    "safety_alert_linkage_step", "pk_safety_alert_linkage_step", "seq_safety_alert_linkage_step",
+                    () -> {
+                        for (int i = 0; i < a.linkage.size(); i++) {
+                            LinkageStep step = a.linkage.get(i);
+                            int stepNo = i + 1;
+                            String stepName = (step.id() != null ? step.id() + ":" : "") + (step.label() != null ? step.label() : "");
+                            String stepStatus = step.state() != null ? step.state().toUpperCase() : "WAIT";
+                            String actionText = step.detail();
 
-                List<Long> stepIds = jdbcTemplate.query(
-                        "SELECT id FROM safety.safety_alert_linkage_step WHERE linkage_id = :linkageId AND step_no = :stepNo",
-                        Map.of("linkageId", linkageId, "stepNo", stepNo),
-                        (rs, rowNum) -> rs.getLong(1)
-                );
+                            List<Long> stepIds = jdbcTemplate.query(
+                                    "SELECT id FROM safety.safety_alert_linkage_step WHERE linkage_id = :linkageId AND step_no = :stepNo",
+                                    Map.of("linkageId", finalLinkageId, "stepNo", stepNo),
+                                    (rs, rowNum) -> rs.getLong(1)
+                            );
 
-                if (stepIds.isEmpty()) {
-                    jdbcTemplate.update("""
-                            INSERT INTO safety.safety_alert_linkage_step (
-                                linkage_id, step_no, step_name, status_code, action_text, created_at
-                            ) VALUES (
-                                :linkageId, :stepNo, :stepName, :statusCode, :actionText, now()
-                            )
-                            """, new MapSqlParameterSource()
-                            .addValue("linkageId", linkageId)
-                            .addValue("stepNo", stepNo)
-                            .addValue("stepName", stepName)
-                            .addValue("statusCode", stepStatus)
-                            .addValue("actionText", actionText)
-                    );
-                } else {
-                    jdbcTemplate.update("""
-                            UPDATE safety.safety_alert_linkage_step
-                            SET step_name = :stepName,
-                                status_code = :statusCode,
-                                action_text = :actionText
-                            WHERE id = :id
-                            """, new MapSqlParameterSource()
-                            .addValue("id", stepIds.get(0))
-                            .addValue("stepName", stepName)
-                            .addValue("statusCode", stepStatus)
-                            .addValue("actionText", actionText)
-                    );
-                }
-            }
+                            if (stepIds.isEmpty()) {
+                                jdbcTemplate.update("""
+                                        INSERT INTO safety.safety_alert_linkage_step (
+                                            linkage_id, step_no, step_name, status_code, action_text, created_at
+                                        ) VALUES (
+                                            :linkageId, :stepNo, :stepName, :statusCode, :actionText, now()
+                                        )
+                                        """, new MapSqlParameterSource()
+                                        .addValue("linkageId", finalLinkageId)
+                                        .addValue("stepNo", stepNo)
+                                        .addValue("stepName", stepName)
+                                        .addValue("statusCode", stepStatus)
+                                        .addValue("actionText", actionText)
+                                );
+                            } else {
+                                jdbcTemplate.update("""
+                                        UPDATE safety.safety_alert_linkage_step
+                                        SET step_name = :stepName,
+                                            status_code = :statusCode,
+                                            action_text = :actionText
+                                        WHERE id = :id
+                                        """, new MapSqlParameterSource()
+                                        .addValue("id", stepIds.get(0))
+                                        .addValue("stepName", stepName)
+                                        .addValue("statusCode", stepStatus)
+                                        .addValue("actionText", actionText)
+                                );
+                            }
+                        }
+                        return null;
+                    });
         }
     }
 
@@ -1303,7 +1327,7 @@ public class JdbcAlertRepository implements AlertRepository {
             params.addValue("eventType", q.eventType().trim());
         }
         if (q.deviceCode() != null) {
-            sql.append(" AND target_object_id = :deviceCode ");
+            sql.append(" AND (target_object_id = :deviceCode OR target_object_name_snapshot = :deviceCode) ");
             params.addValue("deviceCode", q.deviceCode());
         }
         if (q.source() != null && !q.source().isBlank()) {

@@ -1,5 +1,6 @@
 package com.bproject.safety.module.ops.repository;
 
+import com.bproject.safety.infrastructure.database.LegacySequenceSynchronizer;
 import com.bproject.safety.module.ops.model.OpsEventLog;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -59,12 +60,25 @@ public class JdbcOpsEventLogRepository implements OpsEventLogRepository {
             LIMIT :maxRows
             """;
 
+    private final NamedParameterJdbcTemplate rawJdbcTemplate;
     private final NamedParameterJdbcTemplate jdbcTemplate;
     private final RowMapper<OpsEventLog> rowMapper;
+    private volatile Boolean pgOrOpenGauss;
 
     public JdbcOpsEventLogRepository(NamedParameterJdbcTemplate jdbcTemplate) {
+        this.rawJdbcTemplate = jdbcTemplate;
         this.jdbcTemplate = new com.bproject.safety.config.ScsScopedJdbcTemplate(jdbcTemplate);
         this.rowMapper = new OpsEventLogRowMapper();
+    }
+
+    private boolean isPgOrOpenGauss() {
+        Boolean cached = this.pgOrOpenGauss;
+        if (cached != null) {
+            return cached;
+        }
+        boolean supported = LegacySequenceSynchronizer.isPostgresOrOpenGauss(rawJdbcTemplate);
+        this.pgOrOpenGauss = supported;
+        return supported;
     }
 
     @Override
@@ -84,7 +98,10 @@ public class JdbcOpsEventLogRepository implements OpsEventLogRepository {
         params.addValue("scopeProject",scope==null?null:scope.projectId(),Types.VARCHAR)
               .addValue("scopeRegion",scope==null?null:scope.regionId(),Types.VARCHAR)
               .addValue("scopeSystem",scope==null?null:scope.subsystemCode(),Types.VARCHAR);
-        Long generatedId = jdbcTemplate.queryForObject(INSERT_LOG, params, Long.class);
+        Long generatedId = LegacySequenceSynchronizer.executeWithSequenceSelfHeal(
+                rawJdbcTemplate, isPgOrOpenGauss(),
+                "ops_event_log", "pk_ops_event_log", "seq_ops_event_log",
+                () -> jdbcTemplate.queryForObject(INSERT_LOG, params, Long.class));
         OpsEventLog returned = persisted.copy();
         if (generatedId != null) {
             returned.id = String.valueOf(generatedId);

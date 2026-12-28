@@ -392,7 +392,8 @@ public class SysTaskEventReporter {
         String actionCode = clip(firstNonBlank(input.actionCode(), "SCS_ACTION"), 64);
         String objectType = clip(firstNonBlank(input.objectType(), "SAFETY_EVENT"), 64);
         String objectId = clip(firstNonBlank(input.objectId(), "unknown"), 128);
-        String deviceCode = cleanNullable(input.deviceCode(), 64);
+        String deviceCode = cleanNullable(
+                com.bproject.safety.module.alert.model.DeviceCodeNormalizer.normalize(input.deviceCode()), 64);
         String locationCode = cleanNullable(input.locationCode(), 64);
         String statusCode = clip(firstNonBlank(input.statusCode(), "SUCCESS"), 32);
         String outcomeSummary = clip(firstNonBlank(input.outcomeSummary(), actionCode + " " + objectId), 500);

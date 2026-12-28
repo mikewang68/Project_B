@@ -37,7 +37,8 @@ public class PsmsReviewContextSource implements ContextSource {
         }
         Optional<String> taskIdOpt = extractTaskId(alert);
         if (taskIdOpt.isEmpty() && alert.target != null) {
-            taskIdOpt = activeOrders.findActiveTaskIdByDevice(alert.target);
+            String normalizedDevice = com.bproject.safety.module.alert.model.DeviceCodeNormalizer.normalize(alert.target);
+            taskIdOpt = activeOrders.findActiveTaskIdByDevice(normalizedDevice != null ? normalizedDevice : alert.target);
         }
         if (taskIdOpt.isEmpty()) {
             return Optional.empty();

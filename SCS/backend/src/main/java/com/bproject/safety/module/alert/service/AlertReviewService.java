@@ -3,6 +3,7 @@ package com.bproject.safety.module.alert.service;
 import com.bproject.safety.common.error.ApiException;
 import com.bproject.safety.module.alert.model.AlertEvidence;
 import com.bproject.safety.module.alert.model.DemoAlert;
+import com.bproject.safety.module.alert.model.DeviceCodeNormalizer;
 import com.bproject.safety.module.alert.model.TimelineEvent;
 import com.bproject.safety.module.alert.model.TreatmentRecord;
 import com.bproject.safety.module.alert.repository.AlertQuery;
@@ -60,11 +61,13 @@ public class AlertReviewService {
         DemoAlert a = alerts.findById(eventId).orElseThrow(() -> ApiException.notFound("告警不存在: " + eventId));
         Section handling = Section.available(new Handling(a.getStatus(), a.assignee, a.timeline, a.treatment,
                 a.reviewUser, a.reviewNote, a.closedAt));
+        String normalizedDevice = DeviceCodeNormalizer.normalize(a.target);
+        String reviewDeviceCode = normalizedDevice != null ? normalizedDevice : a.target;
         Optional<Context> context = contextSource.stream().map(source -> source.find(a))
                 .flatMap(Optional::stream).findFirst();
         if (context.isPresent()) {
             Context linked = context.get();
-            return new ReviewPack(a.id, a.eventType, a.target, a.occurredAt,
+            return new ReviewPack(a.id, a.eventType, reviewDeviceCode, a.occurredAt,
                     linked.workOrder(), linked.deviceSnapshot(), handling,
                     enrichVideoIndex(linked.videoIndex(), a));
         }
@@ -74,7 +77,7 @@ public class AlertReviewService {
                 && !ai.snapshotUrl().isBlank()
                 ? Section.available(Map.of("snapshots", List.of(ai.snapshotUrl())))
                 : Section.unavailable("该事件暂无已关联的视频索引");
-        return new ReviewPack(a.id, a.eventType, a.target, a.occurredAt,
+        return new ReviewPack(a.id, a.eventType, reviewDeviceCode, a.occurredAt,
                 Section.unavailable("该事件未关联工单"), snapshot, handling, enrichVideoIndex(videos, a));
     }
 
@@ -92,7 +95,9 @@ public class AlertReviewService {
             return original;
         }
         try {
-            Object enriched = service.enrichReviewVideoIndex(original.data(), alert.target, alert.occurredAt);
+            String normalizedDevice = DeviceCodeNormalizer.normalize(alert.target);
+            Object enriched = service.enrichReviewVideoIndex(original.data(),
+                    normalizedDevice != null ? normalizedDevice : alert.target, alert.occurredAt);
             return new Section(original.status(), original.reason(), enriched);
         } catch (RuntimeException ex) {
             return original;

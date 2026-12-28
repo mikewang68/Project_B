@@ -7,6 +7,7 @@ import com.bproject.safety.module.ai.service.AiEventService;
 import com.bproject.safety.module.alert.model.AlertStatuses;
 import com.bproject.safety.module.alert.model.DecisionSources;
 import com.bproject.safety.module.alert.model.DemoAlert;
+import com.bproject.safety.module.alert.model.DeviceCodeNormalizer;
 import com.bproject.safety.module.alert.model.RiskLevels;
 import com.bproject.safety.module.alert.model.TaskIdResolver;
 import com.bproject.safety.module.alert.repository.AlertRepository;
@@ -194,14 +195,17 @@ public class ServerDtsViewController {
             node.put("risk_code", alert.riskCode);
         }
         node.put("status", status);
-        if (alert.target != null && !alert.target.isBlank()) {
-            node.put("asset_id", alert.target);
+        String normalizedAssetId = DeviceCodeNormalizer.normalize(alert.target);
+        if (normalizedAssetId != null && !normalizedAssetId.isBlank()) {
+            node.put("asset_id", normalizedAssetId);
+            node.put("device_code", normalizedAssetId);
         } else {
             node.putNull("asset_id");
+            node.putNull("device_code");
         }
         ArrayNode assetIds = node.putArray("asset_ids");
         Set<String> seenAssets = new LinkedHashSet<>();
-        addIfPresent(seenAssets, alert.target);
+        addIfPresent(seenAssets, normalizedAssetId);
         if (DecisionSources.COLLISION.equals(alert.decisionSourceType)) {
             addIfPresent(seenAssets, alert.decisionSourceCode);
         }

@@ -8,17 +8,23 @@ import java.util.regex.Pattern;
 /**
  * 从告警现有字段中兼容解析工单号（TaskID），不新增数据库列、不改变既有落库与契约。
  *
- * <p>解析顺序：去重键 → 标题 → 规则编码 → 时间线首条文本 → 联动步骤明细 → 设备名称。
+ * <p>解析顺序：去重键 → 标题 → 规则编码 → 时间线文本（按序） → 设备名称 → 联动步骤明细。
  * 找不到返回 {@link Optional#empty()}（JSON 透出为 null），绝不臆造工单号。</p>
  */
 public final class TaskIdResolver {
 
-    /** 显式 {@code TASK:xxx} 前缀（支持 JSON 字符串边界与空白边界，允许通用工单号字符集）。 */
+    /** 显式 {@code TASK:xxx} 前缀（使用严格 ASCII 负向环视，兼容中英文紧邻、标点与 JSON 引号边界）。 */
     private static final Pattern PREFIXED = Pattern.compile(
-            "TASK:([A-Za-z0-9][A-Za-z0-9_.-]{1,63})(?::[^\\s,;，；、)\"}\\]']*)?(?:$|[\\s,;，；、)\"}\\]'])");
-    /** 默认裸工单号正则（覆盖 TL-GY/WO/GD/PSMS/GY/TASK/ORDER 等常见工单编码，并支持外部配置覆盖）。 */
+            "(?<![A-Za-z0-9_])TASK:([A-Za-z0-9][A-Za-z0-9_.-]{0,62}[A-Za-z0-9])(?::[A-Za-z0-9_.:-]*)?(?![A-Za-z0-9]|[._-][A-Za-z0-9])");
+    /**
+     * 默认裸工单号正则（覆盖 TL-GY/WO/GD/PSMS/GY/TASK/ORDER 等常见工单编码，并支持外部配置覆盖）。
+     *
+     * <p>严禁使用 {@code \b}：在 JDK 17（JDK-8282129 修复前）或开启 {@code UNICODE_CHARACTER_CLASS} 时，
+     * {@code \b} 将中文汉字视为词字符，会导致中英文紧邻文本（如 {@code TASK-SCS-JOINT-20261228状态异常}）
+     * 回溯到末尾连字符被截断为 {@code TASK-SCS-JOINT-}。此处改为严格 ASCII 负向环视且要求以字母/数字结尾。</p>
+     */
     public static final String DEFAULT_BARE_PATTERN =
-            "\\b((?:TL-GY|WO-|GD-|PSMS-|GY-|TASK-|ORDER-)[A-Za-z0-9_-]{2,64})\\b";
+            "(?<![A-Za-z0-9_])((?:TL-GY|WO-|GD-|PSMS-|GY-|TASK-|ORDER-)[A-Za-z0-9_-]{1,63}[A-Za-z0-9])(?![A-Za-z0-9]|[_-][A-Za-z0-9])";
     private static volatile Pattern barePattern = Pattern.compile(DEFAULT_BARE_PATTERN);
     /** 预编译 JSON 键值匹配，支持 task_id / taskId / workOrderId / work_order_id / orderNo。 */
     private static final Pattern KEYED = Pattern.compile(
@@ -50,18 +56,29 @@ public final class TaskIdResolver {
         if (alert == null) {
             return Optional.empty();
         }
-        String firstDetail = alert.timeline != null && !alert.timeline.isEmpty()
-                ? nonNull(alert.timeline.get(0).text()) : "";
         for (String candidate : List.of(
                 nonNull(alert.dedupKey),
                 nonNull(alert.title),
-                nonNull(alert.ruleId),
-                firstDetail,
-                nonNull(alert.target))) {
+                nonNull(alert.ruleId))) {
             Optional<String> hit = parse(candidate);
             if (hit.isPresent()) {
                 return hit;
             }
+        }
+        if (alert.timeline != null) {
+            for (TimelineEvent event : alert.timeline) {
+                if (event == null) {
+                    continue;
+                }
+                Optional<String> hit = parse(nonNull(event.text()));
+                if (hit.isPresent()) {
+                    return hit;
+                }
+            }
+        }
+        Optional<String> fromTarget = parse(nonNull(alert.target));
+        if (fromTarget.isPresent()) {
+            return fromTarget;
         }
         if (alert.linkage != null) {
             for (LinkageStep step : alert.linkage) {

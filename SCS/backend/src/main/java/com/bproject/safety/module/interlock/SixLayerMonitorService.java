@@ -443,7 +443,7 @@ public class SixLayerMonitorService {
                                     new AlertEvidence.MetricItem("节点编号", current.nodeCode(), "ok"),
                                     new AlertEvidence.MetricItem("最近上报", current.lastReportAt() == null ? "无" : current.lastReportAt(), "ok")
                             ), reason),
-                            "联锁节点" + current.nodeCode() + "状态异常：" + SixLayerInterlock.label(effectiveState),
+                            "联锁节点 " + current.nodeCode() + " 状态异常：" + SixLayerInterlock.label(effectiveState),
                             reason + "（仅记录与告警，不下发停机或复位指令）");
                     ScopeTriple entryScope = timeoutTriggered ? parseScopeKey(scopeKey) : null;
                     var created = entryScope != null
@@ -703,7 +703,9 @@ public class SixLayerMonitorService {
             return;
         }
         ScopeTriple entryScope = parseScopeKey(scopeKey);
-        String taskId = com.bproject.safety.module.alert.model.TaskIdResolver.parse(detail).orElse(null);
+        String taskId = com.bproject.safety.module.alert.model.TaskIdResolver.parse(detail)
+                .or(() -> com.bproject.safety.module.alert.model.TaskIdResolver.parse(e.nodeCode()))
+                .orElse(null);
         String sysSeverity = com.bproject.safety.module.platform.AlertLevelCompat.toSysLevel(riskCode);
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("layerCode", e.layerCode());
