@@ -96,9 +96,15 @@ export function numberBoundsForConfig(item: Pick<SysConfigItem, 'key'>): NumberB
   return { min: 0, max: 1000000, precision: 0, step: 1 }
 }
 
+/** 子系统专属可选附加提示词（如 ehms.ai.systemPrompt）允许留空，代表无额外指引。 */
+export function isOptionalEmptyConfig(item: Pick<SysConfigItem, 'key' | 'type'>): boolean {
+  const key = (item.key || '').trim().toLowerCase()
+  return item.type === ('textarea' as ConfigType) && (key === 'ehms.ai.systemprompt' || key.endsWith('.ai.systemprompt'))
+}
+
 /** 保存前客户端预校验，提前拦截明显非法值减少半保存。 */
 export function validateConfigDraftValue(item: SysConfigItem, value: string): string | null {
-  if (value === null || value === undefined || String(value).trim() === '') {
+  if (value === null || value === undefined || (String(value).trim() === '' && !isOptionalEmptyConfig(item))) {
     return `「${item.label}」的值不能为空`
   }
   if (item.type === 'number') {
@@ -151,7 +157,8 @@ export const PRESET_TEMPLATES_BY_TAB: Record<string, ConfigPresetTemplate[]> = {
     { key: 'psms.plan.defaultDispatchMode', label: '工艺任务默认派发模式', group: '工艺参数(PSMS)', type: 'select', value: 'AUTO_SPLIT', options: ['AUTO_SPLIT', 'MANUAL_CONFIRM'], remark: '默认工序分解派发方式（供 PSMS 后端按需拉取）' },
   ],
   EHMS: [
-    { key: 'ehms.monitor.offlineThresholdSec', label: '设备离线判定超时时间', group: '设备参数(EHMS)', type: 'number', value: '45', unit: '秒', remark: '设备状态超过该时长未上报判定为离线' },
+    { key: 'ehms.monitor.offlineThresholdSec', label: '设备离线判定超时时间', group: '设备参数(EHMS)', type: 'number', value: '45', unit: '秒', remark: '设备心跳/最后上报状态时间戳超时阈值（仅作在线状态展示参考，不覆盖测点质量或停机判据）' },
+    { key: 'ehms.ai.systemPrompt', label: 'EHMS 专属 AI 辅助分析提示词（可选附加指引）', group: '设备参数(EHMS)', type: 'textarea', value: '', remark: '0~4000字，默认空（无额外指引）；不反向覆盖EHMS输出约束、证据要求与人工复核规则' },
   ],
   DTS: [
     { key: 'dts.realtime.pollIntervalMs', label: 'DTS只读数据轮询间隔', group: '孪生参数(DTS)', type: 'number', value: '5000', unit: '毫秒', remark: '现场局域网默认 5000ms（≤2s 刷新需上游≤1s 推送前提）' },

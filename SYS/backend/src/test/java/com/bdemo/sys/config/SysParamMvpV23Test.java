@@ -501,4 +501,40 @@ class SysParamMvpV23Test {
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("5~300");
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ehmsOptionalSystemPromptAllowsEmptyAndEnforces4000Limit() {
+        InMemoryHolder store = new InMemoryHolder();
+        ConfigService service = buildService(store);
+
+        // 1) 创建默认空字符串（无额外指引）允许通过
+        var createReq = new ConfigService.CreateConfigRequest(
+                "ehms.ai.systemPrompt", "EHMS 专属 AI 提示词", "设备参数(EHMS)", "textarea", "",
+                null, null, "可选附加指引", "GLOBAL", null, null, null);
+        SysConfigItem created = service.createConfig(createReq);
+        assertThat(created.getValue()).isEqualTo("");
+
+        // 2) EHMS 业务专口可见且返回空串，WMS 专口不可见
+        Map<String, String> ehmsVals = (Map<String, String>) service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "EHMS").get("values");
+        assertThat(ehmsVals).containsEntry("ehms.ai.systemPrompt", "");
+        Map<String, String> wmsVals = (Map<String, String>) service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "WMS").get("values");
+        assertThat(wmsVals).doesNotContainKey("ehms.ai.systemPrompt");
+
+        // 3) 可设为非空文本，再清空回 ""；超 4000 字必须拒绝
+        assertThat(service.updateItemValueById(created.getId(), "仅围绕轴承振动与温升趋势补充说明").getValue())
+                .isEqualTo("仅围绕轴承振动与温升趋势补充说明");
+        assertThat(service.updateItemValueById(created.getId(), "").getValue()).isEqualTo("");
+        assertThatThrownBy(() -> service.updateItemValueById(created.getId(), "字".repeat(4001)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("4000");
+
+        // 4) 共用 ai.llm.systemPrompt 仍不允许置空
+        var sharedEmpty = new ConfigService.CreateConfigRequest(
+                "ai.llm.systemPrompt", "共用提示词", "大模型参数(AI)", "textarea", "",
+                null, null, null, "GLOBAL", null, null, null);
+        assertThatThrownBy(() -> service.createConfig(sharedEmpty))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("不能为空");
+    }
 }

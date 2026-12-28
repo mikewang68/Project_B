@@ -115,7 +115,7 @@ public class ConfigService {
             if (!keyVisibleToSubsystem(key, upper)) continue;
             if (key.startsWith("security.") || key.startsWith("session.")) continue;
             filtered.add(item);
-            values.put(key, item.getValue());
+            values.put(key, item.getValue() == null ? "" : item.getValue());
             if (item.getUpdatedAt() != null) {
                 long ts = item.getUpdatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
                 if (ts > maxVersion) maxVersion = ts;
@@ -161,7 +161,7 @@ public class ConfigService {
         List<SysConfigItem> items = listEffective(projectId, regionId, subsystemCode);
         Map<String, String> values = new LinkedHashMap<>();
         for (SysConfigItem item : items) {
-            values.put(item.getKey(), item.getValue());
+            values.put(item.getKey(), item.getValue() == null ? "" : item.getValue());
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("projectId", cleanId(projectId));
@@ -445,7 +445,8 @@ public class ConfigService {
                 throw BizException.forbidden("配置项只读，不可修改：" + e.getKey());
             }
             String newValue = e.getValue() == null ? "" : e.getValue();
-            if (!newValue.equals(item.getValue())) {
+            String oldValue = item.getValue() == null ? "" : item.getValue();
+            if (!newValue.equals(oldValue)) {
                 validateConfigValue(item, newValue);
                 pendingChanges.put(e.getKey(), newValue);
             }
@@ -550,9 +551,17 @@ public class ConfigService {
         }
     }
 
+    /** 业务子系统专属可选附加提示词（如 ehms.ai.systemPrompt）允许留空（默认无额外指引），仍严格受 4000 字长度与禁明文密钥约束。 */
+    private static boolean allowsEmptyValue(SysConfigItem item) {
+        if (item == null || item.getKey() == null) return false;
+        String type = item.getType() == null ? "string" : item.getType().trim().toLowerCase(Locale.ROOT);
+        String key = item.getKey().trim().toLowerCase(Locale.ROOT);
+        return "textarea".equals(type) && ("ehms.ai.systemprompt".equals(key) || key.endsWith(".ai.systemprompt"));
+    }
+
     private void validateConfigValue(SysConfigItem item, String value) {
         String key = item.getKey();
-        if (value == null || value.isBlank()) {
+        if (value == null || (value.isBlank() && !allowsEmptyValue(item))) {
             throw BizException.badRequest("配置项不能为空：" + key);
         }
         rejectPlainSecretKey(key);
