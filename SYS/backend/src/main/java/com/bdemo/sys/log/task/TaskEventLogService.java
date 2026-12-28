@@ -380,6 +380,48 @@ public class TaskEventLogService {
         return out;
     }
 
+    /** 按多维条件查询任务及无作业审计明细（支持 tasklessOnly=true 检索 task_id IS NULL 的独立维保/告警事件）。 */
+    public List<Map<String, Object>> queryEvents(
+            String projectId, String regionId, String subsystemCode,
+            String taskId, String objectId, String deviceCode,
+            String actionType, boolean tasklessOnly, int limit) {
+        if (db == null) return List.of();
+        int lim = Math.max(1, Math.min(limit, 200));
+        ScopeFilter sf = buildReadScopeFilter(projectId, regionId, subsystemCode);
+        StringBuilder sql = new StringBuilder("SELECT " + SELECT_COLS + " FROM " + table() + " WHERE 1=1 " + sf.whereSql);
+        List<Object> args = new ArrayList<>(sf.args);
+        if (tasklessOnly) {
+            sql.append(" AND task_id IS NULL");
+        } else if (taskId != null && !taskId.isBlank()) {
+            String tid = normalizeNullable(taskId, 128);
+            if (tid != null) {
+                if (!tid.matches("^[A-Za-z0-9_.:\\-]{1,128}$")) throw BizException.badRequest("taskId 格式无效");
+                sql.append(" AND task_id = ?");
+                args.add(tid);
+            }
+        }
+        String oid = normalizeNullable(objectId, 128);
+        if (oid != null) {
+            sql.append(" AND object_id = ?");
+            args.add(oid);
+        }
+        String dev = normalizeNullable(deviceCode, 64);
+        if (dev != null) {
+            sql.append(" AND device_code = ?");
+            args.add(dev);
+        }
+        String at = normalizeNullable(actionType, 32);
+        if (at != null) {
+            String atUpper = at.toUpperCase(Locale.ROOT);
+            if (!VALID_ACTION_TYPES.contains(atUpper)) throw BizException.badRequest("不支持的 actionType：" + at);
+            sql.append(" AND action_type = ?");
+            args.add(atUpper);
+        }
+        sql.append(" ORDER BY event_time DESC, received_at DESC, id DESC LIMIT ?");
+        args.add(lim);
+        return db.query(sql.toString(), this::mapRow, args.toArray());
+    }
+
     private static final class ScopeFilter {
         final String whereSql;
         final List<Object> args;
@@ -544,6 +586,7 @@ public class TaskEventLogService {
         int dur = rs.getInt("duration_ms");
         m.put("durationMs", rs.wasNull() ? null : dur);
         m.put("sourceKind", rs.getString("source_kind"));
+        m.put("prevHash", rs.getString("prev_hash"));
         m.put("recordHash", rs.getString("record_hash"));
         String pj = rs.getString("params_json");
         if (pj != null && !pj.isBlank()) {

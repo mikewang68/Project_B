@@ -163,6 +163,9 @@ class TaskEventLogServiceTest {
             for (Map<String, Object> r : rows) {
                 boolean ok = true;
                 int idx = 0;
+                if (sql.contains("task_id IS NULL")) {
+                    ok = ok && (r.get("task_id") == null);
+                }
                 if (sql.contains("task_id = ?") || sql.contains("task_id=?")) {
                     ok = ok && eq(str(a.get(idx)), r.get("task_id"));
                     idx++;
@@ -179,12 +182,16 @@ class TaskEventLogServiceTest {
                     ok = ok && eq(str(a.get(idx)), r.get("subsystem_code"));
                     idx++;
                 }
-                if (sql.contains("action_type = ?") || sql.contains("action_type=?")) {
-                    ok = ok && eq(str(a.get(idx)), r.get("action_type"));
+                if (sql.contains("object_id = ?") || sql.contains("object_id=?")) {
+                    ok = ok && eq(str(a.get(idx)), r.get("object_id"));
                     idx++;
                 }
                 if (sql.contains("device_code = ?") || sql.contains("device_code=?")) {
                     ok = ok && eq(str(a.get(idx)), r.get("device_code"));
+                    idx++;
+                }
+                if (sql.contains("action_type = ?") || sql.contains("action_type=?")) {
+                    ok = ok && eq(str(a.get(idx)), r.get("action_type"));
                     idx++;
                 }
                 if (sql.contains("client_event_id=?") || sql.contains("client_event_id = ?")) {
@@ -543,5 +550,17 @@ class TaskEventLogServiceTest {
         Map<String, Object> r2 = service.ingestBatch(batch, "EHMS");
         assertThat(r2.get("inserted")).isEqualTo(0);
         assertThat(r2.get("duplicated")).isEqualTo(2);
+
+        // 无作业审计明细只读查询：支持 tasklessOnly=true 及按 objectId/deviceCode 精确检出，返回 prevHash/recordHash
+        List<Map<String, Object>> tasklessAll = service.queryEvents(
+                "PROJECT_B", "SHEN_TIE", "EHMS", null, null, "CAT-B01-01", null, true, 20);
+        assertThat(tasklessAll).hasSize(2);
+        assertThat(tasklessAll.get(0).get("taskId")).isNull();
+        assertThat(tasklessAll.get(0).get("prevHash")).isNotNull();
+
+        List<Map<String, Object>> byObj = service.queryEvents(
+                "PROJECT_B", "SHEN_TIE", "EHMS", null, "WO-20261228-001", null, "BIZ_STEP", true, 20);
+        assertThat(byObj).hasSize(1);
+        assertThat(byObj.get(0).get("actionCode")).isEqualTo("MAINTENANCE_ORDER_CREATED");
     }
 }

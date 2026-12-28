@@ -53,6 +53,8 @@ class TaskEventLogSecurityChainTest {
             when(mock.ingestBatch(any(), any(), any())).thenReturn(Map.of("inserted", 1, "duplicated", 0));
             when(mock.queryTimeline(eq("TL-GY000001"), any(), any(), any())).thenReturn(List.of(Map.of("taskId", "TL-GY000001", "stepSeq", 1)));
             when(mock.queryTasks(any(), any(), any(), any(), anyInt())).thenReturn(List.of(Map.of("taskId", "TL-GY000001", "stepCount", 1)));
+            when(mock.queryEvents(any(), any(), any(), any(), any(), any(), any(), anyBoolean(), anyInt()))
+                    .thenReturn(List.of(Map.of("clientEventId", "ehms-wo-1", "objectId", "WO-001", "actionCode", "MAINTENANCE_ORDER_CREATED")));
             return mock;
         }
 
@@ -115,5 +117,19 @@ class TaskEventLogSecurityChainTest {
                 .header("X-SSO-Service-Token", TOKEN).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, rOkGet.statusCode(), rOkGet.body());
         assertTrue(rOkGet.body().contains("TL-GY000001"), rOkGet.body());
+
+        // 6. 无作业审计明细查询口 /logs/task-events/events：匿名 401、错令牌 403、合法服务令牌 200
+        var rEvAnon = http.send(HttpRequest.newBuilder(URI.create(base + "/logs/task-events/events?tasklessOnly=true")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, rEvAnon.statusCode(), rEvAnon.body());
+
+        var rEvBad = http.send(HttpRequest.newBuilder(URI.create(base + "/logs/task-events/events?tasklessOnly=true"))
+                .header("X-SSO-Service-Token", "wrong-token").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, rEvBad.statusCode(), rEvBad.body());
+
+        var rEvOk = http.send(HttpRequest.newBuilder(URI.create(base + "/logs/task-events/events?tasklessOnly=true&objectId=WO-001"))
+                .header("X-SSO-Service-Token", TOKEN).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, rEvOk.statusCode(), rEvOk.body());
+        assertTrue(rEvOk.body().contains("MAINTENANCE_ORDER_CREATED"), rEvOk.body());
     }
 }
