@@ -57,7 +57,7 @@ public class SecurityConfig implements WebMvcConfigurer {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/error", "/actuator/health").permitAll()
-                        .requestMatchers("/auth/sso/exchange","/auth/sso/revoke","/auth/sso/password-login","/configs/security-policy","/configs/effective","/configs/business-params").permitAll()
+                        .requestMatchers("/auth/sso/exchange","/auth/sso/revoke","/auth/sso/password-login","/configs/security-policy","/configs/effective","/configs/business-params","/internal/ai-runtime").permitAll()
                         // 任务日志端点在 Security 层放行，由 TaskEventLogController 内部严格区分机器令牌或登录会话权限并执行范围过滤
                         .requestMatchers("/logs/task-events", "/logs/task-events/**").permitAll()
                         .anyRequest().authenticated())

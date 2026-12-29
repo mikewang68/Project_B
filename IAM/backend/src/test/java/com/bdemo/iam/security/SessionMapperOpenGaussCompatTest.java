@@ -57,4 +57,31 @@ class SessionMapperOpenGaussCompatTest {
     assertTrue(proxy.revokeUserAndReturnIds("u-none").isEmpty());
     assertFalse(updated[0], "must not run UPDATE when no active sessions exist");
   }
+
+  @Test
+  void singleSessionRevokeSelectsLocksThenRevokesOnlyMatchingSession() throws Throwable {
+    final boolean[] updated = {false};
+    SessionMapper proxy = (SessionMapper) java.lang.reflect.Proxy.newProxyInstance(
+        SessionMapper.class.getClassLoader(),
+        new Class<?>[]{SessionMapper.class},
+        (p, method, args) -> {
+          if (method.isDefault()) {
+            return InvocationHandler.invokeDefault(p, method, args);
+          }
+          if ("selectActiveSessionForRevoke".equals(method.getName())) {
+            return "sid-b".equals(args[0]) && "u-1".equals(args[1]) ? List.of("sid-b") : List.of();
+          }
+          if ("revokeSingleSession".equals(method.getName())) {
+            updated[0] = true;
+            return 1;
+          }
+          return null;
+        });
+    assertEquals(List.of("sid-b"), proxy.revokeSessionAndReturnIds("sid-b", "u-1"));
+    assertTrue(updated[0]);
+
+    updated[0] = false;
+    assertTrue(proxy.revokeSessionAndReturnIds("sid-other", "u-1").isEmpty());
+    assertFalse(updated[0], "must not run UPDATE when session does not belong to user or is already revoked");
+  }
 }

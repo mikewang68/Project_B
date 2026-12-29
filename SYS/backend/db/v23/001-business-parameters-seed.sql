@@ -44,14 +44,15 @@ FROM (VALUES
 ('cfg-biz-022-video', 'video.record.preEventSec', '事件前录像回溯窗口', '15', 'number', '视频监控参数(VIDEO)', NULL, '秒', '复用SCS复盘窗口前15秒', 48, 'SYS'),
 ('cfg-biz-023-video', 'video.record.postEventSec', '事件后录像持续窗口', '30', 'number', '视频监控参数(VIDEO)', NULL, '秒', '复用SCS复盘窗口后30秒', 49, 'SYS'),
 ('cfg-biz-024-psms', 'psms.plan.defaultDispatchMode', '工艺任务默认派发模式', 'AUTO_SPLIT', 'select', '工艺参数(PSMS)', '["AUTO_SPLIT","MANUAL_CONFIRM"]', NULL, '默认工序分解派发方式（供 PSMS 后端按需拉取）', 50, 'SYS'),
-('cfg-biz-025-ehms', 'ehms.monitor.offlineThresholdSec', '设备离线判定超时时间', '45', 'number', '设备参数(EHMS)', NULL, '秒', '设备状态超过该时长未上报判定为离线', 51, 'SYS')
+('cfg-biz-025-ehms', 'ehms.monitor.offlineThresholdSec', '设备离线判定超时时间', '45', 'number', '设备参数(EHMS)', NULL, '秒', '设备心跳/最后上报状态时间戳超时阈值（仅作在线状态展示参考，不覆盖测点质量STALE/UNKNOWN判据或推导停机）', 51, 'SYS'),
+('cfg-biz-031-ehms-prompt', 'ehms.ai.systemPrompt', 'EHMS 专属 AI 辅助分析提示词（可选附加指引）', '', 'textarea', '设备参数(EHMS)', NULL, NULL, '0~4000字，默认空（无额外指引）；不反向覆盖EHMS输出约束、证据要求与人工复核规则', 52, 'SYS')
 ) AS v(id, config_key, config_name, config_value, config_type, config_group, options_json, unit, remark, sort_order, owner_app_code)
 WHERE NOT EXISTS (
     SELECT 1 FROM sys.sys_config c
     WHERE c.config_key = v.config_key AND c.scope_kind = 'GLOBAL' AND c.project_id IS NULL AND c.region_id IS NULL
 );
 
--- 自检：查看本次预置业务参数（预期 30 行）
+-- 自检：查看本次预置业务参数（预期 31 行）
 SELECT config_key, config_value, config_type, config_group FROM sys.sys_config
 WHERE config_group IN ('仓储参数(WMS)', '安全参数(SCS)', '工艺参数(PSMS)', '设备参数(EHMS)', '孪生参数(DTS)', '大模型参数(AI)', '视频监控参数(VIDEO)')
 ORDER BY sort_order, config_key;

@@ -32,6 +32,7 @@ interface NavMeta {
   menuPerm?: string
   perm?: string
   platformAdminOnly?: boolean
+  navConfigManager?: boolean
 }
 
 interface NavItem {
@@ -41,6 +42,7 @@ interface NavItem {
   path: string
   perm?: string
   platformOnly?: boolean
+  navConfigManager?: boolean
   order: number
 }
 
@@ -63,6 +65,7 @@ const fallbackNavMenu: NavItem[] = router
       path: router.resolve({ name: record.name }).path,
       perm: meta.menuPerm ?? meta.perm,
       platformOnly: meta.platformAdminOnly === true,
+      navConfigManager: meta.navConfigManager === true,
       order: meta.order ?? Number.MAX_SAFE_INTEGER,
     }
   })
@@ -107,17 +110,22 @@ onMounted(loadDynamicSidebar)
 
 const filteredMenu = computed(() => {
   const registeredPaths = new Set(router.getRoutes().map((r) => r.path))
-  const fallbackAllowed = fallbackNavMenu.filter((item) =>
-    (!item.perm || auth.permCodes.has(item.perm))
-    && (!item.platformOnly || auth.isSuperAdmin)
-    && (!auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)),
-  )
+  const isL1 = !auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)
+  const fallbackAllowed = fallbackNavMenu.filter((item) => {
+    if (item.navConfigManager && auth.canManageNavigation) return true
+    if (item.navConfigManager && item.path === '/system/addresses') return false
+    return (!item.perm || auth.permCodes.has(item.perm))
+      && (!item.platformOnly || auth.isSuperAdmin)
+      && isL1
+  })
+  const navConfigPaths = new Set(['/system/addresses', '/system/navigation-menus'])
   let result: NavItem[]
   if (dbMenuItems.value.length > 0) {
     result = dbMenuItems.value
       .filter((item) => registeredPaths.has(item.path))
-      .filter((item) => !auth.userContext || ['L1_SUPER', 'L1_READONLY'].includes(auth.userContext.adminLevel)
-        || item.path === '/system/scope-management')
+      .filter((item) => isL1
+        || item.path === '/system/scope-management'
+        || (auth.canManageNavigation && navConfigPaths.has(item.path)))
     // 防御性合并：库菜单漏配某已注册页面时（如 V2.2 种子遗漏），从已授权路由元数据补齐，避免侧栏入口凭空消失
     const seenPaths = new Set(result.map((r) => r.path))
     for (const item of fallbackAllowed) {

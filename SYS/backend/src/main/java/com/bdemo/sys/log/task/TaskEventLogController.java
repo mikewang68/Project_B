@@ -88,6 +88,24 @@ public class TaskEventLogController {
         return R.ok(taskEventLogService.queryTasks(projectId, regionId, subsystemCode, keyword, limit));
     }
 
+    /** 只读明细查询（支持 tasklessOnly=true 及按 objectId/deviceCode 检索 taskId=null 的独立维保与告警审计记录）。 */
+    @GetMapping("/events")
+    public R<List<Map<String, Object>>> events(
+            @RequestParam(required = false) String projectId,
+            @RequestParam(required = false) String regionId,
+            @RequestParam(required = false) String subsystemCode,
+            @RequestParam(required = false) String taskId,
+            @RequestParam(required = false) String objectId,
+            @RequestParam(required = false) String deviceCode,
+            @RequestParam(required = false) String actionType,
+            @RequestParam(defaultValue = "false") boolean tasklessOnly,
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestHeader(value = "X-SSO-Service-Token", required = false) String serviceToken) {
+        authorizeReadAccess(serviceToken);
+        return R.ok(taskEventLogService.queryEvents(
+                projectId, regionId, subsystemCode, taskId, objectId, deviceCode, actionType, tasklessOnly, limit));
+    }
+
     @GetMapping("/tasks/{taskId}/timeline")
     public R<List<Map<String, Object>>> timeline(
             @PathVariable String taskId,

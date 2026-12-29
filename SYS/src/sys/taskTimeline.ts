@@ -9,11 +9,26 @@ export function isValidTaskIdInput(raw: string): boolean {
 }
 
 /**
+ * 根据当前访问域名自动识别 DTS 入口源站：
+ * - 公网隧道域名（*.bproject.de5.net）跳 https://dts.bproject.de5.net，避免公网下回跳内网域名；
+ * - 其余内网域名沿用 https://dts.bpoc.internal。
+ */
+export function resolveDefaultDtsOrigin(): string {
+  if (typeof window !== 'undefined' && window.location && window.location.hostname) {
+    const host = window.location.hostname.toLowerCase()
+    if (host === 'bproject.de5.net' || host.endsWith('.bproject.de5.net')) {
+      return 'https://dts.bproject.de5.net'
+    }
+  }
+  return 'https://dts.bpoc.internal'
+}
+
+/**
  * 构建跳转 DTS 三维回放的统一 SSO 免登地址：
- * 走 https://dts.bpoc.internal/sso/start?page=DTS:home&next=/dts/?taskId=...&replay=1&projectId=...
+ * 走 <dtsOrigin>/sso/start?page=DTS:home&next=/dts/?taskId=...&replay=1&projectId=...
  * 遵循 cross_domain_sso.py deep_link_next 安全约束（同源相对路径、禁止 token/ticket/password/session 参数）。
  */
-export function buildDtsReplaySsoUrl(taskId: string, projectId?: string, dtsOrigin = 'https://dts.bpoc.internal'): string {
+export function buildDtsReplaySsoUrl(taskId: string, projectId?: string, dtsOrigin?: string): string {
   const nextParams = new URLSearchParams()
   nextParams.set('taskId', taskId.trim())
   nextParams.set('replay', '1')
@@ -23,7 +38,7 @@ export function buildDtsReplaySsoUrl(taskId: string, projectId?: string, dtsOrig
   const params = new URLSearchParams()
   params.set('page', 'DTS:home')
   params.set('next', next)
-  const origin = (dtsOrigin || 'https://dts.bpoc.internal').replace(/\/+$/, '')
+  const origin = (dtsOrigin || resolveDefaultDtsOrigin()).replace(/\/+$/, '')
   return `${origin}/sso/start?${params.toString()}`
 }
 

@@ -32,7 +32,7 @@ const routes: RouteRecordRaw[] = [
         path: 'system/addresses',
         name: 'system-addresses',
         component: () => import('@/views/system/NavigationAddressView.vue'),
-        meta: { title: '系统访问地址', nav: true, icon: 'Link', order: 10, menuPerm: 'iam:menu:tree:view', platformAdminOnly: true },
+        meta: { title: '系统访问地址', nav: true, icon: 'Link', order: 10, menuPerm: 'iam:menu:tree:view', navConfigManager: true },
       },
       {
         path: 'system/users',
@@ -56,7 +56,7 @@ const routes: RouteRecordRaw[] = [
         path: 'system/navigation-menus',
         name: 'system-navigation-menus',
         component: () => import('@/views/system/NavigationMenuAdminView.vue'),
-        meta: { title: '导航菜单维护', nav: true, icon: 'Operation', order: 50, perm: 'iam:menu:tree:view' },
+        meta: { title: '导航菜单维护', nav: true, icon: 'Operation', order: 50, perm: 'iam:menu:tree:view', navConfigManager: true },
       },
       {
         path: 'system/health',
@@ -121,7 +121,14 @@ router.beforeEach(async (to, _from, next) => {
     next('/403')
     return
   }
-  if ((to.meta.platformAdminOnly && !auth.isSuperAdmin) || (to.meta.perm && !auth.permCodes.has(to.meta.perm as string))) {
+  if (to.meta.navConfigManager) {
+    const canEnter = auth.canManageNavigation
+      || (!!to.meta.perm && auth.permCodes.has(to.meta.perm as string))
+    if (!canEnter) {
+      next('/403')
+      return
+    }
+  } else if ((to.meta.platformAdminOnly && !auth.isSuperAdmin) || (to.meta.perm && !auth.permCodes.has(to.meta.perm as string))) {
     next('/403')
     return
   }

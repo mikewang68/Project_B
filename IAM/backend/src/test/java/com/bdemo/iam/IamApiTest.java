@@ -118,6 +118,15 @@ class IamApiTest {
       ids.forEach(activeSessions::remove);
       return ids;
     });
+    org.mockito.Mockito.when(sessions.revokeSessionAndReturnIds(anyString(), anyString())).thenAnswer(call -> {
+      String sid = call.getArgument(0);
+      String uid = call.getArgument(1);
+      if (java.util.Objects.equals(activeSessions.get(sid), uid)) {
+        activeSessions.remove(sid);
+        return java.util.List.of(sid);
+      }
+      return java.util.List.of();
+    });
 
     when(db.queryForList(anyString(), anyString())).thenReturn(List.of());
     when(identities.status(anyString())).thenReturn(Map.of("state", "NOT_PROVISIONED"));
@@ -402,6 +411,19 @@ class IamApiTest {
     mockMvc
         .perform(get("/auth/me").header("Authorization", "Bearer " + fresh))
         .andExpect(status().isOk());
+  }
+
+  @Test
+  void concurrentMultiDeviceLogoutOnlyRevokesCurrentSessionWhenSingleSessionDisabled() throws Exception {
+    String deviceB = login("admin", "Admin@123");
+    org.junit.jupiter.api.Assertions.assertNotEquals(adminToken, deviceB);
+    // Both devices are simultaneously active
+    mockMvc.perform(get("/auth/me").header("Authorization", "Bearer " + adminToken)).andExpect(status().isOk());
+    mockMvc.perform(get("/auth/me").header("Authorization", "Bearer " + deviceB)).andExpect(status().isOk());
+    // Device B logs out: B is immediately revoked, A remains active
+    mockMvc.perform(post("/auth/logout").header("Authorization", "Bearer " + deviceB)).andExpect(status().isOk());
+    mockMvc.perform(get("/auth/me").header("Authorization", "Bearer " + deviceB)).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/auth/me").header("Authorization", "Bearer " + adminToken)).andExpect(status().isOk());
   }
 
   @Test

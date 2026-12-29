@@ -101,7 +101,8 @@ class TaskEventLogServiceTest {
                         if (n.startsWith("set")) {
                             int idx = ((Integer) a[0]) - 1;
                             while (args.size() <= idx) args.add(null);
-                            Object val = ("setTimestamp".equals(n)) ? a[1] : (a.length >= 2 ? a[1] : null);
+                            Object val = "setNull".equals(n) ? null
+                                    : ("setTimestamp".equals(n) ? a[1] : (a.length >= 2 ? a[1] : null));
                             args.set(idx, val);
                             return null;
                         }
@@ -162,6 +163,9 @@ class TaskEventLogServiceTest {
             for (Map<String, Object> r : rows) {
                 boolean ok = true;
                 int idx = 0;
+                if (sql.contains("task_id IS NULL")) {
+                    ok = ok && (r.get("task_id") == null);
+                }
                 if (sql.contains("task_id = ?") || sql.contains("task_id=?")) {
                     ok = ok && eq(str(a.get(idx)), r.get("task_id"));
                     idx++;
@@ -178,12 +182,16 @@ class TaskEventLogServiceTest {
                     ok = ok && eq(str(a.get(idx)), r.get("subsystem_code"));
                     idx++;
                 }
-                if (sql.contains("action_type = ?") || sql.contains("action_type=?")) {
-                    ok = ok && eq(str(a.get(idx)), r.get("action_type"));
+                if (sql.contains("object_id = ?") || sql.contains("object_id=?")) {
+                    ok = ok && eq(str(a.get(idx)), r.get("object_id"));
                     idx++;
                 }
                 if (sql.contains("device_code = ?") || sql.contains("device_code=?")) {
                     ok = ok && eq(str(a.get(idx)), r.get("device_code"));
+                    idx++;
+                }
+                if (sql.contains("action_type = ?") || sql.contains("action_type=?")) {
+                    ok = ok && eq(str(a.get(idx)), r.get("action_type"));
                     idx++;
                 }
                 if (sql.contains("client_event_id=?") || sql.contains("client_event_id = ?")) {
@@ -484,5 +492,75 @@ class TaskEventLogServiceTest {
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
+    }
+
+    @Test
+    void ehmsStandaloneMaintenanceAndExceptionEventsAcceptNullTaskIdAndDeduplicate() {
+        InMemTable store = new InMemTable();
+        TaskEventLogService service = newService(store);
+
+        TaskEventItemRequest maint = new TaskEventItemRequest();
+        maint.setClientEventId("ehms-maint-001");
+        maint.setTaskId(null);
+        maint.setEventTime("2026-12-28T21:10:00.000+08:00");
+        maint.setActorUserId("u-ehms-op");
+        maint.setUsername("ehms_engineer");
+        maint.setRoleCode("EHMS_ENGINEER");
+        maint.setProjectId("PROJECT_B");
+        maint.setRegionId("SHEN_TIE");
+        maint.setSubsystemCode("EHMS");
+        maint.setActionType("BIZ_STEP");
+        maint.setActionCode("MAINTENANCE_ORDER_CREATED");
+        maint.setObjectType("WORK_ORDER");
+        maint.setObjectId("WO-20261228-001");
+        maint.setDeviceCode("CAT-B01-01");
+        maint.setOutcomeSummary("创建独立预防性维保工单（无作业号）");
+
+        TaskEventItemRequest alarmAck = new TaskEventItemRequest();
+        alarmAck.setClientEventId("ehms-exc-001");
+        alarmAck.setTaskId(null);
+        alarmAck.setEventTime("2026-12-28T21:12:00.000+08:00");
+        alarmAck.setActorUserId("u-ehms-op");
+        alarmAck.setUsername("ehms_engineer");
+        alarmAck.setRoleCode("EHMS_ENGINEER");
+        alarmAck.setProjectId("PROJECT_B");
+        alarmAck.setRegionId("SHEN_TIE");
+        alarmAck.setSubsystemCode("EHMS");
+        alarmAck.setActionType("EXCEPTION");
+        alarmAck.setActionCode("ALARM_ACKNOWLEDGED");
+        alarmAck.setObjectType("ALARM");
+        alarmAck.setObjectId("ALM-20261228-009");
+        alarmAck.setDeviceCode("CAT-B01-01");
+        alarmAck.setStatusCode("EXCEPTION");
+        alarmAck.setOutcomeSummary("确认无关联作业的健康告警");
+
+        TaskEventBatchRequest batch = new TaskEventBatchRequest();
+        batch.setEvents(List.of(maint, alarmAck));
+        Map<String, Object> r1 = service.ingestBatch(batch, "EHMS");
+        assertThat(r1.get("inserted")).isEqualTo(2);
+        assertThat(r1.get("duplicated")).isEqualTo(0);
+        assertThat(store.rows).hasSize(2);
+        assertThat(store.rows.get(0).get("task_id")).isNull();
+        assertThat(store.rows.get(0).get("object_id")).isEqualTo("WO-20261228-001");
+        assertThat(store.rows.get(1).get("task_id")).isNull();
+        assertThat(store.rows.get(1).get("action_type")).isEqualTo("EXCEPTION");
+        assertThat(store.rows.get(1).get("prev_hash")).isEqualTo(store.rows.get(0).get("record_hash"));
+
+        // 重放同 clientEventId 幂等去重
+        Map<String, Object> r2 = service.ingestBatch(batch, "EHMS");
+        assertThat(r2.get("inserted")).isEqualTo(0);
+        assertThat(r2.get("duplicated")).isEqualTo(2);
+
+        // 无作业审计明细只读查询：支持 tasklessOnly=true 及按 objectId/deviceCode 精确检出，返回 prevHash/recordHash
+        List<Map<String, Object>> tasklessAll = service.queryEvents(
+                "PROJECT_B", "SHEN_TIE", "EHMS", null, null, "CAT-B01-01", null, true, 20);
+        assertThat(tasklessAll).hasSize(2);
+        assertThat(tasklessAll.get(0).get("taskId")).isNull();
+        assertThat(tasklessAll.get(0).get("prevHash")).isNotNull();
+
+        List<Map<String, Object>> byObj = service.queryEvents(
+                "PROJECT_B", "SHEN_TIE", "EHMS", null, "WO-20261228-001", null, "BIZ_STEP", true, 20);
+        assertThat(byObj).hasSize(1);
+        assertThat(byObj.get(0).get("actionCode")).isEqualTo("MAINTENANCE_ORDER_CREATED");
     }
 }

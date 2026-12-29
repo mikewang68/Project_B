@@ -7,7 +7,6 @@ import com.bdemo.iam.navigation.service.NavigationMenuWriteService;
 import com.bdemo.iam.scope.ScopeProvisioning;
 import com.bdemo.iam.security.JwtAuthFilter;
 import com.bdemo.iam.security.LoginUser;
-import com.bdemo.iam.security.RequirePerm;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,7 +37,6 @@ public class NavigationMenuAdminController {
 
   @PostMapping
   @Transactional
-  @RequirePerm("iam:menu:sync:execute")
   public R<Void> create(@RequestBody NavigationMenuWriteService.Create input, HttpServletRequest http) {
     writes.create(input);
     LoginUser me = JwtAuthFilter.currentUser();
@@ -49,13 +47,18 @@ public class NavigationMenuAdminController {
   }
 
   @GetMapping
-  @RequirePerm("iam:menu:tree:view")
   public R<List<Map<String, Object>>> list(@RequestParam(required = false) String appCode) {
+    LoginUser me = writes.requireReader();
+    Set<String> allowedApps = writes.readableApps(me);
+    String requestedApp = (appCode != null && !appCode.isBlank()) ? appCode.trim().toUpperCase(Locale.ROOT) : null;
+    if (allowedApps != null && requestedApp != null && !allowedApps.contains(requestedApp)) {
+      throw new BizException(403, 40301, "无权查看其他系统的导航菜单：" + requestedApp);
+    }
     String where = " WHERE valid = 1";
     Object[] args = new Object[0];
-    if (appCode != null && !appCode.isBlank()) {
+    if (requestedApp != null) {
       where += " AND navigation_app_code = ?";
-      args = new Object[] {appCode.trim().toUpperCase(Locale.ROOT)};
+      args = new Object[] {requestedApp};
     }
     List<Map<String, Object>> rows = db.queryForList(
         "SELECT stable_menu_key AS \"stableMenuKey\", navigation_app_code AS \"appCode\","
@@ -70,6 +73,11 @@ public class NavigationMenuAdminController {
             + " FROM iam.iam_navigation_menu" + where
             + " ORDER BY navigation_app_code, normalized_level, sibling_sort_order, stable_menu_key",
         args);
+    if (allowedApps != null) {
+      rows = rows.stream()
+          .filter(r -> allowedApps.contains(Objects.toString(r.get("appCode"), "").toUpperCase(Locale.ROOT)))
+          .toList();
+    }
     // 附带已启用的菜单动作列表（容忍 V1 测试库无 iam_menu_operation 表）
     Map<String, List<String>> actionsByMenu = new HashMap<>();
     try {
@@ -89,7 +97,6 @@ public class NavigationMenuAdminController {
 
   @PutMapping("/{stableMenuKey}")
   @Transactional
-  @RequirePerm("iam:menu:sync:execute")
   public R<Map<String, Object>> update(@PathVariable String stableMenuKey,
                                        @RequestBody MenuUpdateRequest req,
                                        HttpServletRequest http) {
@@ -137,6 +144,7 @@ public class NavigationMenuAdminController {
     operationLogger.record(actor, me == null ? null : me.getUserId(), "operation", "menu", "edit",
         stableMenuKey, "修改导航菜单：" + stableMenuKey, "PUT",
         "/navigation/menus/" + stableMenuKey, http.getRemoteAddr(), "success");
+    if (provisioning != null) provisioning.syncAllBindings();
     return R.ok(db.queryForMap(
         "SELECT stable_menu_key AS \"stableMenuKey\", navigation_app_code AS \"appCode\","
             + " parent_stable_menu_key AS \"parentStableMenuKey\", normalized_level AS \"normalizedLevel\","
@@ -153,7 +161,6 @@ public class NavigationMenuAdminController {
 
   @PutMapping("/{stableMenuKey}/reorder")
   @Transactional
-  @RequirePerm("iam:menu:sync:execute")
   public R<Void> reorder(@PathVariable String stableMenuKey,
                          @RequestBody ReorderRequest req,
                          HttpServletRequest http) {
@@ -167,7 +174,6 @@ public class NavigationMenuAdminController {
 
   @DeleteMapping("/{stableMenuKey}")
   @Transactional
-  @RequirePerm("iam:menu:sync:execute")
   public R<Void> archive(@PathVariable String stableMenuKey, HttpServletRequest http) {
     writes.archive(stableMenuKey);
     if (provisioning != null) provisioning.syncAllBindings();
@@ -180,7 +186,6 @@ public class NavigationMenuAdminController {
 
   @PostMapping("/{stableMenuKey}/actions/batch")
   @Transactional
-  @RequirePerm("iam:menu:sync:execute")
   public R<List<String>> batchActions(@PathVariable String stableMenuKey,
                                       @RequestBody BatchActionsRequest req,
                                       HttpServletRequest http) {

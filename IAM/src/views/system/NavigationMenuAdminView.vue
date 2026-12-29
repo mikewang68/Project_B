@@ -89,7 +89,7 @@ const treeRows = computed<NavigationMenuRow[]>(() => {
   return roots
 })
 
-const canEdit = computed(() => auth.isSuperAdmin || auth.permCodes.has('iam:menu:sync:execute'))
+const canEdit = computed(() => auth.canManageNavigation || auth.permCodes.has('iam:menu:sync:execute'))
 const parents = computed(() =>
   rows.value.filter(r =>
     r.appCode === form.appCode
@@ -113,6 +113,10 @@ async function load() {
   loading.value = true
   try {
     rows.value = await iamApi.navigationMenus()
+    const codes = [...new Set(rows.value.map(r => r.appCode))].sort()
+    if (codes.length === 1 && !appFilter.value) {
+      appFilter.value = codes[0]
+    }
     if (auth.canManageScope) {
       try {
         const ov = await scopeApi.overview()
@@ -328,10 +332,10 @@ const availableOperationCodes = computed(() => {
               <el-option v-for="code in appCodes" :key="code" :label="code" :value="code" />
             </el-select>
             <el-switch v-model="treeMode" active-text="树形" inactive-text="平铺" size="small" />
-            <el-button size="small" @click="router.push('/system/addresses')">访问地址</el-button>
+            <el-button v-if="auth.canManageNavigation" size="small" @click="router.push('/system/addresses')">访问地址</el-button>
             <el-button v-if="auth.canManageScope" size="small" @click="router.push('/system/scope-management')">项目与子系统登记</el-button>
             <el-button size="small" :loading="loading" @click="load">刷新</el-button>
-            <el-button v-if="auth.isSuperAdmin" size="small" type="primary" @click="openCreate()">新增菜单</el-button>
+            <el-button v-if="canEdit" size="small" type="primary" @click="openCreate()">新增菜单</el-button>
           </div>
         </div>
       </template>

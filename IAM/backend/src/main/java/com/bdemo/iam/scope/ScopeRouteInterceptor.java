@@ -26,6 +26,9 @@ public class ScopeRouteInterceptor implements HandlerInterceptor {
     if(context.scopeMode()==ScopeSql.Mode.DENY)throw BizException.forbidden("当前项目、区域或系统授权已失效");
     if((path.equals("/navigation/tree")||path.startsWith("/directory/"))&&request.getMethod().equals("GET"))return true;
     if(path.equals("/auth/sso/ticket"))return true;
+    if(ScopeManagementAccess.navigationConfigAllowed(context)
+        &&(path.equals("/navigation/addresses")||path.startsWith("/navigation/addresses/")
+            ||path.equals("/navigation/menus")||path.startsWith("/navigation/menus/")))return true;
     if(Set.of("L1_SUPER","L1_READONLY").contains(context.adminLevel()))return true;
     throw BizException.forbidden("请使用当前范围的人员与岗位管理入口");
   }

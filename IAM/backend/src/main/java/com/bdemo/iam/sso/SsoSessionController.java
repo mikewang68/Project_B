@@ -70,7 +70,7 @@ public class SsoSessionController {
     catch(SsoTicketService.SsoTicketException inactive){return R.ok(Map.of("active",false));}
     var user=users.load(request.subject());
     if(user==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
-    var revoked=auth.logout(user,http.getRemoteAddr());
+    var revoked=auth.logout(user,request.sessionId(),http.getRemoteAddr());
     return R.ok(logout.logoutAll(user,request.sessionId(),revoked,http).toBody());
   }
 }
