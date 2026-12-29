@@ -104,9 +104,9 @@ export interface BackendOpsDevice {
   category: string
   area: string
   edgeNodeId: string
-  status: 'online' | 'offline' | 'fault'
+  status: 'online' | 'degraded' | 'offline' | 'fault'
   lastSeen?: string
-  latencyMs?: number
+  latencyMs?: number | null
   health?: number
   issue?: string | null
 }
@@ -115,9 +115,9 @@ export interface BackendOpsInterface {
   id: string
   name: string
   type: string
-  status: 'normal' | 'degraded' | 'fault'
-  latencyMs: number
-  successRate: number
+  status: 'normal' | 'degraded' | 'fault' | 'disabled'
+  latencyMs?: number | null
+  successRate?: number | null
   lastCheck?: string
   message?: string
 }
@@ -161,6 +161,7 @@ export interface OpsOverview {
   clockDriftNodes: number
   apiHealthy: number
   apiDegraded: number
+  apiDisabled?: number
   alertPipelineStatus: string
   realtimeStatus: string
   components: BackendComponentHealth[]

@@ -127,6 +127,31 @@ describe('operations adapter', () => {
     expect(mapped[2]!.errorCount).toBe(1)
   })
 
+  it('maps production live projected devices and disabled interfaces honestly', () => {
+    const liveDevices: BackendOpsDevice[] = [
+      { id: 'CAM-01', name: '1号球机', type: '摄像头', category: '视频感知', area: '龙门吊作业区', edgeNodeId: 'EDGE-01', status: 'degraded', issue: '画面质量降级' },
+      { id: 'CRANE-01', name: '1号龙门吊', type: '防碰撞监视设备', category: '防碰撞监视', area: '龙门吊作业区', edgeNodeId: 'EDGE-01', status: 'online' },
+      { id: 'EDGE-01', name: '边缘节点1', type: '边缘采集节点', category: '边缘监视', area: '龙门吊作业区', edgeNodeId: 'EDGE-01', status: 'online' },
+    ]
+    const cats = toDeviceCategories(liveDevices)
+    expect(cats.map((c) => c.kind)).toContain('防碰撞监视')
+    expect(cats.map((c) => c.kind)).toContain('边缘节点')
+    const cam = cats.find((c) => c.kind === '摄像头')!
+    expect(cam.devices[0]!.state).toBe('degraded')
+
+    const liveInterfaces: BackendOpsInterface[] = [
+      { id: 'IF-DB', name: 'openGauss 业务台账数据库', type: '数据底座', status: 'normal', latencyMs: 3, successRate: 100.0, message: '探针正常' },
+      { id: 'IF-PSMS', name: 'PSMS 工艺只读与许可联锁对接', type: '外部联调', status: 'disabled', latencyMs: null, successRate: null, message: '未启用' },
+    ]
+    const mapped = toOpsInterfaces(liveInterfaces)
+    expect(mapped[0]!.state).toBe('normal')
+    expect(mapped[0]!.latencyMs).toBe(3)
+    expect(mapped[1]!.state).toBe('disabled')
+    expect(mapped[1]!.latencyMs).toBeNull()
+    expect(mapped[1]!.successRate).toBeNull()
+    expect(mapped[1]!.errorCount).toBe(0)
+  })
+
   it('maps ops event levels by type (offline/fault/degraded/warning/info)', () => {
     const events: BackendOpsEvent[] = [
       { id: '1', time: '12:00:00', nodeId: 'EDGE-03', level: 'error', type: 'NODE_OFFLINE', text: '断网' },

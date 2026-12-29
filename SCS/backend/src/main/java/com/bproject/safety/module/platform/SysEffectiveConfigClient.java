@@ -145,6 +145,16 @@ public class SysEffectiveConfigClient {
             Set<String> remoteKeys) {
     }
 
+    public record HealthSnapshot(
+            boolean configured,
+            int cachedScopes,
+            int positiveScopes,
+            int degradedScopes,
+            int failedScopes,
+            Long lastLatencyMs,
+            Instant lastCheckedAt) {
+    }
+
     public static final String SOURCE_DEGRADED_LAST_KNOWN_GOOD = "DEGRADED_LAST_KNOWN_GOOD";
 
     private final String baseUrl;
@@ -157,6 +167,8 @@ public class SysEffectiveConfigClient {
     private final ObjectMapper mapper;
     private final HttpClient http;
     private final Object cacheLock = new Object();
+    private volatile Long lastLatencyMs;
+    private volatile Instant lastCheckedAt;
     /** 有界 LRU（按访问顺序淘汰）：统一收敛正向/负向缓存、lastKnownGood 与 remoteKeys，防止无界增长与全表 clear 抖动。 */
     private final Map<String, ScopeCacheState> scopeCache = new LinkedHashMap<>(MAX_CACHE_ENTRIES, 0.75f, true) {
         @Override
@@ -248,6 +260,33 @@ public class SysEffectiveConfigClient {
         synchronized (cacheLock) {
             return scopeCache.size();
         }
+    }
+
+    /** 只读运行态健康快照（纯内存 O(1) 读取，绝不发起任何外部 HTTP 请求）。 */
+    public HealthSnapshot healthSnapshot() {
+        int total;
+        int positive = 0;
+        int degraded = 0;
+        int failed = 0;
+        synchronized (cacheLock) {
+            total = scopeCache.size();
+            for (ScopeCacheState st : scopeCache.values()) {
+                if (st == null) {
+                    continue;
+                }
+                CacheEntry entry = st.cacheEntry();
+                if (entry != null && entry.negative()) {
+                    if (st.lastKnownGood() != null) {
+                        degraded++;
+                    } else {
+                        failed++;
+                    }
+                } else if (st.lastKnownGood() != null || (entry != null && !entry.negative())) {
+                    positive++;
+                }
+            }
+        }
+        return new HealthSnapshot(isConfigured(), total, positive, degraded, failed, lastLatencyMs, lastCheckedAt);
     }
 
     private ScopeCacheState getScopeState(String key) {
@@ -407,6 +446,7 @@ public class SysEffectiveConfigClient {
 
     private EffectiveConfigSnapshot fetchAndCache(String key, String projectId, String regionId, String bearerToken) {
         long now = System.currentTimeMillis();
+        long startNs = System.nanoTime();
         try {
             String url = buildEffectiveUrl(projectId, regionId);
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
@@ -420,6 +460,8 @@ public class SysEffectiveConfigClient {
             }
 
             HttpResponse<String> resp = http.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            this.lastLatencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+            this.lastCheckedAt = Instant.now();
             if (resp.statusCode() != 200) {
                 log.debug("SYS effective config returned HTTP {} for project={} region={}, caching negative fallback",
                         resp.statusCode(), projectId, regionId);
@@ -490,6 +532,8 @@ public class SysEffectiveConfigClient {
             }
             return snapshot;
         } catch (Exception ex) {
+            this.lastLatencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+            this.lastCheckedAt = Instant.now();
             log.debug("SYS effective config unavailable for project={} region={}: {}", projectId, regionId, ex.getMessage());
             return storeNegativeFallback(key, projectId, regionId, "FALLBACK_UNAVAILABLE", now);
         }

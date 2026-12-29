@@ -17,6 +17,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -144,6 +145,9 @@ public class SysTaskEventReporter {
     private final AtomicLong sentCount = new AtomicLong(0);
     private final AtomicLong droppedCount = new AtomicLong(0);
     private final AtomicLong failedBatchCount = new AtomicLong(0);
+    private final AtomicLong succeededBatchCount = new AtomicLong(0);
+    private volatile Instant lastAttemptAt;
+    private volatile Long lastLatencyMs;
 
     @Autowired
     public SysTaskEventReporter(
@@ -208,6 +212,18 @@ public class SysTaskEventReporter {
 
     public long failedBatchCount() {
         return failedBatchCount.get();
+    }
+
+    public long succeededBatchCount() {
+        return succeededBatchCount.get();
+    }
+
+    public Instant lastAttemptAt() {
+        return lastAttemptAt;
+    }
+
+    public Long lastLatencyMs() {
+        return lastLatencyMs;
     }
 
     /**
@@ -346,11 +362,15 @@ public class SysTaskEventReporter {
                 if (!serviceToken.isEmpty()) {
                     req.header("X-SSO-Service-Token", serviceToken);
                 }
+                long startNs = System.nanoTime();
                 HttpResponse<String> resp = http.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                this.lastLatencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+                this.lastAttemptAt = Instant.now();
                 int status = resp.statusCode();
                 if (status >= 200 && status < 300) {
                     if (isBusinessSuccessResponse(resp.body())) {
                         sentCount.addAndGet(batch.size());
+                        succeededBatchCount.incrementAndGet();
                         return true;
                     }
                     log.warn("SYS TaskID 上报业务返回非 0 状态（第 {}/{} 次，batch={}）", attempt, attempts, batch.size());
@@ -361,6 +381,7 @@ public class SysTaskEventReporter {
                     log.debug("SYS TaskID 上报暂时失败 HTTP {}（第 {}/{} 次，batch={}）", status, attempt, attempts, batch.size());
                 }
             } catch (Exception ex) {
+                this.lastAttemptAt = Instant.now();
                 log.debug("SYS TaskID 上报网络异常（第 {}/{} 次，batch={}）: {}", attempt, attempts, batch.size(), ex.getMessage());
             }
             if (attempt < attempts) {

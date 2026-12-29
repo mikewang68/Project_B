@@ -133,15 +133,23 @@ const radarCat = computed(() => categories.value.find((c) => c.kind === '雷达'
 const stationCat = computed(() => categories.value.find((c) => c.kind === '定位基站') ?? null)
 const pendingCount = computed(() => queue.value.filter((e) => e.status === '待补传' || e.status === '补传中').length)
 const avgSuccess = computed(() => {
-  const cloud = interfaces.value.filter((i) => i.cloudSide)
-  if (cloud.length === 0) return '—'
-  return (cloud.reduce((s, i) => s + i.successRate, 0) / cloud.length).toFixed(2)
+  const activeCloud = interfaces.value.filter(
+    (i) => i.cloudSide && i.state !== 'disabled' && typeof i.successRate === 'number',
+  )
+  if (activeCloud.length === 0) return '—'
+  return (activeCloud.reduce((s, i) => s + (i.successRate ?? 0), 0) / activeCloud.length).toFixed(2)
 })
 
 /** 分类在线数文案：台账缺失时显示占位符，不参与除法/取值 */
 function catOnline(cat: DeviceCategory | null): string {
   if (!cat) return '—'
   return `${onlineCount(cat.devices)} / ${cat.total} 在线`
+}
+function catHint(cat: DeviceCategory | null, normalText: string): string {
+  if (!cat) return '设备台账暂不可用'
+  if (cat.total === 0) return '当前作用域暂无纳管设备'
+  const abnormal = cat.total - onlineCount(cat.devices)
+  return abnormal > 0 ? `${abnormal} 台异常或离线` : normalText
 }
 type KpiTone = 'warning' | 'danger' | 'primary' | 'success' | 'muted'
 function catTone(cat: DeviceCategory | null): KpiTone {
@@ -168,22 +176,22 @@ const kpis = computed<OpsKpi[]>(() => {
     {
       key: 'camera', label: '摄像头',
       value: catOnline(cameraCat.value),
-      hint: cameraCat.value ? '2 台画面质量降级' : '设备台账暂不可用', tone: catTone(cameraCat.value), icon: 'camera',
+      hint: catHint(cameraCat.value, '视频感知全部在线'), tone: catTone(cameraCat.value), icon: 'camera',
     },
     {
       key: 'radar', label: '雷达',
       value: catOnline(radarCat.value),
-      hint: radarCat.value ? '毫米波雷达全部正常' : '设备台账暂不可用', tone: catTone(radarCat.value), icon: 'radar',
+      hint: catHint(radarCat.value, '测距雷达运行正常'), tone: catTone(radarCat.value), icon: 'radar',
     },
     {
       key: 'station', label: '定位基站',
       value: catOnline(stationCat.value),
-      hint: stationCat.value ? 'UWB 基站全部正常' : '设备台账暂不可用', tone: catTone(stationCat.value), icon: 'station',
+      hint: catHint(stationCat.value, '定位基站运行正常'), tone: catTone(stationCat.value), icon: 'station',
     },
     {
       key: 'api', label: '接口成功率',
-      value: disconnected ? '中心侧不可达' : `${avgSuccess.value}%`,
-      hint: '近 1 小时滑动统计', tone: disconnected ? 'danger' : 'primary', icon: 'api',
+      value: disconnected ? '中心侧不可达' : avgSuccess.value === '—' ? '—' : `${avgSuccess.value}%`,
+      hint: '已启用链路实时统计', tone: disconnected ? 'danger' : 'primary', icon: 'api',
     },
     {
       key: 'queue', label: '待补传事件',

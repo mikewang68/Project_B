@@ -181,6 +181,8 @@
 .if-row__metrics { flex: 1; display: flex; gap: 12px; font-size: 13px; color: var(--color-text-secondary); }
 .if-row__metrics span:first-child { font-weight: 700; }
 .if-row[data-fault="true"] .if-row__metrics { color: var(--color-danger); }
+.if-row[data-disabled="true"] { opacity: .72; }
+.if-row[data-disabled="true"] .if-row__metrics { color: var(--color-text-tertiary); }
 
 /* --- 异常 Feed --- */
 .ops-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -240,6 +242,7 @@
 .ops-badge[data-state="degraded"] { color: #b87a1e; background: var(--color-warning-soft); }
 .ops-badge[data-state="fault"] { color: var(--color-danger); background: var(--color-danger-soft); }
 .ops-badge[data-state="offline"] { color: #909399; background: #f5f7fa; }
+.ops-badge[data-state="disabled"] { color: #909399; background: #f5f7fa; }
 .ops-badge i.pulsing { animation: ops-pulse 1.1s infinite; }
 @keyframes ops-pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
 .spin { animation: ops-spin 1s linear infinite; }

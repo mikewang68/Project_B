@@ -99,9 +99,11 @@ public class EdgeOpsService {
         long ruleMismatch = nodes.stream().filter(DemoEdgeNode::ruleMismatch).count();
         long clockDrift = nodes.stream().filter(DemoEdgeNode::clockDrift).count();
 
+        List<Map<String, Object>> components = healthComponents();
         List<OpsInventory.OpsInterface> interfaces = inventory.interfaces();
         long apiHealthy = interfaces.stream().filter(i -> "normal".equals(i.status())).count();
-        long apiDegraded = interfaces.size() - apiHealthy;
+        long apiDisabled = interfaces.stream().filter(i -> "disabled".equals(i.status())).count();
+        long apiDegraded = interfaces.size() - apiHealthy - apiDisabled;
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("environment", resolveEnvironmentLabel());
@@ -116,9 +118,10 @@ public class EdgeOpsService {
         data.put("clockDriftNodes", clockDrift);
         data.put("apiHealthy", apiHealthy);
         data.put("apiDegraded", apiDegraded);
+        data.put("apiDisabled", apiDisabled);
         data.put("alertPipelineStatus", alertPipelineStatus());
         data.put("realtimeStatus", realtimeStatus());
-        data.put("components", healthComponents());
+        data.put("components", components);
         data.put("cloudLink", link());
         data.put("lastUpdated", now().toString());
         return data;

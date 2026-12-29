@@ -1,7 +1,7 @@
 /** 运维监控 + 云边断网自治：类型定义（全部前端 Mock） */
 
-/** 健康态：正常(绿) / 降级(橙) / 故障(红) / 离线(灰) */
-export type HealthState = 'normal' | 'degraded' | 'fault' | 'offline'
+/** 健康态：正常(绿) / 降级(橙) / 故障(红) / 离线(灰) / 未启用(浅灰) */
+export type HealthState = 'normal' | 'degraded' | 'fault' | 'offline' | 'disabled'
 
 /** 云边链路：在线 / 链路异常 / 中心连接中断 / 恢复中 */
 export type CloudLink = 'online' | 'link-error' | 'disconnected' | 'recovering'
@@ -43,7 +43,7 @@ export interface OpsDevice {
   area?: string | undefined
 }
 
-export type DeviceKind = '摄像头' | '雷达' | '定位基站' | 'PLC接口' | '声光设备'
+export type DeviceKind = '摄像头' | '雷达' | '定位基站' | 'PLC接口' | '声光设备' | '防碰撞监视' | '边缘节点'
 
 export interface DeviceCategory {
   kind: DeviceKind
@@ -56,8 +56,8 @@ export interface OpsInterface {
   id: string
   name: string
   state: HealthState
-  latencyMs: number
-  successRate: number
+  latencyMs: number | null
+  successRate: number | null
   lastCall: string
   errorCount: number
   /** 是否中心侧接口（断网后不可达） */
@@ -102,6 +102,7 @@ export const HEALTH_LABEL: Record<HealthState, string> = {
   degraded: '降级',
   fault: '故障',
   offline: '离线',
+  disabled: '未启用',
 }
 
 /** 断网期间能力可用性清单 */

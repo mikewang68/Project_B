@@ -63,10 +63,16 @@ const DEVICE_TYPE_TO_KIND: Record<string, DeviceKind> = {
   雷达: '雷达',
   定位基站: '定位基站',
   'PLC 控制器': 'PLC接口',
+  设备状态回读节点: 'PLC接口',
   声光报警器: '声光设备',
+  防碰撞监视设备: '防碰撞监视',
+  防碰撞设备: '防碰撞监视',
+  边缘采集节点: '边缘节点',
+  边缘节点: '边缘节点',
 }
 
 const KIND_ORDER: DeviceKind[] = ['摄像头', '雷达', '定位基站', 'PLC接口', '声光设备']
+const EXTRA_LIVE_KINDS: DeviceKind[] = ['防碰撞监视', '边缘节点']
 
 function hms(iso?: string): string {
   if (!iso) return '—'
@@ -123,29 +129,46 @@ export function toDeviceCategories(list: BackendOpsDevice[]): DeviceCategory[] {
     id: d.id,
     name: d.name,
     kind: DEVICE_TYPE_TO_KIND[d.type] ?? '摄像头',
-    state: d.status === 'online' ? 'normal' : d.status === 'fault' ? 'fault' : 'offline',
+    state: d.status === 'online' ? 'normal' : d.status === 'degraded' ? 'degraded' : d.status === 'fault' ? 'fault' : 'offline',
     issue: d.issue ?? '',
     edgeId: d.edgeNodeId,
     area: d.area ?? '',
   }))
-  return KIND_ORDER.map((kind) => {
+  const categories = KIND_ORDER.map((kind) => {
     const devices = mapped.filter((d) => d.kind === kind)
     return { kind, total: devices.length, devices }
   })
+  for (const extraKind of EXTRA_LIVE_KINDS) {
+    const devices = mapped.filter((d) => d.kind === extraKind)
+    if (devices.length > 0) {
+      categories.push({ kind: extraKind, total: devices.length, devices })
+    }
+  }
+  return categories
 }
 
-/** 接口链路：后端 → 前端（IF-PLC 为现场侧接口，断网时仍可达） */
+function mapInterfaceState(status: string): HealthState {
+  if (status === 'normal') return 'normal'
+  if (status === 'degraded') return 'degraded'
+  if (status === 'disabled') return 'disabled'
+  return 'fault'
+}
+
+/** 接口链路：后端 → 前端（IF-PLC 为现场侧接口，断网时仍可达；disabled 保持未启用态不伪造绿灯也不报故障） */
 export function toOpsInterfaces(list: BackendOpsInterface[]): OpsInterface[] {
-  return list.map((i) => ({
-    id: i.id,
-    name: i.name,
-    state: (i.status === 'normal' ? 'normal' : i.status === 'degraded' ? 'degraded' : 'fault') as HealthState,
-    latencyMs: i.latencyMs,
-    successRate: i.successRate,
-    lastCall: i.message ?? '刚刚',
-    errorCount: i.status === 'normal' ? 0 : 1,
-    cloudSide: i.id !== 'IF-PLC',
-  }))
+  return list.map((i) => {
+    const state = mapInterfaceState(i.status)
+    return {
+      id: i.id,
+      name: i.name,
+      state,
+      latencyMs: typeof i.latencyMs === 'number' ? i.latencyMs : null,
+      successRate: typeof i.successRate === 'number' ? i.successRate : null,
+      lastCall: i.message ?? '刚刚',
+      errorCount: state === 'normal' || state === 'disabled' ? 0 : 1,
+      cloudSide: i.id !== 'IF-PLC',
+    }
+  })
 }
 
 /** 运维日志：后端 OpsEventLog → 前端 OpsEvent，级别集中映射 */
