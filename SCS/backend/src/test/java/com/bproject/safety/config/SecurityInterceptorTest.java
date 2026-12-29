@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -21,6 +22,11 @@ class SecurityInterceptorTest {
     private static final String AUDIENCE = "safety";
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+
+    @AfterEach
+    void cleanupThreadLocals() {
+        ScsRequestActor.clear();
+    }
 
     private SecurityInterceptor interceptor(boolean enabled, String jwtSecret) {
         return new SecurityInterceptor(

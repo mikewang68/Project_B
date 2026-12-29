@@ -41,6 +41,8 @@ public class PsmsIntegrationProperties {
     private long revocationAckDeadlineMs = 6000L;
     /** 传感快照允许的最大新鲜度（毫秒），超出判定为陈旧/不可判定。 */
     private long sensorMaxAgeMs = 30_000L;
+    /** 原单复查 fieldVerifiedAt 允许的未来时钟容差（秒），默认 10s 保持向后兼容。 */
+    private long fieldVerifiedFutureSkewSeconds = 10L;
     /** 隔离测试/安全边界：禁止将工艺围栏信号直接联动现场真实控制回路。 */
     private boolean physicalControlLinkageEnabled = false;
     /** 默认关闭：跨机/生产强制可信 HTTPS 且拒绝回环与 .invalid；仅隔离本地测试显式开启。 */
@@ -180,6 +182,14 @@ public class PsmsIntegrationProperties {
 
     public void setSensorMaxAgeMs(long sensorMaxAgeMs) {
         this.sensorMaxAgeMs = sensorMaxAgeMs;
+    }
+
+    public long getFieldVerifiedFutureSkewSeconds() {
+        return fieldVerifiedFutureSkewSeconds;
+    }
+
+    public void setFieldVerifiedFutureSkewSeconds(long fieldVerifiedFutureSkewSeconds) {
+        this.fieldVerifiedFutureSkewSeconds = fieldVerifiedFutureSkewSeconds;
     }
 
     public boolean isPhysicalControlLinkageEnabled() {

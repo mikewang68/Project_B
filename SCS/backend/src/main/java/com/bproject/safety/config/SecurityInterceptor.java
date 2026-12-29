@@ -70,12 +70,19 @@ public class SecurityInterceptor implements HandlerInterceptor {
     @Value("${app.security.browser-sso-only:${app.security.enabled:true}}") private boolean browserSsoOnly;
     @Value("${app.psms-integration.enabled:false}") private boolean psmsIntegrationEnabled;
     @Value("${app.psms-integration.inbound-service-token:}") private String psmsInboundServiceToken;
+    @Value("${app.psms-integration.process-read-token:}") private String psmsProcessReadToken = "";
+    @Value("${app.psms-integration.revocation-callback-token:}") private String psmsRevocationCallbackToken = "";
     @Value("${app.dts-integration.enabled:true}") private boolean dtsIntegrationEnabled = true;
     @Value("${app.dts-integration.inbound-service-token:}") private String dtsInboundServiceToken = "";
+    @Value("${GY_DTS_READ_TOKEN:}") private String dtsReadTokenEnv = "";
+    @Value("${app.security.iam-service-token:}") private String iamServiceToken = "";
+    @Value("${app.sys.service-token:}") private String sysServiceToken = "";
     @Value("${app.dts-integration.default-project-id:PROJECT_B}") private String dtsDefaultProjectId = "PROJECT_B";
     @Value("${app.dts-integration.default-region-id:SHEN_TIE}") private String dtsDefaultRegionId = "SHEN_TIE";
     @Value("${app.dts.inbound-allowed-scopes:${app.dts-integration.inbound-allowed-scopes:}}")
     private String dtsInboundAllowedScopes = "";
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.module.psms.PsmsScopeValidator psmsScopeValidator;
     public boolean isUnifiedSessionRequired(){return browserSsoOnly;}
 
     /** 单元测试辅助：配置 DTS 只读服务凭据通道。 */
@@ -286,33 +293,32 @@ public class SecurityInterceptor implements HandlerInterceptor {
         }
 
         // 3b. S1（工艺管理系统）独立服务间凭据通道（仅当 app.psms-integration.enabled=true 且命中 S1 对接路由时生效）
+        //     统一委托 PsmsScopeValidator 校验全向防令牌复用（DTS / GY_DTS_READ_TOKEN / IAM / SYS / 另两向 PSMS），
+        //     在进入 Controller 参数解析与 @Valid 之前即 fail-closed 拦截 403。
         if (psmsIntegrationEnabled && isPsmsServiceRoute(request.getMethod(), path)) {
             String psmsAuth = request.getHeader("Authorization");
-            String expectedPsms = psmsInboundServiceToken == null ? "" : psmsInboundServiceToken.trim();
-            String configuredDts = dtsInboundServiceToken == null ? "" : dtsInboundServiceToken.trim();
-            boolean dtsReused = !expectedPsms.isBlank() && !configuredDts.isBlank()
-                    && MessageDigest.isEqual(
-                            expectedPsms.getBytes(StandardCharsets.UTF_8),
-                            configuredDts.getBytes(StandardCharsets.UTF_8));
-            if (dtsReused) {
-                sendForbidden(request, response, ErrorCodes.FORBIDDEN,
-                        "禁止复用 DTS 令牌作为工艺入站服务凭据（fail-closed）", Map.of("path", path));
+            try {
+                if (psmsScopeValidator != null) {
+                    psmsScopeValidator.verifyInboundServiceToken(psmsAuth);
+                } else {
+                    com.bproject.safety.module.psms.PsmsScopeValidator.verifyInboundServiceToken(
+                            psmsAuth,
+                            psmsInboundServiceToken,
+                            dtsInboundServiceToken,
+                            dtsReadTokenEnv,
+                            iamServiceToken,
+                            sysServiceToken,
+                            psmsProcessReadToken,
+                            psmsRevocationCallbackToken);
+                }
+            } catch (com.bproject.safety.common.error.ApiException ex) {
+                sendForbidden(request, response, ex.code(), ex.getMessage(), Map.of("path", path));
                 return false;
             }
-            if (!expectedPsms.isBlank() && psmsAuth != null && psmsAuth.startsWith("Bearer ")) {
-                String supplied = psmsAuth.substring(7).trim();
-                if (!supplied.isBlank() && MessageDigest.isEqual(
-                        supplied.getBytes(StandardCharsets.UTF_8),
-                        expectedPsms.getBytes(StandardCharsets.UTF_8))) {
-                    request.setAttribute(ATTR_USER_SUB, "svc-psms");
-                    request.setAttribute(ATTR_USER_ROLES, Set.of("ROLE_PSMS_SERVICE"));
-                    ScsRequestActor.set("svc-psms", "svc-psms");
-                    return true;
-                }
-            }
-            sendForbidden(request, response, ErrorCodes.FORBIDDEN,
-                    "工艺服务身份凭据缺失或身份不符", Map.of("path", path));
-            return false;
+            request.setAttribute(ATTR_USER_SUB, "svc-psms");
+            request.setAttribute(ATTR_USER_ROLES, Set.of("ROLE_PSMS_SERVICE"));
+            ScsRequestActor.set("svc-psms", "svc-psms");
+            return true;
         }
 
         // 3c. S5（数字孪生系统 DTS）只读服务间凭据通道（置于 browserSsoOnly 之前，仅放行 GET/HEAD 白名单并绑定只读区域范围）

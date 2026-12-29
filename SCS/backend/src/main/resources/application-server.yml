@@ -101,6 +101,7 @@ app:
     revocation-retry-interval-ms: ${PSMS_REVOCATION_RETRY_INTERVAL_MS:2000}
     revocation-ack-deadline-ms: ${PSMS_REVOCATION_ACK_DEADLINE_MS:6000}
     sensor-max-age-ms: ${PSMS_SENSOR_MAX_AGE_MS:30000}
+    field-verified-future-skew-seconds: ${PSMS_FIELD_VERIFIED_FUTURE_SKEW_SECONDS:10}
     physical-control-linkage-enabled: false
     allow-loopback-http: ${PSMS_ALLOW_LOOPBACK_HTTP:false}
   wms-integration:

@@ -82,6 +82,8 @@ public class PsmsPermitLedgerService {
         int permitRevision = 1;
         String status = "VALID";
         RevocationRecord revocation;
+        /** 原撤销许可完成复查并签发替代新许可后记录替代许可号；原撤销状态与 revocation 保持不可变。 */
+        String supersededByPermitId;
 
         PermitRecord(String permitId, PermitRequestInput input, String canonicalAreaCode,
                      ClearanceScope clearanceScope, Instant issuedAt, Instant validUntil,
@@ -162,6 +164,7 @@ public class PsmsPermitLedgerService {
     public synchronized PermitAssessmentResponse requestPermit(PermitRequestInput input) {
         scopeValidator.verifySiteScope(input.projectId(), input.regionId(), input.siteId());
         scopeValidator.verifyAreaAllowed(input.areaCode());
+        com.bproject.safety.module.ops.service.AuditWriteInterceptor.bindTaskId(input.taskId());
 
         Instant now = clock.instant();
         refreshExpiredLocked(now);
@@ -263,15 +266,13 @@ public class PsmsPermitLedgerService {
         String clearanceConclusion;
         if ("OCCUPIED".equals(occupancy.occupancyConclusion())) {
             clearanceConclusion = "OCCUPIED";
+            String occupiedDetail = describeOccupiedDetail("区域实测存在占用", occupancy);
             conditions.add(new ConditionCheck("AUTHORITATIVE_CLEARANCE", area.canonicalAreaCode(), "FAIL",
                     "ZONE_OCCUPIED",
-                    "区域实测存在占用（围栏内人数=" + occupancy.fenceInsidePersonCount()
-                            + "，缓冲人数=" + occupancy.fenceBufferPersonCount()
-                            + "，传感 personnelWorking=" + occupancy.personnelWorking()
-                            + "，vehiclePresent=" + occupancy.vehiclePresent() + "）",
+                    occupiedDetail,
                     "OCCUPANCY:" + occupancy.observedAt()));
             reasonCodes.add("ZONE_OCCUPIED");
-            reasons.add("区域存在人员或车辆占用，清场未通过");
+            reasons.add("清场未通过：" + occupiedDetail);
             evidenceRefs.add("OCCUPANCY:" + occupancy.observedAt());
         } else if ("CLEAR".equals(occupancy.occupancyConclusion())) {
             clearanceConclusion = "CLEAR";
@@ -290,8 +291,9 @@ public class PsmsPermitLedgerService {
             reasons.add("缺少经确认的许可判定来源，返回不可判定（不得映射为有效）");
         }
 
-        // 6. 前序撤销许可与显式 originalPermitId 复查闭环校验（撤销后必须复查闭环才可新申许可，不能仅凭照片或直接重申恢复）
-        Optional<PermitRecord> lastRevoked = findLatestRevokedForTaskSlot(
+        // 6. 前序撤销许可与显式 originalPermitId 复查闭环校验（撤销后必须复查闭环才可新申许可，不能仅凭照片或直接重申恢复；
+        //    已签发替代许可的历史撤销单视为已闭环，不再因复查有效期届满而阻塞后续正常续签，且禁止二次重放）
+        Optional<PermitRecord> lastRevoked = findLatestUnresolvedRevokedForTaskSlot(
                 input.taskId().trim(), area.canonicalAreaCode(), input.workPosition().trim());
         PermitRecord requiredRevoked = lastRevoked.orElse(null);
         if (!isBlank(input.originalPermitId())) {
@@ -299,16 +301,21 @@ public class PsmsPermitLedgerService {
             PermitRecord referenced = permitsById.get(origId);
             if (referenced == null
                     || !"REVOKED".equals(referenced.status)
+                    || referenced.supersededByPermitId != null
                     || !referenced.taskId.equals(input.taskId().trim())
                     || !referenced.canonicalAreaCode.equalsIgnoreCase(area.canonicalAreaCode())
                     || !referenced.workPosition.equalsIgnoreCase(input.workPosition().trim())
                     || (lastRevoked.isPresent() && !lastRevoked.get().permitId.equals(referenced.permitId))) {
+                String mismatchMsg = (referenced != null && referenced.supersededByPermitId != null)
+                        ? "重申携带的 originalPermitId=" + origId + " 已由替代许可 "
+                                + referenced.supersededByPermitId + " 完成闭环替代，禁止重复引用"
+                        : "重申携带的 originalPermitId=" + origId + " 与当前工单/工位最新待闭环已撤销许可不匹配";
                 conditions.add(new ConditionCheck("ORIGINAL_PERMIT_MATCH", origId, "FAIL",
                         "ORIGINAL_PERMIT_MISMATCH",
-                        "重申携带的 originalPermitId=" + origId + " 与当前工单/工位最新已撤销许可不匹配",
+                        mismatchMsg,
                         origId));
                 reasonCodes.add("ORIGINAL_PERMIT_MISMATCH");
-                reasons.add("重申携带的原撤销许可号不匹配，拒绝签发新许可");
+                reasons.add("重申携带的原撤销许可号不匹配或已闭环替代，拒绝签发新许可");
                 requiredRevoked = null;
             } else {
                 requiredRevoked = referenced;
@@ -363,6 +370,10 @@ public class PsmsPermitLedgerService {
                 permitId, input, area.canonicalAreaCode(), scope,
                 now, validUntil, assessedAt, conditions, evidenceRefs);
         permitsById.put(permitId, permit);
+        if (requiredRevoked != null) {
+            // 原撤销记录保持不可变，仅标记已完成替代闭环，避免复查有效期届满后误阻断后续正常续签
+            requiredRevoked.supersededByPermitId = permitId;
+        }
 
         PermitAssessmentResponse response = new PermitAssessmentResponse(
                 input.requestId(),
@@ -426,12 +437,17 @@ public class PsmsPermitLedgerService {
     /** 隔离环境撤销指定许可：持久化不可变撤销记录，并向 S1 主动回传撤销事件（重复撤销幂等）。 */
     public RevokePermitResponse revokePermit(String permitId, RevokePermitInput input) {
         scopeValidator.verifySiteScope(input.projectId(), input.regionId(), input.siteId());
+        if (input.eventId() != null && !input.eventId().isBlank()
+                && !PsmsEndpointGuard.isSafeAsciiIdentifier(input.eventId())) {
+            throw ApiException.badRequest("撤销事件号 eventId 仅允许可见 ASCII 安全字符（禁止空白、控制字符或非 ASCII 字符）");
+        }
         RevocationRecord revocation;
         boolean duplicate;
         String deviceId;
         synchronized (this) {
             PermitRecord permit = requirePermit(permitId);
             scopeValidator.verifyAreaAllowed(permit.canonicalAreaCode);
+            com.bproject.safety.module.ops.service.AuditWriteInterceptor.bindTaskId(permit.taskId);
             deviceId = permit.deviceId;
             if ("REVOKED".equals(permit.status) && permit.revocation != null) {
                 duplicate = true;
@@ -543,6 +559,7 @@ public class PsmsPermitLedgerService {
         scopeValidator.verifySiteScope(input.projectId(), input.regionId(), input.siteId());
         PermitRecord permit = requirePermit(permitId);
         scopeValidator.verifyAreaAllowed(permit.canonicalAreaCode);
+        com.bproject.safety.module.ops.service.AuditWriteInterceptor.bindTaskId(permit.taskId);
         if (!permit.taskId.equals(input.taskId().trim())) {
             throw ApiException.conflict("复查工单号与原许可归属工单不一致: expected=" + permit.taskId);
         }
@@ -602,7 +619,7 @@ public class PsmsPermitLedgerService {
             }
         } else if ("OCCUPIED".equals(occupancy.occupancyConclusion())) {
             continuous.add(new ConditionCheck("OBSERVED_OCCUPANCY", permit.canonicalAreaCode, "FAIL",
-                    "OCCUPANCY_STILL_PRESENT", "复查实测区域仍存在占用", null));
+                    "OCCUPANCY_STILL_PRESENT", describeOccupiedDetail("复查实测区域仍存在占用", occupancy), null));
             blocking.add("OCCUPANCY_STILL_PRESENT");
         } else {
             continuous.add(new ConditionCheck("OBSERVED_OCCUPANCY", permit.canonicalAreaCode, "UNKNOWN",
@@ -627,7 +644,8 @@ public class PsmsPermitLedgerService {
             if (revokedAtInstant != null && !verifiedAtInstant.isAfter(revokedAtInstant)) {
                 blocking.add("POST_REVOCATION_FIELD_VERIFICATION_REQUIRED");
             }
-            if (verifiedAtInstant.isAfter(now.plusSeconds(10))) {
+            long futureSkewSeconds = Math.max(0L, props.getFieldVerifiedFutureSkewSeconds());
+            if (verifiedAtInstant.isAfter(now.plusSeconds(futureSkewSeconds))) {
                 blocking.add("FIELD_VERIFIED_AT_IN_FUTURE");
             }
         } else {
@@ -976,10 +994,12 @@ public class PsmsPermitLedgerService {
         return com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(scope, action);
     }
 
-    private Optional<PermitRecord> findLatestRevokedForTaskSlot(String taskId, String canonicalAreaCode, String workPosition) {
+    private Optional<PermitRecord> findLatestUnresolvedRevokedForTaskSlot(
+            String taskId, String canonicalAreaCode, String workPosition) {
         PermitRecord matched = null;
         for (PermitRecord p : permitsById.values()) {
             if ("REVOKED".equals(p.status)
+                    && p.supersededByPermitId == null
                     && p.taskId.equals(taskId)
                     && p.canonicalAreaCode.equalsIgnoreCase(canonicalAreaCode)
                     && p.workPosition.equalsIgnoreCase(workPosition)) {
@@ -987,6 +1007,28 @@ public class PsmsPermitLedgerService {
             }
         }
         return Optional.ofNullable(matched);
+    }
+
+    private static String describeOccupiedDetail(String prefix, ObservedOccupancyView occupancy) {
+        List<String> triggers = new ArrayList<>();
+        if (occupancy.fenceInsidePersonCount() > 0) {
+            triggers.add("围栏内人员占用(" + occupancy.fenceInsidePersonCount() + "人)");
+        }
+        if (occupancy.fenceBufferPersonCount() > 0) {
+            triggers.add("缓冲区人员占用(" + occupancy.fenceBufferPersonCount() + "人)");
+        }
+        if (Boolean.TRUE.equals(occupancy.personnelWorking())) {
+            triggers.add("传感人员作业(personnelWorking=true)");
+        }
+        if (Boolean.TRUE.equals(occupancy.vehiclePresent())) {
+            triggers.add("车辆占用(vehiclePresent=true)");
+        }
+        String triggerPart = triggers.isEmpty() ? "" : "[" + String.join("、", triggers) + "]";
+        return prefix + triggerPart
+                + "（围栏内人数=" + occupancy.fenceInsidePersonCount()
+                + "，缓冲区人数=" + occupancy.fenceBufferPersonCount()
+                + "，传感 personnelWorking=" + occupancy.personnelWorking()
+                + "，vehiclePresent=" + occupancy.vehiclePresent() + "）";
     }
 
     private Optional<StoredReviewRequest> findValidClosedReview(String originalPermitId, Instant now) {

@@ -1,5 +1,6 @@
 package com.bproject.safety.module.psms;
 
+import com.bproject.safety.common.error.ApiException;
 import com.bproject.safety.common.web.TraceIdFilter;
 import com.bproject.safety.module.alert.model.AlertEvidence;
 import com.bproject.safety.module.alert.model.DecisionSources;
@@ -59,6 +60,8 @@ public class PsmsRevocationOutboxService {
         String lastHttpStatus;
         String lastError;
         String alertId;
+        /** 外呼进行中互斥标记：防止定时任务与手动触发并发重投同一撤销事件。 */
+        boolean inFlight = false;
 
         OutboxEntry(RevocationRecord record, String payloadJson, Instant now) {
             this.record = record;
@@ -92,6 +95,9 @@ public class PsmsRevocationOutboxService {
 
     /** 持久化撤销待回传事件，并立即执行首次推送尝试。 */
     public OutboxItemView enqueueAndAttempt(RevocationRecord record) {
+        if (record == null || !PsmsEndpointGuard.isSafeAsciiIdentifier(record.eventId())) {
+            throw ApiException.badRequest("撤销事件号 eventId 仅允许可见 ASCII 安全字符（禁止空白、控制字符或非 ASCII 字符）");
+        }
         OutboxEntry entry;
         synchronized (this) {
             OutboxEntry existing = entriesByEventId.get(record.eventId());
@@ -121,6 +127,9 @@ public class PsmsRevocationOutboxService {
         List<OutboxEntry> due = new ArrayList<>();
         synchronized (this) {
             for (OutboxEntry entry : entriesByEventId.values()) {
+                if (entry.inFlight) {
+                    continue;
+                }
                 if ("PENDING_CALLBACK_CONFIG".equals(entry.deliveryState)) {
                     if (callbackReady) {
                         due.add(entry);
@@ -166,7 +175,7 @@ public class PsmsRevocationOutboxService {
         long ackDeadlineMs = Math.max(retryIntervalMs, props.getRevocationAckDeadlineMs());
 
         synchronized (this) {
-            if ("ACKNOWLEDGED".equals(entry.deliveryState) || "ESCALATED".equals(entry.deliveryState)) {
+            if (entry.inFlight || "ACKNOWLEDGED".equals(entry.deliveryState) || "ESCALATED".equals(entry.deliveryState)) {
                 return;
             }
             // 回调地址未配置时严禁默认投递或猜测地址：保留待投并上报，待地址配置后按原文补投
@@ -197,35 +206,42 @@ public class PsmsRevocationOutboxService {
             }
             entry.attemptCount++;
             entry.lastAttemptAt = now;
+            entry.inFlight = true;
         }
 
-        DeliveryOutcome outcome = sendHttp(entry);
+        try {
+            DeliveryOutcome outcome = sendHttp(entry);
 
-        synchronized (this) {
-            entry.lastHttpStatus = outcome.httpStatus();
-            entry.lastError = outcome.error();
-            if (outcome.confirmed()) {
-                entry.deliveryState = "ACKNOWLEDGED";
-                entry.acknowledgedAt = clock.instant();
-                entry.nextAttemptAt = null;
-                return;
+            synchronized (this) {
+                entry.lastHttpStatus = outcome.httpStatus();
+                entry.lastError = outcome.error();
+                if (outcome.confirmed()) {
+                    entry.deliveryState = "ACKNOWLEDGED";
+                    entry.acknowledgedAt = clock.instant();
+                    entry.nextAttemptAt = null;
+                    return;
+                }
+                Instant finishedAt = clock.instant();
+                if (outcome.manualEscalation()) {
+                    escalateLocked(entry, finishedAt,
+                            outcome.error() != null ? outcome.error() : "S1 撤销回调返回不可重试冲突或权限错误，转人工核对");
+                    return;
+                }
+                boolean exhausted = entry.attemptCount >= maxAttempts
+                        || !finishedAt.isBefore(entry.firstAttemptAt.plusMillis(ackDeadlineMs));
+                if (exhausted) {
+                    escalateLocked(entry, finishedAt,
+                            outcome.error() != null ? outcome.error() : "撤销通知有界补投耗尽，未收到 S1 确认");
+                } else {
+                    entry.deliveryState = "RETRYING";
+                    Instant candidateNext = finishedAt.plusMillis(retryIntervalMs);
+                    Instant deadline = entry.firstAttemptAt.plusMillis(ackDeadlineMs);
+                    entry.nextAttemptAt = candidateNext.isAfter(deadline) ? deadline : candidateNext;
+                }
             }
-            Instant finishedAt = clock.instant();
-            if (outcome.manualEscalation()) {
-                escalateLocked(entry, finishedAt,
-                        outcome.error() != null ? outcome.error() : "S1 撤销回调返回不可重试冲突或权限错误，转人工核对");
-                return;
-            }
-            boolean exhausted = entry.attemptCount >= maxAttempts
-                    || !finishedAt.isBefore(entry.firstAttemptAt.plusMillis(ackDeadlineMs));
-            if (exhausted) {
-                escalateLocked(entry, finishedAt,
-                        outcome.error() != null ? outcome.error() : "撤销通知有界补投耗尽，未收到 S1 确认");
-            } else {
-                entry.deliveryState = "RETRYING";
-                Instant candidateNext = finishedAt.plusMillis(retryIntervalMs);
-                Instant deadline = entry.firstAttemptAt.plusMillis(ackDeadlineMs);
-                entry.nextAttemptAt = candidateNext.isAfter(deadline) ? deadline : candidateNext;
+        } finally {
+            synchronized (this) {
+                entry.inFlight = false;
             }
         }
     }
@@ -255,6 +271,10 @@ public class PsmsRevocationOutboxService {
         if (entry.payloadJson.length() > PsmsEndpointGuard.MAX_REVOCATION_PAYLOAD_CHARS) {
             return new DeliveryOutcome(false, true, null,
                     "撤销通知 JSON 超过 16384 字符契约上限，停止投递并转人工核对");
+        }
+        if (!PsmsEndpointGuard.isSafeAsciiIdentifier(entry.record.eventId())) {
+            return new DeliveryOutcome(false, true, null,
+                    "撤销事件号 eventId 含非法非 ASCII 或控制字符，无法写入 Idempotency-Key，停止投递并转人工核对");
         }
         if (entry.record.permitRevision() <= 0
                 || !"撤销".equals(entry.record.status())

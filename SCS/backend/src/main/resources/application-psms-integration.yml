@@ -29,6 +29,7 @@ app:
     revocation-retry-interval-ms: ${PSMS_REVOCATION_RETRY_INTERVAL_MS:2000}
     revocation-ack-deadline-ms: ${PSMS_REVOCATION_ACK_DEADLINE_MS:6000}
     sensor-max-age-ms: ${PSMS_SENSOR_MAX_AGE_MS:30000}
+    field-verified-future-skew-seconds: ${PSMS_FIELD_VERIFIED_FUTURE_SKEW_SECONDS:10}
     # 隔离联调期禁止直接联动现场真实控制回路
     physical-control-linkage-enabled: false
     # 默认关闭回环明文 HTTP；跨机强制可信 HTTPS，仅本地隔离测试可显式开启
