@@ -204,6 +204,9 @@ public class SixLayerMonitorService {
                 if (entries.size() < MAX_ENTRIES || entries.containsKey(mapKey)) {
                     entries.put(mapKey, finalized);
                 }
+                com.bproject.safety.module.alert.model.TaskIdResolver.parse(finalized.detail())
+                        .or(() -> com.bproject.safety.module.alert.model.TaskIdResolver.parse(finalized.nodeCode()))
+                        .ifPresent(com.bproject.safety.module.ops.service.AuditWriteInterceptor::bindTaskId);
                 applied++;
                 changed = true;
                 changedDevices.add(deviceCode);

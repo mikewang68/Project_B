@@ -95,7 +95,11 @@ class AuditLogServiceJdbcContractTest {
                     List<Map<String, Object>> matched = fake.rows.stream()
                             .filter(r -> isChain(r, chain))
                             .toList();
-                    return resultSet(matched);
+                    // SQL 为 ORDER BY occurred_at DESC, chain_seq DESC, audit_event_id DESC LIMIT 1，返回最新尾部行
+                    List<Map<String, Object>> tail = matched.isEmpty()
+                            ? List.of()
+                            : List.of(matched.get(matched.size() - 1));
+                    return resultSet(tail);
                 });
             } else if (sql.startsWith("INSERT INTO")) {
                 when(ps.executeUpdate()).thenAnswer(a -> {
@@ -220,8 +224,51 @@ class AuditLogServiceJdbcContractTest {
             assertThat(r.previousHash()).isNotBlank();
             assertThat(r.deviceCode()).isEqualTo("CRANE-01");
         });
-        // None of the PSMS task rows leak into business audit query
         assertThat(query.list()).noneMatch(r -> "PSMS_SIMULATION_TASK".equals(r.entityType()));
+    }
+
+    @Test
+    @DisplayName("P3-2 JDBC jsonb 往返：既有无 task_id 存量行与新增含 task_id 行共存时，全链核验与按 taskId 核验均通过")
+    void jsonbRoundTripWithLegacyAndTaskIdRowsSupportsPerTaskIntegrity() throws Exception {
+        Harness h = harness();
+        // 存量行（无 task_id）
+        h.service().appendBusinessAudit("USER", "legacy-user", "ADMIN", "UPDATE", "FENCE", "FENCE-1",
+                null, "req-0", "t-0", Map.of("summary", "历史存量审计"));
+        // 新增含 task_id 告警处置行
+        h.service().appendBusinessAudit("USER", "zhangsan", "BUSINESS_USER", "CONFIRM", "ALERT", "ALM-20261229-001",
+                null, "req-1", "t-1", Map.of("summary", "POST /api/v1/alerts/ALM-20261229-001/confirm（成功）",
+                        "task_id", "TASK-SCS-JOINT-20261229A"));
+        h.service().appendBusinessAudit("USER", "lisi", "BUSINESS_USER", "REVIEW", "ALERT", "ALM-20261229-001",
+                null, "req-2", "t-2", Map.of("summary", "POST /api/v1/alerts/ALM-20261229-001/review（成功）",
+                        "task_id", "TASK-SCS-JOINT-20261229A"));
+
+        // 模拟前驱锚点查询 queryForList（按 :hashes 集合精确筛选）
+        NamedParameterJdbcTemplate jdbcMock = (NamedParameterJdbcTemplate)
+                org.springframework.test.util.ReflectionTestUtils.getField(h.service(), "jdbc");
+        when(jdbcMock.queryForList(anyString(), ArgumentMatchers.<MapSqlParameterSource>any(), eq(String.class)))
+                .thenAnswer(inv -> {
+                    MapSqlParameterSource p = inv.getArgument(1, MapSqlParameterSource.class);
+                    @SuppressWarnings("unchecked")
+                    java.util.Collection<String> hashes = (java.util.Collection<String>) p.getValue("hashes");
+                    return h.db().rows.stream()
+                            .filter(r -> isChain(r, "SCS_BIZ_V1"))
+                            .map(r -> (String) r.get("event_hash"))
+                            .filter(eh -> hashes != null && hashes.contains(eh))
+                            .toList();
+                });
+
+        var full = h.service().verifyIntegrity();
+        assertThat(full.valid()).as(full.detail()).isTrue();
+        assertThat(full.checkedCount()).isEqualTo(3);
+
+        var byTask = h.service().verifyIntegrity("TASK-SCS-JOINT-20261229A");
+        assertThat(byTask.valid()).as(byTask.detail()).isTrue();
+        assertThat(byTask.checkedCount()).isEqualTo(2);
+        assertThat(byTask.taskId()).isEqualTo("TASK-SCS-JOINT-20261229A");
+
+        var otherTask = h.service().verifyIntegrity("TASK-SCS-JOINT-20261229B");
+        assertThat(otherTask.valid()).isTrue();
+        assertThat(otherTask.checkedCount()).isZero();
     }
 
     @Test

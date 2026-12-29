@@ -637,6 +637,7 @@ public class AlertService {
                     ? repository.findByDedupKey(draft.dedupKey()).orElse(null) : findOpenByDedupKey(draft.dedupKey());
             if (open != null) {
                 log.info("命中未关闭风险去重键 {}，复用告警 {}", draft.dedupKey(), open.id);
+                bindAuditTaskId(open);
                 return open;
             }
         }
@@ -683,7 +684,9 @@ public class AlertService {
                 a.occurredAt.toInstant().toEpochMilli(), System.currentTimeMillis());
         notifier.changed("new", a);
         log.info("感知风险生成告警 id={} source={} risk={} dedup={}", id, a.source, riskCode, a.dedupKey);
-        return get(id);
+        DemoAlert created = get(id);
+        bindAuditTaskId(created);
+        return created;
     }
 
     /** 按去重键查找未关闭告警（不存在返回 null）。 */
@@ -737,7 +740,9 @@ public class AlertService {
             alert.updatedAt = OffsetDateTime.now(clock);
             repository.save(alert);
             notifier.changed("escalate", alert);
-            return get(id);
+            DemoAlert upgraded = get(id);
+            bindAuditTaskId(upgraded);
+            return upgraded;
         }));
     }
 
@@ -828,7 +833,9 @@ public class AlertService {
         notifier.changed("new", a);
         log.info("边缘补传生成告警 id={} edge={} offlineEvent={} delaySec={}",
                 id, draft.edgeNodeId(), draft.offlineEventId(), Math.max(0, delaySec));
-        return get(id);
+        DemoAlert created = get(id);
+        bindAuditTaskId(created);
+        return created;
     }
 
     /** 边缘补传建单入参（alert 模块不反向依赖 ops 模块）。 */
@@ -889,6 +896,7 @@ public class AlertService {
         return keyedLock.execute(id, () -> executeInTransaction(() -> {
             idempotency.process(idemKey, () -> {
                 DemoAlert alert = requireAlert(id);
+                bindAuditTaskId(alert);
                 requireStatus(alert, allowed);
                 DemoAlert changed = changer.apply(alert);
                 changed.updatedAt = OffsetDateTime.now(clock);
@@ -899,8 +907,15 @@ public class AlertService {
                 log.info("告警状态变更 id={} op={} status={}", id, op, changed.statusCode);
                 return op + ":" + id;
             });
-            return get(id);
+            DemoAlert updated = get(id);
+            bindAuditTaskId(updated);
+            return updated;
         }));
+    }
+
+    private static void bindAuditTaskId(DemoAlert alert) {
+        com.bproject.safety.module.alert.model.TaskIdResolver.resolve(alert)
+                .ifPresent(com.bproject.safety.module.ops.service.AuditWriteInterceptor::bindTaskId);
     }
 
     private DemoAlert requireAlert(String id) {

@@ -67,7 +67,7 @@ public class AlertController {
     }
 
     @Operation(summary = "告警详情（证据 / 联动 / 时间线 / 处置记录）")
-    @GetMapping("/{id}")
+    @GetMapping("/{id:(?!export$).+}")
     public DemoAlert detail(@PathVariable String id) {
         return service.get(id);
     }

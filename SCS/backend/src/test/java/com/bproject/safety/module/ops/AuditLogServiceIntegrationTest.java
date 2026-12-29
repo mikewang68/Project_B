@@ -32,9 +32,12 @@ class AuditLogServiceIntegrationTest {
     @Autowired private MockMvc mvc;
     @Autowired private AuditLogService service;
     @Autowired private com.bproject.safety.module.collision.repository.CollisionRepository collisionRepository;
+    @Autowired private com.bproject.safety.module.alert.service.AlertService alertService;
+    @Autowired private com.bproject.safety.module.alert.repository.AlertRepository alertRepository;
 
     @BeforeEach
     void reset() {
+        com.bproject.safety.config.ScsRequestActor.clear();
         service.clearMemoryForTest();
         if (collisionRepository instanceof com.bproject.safety.module.collision.repository.InMemoryCollisionRepository mem) {
             mem.resetDemoData();
@@ -181,5 +184,100 @@ class AuditLogServiceIntegrationTest {
         int before = service.query(null, null, null, "BUSINESS", null, null, 1, 50).total();
         interceptor.afterCompletion(req, resp, new Object(), null);
         assertThat(service.query(null, null, null, "BUSINESS", null, null, 1, 50).total()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("P3-1 CSV 导出内容协商：强传 Accept: application/json 或 application/xml 返回标准 406；text/csv 或缺省 Accept 正常返 200")
+    void exportEndpointsReturn406OnUnacceptableMediaTypeAnd200OnCsv() throws Exception {
+        for (String endpoint : new String[]{"/api/v1/ops/audit-logs/export", "/api/v1/alerts/export"}) {
+            mvc.perform(get(endpoint).accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isNotAcceptable())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                            .contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.code").value("NOT_ACCEPTABLE"))
+                    .andExpect(jsonPath("$.details.supportedMediaTypes[0]").value(org.hamcrest.Matchers.containsString("text/csv")));
+
+            mvc.perform(get(endpoint).accept(MediaType.APPLICATION_XML))
+                    .andExpect(status().isNotAcceptable())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                            .contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.code").value("NOT_ACCEPTABLE"));
+
+            mvc.perform(get(endpoint).header("Accept", "text/csv, */*"))
+                    .andExpect(status().isOk());
+
+            mvc.perform(get(endpoint))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    @DisplayName("P3-2 告警确认/派单/接单/处置/复核写 audit_event 自动冗余 task_id，按单号查 integrity 精确命中且兼容既有无 task_id 历史链")
+    void alertLifecycleWritesTaskIdToBusinessAuditAndAlignsIntegrityCheck() throws Exception {
+        // 模拟历史已落库且不含 task_id 的既有审计行（必须保持全链兼容）
+        service.appendBusinessAudit("USER", "legacy-auditor", "ADMIN", "UPDATE", "RULE", "RULE-LEGACY-1",
+                null, "legacy-req", "legacy-trace", java.util.Map.of("summary", "历史存量规则变更"));
+
+        // 构造关联完整 TaskID（紧邻中文，验证 TaskIdResolver 无截断）的联锁告警
+        var created = alertService.createRiskAlert(new com.bproject.safety.module.alert.service.AlertService.NewRiskAlert(
+                "联锁监视",
+                "COLLISION:CRANE-01:INTERLOCK:L6_MAINTENANCE",
+                "CRANE-01检修联锁异常TASK-SCS-JOINT-20261229A状态异常",
+                "六层联锁节点异常",
+                com.bproject.safety.module.alert.model.RiskLevels.URGENT,
+                "龙门吊作业区",
+                "CRANE-01（检修联锁）",
+                null, null,
+                com.bproject.safety.module.alert.model.DecisionSources.FENCE,
+                null, "5.6", 0, null,
+                "联锁节点 CRANE-01:L6:TASK-SCS-JOINT-20261229A 状态异常",
+                "需人工确认闭环"));
+        String alertId = created.id;
+
+        mvc.perform(post("/api/v1/alerts/{id}/confirm", alertId)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"operator\":\"安全主管\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/alerts/{id}/assign", alertId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assigneeId\":\"USR-001\",\"priority\":\"高\",\"limitMin\":15}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/alerts/{id}/start", alertId)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"handler\":\"李娜\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/alerts/{id}/treatment", alertId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"measures\":[\"现场核查联锁状态\"],\"result\":\"风险已解除\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/alerts/{id}/review", alertId)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewer\":\"安全主管\",\"note\":\"核查通过\"}"))
+                .andExpect(status().isOk());
+
+        // 1. 全链校验：历史无 task_id 行 + 5 条新业务审计行（共 6 条）全部 valid=true
+        mvc.perform(get("/api/v1/ops/audit-logs/integrity"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.checkedCount").value(6));
+
+        // 2. 按完整单号核验：精确命中 5 条告警生命周期业务审计，valid=true
+        mvc.perform(get("/api/v1/ops/audit-logs/integrity").param("taskId", "TASK-SCS-JOINT-20261229A"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.checkedCount").value(5))
+                .andExpect(jsonPath("$.taskId").value("TASK-SCS-JOINT-20261229A"));
+
+        // 3. 邻近单号与截断前缀不得误匹配
+        mvc.perform(get("/api/v1/ops/audit-logs/integrity").param("taskId", "TASK-SCS-JOINT-20261229B"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.checkedCount").value(0));
+        mvc.perform(get("/api/v1/ops/audit-logs/integrity").param("taskId", "TASK-SCS-JOINT-"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.checkedCount").value(0));
+
+        // 4. 审计日志查询按 taskId + BUSINESS 同步命中且带回完整 taskId
+        var queried = service.query(null, null, null, "BUSINESS", "TASK-SCS-JOINT-20261229A", null, null, 1, 20);
+        assertThat(queried.total()).isEqualTo(5);
+        assertThat(queried.list()).allSatisfy(r -> assertThat(r.taskId()).isEqualTo("TASK-SCS-JOINT-20261229A"));
     }
 }

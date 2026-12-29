@@ -4,15 +4,18 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -90,6 +93,22 @@ public class GlobalExceptionHandler {
     public ApiError handleUnsupportedMediaType(HttpMediaTypeNotSupportedException ex) {
         return ApiError.of("UNSUPPORTED_MEDIA_TYPE",
                 "不支持的 Content-Type，请使用 application/json", currentTraceId(), null);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public org.springframework.http.ResponseEntity<ApiError> handleNotAcceptable(
+            HttpMediaTypeNotAcceptableException ex) {
+        List<String> supported = ex.getSupportedMediaTypes().stream()
+                .map(MediaType::toString)
+                .toList();
+        String message = supported.isEmpty()
+                ? "请求的 Accept 媒体类型不受支持"
+                : "请求的 Accept 媒体类型不受支持，仅支持: " + String.join(", ", supported);
+        Map<String, Object> details = supported.isEmpty() ? null : Map.of("supportedMediaTypes", supported);
+        // 显式指定具体 Content-Type=application/json，避免响应写出阶段再次触发内容协商异常
+        return org.springframework.http.ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(ApiError.of("NOT_ACCEPTABLE", message, currentTraceId(), details));
     }
 
     @ResponseStatus(HttpStatus.NOT_FOUND)
