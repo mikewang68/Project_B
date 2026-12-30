@@ -34,9 +34,11 @@ import com.bproject.safety.module.platform.SysEffectiveConfigClient;
 import com.bproject.safety.module.platform.SysTaskEventReporter;
 import com.bproject.safety.module.psms.PsmsActiveOrderService;
 import com.bproject.safety.module.psms.PsmsIntegrationDtos.ActiveOrdersBoardSnapshot;
+import com.bproject.safety.module.psms.PsmsIntegrationDtos.OutboxItemView;
 import com.bproject.safety.module.psms.PsmsIntegrationProperties;
 import com.bproject.safety.module.psms.PsmsRevocationOutboxService;
 import com.bproject.safety.module.wms.WmsDtos.WmsClientStatusView;
+import com.bproject.safety.module.wms.WmsDtos.WmsEvidenceVerdict;
 import com.bproject.safety.module.wms.WmsEvidenceService;
 import com.bproject.safety.support.masterdata.DemoDeviceMasterData;
 import com.bproject.safety.support.masterdata.DemoMasterData;
@@ -342,6 +344,145 @@ class OpsInventoryLiveProjectionTest {
         assertThat(inventory.isDemoSeeded()).isTrue();
         assertThat(inventory.devices()).hasSize(60);
         assertThat(inventory.interfaces()).hasSize(6);
+    }
+
+    @Test
+    @DisplayName("接口检查时间：从未检查过或未启用的一律留空，不用当前时间冒充；检查过的返回真实时间")
+    void interfaceCheckTimeIsEmptyUntilActuallyChecked() {
+        OpsInventory inventory = new OpsInventory(FIXED_CLOCK, DEVICE_MASTER_DATA);
+
+        // 什么都没装配：全部未启用
+        assertThat(inventory.interfaces()).hasSize(6).allSatisfy(i -> {
+            assertThat(i.status()).isEqualTo(OpsInventory.IF_DISABLED);
+            assertThat(i.lastCheck()).as(i.id()).isNull();
+        });
+
+        // 已启用，但一次都没检查过
+        CorefluxMqttGateway mqtt = mock(CorefluxMqttGateway.class);
+        when(mqtt.isEnabled()).thenReturn(true);
+        when(mqtt.isConnected()).thenReturn(true);
+        when(mqtt.statusSnapshot()).thenReturn(Map.of("lastConnectedAt", "2026-12-26T04:00:00Z"));
+        SysEffectiveConfigClient sysCfg = mock(SysEffectiveConfigClient.class);
+        when(sysCfg.isConfigured()).thenReturn(true);
+        when(sysCfg.healthSnapshot()).thenReturn(
+                new SysEffectiveConfigClient.HealthSnapshot(true, 0, 0, 0, 0, null, null));
+        SysTaskEventReporter sysLog = mock(SysTaskEventReporter.class);
+        when(sysLog.isEnabled()).thenReturn(true);
+        when(sysLog.lastLatencyMs()).thenReturn(null);
+        when(sysLog.lastAttemptAt()).thenReturn(null);
+        PsmsIntegrationProperties psmsProps = new PsmsIntegrationProperties();
+        psmsProps.setEnabled(true);
+        PsmsActiveOrderService psmsActive = mock(PsmsActiveOrderService.class);
+        when(psmsActive.currentSnapshot()).thenReturn(new ActiveOrdersBoardSnapshot(
+                "NOT_SYNCED", "尚未同步工艺在制工单", null, null, 0, false, List.of(), List.of()));
+        WmsEvidenceService wms = mock(WmsEvidenceService.class);
+        when(wms.status()).thenReturn(new WmsClientStatusView(
+                true, true, null, "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01",
+                null, "scs", "svc-scs", "wms", "wms:scs:read", 120, 2000, 65536, 3000, 5000, 1000, 60, true, 0));
+
+        ReflectionTestUtils.setField(inventory, "dataSource", mock(javax.sql.DataSource.class));
+        ReflectionTestUtils.setField(inventory, "corefluxMqttGateway", mqtt);
+        ReflectionTestUtils.setField(inventory, "sysEffectiveConfigClient", sysCfg);
+        ReflectionTestUtils.setField(inventory, "sysTaskEventReporter", sysLog);
+        ReflectionTestUtils.setField(inventory, "psmsIntegrationProperties", psmsProps);
+        ReflectionTestUtils.setField(inventory, "psmsActiveOrderService", psmsActive);
+        ReflectionTestUtils.setField(inventory, "wmsEvidenceService", wms);
+
+        assertThat(inventory.interfaces()).allSatisfy(i -> {
+            assertThat(i.status()).isNotEqualTo(OpsInventory.IF_DISABLED);
+            assertThat(i.successRate()).as(i.id()).isNull();
+            // MQTT 的连接状态是本次请求现读的：检查时间就是现在，而不是三天前连上的时刻
+            assertThat(i.lastCheck()).as(i.id())
+                    .isEqualTo("IF-MQTT".equals(i.id()) ? OffsetDateTime.now(FIXED_CLOCK) : null);
+        });
+
+        // 检查过之后，返回各自记录的真实时间
+        Instant checkedAt = Instant.parse("2026-12-28T01:02:03Z");
+        DatabaseProbe dbProbe = mock(DatabaseProbe.class);
+        when(dbProbe.lastSnapshot()).thenReturn(new DatabaseProbe.ProbeSnapshot(ProbeResult.up("OK"), checkedAt, 4L));
+        ReflectionTestUtils.setField(inventory, "databaseProbe", dbProbe);
+        when(sysCfg.healthSnapshot()).thenReturn(
+                new SysEffectiveConfigClient.HealthSnapshot(true, 1, 1, 0, 0, 18L, checkedAt));
+        when(sysLog.lastAttemptAt()).thenReturn(checkedAt);
+        when(psmsActive.currentSnapshot()).thenReturn(new ActiveOrdersBoardSnapshot(
+                "CONNECTED", "已同步", 10L, "2026-12-28T09:02:03+08:00", 0, false, List.of(), List.of()));
+        assertThat(inventory.interfaces()).filteredOn(i -> !List.of("IF-MQTT", "IF-WMS").contains(i.id()))
+                .hasSize(4)
+                .allSatisfy(i -> assertThat(i.lastCheck()).as(i.id())
+                        .isEqualTo(OffsetDateTime.parse("2026-12-28T09:02:03+08:00")));
+    }
+
+    @Test
+    @DisplayName("接口成功率：只返回按真实次数算出的比例；只知道通/不通的接口（数据库、MQTT、PSMS）一律留空")
+    void interfaceSuccessRateComesOnlyFromRealCounts() {
+        OpsInventory inventory = new OpsInventory(FIXED_CLOCK, DEVICE_MASTER_DATA);
+        DatabaseProbe dbProbe = mock(DatabaseProbe.class);
+        when(dbProbe.lastSnapshot()).thenReturn(
+                new DatabaseProbe.ProbeSnapshot(ProbeResult.up("OK"), FIXED_CLOCK.instant(), 4L));
+        CorefluxMqttGateway mqtt = mock(CorefluxMqttGateway.class);
+        when(mqtt.isEnabled()).thenReturn(true);
+        when(mqtt.isConnected()).thenReturn(true);
+        when(mqtt.statusSnapshot()).thenReturn(Map.of());
+        SysEffectiveConfigClient sysCfg = mock(SysEffectiveConfigClient.class);
+        when(sysCfg.isConfigured()).thenReturn(true);
+        when(sysCfg.healthSnapshot()).thenReturn(
+                new SysEffectiveConfigClient.HealthSnapshot(true, 4, 3, 1, 0, 18L, FIXED_CLOCK.instant()));
+        SysTaskEventReporter sysLog = mock(SysTaskEventReporter.class);
+        when(sysLog.isEnabled()).thenReturn(true);
+        when(sysLog.succeededBatchCount()).thenReturn(2L);
+        when(sysLog.failedBatchCount()).thenReturn(1L);
+        PsmsIntegrationProperties psmsProps = new PsmsIntegrationProperties();
+        psmsProps.setEnabled(true);
+        PsmsActiveOrderService psmsActive = mock(PsmsActiveOrderService.class);
+        when(psmsActive.currentSnapshot()).thenReturn(new ActiveOrdersBoardSnapshot(
+                "CONNECTED", "已同步", 10L, "2026-12-29T12:00:00+08:00", 0, false, List.of(), List.of()));
+        PsmsRevocationOutboxService psmsOutbox = mock(PsmsRevocationOutboxService.class);
+        WmsEvidenceVerdict ok = mock(WmsEvidenceVerdict.class);
+        when(ok.httpStatus()).thenReturn(200);
+        WmsEvidenceVerdict failed = mock(WmsEvidenceVerdict.class);
+        when(failed.httpStatus()).thenReturn(503);
+        WmsEvidenceService wms = mock(WmsEvidenceService.class);
+        when(wms.status()).thenReturn(new WmsClientStatusView(
+                true, true, null, "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01",
+                null, "scs", "svc-scs", "wms", "wms:scs:read", 120, 2000, 65536, 3000, 5000, 1000, 60, true, 0));
+        when(wms.recentVerdicts(20, null)).thenReturn(List.of(ok, failed));
+
+        ReflectionTestUtils.setField(inventory, "databaseProbe", dbProbe);
+        ReflectionTestUtils.setField(inventory, "corefluxMqttGateway", mqtt);
+        ReflectionTestUtils.setField(inventory, "sysEffectiveConfigClient", sysCfg);
+        ReflectionTestUtils.setField(inventory, "sysTaskEventReporter", sysLog);
+        ReflectionTestUtils.setField(inventory, "psmsIntegrationProperties", psmsProps);
+        ReflectionTestUtils.setField(inventory, "psmsActiveOrderService", psmsActive);
+        ReflectionTestUtils.setField(inventory, "psmsRevocationOutboxService", psmsOutbox);
+        ReflectionTestUtils.setField(inventory, "wmsEvidenceService", wms);
+
+        assertThat(successRates(inventory)).containsExactly(
+                "IF-DB=null", "IF-MQTT=null", "IF-SYS-CFG=75.0", "IF-SYS-LOG=66.67", "IF-PSMS=null", "IF-WMS=50.0");
+
+        // PSMS 有回执待确认：降级，但不编 85%
+        when(psmsOutbox.listUnconfirmed()).thenReturn(List.of(mock(OutboxItemView.class)));
+        var psms = inventory.interfaces().get(4);
+        assertThat(psms.status()).isEqualTo(OpsInventory.IF_DEGRADED);
+        assertThat(psms.successRate()).isNull();
+
+        // 全部不通：没有次数的仍留空，有次数的如实为 0
+        when(dbProbe.lastSnapshot()).thenReturn(
+                new DatabaseProbe.ProbeSnapshot(ProbeResult.down("refused"), FIXED_CLOCK.instant(), 4L));
+        when(mqtt.isConnected()).thenReturn(false);
+        when(sysCfg.healthSnapshot()).thenReturn(
+                new SysEffectiveConfigClient.HealthSnapshot(true, 2, 0, 0, 2, 18L, FIXED_CLOCK.instant()));
+        when(sysLog.succeededBatchCount()).thenReturn(0L);
+        when(psmsActive.currentSnapshot()).thenReturn(new ActiveOrdersBoardSnapshot(
+                "DISCONNECTED", "连接失败", 10L, null, 0, false, List.of(), List.of()));
+        when(wms.recentVerdicts(20, null)).thenReturn(List.of(failed));
+        assertThat(inventory.interfaces()).allSatisfy(i ->
+                assertThat(i.status()).as(i.id()).isEqualTo(OpsInventory.IF_FAULT));
+        assertThat(successRates(inventory)).containsExactly(
+                "IF-DB=null", "IF-MQTT=null", "IF-SYS-CFG=0.0", "IF-SYS-LOG=0.0", "IF-PSMS=null", "IF-WMS=0.0");
+    }
+
+    private static List<String> successRates(OpsInventory inventory) {
+        return inventory.interfaces().stream().map(i -> i.id() + "=" + i.successRate()).toList();
     }
 
     private static ResultSet mockCameraRs(String code, String name, String areaCode,

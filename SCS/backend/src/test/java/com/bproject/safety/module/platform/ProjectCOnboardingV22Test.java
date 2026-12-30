@@ -8,6 +8,7 @@ import com.bproject.iam.context.ScopeTriple;
 import com.bproject.iam.context.UserContext;
 import com.bproject.safety.config.ScsCentralScope;
 import com.bproject.safety.config.ScsLocalPolicy;
+import com.bproject.safety.config.ScsRequestActor;
 import com.bproject.safety.config.SecurityInterceptor;
 import com.bproject.safety.controller.AuthController;
 import com.bproject.safety.controller.MetaController;
@@ -42,6 +43,8 @@ class ProjectCOnboardingV22Test {
     @AfterEach
     void cleanupRequestContext() {
         RequestContextHolder.resetRequestAttributes();
+        // 直接调用拦截器不会走 afterCompletion，登录人要自己清，否则会带到同一进程的下一个测试
+        ScsRequestActor.clear();
     }
 
     private UserContext scopedContext(String projectId, String regionId, String adminLevel, Map<String, Set<String>> menus) {
