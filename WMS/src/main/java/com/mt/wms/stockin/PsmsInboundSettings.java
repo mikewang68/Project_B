@@ -47,7 +47,12 @@ public final class PsmsInboundSettings {
             throw new IllegalStateException("PSMS 扩展需要启用主开关并配置仓库、服务主体和预留有效期");
         exchange=ex;warehouse=wh;actor=user;ttl=lifetime;
     }
-    private boolean deliveryEnabled = true;
+    private boolean deliveryEnabled;
+    private boolean steel01;
+    private boolean preflightOnly;
+    public boolean preflightOnly(){return preflightOnly;}
+    public boolean steel01(){return steel01;}
+    boolean bundles(){return steel01 || PortableBundles.enabled();}
 
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.core.env.Environment environment;
@@ -55,7 +60,12 @@ public final class PsmsInboundSettings {
     @jakarta.annotation.PostConstruct
     void delivery() {
         boolean joint = environment.matchesProfiles("joint");
-        deliveryEnabled = environment.getProperty("WMS_PSMS_CALLBACK_ENABLED", Boolean.class, !joint);
+        steel01=environment.getProperty("WMS_PSMS_STEEL01_ENABLED", Boolean.class,false);
+        deliveryEnabled = environment.getProperty("WMS_PSMS_CALLBACK_ENABLED", Boolean.class, false);
+        preflightOnly=environment.getProperty("WMS_PSMS_PREFLIGHT_ONLY",Boolean.class,false);
+        if(preflightOnly && !steel01)throw new IllegalStateException("只读预检要求启用 01 跨专项");
+        if(steel01 && (!exchange() || deliveryEnabled || PortableBundles.enabled()))
+            throw new IllegalStateException("01 跨专项要求启用工艺及预留、关闭回调，禁止和便携模式混用");
         if (enabled && joint && deliveryEnabled && !"https".equals(callback.getScheme())) {
             throw new IllegalStateException("公共联调必须明确指定已批准的 HTTPS 回调");
         }

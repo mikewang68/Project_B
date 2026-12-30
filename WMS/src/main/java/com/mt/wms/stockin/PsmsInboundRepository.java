@@ -133,7 +133,10 @@ class PsmsInboundRepository {
         if(changed!=1)throw PsmsInboundException.conflict("该任务已经确认，请刷新查看");
     }
     /** An inbound reservation belongs to a single original line. It cannot be repurposed by a later task. */
-    void bindPlacement(TaskRow task,long warehouse,TaskLine line,long orderLine,String location){
+    void claimPortable(long task,PsmsInboundModels.TaskRequest request,Scope scope,PsmsInboundSettings settings,long good){
+        PortableBundles.claim(jdbc,task,request,scope,settings,good);
+    }
+    void bindPlacement(TaskRow task,long warehouse,TaskLine line,long orderLine,String location,boolean strict){
         record Binding(long id,long warehouseId,long goodId,BigDecimal quantity,String batchCode,String code,String state,boolean overdue){}
         var pending=jdbc.sql("""
             SELECT r.id,r.warehouse_id,r.good_id,r.quantity,r.batch_code,p.code,r.state,r.expires_at<=clock_timestamp() AS overdue
@@ -142,17 +145,52 @@ class PsmsInboundRepository {
                AND r.plan_id=? AND r.line_id=? AND r.purpose='IN' AND r.state IN ('HELD','BOUND') FOR UPDATE OF r
             """).params(task.companyId,task.ownerId,task.projectId,task.regionId,task.workOrderId,task.planId,line.lineId)
                 .query(Binding.class).list();
-        if(pending.isEmpty())return;
+        if(pending.isEmpty()){
+            if(strict)throw PsmsInboundException.conflict("未找到原预留，禁止确认");
+            return;
+        }
         var b=pending.get(0);
         if(pending.size()!=1||b.warehouseId!=warehouse||b.goodId!=line.goodId||!b.code.equals(location)||
            !b.batchCode.equals(line.batchCode)||line.plannedQty.compareTo(b.quantity)!=0||b.overdue||!"HELD".equals(b.state))
             throw PsmsInboundException.conflict("目的仓位或明细与原预留不符、已过期或已绑定，请复核");
+        if(strict && jdbc.sql("SELECT count(*) FROM psms01_claim WHERE task_key=? AND reservation_key=?")
+                .params(task.id,b.id).query(Integer.class).single()!=1)
+            throw PsmsInboundException.conflict("预留已更换，禁止确认");
         jdbc.sql("UPDATE wms_psms_reservation SET state='BOUND',inbound_line_id=?,updated_at=now() WHERE id=?")
             .params(orderLine,b.id).update();
     }
-    void checkPlacement(TaskRow task,long orderLine,String location){
+    void recheckSteel(TaskRow task,long warehouse,long orderLine){
+        record Held(long id,long location,long good,String batch,BigDecimal remaining){}
+        var hold=jdbc.sql("""
+            SELECT r.id,p.id,r.good_id,r.batch_code,r.weight_kg-COALESCE((
+                SELECT sum(b.weight_kg) FROM psms01_bundle b JOIN stockin_receipt s ON s.id=b.receipt_id
+                WHERE s.order_line_id=r.inbound_line_id),0)
+            FROM psms01_claim c JOIN wms_psms_reservation r ON r.id=c.reservation_key
+            JOIN wms_location p ON p.id=r.location_id
+            WHERE c.task_key=? AND r.warehouse_id=? AND r.inbound_line_id=? AND r.state='BOUND'
+            FOR UPDATE OF p
+            """).params(task.id,warehouse,orderLine)
+            .query((r,i)->new Held(r.getLong(1),r.getLong(2),r.getLong(3),r.getString(4),r.getBigDecimal(5)))
+            .optional().orElseThrow(()->PsmsInboundException.conflict("缺少 01 跨绑定预留"));
+        boolean ok=new com.mt.wms.panel.PlacementCatalog(jdbc)
+            .find(task.companyId,warehouse,task.ownerId,hold.good,"R16",null,hold.batch,true,false,
+                BigDecimal.ZERO,hold.remaining,hold.id,true).stream()
+            .anyMatch(p->p.locationId()==hold.location && p.eligible());
+        if(!ok)throw PsmsInboundException.conflict("01 跨货位占用、物料限制或剩余承载已变化");
+    }
+
+    void checkPlacement(TaskRow task,long orderLine,String location,boolean steel01){
         record Site(long id,String kind,boolean blocked,String scenario){}
-        var p=jdbc.sql("""
+        var p=jdbc.sql(steel01 ? """
+            SELECT p.id,p.location_kind AS kind,
+                (p.status<>'ENABLED' OR a.status<>'ENABLED' OR a.code<>'REBAR-BAY-01'
+                 OR a.area_kind<>'STEEL_SPAN' OR p.location_kind<>'STEEL_STORAGE'
+                 OR p.code<>'01-03' OR a.deleted_at IS NOT NULL) AS blocked,
+                CAST(NULL AS varchar) AS scenario
+            FROM wms_location p JOIN wms_work_area a ON a.id=p.work_area_id
+                AND a.company_id=p.company_id AND a.warehouse_id=p.warehouse_id
+            WHERE p.company_id=? AND p.warehouse_id=? AND p.code=? AND p.deleted_at IS NULL FOR UPDATE OF p
+            """ : """
             SELECT p.id,p.location_kind AS kind,(p.status<>'ENABLED' OR a.status<>'ENABLED' OR p.lab_locked OR a.lab_isolated) AS blocked,
               CASE WHEN t.scenario='NORMAL' AND t.level_m>=b.high_level_m THEN 'HIGH' ELSE t.scenario END AS scenario
             FROM wms_location p JOIN wms_work_area a ON a.id=p.work_area_id LEFT JOIN wms_silo b ON b.location_id=p.id
@@ -163,6 +201,7 @@ class PsmsInboundRepository {
         if(p.blocked||!java.util.Set.of("STEEL_STORAGE","SILO").contains(p.kind)||
             ("SILO".equals(p.kind)&&!"NORMAL".equals(p.scenario)))
             throw PsmsInboundException.conflict("目的仓位未开放、处于隔离或仓况不允许收货");
+        if(steel01)recheckSteel(task,task.warehouseId,orderLine);
         int bad=jdbc.sql("""
             SELECT count(*) FROM wms_psms_reservation r LEFT JOIN stockin_order_line sl ON sl.id=r.inbound_line_id
             WHERE r.company_id=? AND r.warehouse_id=? AND r.purpose='IN' AND

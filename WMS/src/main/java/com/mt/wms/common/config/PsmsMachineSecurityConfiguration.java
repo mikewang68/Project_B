@@ -38,6 +38,15 @@ public class PsmsMachineSecurityConfiguration {
                     reject(res,mapper,403,"PSMS_DIRECT_ONLY","来源不在服务授权范围");return;
                 }
                 if(!settings.accepts(req.getHeader("Authorization"))) {reject(res,mapper,401,"PSMS_UNAUTHENTICATED","服务身份验证失败");return;}
+                if(settings.preflightOnly()){
+                    String path=req.getRequestURI();
+                    boolean candidate="POST".equals(req.getMethod()) && "/api/v1/integrations/psms/ex/candidates".equals(path);
+                    boolean lookup="GET".equals(req.getMethod()) && path.matches("/api/v1/integrations/psms/inbound-tasks/[A-Za-z0-9_-]{1,64}");
+                    if(!candidate&&!lookup){
+                        reject(res,mapper,403,"PSMS_PREFLIGHT_ONLY","当前只允许候选货位和任务只读查询");
+                        return;
+                    }
+                }
                 var context=SecurityContextHolder.createEmptyContext();
                 var roles=new java.util.ArrayList<SimpleGrantedAuthority>();
                 roles.add(new SimpleGrantedAuthority("psms:inbound"));

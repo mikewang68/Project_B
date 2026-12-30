@@ -11,8 +11,11 @@ import static java.math.BigDecimal.ZERO;
 @Component
 public class PlacementCatalog {
     final JdbcClient db;
-    PlacementCatalog(JdbcClient db){this.db=db;}
+    public PlacementCatalog(JdbcClient db){this.db=db;}
     static List<Location> read(JdbcClient db,long company,long warehouse,long owner){
+        return read(db,company,warehouse,owner,null);
+    }
+    private static List<Location> read(JdbcClient db,long company,long warehouse,long owner,Long good){
         var labels=new HashMap<Long,List<Bundle>>();
         db.sql("""
             SELECT balance_id,serial_code,weight_kg FROM inv_serial
@@ -32,7 +35,18 @@ public class PlacementCatalog {
                     r.getString(6),r.getBigDecimal(7),r.getBigDecimal(8),r.getBigDecimal(9),labels.getOrDefault(r.getLong(1),List.of())));
                 return true;
             }).list();
-        return db.sql("""
+        return db.sql(good!=null ? """
+            SELECT l.id,l.code,3,l.location_kind,'SP-01',a.bridge_equipment_code,false,
+              l.status='ENABLED' AND a.status='ENABLED',
+              (EXISTS(SELECT 1 FROM wms_location_material_rule WHERE location_id=l.id)
+               AND NOT EXISTS(SELECT 1 FROM wms_location_material_rule WHERE location_id=l.id AND good_id=? AND enabled))
+              OR EXISTS(SELECT 1 FROM wms_location_assignment WHERE location_id=l.id
+                        AND released_at IS NULL AND state IN ('PENDING','CONFIRMED','IN_PROGRESS')),
+              NULL,l.max_weight_kg,1,NULL,NULL,NULL,NULL,0
+            FROM wms_location l JOIN wms_work_area a ON a.id=l.work_area_id AND a.warehouse_id=l.warehouse_id
+            WHERE l.company_id=? AND l.warehouse_id=? AND l.deleted_at IS NULL AND a.deleted_at IS NULL
+              AND a.code='REBAR-BAY-01' AND a.area_kind='STEEL_SPAN' AND l.location_kind='STEEL_STORAGE' AND l.code='01-03'
+            """ : """
             SELECT l.id,l.code,l.operation_order,l.location_kind,a.code,a.bridge_equipment_code,a.lab_isolated,
               l.status='ENABLED' AND a.status='ENABLED',l.lab_locked,l.lab_material,l.max_weight_kg,b.phase,
               t.scenario,b.high_level_m,t.level_m,t.measured_kg,extract(epoch from coalesce(t.updated_at,l.updated_at))*1000
@@ -41,7 +55,7 @@ public class PlacementCatalog {
             WHERE l.company_id=? AND l.warehouse_id=? AND l.deleted_at IS NULL AND a.deleted_at IS NULL
               AND (b.location_id IS NOT NULL OR a.area_kind='STEEL_SPAN')
             ORDER BY a.code,l.operation_order,l.id
-            """).params(company,warehouse).query((r,i)->new Location(r.getLong(1),r.getString(2),r.getInt(3),
+            """).params(good==null?new Object[]{company,warehouse}:new Object[]{good,company,warehouse}).query((r,i)->new Location(r.getLong(1),r.getString(2),r.getInt(3),
                 r.getString(4),r.getString(5),r.getString(6),r.getBoolean(7),r.getBoolean(8),r.getBoolean(9),
                 r.getString(10),r.getBigDecimal(11),r.getInt(12),r.getString(13),r.getBigDecimal(14),
                 r.getBigDecimal(15),r.getBigDecimal(16),Long.toString(r.getLong(17)),lots.getOrDefault(r.getLong(1),List.of()))).list();
@@ -55,6 +69,10 @@ public class PlacementCatalog {
     record Row(long id,long location,BigDecimal available,BigDecimal allocated,BigDecimal frozen){}
     public List<Candidate> find(long c,long w,long o,long good,String product,String name,String batch,
                      boolean inbound,boolean bulk,BigDecimal qty,BigDecimal kg,long recheckId){
+        return find(c,w,o,good,product,name,batch,inbound,bulk,qty,kg,recheckId,false);
+    }
+    public List<Candidate> find(long c,long w,long o,long good,String product,String name,String batch,
+                     boolean inbound,boolean bulk,BigDecimal qty,BigDecimal kg,long recheckId,boolean steel01){
         var balances=db.sql("""
             SELECT id,location_id AS location,available_qty AS available,allocated_qty AS allocated,frozen_qty AS frozen
             FROM inv_balance WHERE company_id=? AND warehouse_id=? AND owner_id=? AND good_id=?
@@ -73,7 +91,7 @@ public class PlacementCatalog {
             """).params(c,w,o).query(Long.class).list());
         var input=new Input(inbound?"IN":"OUT",product,batch,null,null,null,null,null,false,0);
         var options=new ArrayList<Candidate>();
-        for(var p:read(db,c,w,o)){
+        for(var p:read(db,c,w,o,steel01?good:null)){
             if(p.silo()!=bulk || (bulk&&p.phase()!=1)) continue;
             var rows=balances.stream().filter(b->b.location==p.id()).toList();
             var row=rows.stream().filter(b->!active.contains(b.id)&&b.frozen.signum()==0).findFirst().orElse(null);

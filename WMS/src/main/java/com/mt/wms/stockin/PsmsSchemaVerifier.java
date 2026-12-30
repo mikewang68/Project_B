@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 /** Read-only startup preflight. Missing migration/guards stops startup; it never changes the database. */
 @Component
 class PsmsSchemaVerifier implements ApplicationRunner {
+    @org.springframework.beans.factory.annotation.Value("${WMS_PSMS_STEEL01_ENABLED:false}")
+    private boolean steel01;
     private final JdbcClient jdbc;
     PsmsSchemaVerifier(JdbcClient jdbc){this.jdbc=jdbc;}
     @Override public void run(ApplicationArguments arguments){
@@ -32,6 +34,17 @@ class PsmsSchemaVerifier implements ApplicationRunner {
                          OR (c.relname='stockin_receipt' AND t.tgname='trg_wms_psms_receipt_guard' AND (t.tgtype::INTEGER & 31)=31))
                     """).query(Integer.class).single();
             validate(columns,version,guards);
+            if(steel01){
+                if(!"wms".equals(jdbc.sql("SELECT current_schema()").query(String.class).single()))
+                    throw new IllegalStateException("01 跨要求 wms schema");
+                jdbc.sql("""
+                    SELECT r.inbound_line_id,d.instruction_id,c.task_key,b.event_key,b.evidence,
+                           l.label_code,m.stockin_receipt_id,a.released_at,g.enabled
+                    FROM wms_psms_reservation r,wms_psms_dispatch d,psms01_claim c,psms01_bundle b,
+                         inv_serial_label l,inv_serial_movement m,wms_location_assignment a,wms_location_material_rule g
+                    WHERE 1=0
+                    """).query((rs,i)->true).list();
+            }
         }catch(RuntimeException failure){
             throw new IllegalStateException("WMS V016数据库迁移或PSMS写保护未就绪；请核验受控迁移，应用不会自动改库",failure);
         }

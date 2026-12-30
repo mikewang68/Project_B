@@ -22,6 +22,7 @@ class PsmsOutboxWorkerTest {
     private final PsmsOutboxWorker worker=new PsmsOutboxWorker(settings,repository,tx,json,http);
     private final PsmsInboundRepository.Outbox row=new PsmsInboundRepository.Outbox(1,"EVENT","TASK","{\"eventId\":\"EVENT\",\"taskId\":\"TASK\"}",1,"LEASE");
     @BeforeEach void setup(){
+        org.springframework.test.util.ReflectionTestUtils.setField(settings,"deliveryEnabled",true);
         when(tx.execute(any())).thenAnswer(inv->((TransactionCallback<?>)inv.getArgument(0)).doInTransaction(new SimpleTransactionStatus()));
         doAnswer(inv->{((Consumer<TransactionStatus>)inv.getArgument(0)).accept(new SimpleTransactionStatus());return null;}).when(tx).executeWithoutResult(any());
         when(repository.claim(anyString(),eq("C"),eq("OWNER"),eq("PROJECT"),eq("REGION"))).thenReturn(Optional.of(row),Optional.empty());

@@ -144,6 +144,13 @@ class StockinService {
         boolean completed=repository.allReceived(orderId)&&WmsCentralScope.current()==null;repository.state(orderId,completed?"COMPLETED":"RECEIVING",completed);
         var result=new StockinModels.ReceiveResult(operationCode,detail(orderId,s),receiptCount,receivedTotal);
         psms.received(orderId,request,result);
+        if(psms.bundles() && psms.linked(orderId)){
+            repository.recordBundles(orderId,operationCode,request);
+            if(psms.steel01())repository.traceSteelBundles(orderId,operationCode,operationId,principal.userId(),
+                request.lines().get(0).serialCodes().size());
+        }
+        else if(request.lines().stream().anyMatch(x->x.bundleWeights()!=null))
+            throw new IllegalArgumentException("此收货入口不支持逐捆实重");
         idempotency.save(s.c,s.w,s.o,orderId,replayKey,kind,original,result);
         return result;
     }

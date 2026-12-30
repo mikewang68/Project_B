@@ -13,6 +13,24 @@ class StockinRepository {
     @org.springframework.beans.factory.annotation.Autowired
     private com.mt.wms.sys.SysEvents sys;
     private final JdbcClient jdbc;
+    void traceSteelBundles(long order,String op,long operationId,long user,int expected){
+        int labels=jdbc.sql("""
+            INSERT INTO inv_serial_label(company_id,serial_id,label_code,label_type,bound_at,bound_by)
+            SELECT i.company_id,i.id,i.serial_code,'BARCODE',s.created_at,?
+            FROM psms01_bundle b JOIN inv_serial i ON i.id=b.serial_id
+            JOIN stockin_receipt s ON s.id=b.receipt_id WHERE s.order_id=? AND s.operation_code=?
+            """).params(user,order,op).update();
+        int movements=jdbc.sql("""
+            INSERT INTO inv_serial_movement(serial_id,operation_id,movement_kind,to_location_id,stockin_receipt_id,occurred_at)
+            SELECT b.serial_id,?,'RECEIVE',s.location_id,s.id,s.created_at
+            FROM psms01_bundle b JOIN stockin_receipt s ON s.id=b.receipt_id
+            WHERE s.order_id=? AND s.operation_code=?
+            """).params(operationId,order,op).update();
+        if(labels!=expected||movements!=expected)throw PsmsInboundException.conflict("逐捆绑定或位置履历不完整");
+    }
+    void recordBundles(long order,String operation,StockinModels.ReceiveRequest request){
+        PortableBundles.record(jdbc,order,operation,request);
+    }
     private final com.mt.wms.trust.TrustOutbox trust;
     StockinRepository(JdbcClient jdbc, com.mt.wms.trust.TrustOutbox trust){this.jdbc=jdbc;this.trust=trust;}
 

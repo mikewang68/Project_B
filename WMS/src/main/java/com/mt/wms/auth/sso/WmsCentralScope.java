@@ -131,6 +131,8 @@ public final class WmsCentralScope {
           &&allowed(c,"WMS:master-data",action);
     }
     String resource=null;
+    if(path.startsWith("/api/v1/stockin/")&&path.contains("/bundles.csv"))
+      return Set.of("GET","HEAD").contains(method)&&allowed(c,"WMS:stockin","VIEW")&&allowed(c,"WMS:stockin","EXPORT");
     for(String name:List.of("stockin","stockout","inventory","finance"))
       if(path.equals("/api/v1/"+name)||path.startsWith("/api/v1/"+name+"/"))resource=name;
     // More resources can be enabled only after their repository scope is verified.

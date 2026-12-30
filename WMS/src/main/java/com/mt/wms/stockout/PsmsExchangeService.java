@@ -68,6 +68,11 @@ class PsmsExchangeService {
     }
     Good product(Scope s,Line line){
         check(line);
+        if(cfg.steel01() && (!"IN".equals(line.purpose()) || !"R16".equals(line.goodCode())
+                || !"01".equals(line.lineId()) || !"ST-01".equals(line.stationCode())
+                || line.quantity().compareTo(BigDecimal.valueOf(12))!=0 || line.weightKg()==null
+                || line.weightKg().compareTo(BigDecimal.valueOf(24120))!=0))
+            throw error(422,"PSMS_STEEL01_SCOPE","仅允许 01 跨 R16 首单");
         var g=db.sql("""
             SELECT id,name,specification AS spec,unit FROM wms_good
             WHERE company_id=? AND owner_id=? AND code=? AND status='ENABLED' AND deleted_at IS NULL
@@ -82,11 +87,12 @@ class PsmsExchangeService {
     List<Candidate> find(Scope s,Line l,Good g,long exclude){
         boolean in="IN".equals(l.purpose());
         return catalog.find(s.c,s.w,s.o,g.id,l.goodCode(),g.name,l.batchCode(),in,"t".equals(g.unit),
-                exclude>0&&!in?ZERO:l.quantity(),l.weightKg(),exclude);
+                exclude>0&&!in?ZERO:l.quantity(),l.weightKg(),exclude,cfg.steel01());
     }
     @Transactional
     List<Candidate> candidates(Line line){
-        check(line);var s=scope(true);expire(s);
+        check(line);var s=scope(!cfg.preflightOnly());
+        if(!cfg.preflightOnly())expire(s);
         return find(s,line,product(s,line),0);
     }
     Optional<Hold> hold(Scope s,String id){
@@ -123,7 +129,7 @@ class PsmsExchangeService {
     }
     @Transactional
     @Scheduled(fixedDelay=10000,initialDelay=5000)
-    public void sweep(){if(cfg.exchange())expire(scope(true));}
+    public void sweep(){if(cfg.exchange()&&!cfg.preflightOnly())expire(scope(true));}
     @Transactional
     View reserve(Reserve r){
         check(r.line());var s=scope(true);expire(s);

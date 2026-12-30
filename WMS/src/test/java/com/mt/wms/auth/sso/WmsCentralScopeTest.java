@@ -9,6 +9,12 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.*;
 
 class WmsCentralScopeTest {
+  @Test void bundleCsvRequiresBothReadAndExport(){
+    String path="/api/v1/stockin/123/bundles.csv";
+    assertFalse(WmsCentralScope.route(context(Set.of("VIEW"),false),"GET",path));
+    assertFalse(WmsCentralScope.route(context(Set.of("EXPORT"),false),"GET",path));
+    assertTrue(WmsCentralScope.route(context(Set.of("VIEW","EXPORT"),false),"GET",path));
+  }
   UserContext context(Set<String> ops,boolean readOnly) {
     var triple=new ScopeTriple("PROJECT_B","SHEN_TIE","WMS");
     var f=ScopeSql.build(ScopeSql.Mode.SCOPED,List.of(triple));

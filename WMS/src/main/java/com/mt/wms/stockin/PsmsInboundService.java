@@ -37,6 +37,7 @@ class PsmsInboundService {
         var ids=new java.util.ArrayList<Long>();
         for(var line:request.lines())ids.add(repository.validateGood(scope.companyId(),scope.ownerId(),line));
         long task=repository.insert(request,scope,hash,body,settings.projectId(),settings.regionId());
+        if(settings.bundles()) repository.claimPortable(task,request,scope,settings,ids.get(0));
         for(int i=0;i<request.lines().size();i++)repository.insertLine(task,request.lines().get(i),ids.get(i));
         return new PsmsInboundModels.Accepted(request.taskId(),1,"WAITING_WAREHOUSE");
     }
@@ -121,7 +122,8 @@ class PsmsInboundService {
         for(int i=0;i<lines.size();i++){
             var l=lines.get(i);var orderLine=order.lines().get(i).id();
             repository.linkLine(l.id(),orderLine);
-            if(settings.exchange())repository.bindPlacement(row,context.currentWarehouse().id(),l,orderLine,locations.get(l.lineId()));
+            if(settings.exchange())repository.bindPlacement(row,context.currentWarehouse().id(),l,orderLine,locations.get(l.lineId()),settings.bundles());
+            if(settings.steel01())repository.recheckSteel(row,context.currentWarehouse().id(),orderLine);
         }
         repository.confirm(row.id(),context.currentWarehouse().id(),context.currentWarehouse().code(),order);
         if(arrangement!=null)repository.saveArrangement(row.id(),arrangement,principal.userId());

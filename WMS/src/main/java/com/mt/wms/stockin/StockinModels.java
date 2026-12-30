@@ -46,10 +46,17 @@ public final class StockinModels {
                                 String relatedOrderCode,String partnerCode,LocalDate plannedDate,String remark,
                                 @NotBlank @Size(max=60) String idempotencyKey,
                                 @NotEmpty List<@Valid LineRequest> lines) {}
+    public record BundleWeight(String label,BigDecimal kg,String evidence) {}
     public record ReceiveLineRequest(@NotNull Long lineId,
                                      @NotNull @DecimalMin(value="0",inclusive=false) BigDecimal quantity,
                                      @NotBlank String locationCode,String lpn,
-                                     List<@NotBlank @Size(max=128) String> serialCodes,String remark) {}
+                                     List<@NotBlank @Size(max=128) String> serialCodes,String remark,
+                                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                     List<BundleWeight> bundleWeights) {
+        public ReceiveLineRequest(Long lineId,BigDecimal quantity,String locationCode,String lpn,List<String> serialCodes,String remark){
+            this(lineId,quantity,locationCode,lpn,serialCodes,remark,null);
+        }
+    }
     public record ReceiveRequest(@NotBlank @Size(max=60) String idempotencyKey,
                                  boolean allowOverReceipt,
                                  @NotEmpty List<@Valid ReceiveLineRequest> lines) {}

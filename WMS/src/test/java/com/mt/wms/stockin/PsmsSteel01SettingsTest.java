@@ -1,0 +1,27 @@
+package com.mt.wms.stockin;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.util.ReflectionTestUtils;
+import static org.junit.jupiter.api.Assertions.*;
+
+class PsmsSteel01SettingsTest {
+    @Test void pilotRequiresExchangeAndProhibitsCallbacks(){
+        var cfg=new PsmsInboundSettings(true,"I".repeat(40),"O".repeat(40),"C","OWNER","PROJECT","REGION");
+        var env=new MockEnvironment();
+        ReflectionTestUtils.setField(cfg,"environment",env);
+        cfg.delivery();
+        assertFalse(cfg.canSendCallbacks());
+        assertFalse(cfg.steel01());
+        env.setProperty("WMS_PSMS_STEEL01_ENABLED","true");
+        assertThrows(IllegalStateException.class,cfg::delivery);
+        env.setProperty("WMS_PSMS_PREFLIGHT_ONLY","true");
+        cfg.operations(true,"W","svc",900);
+        cfg.delivery();
+        assertTrue(cfg.bundles());
+        assertTrue(cfg.preflightOnly());
+        assertFalse(cfg.canSendCallbacks());
+        env.setProperty("WMS_PSMS_CALLBACK_ENABLED","true");
+        assertThrows(IllegalStateException.class,cfg::delivery);
+    }
+}
