@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, ElPagination } from 'element-plus/es'
 import 'element-plus/es/components/pagination/style/css'
@@ -17,7 +17,7 @@ import { isAlertEvent } from '@/api/live'
 import { createLatestGuard } from '@/composables/useLatestGuard'
 import { mapAlertMetricsDto, mapAlertPage, mapAlertEvent, nextRiskLevel } from '@/adapters/alert'
 import { useLiveStore } from '@/stores/live'
-import type { AlertEvent, AlertMetrics } from '@/types/alert'
+import type { AlertEvent, AlertMetricKey, AlertMetrics } from '@/types/alert'
 
 const router = useRouter()
 const route = useRoute()
@@ -27,11 +27,25 @@ const liveStore = useLiveStore()
 
 const EMPTY_METRICS: AlertMetrics = { total: 0, pending: 0, active: 0, severe: 0, urgent: 0, closed: 0 }
 
-const filters = reactive<AlertFilterState>({
+const DEFAULT_FILTERS: Readonly<AlertFilterState> = {
   keyword: '', timeRange: '全部', area: '全部', eventType: '全部',
   risk: '全部', status: '全部', assignee: '全部', source: '全部',
   deviceCode: '', from: '', to: '',
-})
+}
+/** 顶部指标卡片对应的筛选条件，保证点开后的条数与卡片数字一致 */
+const METRIC_FILTERS: Record<AlertMetricKey, Partial<AlertFilterState>> = {
+  total: {},
+  pending: { status: '待确认' },
+  active: { status: '已确认未关闭' },
+  severe: { risk: '严重', status: '未关闭' },
+  urgent: { risk: '紧急', status: '未关闭' },
+  closed: { status: '已关闭' },
+}
+const filters = reactive<AlertFilterState>({ ...DEFAULT_FILTERS })
+const selectedMetric = computed(() => (Object.keys(METRIC_FILTERS) as AlertMetricKey[]).find((key) => {
+  const expected = { ...DEFAULT_FILTERS, ...METRIC_FILTERS[key] }
+  return (Object.keys(expected) as Array<keyof AlertFilterState>).every((field) => filters[field] === expected[field])
+}))
 
 // ---- 服务端状态 ----
 const metrics = ref<AlertMetrics>({ ...EMPTY_METRICS })
@@ -280,7 +294,10 @@ function onTreat(): void {
 async function onTreatmentConfirm(payload: TreatmentPayload): Promise<void> {
   if (!current.value) return
   const id = current.value.id
-  await runAction(() => alertApi.submitTreatment(id, payload), '处置结果已提交，等待复核')
+  await runAction(async () => {
+    await alertApi.submitTreatment(id, payload)
+    treatmentVisible.value = false
+  }, '处置结果已提交，等待复核')
 }
 
 function onReview(): void {
@@ -310,14 +327,14 @@ async function onReviewReject(reason: string): Promise<void> {
 async function onLinkage(): Promise<void> {
   if (!current.value) return
   const id = current.value.id
-  const message = current.value.soundLightOnly ? '已记录声光示警回执' : '安全联动执行完成'
+  const message = current.value.soundLightOnly ? '已记录声光示警回执' : '联动回执已记录'
   await runAction(() => alertApi.triggerLinkage(id, 'success'), message)
 }
 
 async function onSimulateFail(): Promise<void> {
   if (!current.value) return
   const id = current.value.id
-  await runAction(() => alertApi.triggerLinkage(id, 'fail'), '已模拟 PLC 回执失败，请人工接管')
+  await runAction(() => alertApi.triggerLinkage(id, 'fail'), '已模拟设备侧回执失败，请现场确认')
 }
 
 async function onTakeover(): Promise<void> {
@@ -326,7 +343,7 @@ async function onTakeover(): Promise<void> {
   const reason = current.value.soundLightOnly ? '声光示警异常，人工现场确认' : 'PLC 回执超时，人工现场确认设备状态'
   await runAction(
     () => alertApi.takeoverAlert(id, { reason }),
-    '人工接管已记录',
+    '已记录人工现场确认',
   )
 }
 
@@ -376,11 +393,11 @@ function onSizeChange(size: number): void {
   void loadList()
 }
 function resetFilters(): void {
-  Object.assign(filters, {
-    keyword: '', timeRange: '全部', area: '全部', eventType: '全部',
-    risk: '全部', status: '全部', assignee: '全部', source: '全部',
-    deviceCode: '', from: '', to: '',
-  })
+  Object.assign(filters, DEFAULT_FILTERS)
+}
+/** 点击指标卡片只看该类；再点一次恢复全部 */
+function selectMetric(key: AlertMetricKey): void {
+  Object.assign(filters, DEFAULT_FILTERS, selectedMetric.value === key ? {} : METRIC_FILTERS[key])
 }
 function retryList(): void {
   void loadList()
@@ -446,7 +463,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-loading="metricsLoading">
-      <AlertOverview v-bind="metrics" />
+      <AlertOverview :metrics="metrics" :selected="selectedMetric" @select="selectMetric" />
     </div>
 
     <AlertFilters :filters="filters" :alerts="optionAlerts" @reset="resetFilters" />
@@ -490,8 +507,8 @@ onBeforeUnmount(() => {
       @locate="locateOnMap"
     />
 
-    <AlertAssignDialog v-model="assignVisible" :mode="assignMode" :current="current?.assignee" @confirm="onAssignConfirm" />
-    <TreatmentDialog v-model="treatmentVisible" @confirm="onTreatmentConfirm" />
+    <AlertAssignDialog v-model="assignVisible" :mode="assignMode" :current="current?.assignee" :risk="current?.risk" @confirm="onAssignConfirm" />
+    <TreatmentDialog v-model="treatmentVisible" :event-id="current?.id" :submitting="actionPending" @confirm="onTreatmentConfirm" />
     <AlertReviewDialog v-model="reviewVisible" :alert="current" @approve="onReviewApprove" @reject="onReviewReject" />
   </section>
 </template>

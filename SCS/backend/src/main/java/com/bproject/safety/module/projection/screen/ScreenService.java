@@ -51,7 +51,7 @@ public class ScreenService {
         // 今日口径：occurredAt 落在今天（服务时区）的事件；存储侧 COUNT 下推避免全表加载
         var todayStart = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toOffsetDateTime();
         int todayCount = (int) projection.countOccurredSince(todayStart);
-        boolean todayDemo = todayCount < 5; // 演示数据集稀疏时按 Demo 口径展示
+        boolean todayDemo = false; // 始终是告警库的真实计数，数量少不代表是演示数据
 
         // 闭环率：CLOSED / 非取消告警；存储侧 GROUP BY 汇总避免全表加载
         long closed = projection.closedCount();

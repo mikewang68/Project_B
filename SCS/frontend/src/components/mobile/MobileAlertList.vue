@@ -4,25 +4,24 @@ import MobileAlertCard from './MobileAlertCard.vue'
 import { useIncidentStore } from '@/stores/incident'
 
 const store = useIncidentStore()
-const filter = ref<'全部' | '待处理' | '处置中'>('全部')
-
-// 仅展示已派发现场之后的事件（待确认/待派单属于管理端流程，不在移动端出现）
-const dispatched = computed(() =>
-  store.incidents.filter((i) => !['待确认', '待派单', '已确认'].includes(i.alertStatus)))
+const filters = ['全部', '待接单', '处置中', '待复核'] as const
+const filter = ref<(typeof filters)[number]>('全部')
 
 const list = computed(() => {
-  if (filter.value === '待处理') return dispatched.value.filter((i) => i.status === '待接单')
-  if (filter.value === '处置中') return dispatched.value.filter((i) => ['已接单', '已到场', '处理中', '待复核'].includes(i.status))
-  return dispatched.value
+  switch (filter.value) {
+    case '待接单': return store.pending
+    case '处置中': return store.handling
+    case '待复核': return store.reviewing
+    default: return store.dispatched
+  }
 })
-const filters = ['全部', '待处理', '处置中'] as const
 </script>
 
 <template>
   <div class="m-list">
     <header class="m-page-head">
       <h2>现场告警</h2>
-      <p>按距离与风险等级排序，点击卡片查看详情并处置</p>
+      <p>最新告警在前，点击卡片查看详情并处置</p>
     </header>
 
     <div class="m-segmented">

@@ -2,11 +2,12 @@ import type { AlertEvent, AlertStatus, LinkageStepState } from '@/types/alert'
 import { mapAlertEvent } from './alert'
 import { alertPhotoUrl } from '@/api/http'
 import type { IncidentSource, IncidentStatus, MobileIncident } from '@/types/incident'
+import { formatEventMinute, formatEventTime } from '@/utils/eventTime'
 
 /**
  * Alert（权威源）→ 移动端 / 大屏 ViewModel 适配层。
  * 三端共享同一 alertId；移动端六态由 Alert 主状态 + mobileStage 投影得到。
- * 列表距离保留原 Demo 口径。地图只使用告警证据或精确匹配的地图对象。
+ * 没有人员实时位置来源，因此不提供“距你多远”；地图只使用告警证据或精确匹配的地图对象。
  */
 
 const INCIDENT_SOURCES: IncidentSource[] = ['人员安全', '设备防碰撞', 'AI违规', '设备异常', '系统异常', '现场上报']
@@ -32,17 +33,14 @@ export function mapMobileStatus(alertStatus: AlertStatus, mobileStage?: string |
   }
 }
 
-/** 字符串稳定哈希（仅用于列表的 Demo 距离） */
-function hashOf(text: string): number {
-  let hash = 0
-  for (let i = 0; i < text.length; i += 1) {
-    hash = (hash * 31 + text.charCodeAt(i)) >>> 0
-  }
-  return hash
+/** 已派发到现场的告警；待确认 / 待派单属于管理端流程，不计入移动端的待办。 */
+export function isDispatched(incident: Pick<MobileIncident, 'alertStatus'>): boolean {
+  return !['待确认', '待派单', '已确认'].includes(incident.alertStatus)
 }
 
-function stableDistance(id: string): number {
-  return 42 + (hashOf(`dist-${id}`) % 188)
+/** 大屏展示用状态：尚未派发的告警显示管理端真实状态，不能写成“待接单”。 */
+export function screenStatus(incident: Pick<MobileIncident, 'alertStatus' | 'status'>): string {
+  return isDispatched(incident) ? incident.status : incident.alertStatus
 }
 
 /** 告警对象是人员时取出人员编号，例如「赵磊（P-1003）」里的 P-1003；设备等其他对象返回空。 */
@@ -83,6 +81,19 @@ function mapLinkage(alert: AlertEvent): MobileLinkage {
   }
 }
 
+/** 一句话联动状态：只写已经收到的回执，没有触发就直说没有触发。 */
+export function linkageSummary(linkage: MobileLinkage): string {
+  if (!linkage) return '该事件没有联动'
+  if (!linkage.requested) return '尚未触发联动'
+  if (linkage.takeover) return '已记录人工现场确认'
+  if ([linkage.soundLight, linkage.shutdown, linkage.plc].includes('failed')) return '联动异常，需人工现场确认'
+  if (linkage.soundLightOnly && linkage.soundLightDetail) return linkage.soundLightDetail
+  const soundLight = linkage.soundLight === 'done' ? '现场声光已触发'
+    : linkage.soundLight === 'running' ? '声光示警执行中' : '等待声光回执'
+  if (linkage.plc === 'done') return `${soundLight} · 已收到设备侧回执`
+  return linkage.plc === 'running' ? `${soundLight} · 等待设备侧回执` : soundLight
+}
+
 const FALLBACK_EVIDENCE: MobileIncident['evidence'] = {
   kind: 'system-metric',
   metrics: [],
@@ -94,15 +105,10 @@ export function mapAlertToMobileIncident(input: AlertEvent | unknown): MobileInc
   const alert = mapAlertEvent(input)
   const mobileStatus = mapMobileStatus(alert.status, alert.mobileStage)
   const treatment = alert.treatment
-  const attachment = treatment?.attachment ?? ''
-  const photoMatch = /(\d+)\s*张/.exec(attachment)
   const evidence = alert.evidence
   const evidencePhotos = evidence?.kind === 'system-metric' ? evidence.photos ?? [] : []
-  const attached = [...evidencePhotos, ...(treatment?.photos ?? [])]
-  const photos = attached.length ? attached.map(photo => ({ id: photo.id, name: photo.name,
-    thumb: alertPhotoUrl(alert.id, photo.id), time: photo.uploadedAt, uploadedBy: photo.uploadedBy })) : photoMatch
-    ? [{ id: `ph-${alert.id}`, name: '现场照片（Mock）', thumb: 'mock', time: hmm(treatment?.submitTime) ?? '' }]
-    : []
+  const photos = [...evidencePhotos, ...(treatment?.photos ?? [])].map(photo => ({ id: photo.id, name: photo.name,
+    thumb: alertPhotoUrl(alert.id, photo.id), time: formatEventTime(photo.uploadedAt, photo.uploadedAt), uploadedBy: photo.uploadedBy }))
   const source = (INCIDENT_SOURCES as string[]).includes(alert.source)
     ? (alert.source as IncidentSource)
     : '系统异常'
@@ -114,8 +120,7 @@ export function mapAlertToMobileIncident(input: AlertEvent | unknown): MobileInc
     source,
     area: alert.area,
     target: alert.target,
-    distanceM: stableDistance(alert.id),
-    time: hmm(alert.time) ?? alert.time,
+    time: formatEventMinute(alert.occurredAt, hmm(alert.time) ?? alert.time),
     status: mobileStatus,
     alertStatus: alert.status,
     mobileStage: alert.mobileStage,
@@ -125,10 +130,10 @@ export function mapAlertToMobileIncident(input: AlertEvent | unknown): MobileInc
     evidence: alert.evidence ?? FALLBACK_EVIDENCE,
     timeline: alert.timeline,
     assignee: alert.assignee,
-    acceptTime: hmm(alert.acceptedAt) ?? hmm(alert.acceptTime),
-    arriveTime: hmm(alert.arrivedAt),
+    acceptTime: formatEventMinute(alert.acceptedAt) || hmm(alert.acceptTime),
+    arriveTime: formatEventMinute(alert.arrivedAt) || undefined,
     handleTime: hmm(alert.acceptTime),
-    submitTime: hmm(treatment?.submitTime),
+    submitTime: formatEventMinute(treatment?.submittedAt) || hmm(treatment?.submitTime),
     measures: treatment?.measures ?? [],
     siteNote: treatment?.result ?? '',
     riskCleared: treatment ? treatment.result?.includes('解除') ?? false : null,

@@ -338,7 +338,7 @@ public class OverviewService {
         List<TimelineEvent> tail = nodes.size() <= timelineLimit
                 ? nodes : nodes.subList(nodes.size() - timelineLimit, nodes.size());
         List<FeedTimeline> timeline = tail.stream()
-                .map(n -> new FeedTimeline(n.time(), n.text(), timelineDetail(n.state())))
+                .map(n -> new FeedTimeline(n.time(), n.text(), timelineDetail(n.state()), n.at()))
                 .toList();
         return new FeedItem(a.id, a.title, a.getRisk(), projection.summaryOf(a),
                 a.occurredAt == null ? null : ISO.format(a.occurredAt),

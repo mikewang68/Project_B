@@ -1,3 +1,5 @@
+import { mapAlertLevel } from './alert'
+import { formatEventTime } from '@/utils/eventTime'
 import type {
   CollisionPairState,
   EquipmentPoint,
@@ -23,19 +25,6 @@ const PAIR_STATES: readonly CollisionPairState[] = ['normal', 'warning', 'danger
 const PERSON_RISKS = ['正常', '关注', '高风险'] as const
 const ZONE_STATUSES: readonly ZoneRiskStatus[] = ['NORMAL', 'IN_DANGER', 'IN_BUFFER', 'PENDING_REVIEW', 'BUFFER_RECOVERING']
 const EQUIP_TYPES = ['crane', 'tipper', 'vehicle', 'camera'] as const
-
-function hhmmss(iso: unknown): string {
-  if (typeof iso !== 'string' || !iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return typeof iso === 'string' && iso.length <= 8 ? iso : ''
-  return new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Shanghai',
-  }).format(d)
-}
 
 export function mapSummary(dto: unknown): OverviewSummaryDto {
   const d = (dto ?? {}) as Record<string, number | boolean>
@@ -236,19 +225,18 @@ export function mapOverviewMap(dto: unknown): OverviewMapDto {
 
 export function mapFeedItem(input: unknown): OverviewAlert {
   const d = (input ?? {}) as Record<string, unknown>
-  const level = d.level === '紧急' ? '紧急' : d.level === '严重' ? '严重' : '一般'
   const timeline = Array.isArray(d.timeline)
     ? d.timeline.map((n) => {
         const node = (n ?? {}) as Record<string, unknown>
-        return { time: String(node.time ?? ''), title: String(node.title ?? ''), detail: String(node.detail ?? '') }
+        return { time: formatEventTime(node.at, String(node.time ?? '')), title: String(node.title ?? ''), detail: String(node.detail ?? '') }
       })
     : []
   return {
     id: String(d.id ?? ''),
     title: String(d.title ?? ''),
-    level,
+    level: mapAlertLevel(d.level),
     summary: String(d.summary ?? ''),
-    time: hhmmss(d.time),
+    time: formatEventTime(d.time),
     area: String(d.area ?? ''),
     objectName: String(d.objectName ?? ''),
     status: String(d.status ?? ''),

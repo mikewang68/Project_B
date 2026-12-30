@@ -36,9 +36,9 @@ async function submit(): Promise<void> {
   try {
     await store.submitTreatment(props.incidentId, {
       measures: [...measures],
-      siteNote: siteNote.value || '现场已按规程处置',
+      siteNote: siteNote.value.trim(),
       riskCleared: riskCleared.value,
-      note: note.value,
+      note: note.value.trim(),
       photos: photos.value,
     })
     ElMessage.success('处置结果已提交，等待复核')

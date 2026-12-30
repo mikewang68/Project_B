@@ -64,8 +64,9 @@ describe('operations adapter', () => {
     expect(n.ruleVersion).toBe('v3.3')
     expect(n.platformVersion).toBe('v3.3')
     expect(n.timeOffsetMs).toBeNull()
-    expect(n.lastHeartbeat).toBe('刚刚')
-    expect(n.recentIssue).toContain('缓存占用偏高')
+    expect(n.lastHeartbeat).toBe('2026-09-10T12:00:00+08:00')
+    expect(n).toMatchObject({ state: 'normal', statusLabel: '正常', cloudConnected: true, latencyMs: 57 })
+    expect(n.currentIssue).toBe('缓存占用偏高')
   })
 
   it('maps offline autonomous node: frozen heartbeat, autonomy on, drift shown', () => {
@@ -81,8 +82,9 @@ describe('operations adapter', () => {
     expect(n.autonomy).toBe(true)
     expect(n.timeOffsetMs).toBe(2800)
     expect(n.cacheEvents).toBe(3)
-    expect(n.lastHeartbeat).toBe('已中断')
-    expect(n.recentIssue).toContain('边缘本地自治')
+    expect(n.lastHeartbeat).toBe('2026-09-10T12:00:00+08:00')
+    // 同时存在的异常全部列出，不只报第一条
+    expect(n.currentIssue).toBe('云连接中断，边缘本地自治运行；时间偏差 2800ms；规则版本与平台不一致；缓存占用偏高')
   })
 
   it('maps RECOVERING node as online-ish with mismatch issue', () => {
@@ -94,7 +96,48 @@ describe('operations adapter', () => {
       clockOffsetMs: 120,
     }))
     expect(n.online).toBe(true)
-    expect(n.recentIssue).toContain('规则版本')
+    expect(n.currentIssue).toContain('云边链路恢复中；规则版本与平台不一致')
+  })
+
+  it('never claims a node is fine: reports ERROR / DEGRADED and reported errors, stays empty when nothing is recorded', () => {
+    const issue = (over: Partial<BackendEdgeNode>) => toEdgeNode(baseNode({ diskUsage: 40, ...over })).currentIssue
+    expect(issue({})).toBe('')
+    expect(issue({ status: 'ERROR' })).toBe('节点状态异常')
+    expect(toEdgeNode(baseNode({ status: 'ERROR' }))).toMatchObject({ online: false, state: 'fault', statusLabel: '异常' })
+    expect(issue({ status: 'DEGRADED' })).toBe('节点状态降级')
+    expect(issue({ lastError: 'disk io timeout' })).toBe('节点上报错误：disk io timeout')
+    expect(issue({ cloudConnected: false, lastError: 'CLOUD_LINK_LOST' })).toBe('云连接中断')
+  })
+
+  it('warns only when a node shown as online has had no heartbeat for more than 5 minutes', () => {
+    const readAt = new Date('2026-12-30T10:00:00+08:00')
+    const warning = (over: Partial<BackendEdgeNode>) => toEdgeNode(baseNode(over), readAt).heartbeatWarning
+    expect(warning({ lastHeartbeat: '2026-12-30T09:55:00+08:00' })).toBe('')
+    expect(warning({ lastHeartbeat: '2026-12-30T09:54:59+08:00' })).toBe('心跳已 5 分 1 秒没有更新，在线状态可能不准')
+    expect(warning({ lastHeartbeat: '2026-11-20T08:00:00+08:00', status: 'DEGRADED' })).toBe('心跳已 40 天 2 小时没有更新，在线状态可能不准')
+    expect(warning({ lastHeartbeat: null })).toBe('没有心跳记录，在线状态可能不准')
+    // 边缘时钟快于浏览器不算超时
+    expect(warning({ lastHeartbeat: '2026-12-30T10:20:00+08:00' })).toBe('')
+    // 已离线 / 已断开 / 异常的节点本来就不在线，不重复提醒
+    const old = '2026-11-20T08:00:00+08:00'
+    expect(warning({ lastHeartbeat: old, status: 'OFFLINE' })).toBe('')
+    expect(warning({ lastHeartbeat: old, cloudConnected: false })).toBe('')
+    expect(warning({ lastHeartbeat: old, status: 'ERROR' })).toBe('')
+  })
+
+  it('does not change the online state of an overdue node', () => {
+    const fresh = toEdgeNode(baseNode({ lastHeartbeat: '2026-12-30T10:00:00+08:00' }), new Date('2026-12-30T10:00:00+08:00'))
+    const overdue = toEdgeNode(baseNode({ lastHeartbeat: '2026-11-20T08:00:00+08:00' }), new Date('2026-12-30T10:00:00+08:00'))
+    expect(overdue).toEqual({ ...fresh, lastHeartbeat: overdue.lastHeartbeat, heartbeatWarning: overdue.heartbeatWarning })
+  })
+
+  it('keeps unreported fields empty (the backend omits null fields)', () => {
+    const { lastHeartbeat, latencyMs, cpuUsage, memoryUsage, diskUsage, clockOffsetMs, activeRuleVersion, ...rest } = baseNode()
+    void [lastHeartbeat, latencyMs, cpuUsage, memoryUsage, diskUsage, clockOffsetMs, activeRuleVersion]
+    expect(toEdgeNode(rest)).toMatchObject({
+      lastHeartbeat: null, latencyMs: null, cpu: null, memory: null, storage: null, clockOffsetMs: null, timeOffsetMs: null,
+      ruleVersion: '', currentIssue: '',
+    })
   })
 
   it('groups flat devices into five categories and maps health state', () => {
@@ -124,7 +167,6 @@ describe('operations adapter', () => {
     expect(mapped[0]!.cloudSide).toBe(true)
     expect(mapped[1]!.cloudSide).toBe(false)
     expect(mapped[2]!.state).toBe('degraded')
-    expect(mapped[2]!.errorCount).toBe(1)
   })
 
   it('maps production live projected devices and disabled interfaces honestly', () => {
@@ -140,7 +182,7 @@ describe('operations adapter', () => {
     expect(cam.devices[0]!.state).toBe('degraded')
 
     const liveInterfaces: BackendOpsInterface[] = [
-      { id: 'IF-DB', name: 'openGauss 业务台账数据库', type: '数据底座', status: 'normal', latencyMs: 3, successRate: 100.0, message: '探针正常' },
+      { id: 'IF-DB', name: 'openGauss 业务台账数据库', type: '数据底座', status: 'normal', latencyMs: 3, successRate: 100.0, lastCheck: '2026-12-29T12:00:00+08:00', message: '探针正常' },
       { id: 'IF-PSMS', name: 'PSMS 工艺只读与许可联锁对接', type: '外部联调', status: 'disabled', latencyMs: null, successRate: null, message: '未启用' },
     ]
     const mapped = toOpsInterfaces(liveInterfaces)
@@ -149,7 +191,10 @@ describe('operations adapter', () => {
     expect(mapped[1]!.state).toBe('disabled')
     expect(mapped[1]!.latencyMs).toBeNull()
     expect(mapped[1]!.successRate).toBeNull()
-    expect(mapped[1]!.errorCount).toBe(0)
+    expect(mapped[0]).toMatchObject({ lastCheck: '2026-12-29T12:00:00+08:00', message: '探针正常' })
+    // 后端没给的检查时间和说明保持为空，不补“刚刚”
+    expect(mapped[1]!.lastCheck).toBeNull()
+    expect(toOpsInterfaces([{ id: 'IF-WMS', name: 'WMS', type: '外部联调', status: 'normal' }])[0]!.message).toBe('')
   })
 
   it('maps ops event levels by type (offline/fault/degraded/warning/info)', () => {

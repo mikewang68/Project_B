@@ -64,6 +64,31 @@ final class AnalyticsLedger {
         devicesByLongestName.sort(Comparator.comparingInt((DemoCollisionDevice d) -> d.name.length()).reversed());
     }
 
+    /** 能让 {@link #resolveDevice} 归到该设备的全部文本线索：编号、归一编号、台账名称。 */
+    List<String> deviceSearchTerms(String id) {
+        List<String> terms = new ArrayList<>();
+        String canonical = normalizeDeviceId(id);
+        terms.add(id);
+        terms.add(canonical);
+        DemoCollisionDevice device = devicesById.get(normalizeKey(canonical));
+        if (device != null) {
+            terms.add(device.name);
+        }
+        return terms;
+    }
+
+    /** 能让 {@link #resolvePerson} 归到该人员的全部文本线索：编号、姓名、工号。 */
+    List<String> personSearchTerms(String id) {
+        List<String> terms = new ArrayList<>();
+        terms.add(id);
+        DemoPersonnel person = personsById.get(normalizeKey(id));
+        if (person != null) {
+            terms.add(person.name);
+            terms.add(person.jobNo);
+        }
+        return terms;
+    }
+
     PersonRef resolvePerson(DemoAlert alert) {
         if (alert == null) return null;
         String target = safe(alert.target);

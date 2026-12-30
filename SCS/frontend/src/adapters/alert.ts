@@ -50,6 +50,7 @@ function mapTimeline(value: unknown): TimelineNode[] {
     .filter((n): n is Record<string, unknown> => !!n && typeof n === 'object')
     .map((n) => ({
       time: String(n.time ?? ''),
+      ...(typeof n.at === 'string' ? { at: n.at } : {}),
       text: String(n.text ?? ''),
       state: n.state === 'active' ? 'active' : n.state === 'pending' ? 'pending' : 'done',
     }))
@@ -116,7 +117,7 @@ export function mapAlertEvent(input: unknown): AlertEvent {
     updatedAt: typeof dto.updatedAt === 'string' ? dto.updatedAt : undefined,
   }
   const target = mapped as unknown as Record<string, unknown>
-  const optional = ['confirmUser', 'confirmTime', 'acceptTime', 'priority', 'slaLimitMin', 'treatment', 'reviewUser', 'reviewTime', 'reviewNote', 'upgradedFrom', 'mobileStage', 'acceptedAt', 'arrivedAt'] as const
+  const optional = ['confirmUser', 'confirmTime', 'confirmedAt', 'acceptTime', 'priority', 'slaLimitMin', 'treatment', 'reviewUser', 'reviewTime', 'reviewNote', 'upgradedFrom', 'mobileStage', 'acceptedAt', 'arrivedAt'] as const
   optional.forEach((key) => {
     if (dto[key] !== undefined && dto[key] !== null) target[key] = dto[key]
   })

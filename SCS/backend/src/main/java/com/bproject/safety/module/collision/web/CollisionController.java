@@ -78,7 +78,7 @@ public class CollisionController {
     }
 
     @PostMapping("/linkage")
-    @Operation(summary = "发起联动（success 正常链路；fail 仅模拟开启时可用）")
+    @Operation(summary = "发起联动（已配对设备取声光回读；未配对设备与 fail 仅模拟开启时可用）")
     public Map<String, List<CollisionStep>> linkage(@RequestBody Map<String, String> body) {
         String deviceId = body == null ? "VEH-07" : body.getOrDefault("deviceId", "VEH-07");
         String mode = body == null ? "success" : body.getOrDefault("mode", "success");

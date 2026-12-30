@@ -109,7 +109,7 @@ public class InMemoryAlertRepository implements AlertRepository, DemoClearableSt
                 .map(DemoAlert::copy)
                 .filter(a -> matchKeyword(q.keyword(), a))
                 .filter(a -> noMatchIfInvalid(q.risk(), RiskLevels.normalize(q.risk()), a.riskCode))
-                .filter(a -> noMatchIfInvalid(q.status(), AlertStatuses.normalize(q.status()), a.statusCode))
+                .filter(a -> q.status() == null || AlertStatuses.filterCodes(q.status()).contains(a.statusCode))
                 .filter(a -> q.area() == null || q.area().equals(a.area))
                 .filter(a -> q.eventType() == null || q.eventType().equals(a.eventType))
                 .filter(a -> q.deviceCode() == null || q.deviceCode().equals(a.target)

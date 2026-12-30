@@ -134,10 +134,10 @@ public class SafetyProjectionService {
                 null, null, null, null, null, null, null, null, null, null, 1, size)).list();
     }
 
-    /** 事件摘要（联动失败优先提示人工接管）。 */
+    /** 事件摘要（联动失败优先提示现场确认）。 */
     public String summaryOf(DemoAlert a) {
         if (a.linkageFailed) {
-            return "PLC 回执超时，需人工接管";
+            return "设备侧回执超时，需现场确认";
         }
         return a.eventType == null ? a.title : a.eventType;
     }

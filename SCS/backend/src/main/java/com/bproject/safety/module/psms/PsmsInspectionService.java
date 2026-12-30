@@ -54,9 +54,8 @@ public class PsmsInspectionService {
             if (byId.isPresent()) {
                 return toView(byId.get(), byId.get().id);
             }
-            DemoAlert byDedup = alertRepository.findAll().stream()
+            DemoAlert byDedup = alertRepository.findInspectionCandidates(key).stream()
                     .filter(this::isSafetyInspectionAlert)
-                    .filter(a -> key.equals(a.dedupKey) || (a.dedupKey != null && a.dedupKey.endsWith(":" + key)))
                     .findFirst()
                     .orElseThrow(() -> ApiException.notFound("未找到对应的 SCS 安全巡检来源记录: " + key));
             String canonicalSourceId = key.equals(byDedup.dedupKey) ? key : byDedup.id;
@@ -68,7 +67,7 @@ public class PsmsInspectionService {
         scopeValidator.verifySiteScope(projectId, regionId, siteId);
         var scope = new com.bproject.iam.context.ScopeTriple(projectId.trim(), regionId.trim(), "SCS");
         return com.bproject.safety.config.ScsCentralScope.callInBackgroundScope(scope, () ->
-                alertRepository.findAll().stream()
+                alertRepository.findInspectionCandidates(null).stream()
                         .filter(this::isSafetyInspectionAlert)
                         .map(a -> toView(a, a.id))
                         .toList());

@@ -94,4 +94,20 @@ describe('AppSidebar 导航', { timeout: 20000 }, () => {
     expect(active).toHaveLength(1)
     expect(active.at(0)?.attributes('href')).toBe('/alarms')
   })
+
+  it('场区名来自当前账号的授权范围，侧栏不再写死场区与边缘服务状态', async () => {
+    const wrapper = await mountSidebar()
+    expect(wrapper.find('.site-selector').text()).toContain('未绑定场区')
+    expect(wrapper.text()).not.toContain('边缘服务运行中')
+
+    const auth = useAuthStore()
+    auth.setCurrentUser({ ...auth.user!, activeProjectId: 'PROJECT_B', activeRegionId: 'SHEN_TIE' })
+    const { usePlatformConfigStore } = await import('@/stores/platformConfig')
+    usePlatformConfigStore().projects = [{
+      projectId: 'PROJECT_B', projectName: 'B项目', companyName: '', status: 'ACTIVE',
+      regions: [{ projectId: 'PROJECT_B', regionId: 'SHEN_TIE', regionName: '深铁货场', regionType: 'YARD', status: 'ACTIVE' }],
+    }]
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.site-selector').text()).toContain('深铁货场')
+  })
 })

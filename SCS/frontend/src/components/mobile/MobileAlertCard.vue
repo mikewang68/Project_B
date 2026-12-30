@@ -35,7 +35,7 @@ async function accept(event: Event): Promise<void> {
 <template>
   <article class="m-alert-card" :data-risk="props.incident.risk" @click="open">
     <header>
-      <span class="m-risk-tag">{{ props.incident.risk }}</span>
+      <span class="m-risk-tag" :data-risk="props.incident.risk">{{ props.incident.risk }}</span>
       <span class="m-status-tag" :data-tone="statusTone[props.incident.status]">{{ props.incident.status }}</span>
       <time>{{ props.incident.time }}</time>
     </header>
@@ -43,7 +43,6 @@ async function accept(event: Event): Promise<void> {
     <p class="m-alert-card__meta">
       <span>{{ props.incident.area }}</span>
       <span>{{ props.incident.target }}</span>
-      <span>距当前位置 {{ props.incident.distanceM }}m</span>
     </p>
     <p v-if="!compact && props.incident.evidence.kind === 'collision'" class="m-alert-card__extra">
       当前距离 {{ props.incident.evidence.distance }}m · 相对速度 {{ props.incident.evidence.relSpeed }}m/s

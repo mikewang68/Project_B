@@ -79,6 +79,10 @@ class AlertModuleIntegrationTest {
         mvc.perform(get(BASE).param("status", "已关闭"))
                 .andExpect(jsonPath("$.total", is(3)));
 
+        // 非法状态不命中任何行，不能当成“不筛选”
+        mvc.perform(get(BASE).param("status", "不存在的状态"))
+                .andExpect(jsonPath("$.total", is(0)));
+
         mvc.perform(get(BASE).param("source", "AI违规"))
                 .andExpect(jsonPath("$.total", is(2)));
 
@@ -88,6 +92,23 @@ class AlertModuleIntegrationTest {
         // level 是 risk 的别名
         mvc.perform(get(BASE).param("level", "紧急"))
                 .andExpect(jsonPath("$.total", is(1)));
+    }
+
+    @Test
+    @DisplayName("状态分组筛选条数与顶部指标一致")
+    void statusGroupsMatchMetrics() throws Exception {
+        String metrics = mvc.perform(get(BASE + "/metrics")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        int active = com.jayway.jsonpath.JsonPath.read(metrics, "$.active");
+        int pending = com.jayway.jsonpath.JsonPath.read(metrics, "$.pending");
+        int severe = com.jayway.jsonpath.JsonPath.read(metrics, "$.severe");
+
+        mvc.perform(get(BASE).param("status", "已确认未关闭"))
+                .andExpect(jsonPath("$.total", is(active)));
+        mvc.perform(get(BASE).param("status", "未关闭"))
+                .andExpect(jsonPath("$.total", is(active + pending)));
+        mvc.perform(get(BASE).param("status", "未关闭").param("risk", "严重"))
+                .andExpect(jsonPath("$.total", is(severe)));
     }
 
     @Test
@@ -192,6 +213,9 @@ class AlertModuleIntegrationTest {
                 .andExpect(jsonPath("$.status", is("待复核")))
                 .andExpect(jsonPath("$.treatment.measures", hasSize(2)))
                 .andExpect(jsonPath("$.treatment.handler", is("王建国")))
+                .andExpect(jsonPath("$.treatment.note", is("已教育")))
+                // 没有上传附件时不得生成占位附件名
+                .andExpect(jsonPath("$.treatment.attachment").doesNotExist())
                 .andExpect(jsonPath("$.timeline", hasSize(6)));
 
         // 严重事件必须经复核：待复核 → 已关闭，SLA 清空
@@ -223,6 +247,19 @@ class AlertModuleIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"measures\":[]}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code", is("UNPROCESSABLE_ENTITY")));
+    }
+
+    @Test
+    @DisplayName("风险未解除时处置结果如实记录为仍需观察")
+    void treatmentKeepsUnresolvedResult() throws Exception {
+        mvc.perform(post(BASE + "/ALM-20260904-005/start")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        mvc.perform(post(BASE + "/ALM-20260904-005/treatment")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"measures\":[\"现场警戒\"],\"riskResolved\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.treatment.result", is("仍需观察")));
     }
 
     @Test

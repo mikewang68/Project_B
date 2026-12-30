@@ -422,92 +422,94 @@ public class OpsInventory {
         List<OpsInterface> list = new ArrayList<>(6);
         list.add(projectDatabaseInterface(now));
         list.add(projectCorefluxInterface(now));
-        list.add(projectSysConfigInterface(now));
-        list.add(projectSysTaskEventsInterface(now));
-        list.add(projectPsmsInterface(now));
-        list.add(projectWmsInterface(now));
+        list.add(projectSysConfigInterface());
+        list.add(projectSysTaskEventsInterface());
+        list.add(projectPsmsInterface());
+        list.add(projectWmsInterface());
         return List.copyOf(list);
     }
+
+    // lastCheck 只填真实发生过的检查：从未检查过或未启用时留空，不用当前时间冒充；
+    // 只有状态本身就是本次请求现读的（连接池、MQTT 客户端）才填 now。
+    // successRate 只填按真实次数算出来的比例：只知道“通 / 不通”的接口（数据库、MQTT、PSMS）和还没有记录的接口留空。
 
     private OpsInterface projectDatabaseInterface(OffsetDateTime now) {
         if (databaseProbe != null) {
             DatabaseProbe.ProbeSnapshot snap = databaseProbe.lastSnapshot();
             if (snap != null && snap.result() != null) {
-                OffsetDateTime checkedAt = snap.checkedAt() == null ? now : snap.checkedAt().atZone(ZONE).toOffsetDateTime();
+                OffsetDateTime checkedAt = toZone(snap.checkedAt());
                 int latency = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, snap.latencyMs()));
                 if (snap.result().status() == ProbeResult.Status.UP) {
                     return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
-                            IF_NORMAL, latency, 100.0, checkedAt, "openGauss 数据库只读探针正常");
+                            IF_NORMAL, latency, null, checkedAt, "openGauss 数据库只读探针正常");
                 }
                 if (snap.result().status() == ProbeResult.Status.DISABLED) {
                     return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
                             IF_DISABLED, null, null, checkedAt, "数据库探针未启用");
                 }
                 return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
-                        IF_FAULT, latency, 0.0, checkedAt,
+                        IF_FAULT, latency, null, checkedAt,
                         "openGauss 连接异常：" + clip(snap.result().detail(), 120));
             }
         }
         if (dataSource instanceof HikariDataSource hikari) {
             if (hikari.isClosed()) {
                 return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
-                        IF_FAULT, null, 0.0, now, "数据库连接池已关闭");
+                        IF_FAULT, null, null, now, "数据库连接池已关闭");
             }
             var poolMx = hikari.getHikariPoolMXBean();
             if (poolMx != null && poolMx.getTotalConnections() > 0) {
                 return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
-                        IF_NORMAL, null, 100.0, now,
+                        IF_NORMAL, null, null, now,
                         "连接池就绪（总连接 " + poolMx.getTotalConnections() + " / 空闲 " + poolMx.getIdleConnections() + "）");
             }
             return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
-                    IF_DEGRADED, null, null, now, "连接池尚未建立活跃连接，等待探针核验");
+                    IF_DEGRADED, null, null, null, "连接池尚未建立活跃连接，等待探针核验");
         }
         if (dataSource != null) {
             return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
-                    IF_DEGRADED, null, null, now, "数据源已装配，等待首次探针核验");
+                    IF_DEGRADED, null, null, null, "数据源已装配，等待首次探针核验");
         }
         return new OpsInterface("IF-DB", "openGauss 业务台账数据库", "数据底座",
-                IF_DISABLED, null, null, now, "未配置 openGauss 数据源");
+                IF_DISABLED, null, null, null, "未配置 openGauss 数据源");
     }
 
     private OpsInterface projectCorefluxInterface(OffsetDateTime now) {
         if (corefluxMqttGateway == null || !corefluxMqttGateway.isEnabled()) {
             return new OpsInterface("IF-MQTT", "Coreflux MQTT 实时事件总线", "实时总线",
-                    IF_DISABLED, null, null, now, "Coreflux MQTT 未启用（app.coreflux.enabled=false）");
+                    IF_DISABLED, null, null, null, "Coreflux MQTT 未启用（app.coreflux.enabled=false）");
         }
         Map<String, Object> snap = corefluxMqttGateway.statusSnapshot();
         int topicCount = snap.get("subscribedTopics") instanceof List<?> l ? l.size() : 0;
         long published = snap.get("publishedCount") instanceof Number n ? n.longValue() : 0L;
         long received = snap.get("receivedCount") instanceof Number n ? n.longValue() : 0L;
-        OffsetDateTime lastConnected = snap.get("lastConnectedAt") instanceof String s
-                ? parseInstantToZone(s, now) : now;
         if (corefluxMqttGateway.isConnected()) {
             return new OpsInterface("IF-MQTT", "Coreflux MQTT 实时事件总线", "实时总线",
-                    IF_NORMAL, null, 100.0, lastConnected,
+                    IF_NORMAL, null, null, now,
                     "实时事件总线已连接（订阅 " + topicCount + " 个主题，收 " + received + " / 发 " + published + "）");
         }
         return new OpsInterface("IF-MQTT", "Coreflux MQTT 实时事件总线", "实时总线",
-                IF_FAULT, null, 0.0, now,
+                IF_FAULT, null, null, now,
                 "Coreflux MQTT 未连接：" + clip(corefluxMqttGateway.lastErrorOrDefault("等待后台重连"), 120));
     }
 
-    private OpsInterface projectSysConfigInterface(OffsetDateTime now) {
+    private OpsInterface projectSysConfigInterface() {
         if (sysEffectiveConfigClient == null || !sysEffectiveConfigClient.isConfigured()) {
             return new OpsInterface("IF-SYS-CFG", "SYS 分层配置只读同步", "平台配置",
-                    IF_DISABLED, null, null, now, "未配置 SYS 配置中心地址，当前使用本地默认参数");
+                    IF_DISABLED, null, null, null, "未配置 SYS 配置中心地址，当前使用本地默认参数");
         }
         SysEffectiveConfigClient.HealthSnapshot snap = sysEffectiveConfigClient.healthSnapshot();
         Integer latency = snap.lastLatencyMs() == null ? null : (int) Math.min(Integer.MAX_VALUE, snap.lastLatencyMs());
-        OffsetDateTime checked = snap.lastCheckedAt() == null ? now : snap.lastCheckedAt().atZone(ZONE).toOffsetDateTime();
+        OffsetDateTime checked = toZone(snap.lastCheckedAt());
         int totalTracked = snap.positiveScopes() + snap.degradedScopes() + snap.failedScopes();
         if (totalTracked == 0) {
             return new OpsInterface("IF-SYS-CFG", "SYS 分层配置只读同步", "平台配置",
                     IF_DEGRADED, latency, null, checked, "已配置 SYS 地址，等待首次只读配置拉取");
         }
-        double rate = roundRate(snap.positiveScopes(), totalTracked);
+        Double rate = successRate(snap.positiveScopes(), totalTracked);
         if (snap.failedScopes() > 0 && snap.positiveScopes() == 0 && snap.degradedScopes() == 0) {
             return new OpsInterface("IF-SYS-CFG", "SYS 分层配置只读同步", "平台配置",
-                    IF_FAULT, latency, 0.0, checked, "SYS 配置只读拉取失败，当前回退本地默认参数");
+                    IF_FAULT, latency, rate, checked, "SYS 配置只读拉取失败，当前回退本地默认参数");
         }
         if (snap.degradedScopes() > 0 || snap.failedScopes() > 0) {
             return new OpsInterface("IF-SYS-CFG", "SYS 分层配置只读同步", "平台配置",
@@ -516,14 +518,14 @@ public class OpsInventory {
                             + " / 失败 " + snap.failedScopes() + "）");
         }
         return new OpsInterface("IF-SYS-CFG", "SYS 分层配置只读同步", "平台配置",
-                IF_NORMAL, latency, 100.0, checked,
+                IF_NORMAL, latency, rate, checked,
                 "SYS 分层配置只读缓存正常（已缓存 " + snap.positiveScopes() + " 个作用域）");
     }
 
-    private OpsInterface projectSysTaskEventsInterface(OffsetDateTime now) {
+    private OpsInterface projectSysTaskEventsInterface() {
         if (sysTaskEventReporter == null || !sysTaskEventReporter.isEnabled()) {
             return new OpsInterface("IF-SYS-LOG", "SYS 任务事件异步上报", "平台日志",
-                    IF_DISABLED, null, null, now, "SYS 任务事件上报未启用或未配置目标地址");
+                    IF_DISABLED, null, null, null, "SYS 任务事件上报未启用或未配置目标地址");
         }
         long sent = sysTaskEventReporter.sentEventCount();
         int pending = sysTaskEventReporter.pendingCount();
@@ -532,10 +534,8 @@ public class OpsInventory {
         long okBatches = sysTaskEventReporter.succeededBatchCount();
         Integer latency = sysTaskEventReporter.lastLatencyMs() == null
                 ? null : (int) Math.min(Integer.MAX_VALUE, sysTaskEventReporter.lastLatencyMs());
-        OffsetDateTime checked = sysTaskEventReporter.lastAttemptAt() == null
-                ? now : sysTaskEventReporter.lastAttemptAt().atZone(ZONE).toOffsetDateTime();
-        long totalBatches = okBatches + failedBatches;
-        double rate = totalBatches == 0 ? 100.0 : roundRate(okBatches, totalBatches);
+        OffsetDateTime checked = toZone(sysTaskEventReporter.lastAttemptAt());
+        Double rate = successRate(okBatches, okBatches + failedBatches);
         if (dropped > 0 || (failedBatches > 0 && okBatches == 0)) {
             return new OpsInterface("IF-SYS-LOG", "SYS 任务事件异步上报", "平台日志",
                     IF_FAULT, latency, rate, checked,
@@ -547,22 +547,22 @@ public class OpsInventory {
                     "异步上报存在历史失败批次（已报 " + sent + " 条，待发 " + pending + " 条，失败批次 " + failedBatches + "）");
         }
         return new OpsInterface("IF-SYS-LOG", "SYS 任务事件异步上报", "平台日志",
-                IF_NORMAL, latency, 100.0, checked,
+                IF_NORMAL, latency, rate, checked,
                 "异步事件上报通道正常（已报 " + sent + " 条，队列待发 " + pending + " 条）");
     }
 
-    private OpsInterface projectPsmsInterface(OffsetDateTime now) {
+    private OpsInterface projectPsmsInterface() {
         boolean enabled = psmsIntegrationProperties != null && psmsIntegrationProperties.isEnabled();
         if (!enabled) {
             return new OpsInterface("IF-PSMS", "PSMS 工艺只读与许可联锁对接", "外部联调",
-                    IF_DISABLED, null, null, now, "PSMS 工艺对接未启用（app.psms-integration.enabled=false）");
+                    IF_DISABLED, null, null, null, "PSMS 工艺对接未启用（app.psms-integration.enabled=false）");
         }
         ActiveOrdersBoardSnapshot snap = psmsActiveOrderService == null ? null : psmsActiveOrderService.currentSnapshot();
         List<OutboxItemView> unconfirmed = psmsRevocationOutboxService == null
                 ? List.of() : psmsRevocationOutboxService.listUnconfirmed();
         long escalated = unconfirmed.stream().filter(i -> "ESCALATED".equals(i.deliveryState())).count();
         String connStatus = snap == null ? "NOT_SYNCED" : safeText(snap.connectionStatus());
-        OffsetDateTime lastSync = snap == null ? now : parseOffsetOrFallback(snap.syncedAt(), now);
+        OffsetDateTime lastSync = snap == null ? null : parseOffsetDateTime(snap.syncedAt());
         if (escalated > 0
                 || "DISCONNECTED".equals(connStatus)
                 || "FORBIDDEN".equals(connStatus)
@@ -570,43 +570,43 @@ public class OpsInventory {
                 || "UPSTREAM_ERROR".equals(connStatus)
                 || "INVALID_RESPONSE".equals(connStatus)) {
             return new OpsInterface("IF-PSMS", "PSMS 工艺只读与许可联锁对接", "外部联调",
-                    IF_FAULT, null, 0.0, lastSync,
+                    IF_FAULT, null, null, lastSync,
                     "PSMS 通道异常（状态=" + connStatus + "，待核实超时撤销回执 " + escalated + " 条）");
         }
         if ("CONNECTED".equals(connStatus)) {
             int activeCount = snap.activeOrders() == null ? 0 : snap.activeOrders().size();
             if (!unconfirmed.isEmpty()) {
                 return new OpsInterface("IF-PSMS", "PSMS 工艺只读与许可联锁对接", "外部联调",
-                        IF_DEGRADED, null, 85.0, lastSync,
+                        IF_DEGRADED, null, null, lastSync,
                         "PSMS 只读工单已同步（在制 " + activeCount + " 笔），另有 " + unconfirmed.size() + " 条撤销回执待确认");
             }
             return new OpsInterface("IF-PSMS", "PSMS 工艺只读与许可联锁对接", "外部联调",
-                    IF_NORMAL, null, 100.0, lastSync,
+                    IF_NORMAL, null, null, lastSync,
                     "PSMS 工艺只读同步与许可联锁通道正常（在制工单 " + activeCount + " 笔）");
         }
         return new OpsInterface("IF-PSMS", "PSMS 工艺只读与许可联锁对接", "外部联调",
                 IF_DEGRADED, null, null, lastSync, "PSMS 对接已启用，尚未执行首次在制工单只读同步");
     }
 
-    private OpsInterface projectWmsInterface(OffsetDateTime now) {
+    private OpsInterface projectWmsInterface() {
         if (wmsEvidenceService == null) {
             return new OpsInterface("IF-WMS", "WMS 仓储只读证据接口", "外部联调",
-                    IF_DISABLED, null, null, now, "WMS 只读证据接口未启用");
+                    IF_DISABLED, null, null, null, "WMS 只读证据接口未启用");
         }
         WmsClientStatusView status = wmsEvidenceService.status();
         if (!status.enabled()) {
             return new OpsInterface("IF-WMS", "WMS 仓储只读证据接口", "外部联调",
-                    IF_DISABLED, null, null, now, "WMS 只读证据接口未启用（app.wms-integration.enabled=false）");
+                    IF_DISABLED, null, null, null, "WMS 只读证据接口未启用（app.wms-integration.enabled=false）");
         }
         if (!status.configured()) {
             return new OpsInterface("IF-WMS", "WMS 仓储只读证据接口", "外部联调",
-                    IF_DEGRADED, null, null, now,
+                    IF_DEGRADED, null, null, null,
                     "WMS 已启用但配置未就绪：" + clip(status.configurationIssue(), 120));
         }
         List<WmsEvidenceVerdict> recent = wmsEvidenceService.recentVerdicts(20, null);
         if (recent.isEmpty()) {
             return new OpsInterface("IF-WMS", "WMS 仓储只读证据接口", "外部联调",
-                    IF_NORMAL, null, 100.0, now,
+                    IF_NORMAL, null, null, null,
                     "WMS 只读证据接口配置就绪（纯只读查询，累计对账 " + status.recordedVerdicts() + " 条）");
         }
         long okCount = recent.stream()
@@ -614,11 +614,11 @@ public class OpsInventory {
                 .count();
         WmsEvidenceVerdict latest = recent.get(0);
         Integer latency = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, latest.latencyMs()));
-        OffsetDateTime lastCheck = parseInstantToZone(latest.evaluatedAtUtc(), now);
-        double rate = roundRate(okCount, recent.size());
+        OffsetDateTime lastCheck = parseInstantToZone(latest.evaluatedAtUtc());
+        Double rate = successRate(okCount, recent.size());
         if (okCount == recent.size()) {
             return new OpsInterface("IF-WMS", "WMS 仓储只读证据接口", "外部联调",
-                    IF_NORMAL, latency, 100.0, lastCheck,
+                    IF_NORMAL, latency, rate, lastCheck,
                     "WMS 只读证据通道正常（近 " + recent.size() + " 次只读对账全部连通）");
         }
         if (okCount > 0) {
@@ -627,7 +627,7 @@ public class OpsInventory {
                     "WMS 只读证据通道部分失败（近 " + recent.size() + " 次成功 " + okCount + " 次）");
         }
         return new OpsInterface("IF-WMS", "WMS 仓储只读证据接口", "外部联调",
-                IF_FAULT, latency, 0.0, lastCheck,
+                IF_FAULT, latency, rate, lastCheck,
                 "WMS 只读证据通道连续不可达（最近原因：" + safeText(latest.reasonCode()) + "）");
     }
 
@@ -821,9 +821,10 @@ public class OpsInventory {
         };
     }
 
-    private static double roundRate(long ok, long total) {
+    /** 成功次数占比（%），还没有任何记录时返回 null。 */
+    private static Double successRate(long ok, long total) {
         if (total <= 0) {
-            return 0.0;
+            return null;
         }
         return Math.round((ok * 10000.0) / total) / 100.0;
     }
@@ -839,20 +840,13 @@ public class OpsInventory {
         }
     }
 
-    private static OffsetDateTime parseOffsetOrFallback(String raw, OffsetDateTime fallback) {
-        OffsetDateTime parsed = parseOffsetDateTime(raw);
-        return parsed != null ? parsed : fallback;
+    private static OffsetDateTime toZone(Instant at) {
+        return at == null ? null : at.atZone(ZONE).toOffsetDateTime();
     }
 
-    private static OffsetDateTime parseInstantToZone(String raw, OffsetDateTime fallback) {
-        if (isBlank(raw)) {
-            return fallback;
-        }
-        try {
-            return Instant.parse(raw.trim()).atZone(ZONE).toOffsetDateTime();
-        } catch (RuntimeException ex) {
-            return parseOffsetOrFallback(raw, fallback);
-        }
+    private static OffsetDateTime parseInstantToZone(String raw) {
+        OffsetDateTime parsed = parseOffsetDateTime(raw);
+        return parsed == null ? null : toZone(parsed.toInstant());
     }
 
     private static String safeText(String s) {

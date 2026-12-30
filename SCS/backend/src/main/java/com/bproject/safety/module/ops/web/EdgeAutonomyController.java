@@ -95,6 +95,7 @@ public class EdgeAutonomyController {
     @Operation(summary = "规则版本对账（action=redeliver 重新下发 / keep 本次放行），并继续推进恢复")
     public DemoEdgeNode reconcileRules(@RequestBody(required = false) ReconcileRulesRequest body,
                                        @RequestParam(required = false) String nodeId) {
+        demoGuard.requireSimulator();
         String node = nodeId != null ? nodeId : DEFAULT_NODE;
         String action = body == null ? "redeliver" : body.action();
         return service.reconcileRules(node, action);
@@ -104,6 +105,7 @@ public class EdgeAutonomyController {
     @Operation(summary = "时间对账（Demo 校时，非真实 NTP），并继续推进恢复")
     public DemoEdgeNode reconcileTime(@RequestBody(required = false) ReconcileTimeRequest body,
                                       @RequestParam(required = false) String nodeId) {
+        demoGuard.requireSimulator();
         String node = nodeId != null ? nodeId
                 : (body != null && body.nodeId() != null ? body.nodeId() : DEFAULT_NODE);
         return service.reconcileTime(node);

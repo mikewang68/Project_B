@@ -11,8 +11,8 @@ describe('InterfaceMonitor', () => {
       state: 'normal',
       latencyMs: 4,
       successRate: 100,
-      lastCall: 'openGauss 数据库只读探针正常',
-      errorCount: 0,
+      message: 'openGauss 数据库只读探针正常',
+      lastCheck: '2026-12-29T12:00:00+08:00',
       cloudSide: true,
     },
     {
@@ -21,8 +21,8 @@ describe('InterfaceMonitor', () => {
       state: 'degraded',
       latencyMs: null,
       successRate: null,
-      lastCall: '等待首次只读配置拉取',
-      errorCount: 1,
+      message: '等待首次只读配置拉取',
+      lastCheck: null,
       cloudSide: true,
     },
     {
@@ -31,8 +31,8 @@ describe('InterfaceMonitor', () => {
       state: 'disabled',
       latencyMs: null,
       successRate: null,
-      lastCall: 'PSMS 工艺对接未启用',
-      errorCount: 0,
+      message: 'PSMS 工艺对接未启用',
+      lastCheck: null,
       cloudSide: true,
     },
   ]
@@ -55,6 +55,17 @@ describe('InterfaceMonitor', () => {
     expect(rows[2]!.text()).toContain('未启用')
     expect(rows[2]!.text()).not.toContain('null')
     expect(rows[2]!.text()).not.toContain('NaN')
+  })
+
+  it('显示后端给出的检查时间；没检查过写“尚未检查”，未启用的不写；不再出现编出来的错误数和“刚刚”', () => {
+    const wrapper = mount(InterfaceMonitor, { props: { list: sample, link: 'online' } })
+    const metrics = wrapper.findAll('.if-row').map((row) => row.findAll('.if-row__metrics > *').map((e) => e.text()))
+    expect(metrics).toEqual([
+      ['4ms', '100.00%', expect.stringMatching(/^检查于 (2026-)?12-29 12:00:00$/), 'openGauss 数据库只读探针正常'],
+      ['—', '—', '尚未检查', '等待首次只读配置拉取'],
+      ['—', '—', 'PSMS 工艺对接未启用'],
+    ])
+    expect(wrapper.text()).not.toMatch(/错误|刚刚/)
   })
 
   it('keeps disabled interfaces in disabled state even when cloud link is disconnected', () => {

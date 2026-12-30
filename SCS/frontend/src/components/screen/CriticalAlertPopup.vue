@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import { Aim, CircleCheck, WarningFilled } from '@element-plus/icons-vue'
+import { linkageSummary, screenStatus } from '@/adapters/mobileAlert'
 import type { MobileIncident } from '@/types/incident'
+import { formatDuration } from '@/utils/eventTime'
 
 const props = defineProps<{ incident: MobileIncident | null; showMap?: boolean }>()
 const emit = defineEmits<{ acknowledge: []; locate: [incident: MobileIncident] }>()
@@ -59,9 +61,9 @@ onBeforeUnmount(() => {
           <div><dt>人员 / 对象</dt><dd>{{ props.incident.target }}</dd></div>
           <div><dt>区域</dt><dd>{{ props.incident.area }}</dd></div>
           <div><dt>触发时间</dt><dd>{{ props.incident.time }}</dd></div>
-          <div><dt>持续时间</dt><dd>{{ duration }} 秒</dd></div>
-          <div><dt>当前状态</dt><dd :data-state="props.incident.status">{{ props.incident.status }}</dd></div>
-          <div><dt>联动状态</dt><dd>现场声光已触发 · 等待现场处置</dd></div>
+          <div><dt>持续时间</dt><dd>{{ formatDuration(duration) }}</dd></div>
+          <div><dt>当前状态</dt><dd :data-state="screenStatus(props.incident)">{{ screenStatus(props.incident) }}</dd></div>
+          <div><dt>联动状态</dt><dd>{{ linkageSummary(props.incident.linkage) }}</dd></div>
         </dl>
         <footer>
           <button type="button" class="bs-critical__locate" @click="emit('locate', props.incident!)">

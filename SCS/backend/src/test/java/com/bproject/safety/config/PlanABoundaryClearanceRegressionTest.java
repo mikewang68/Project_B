@@ -593,6 +593,63 @@ class PlanABoundaryClearanceRegressionTest {
         assertThat(jdbcAlertRepo.findById("ALM-20261227-901")).isEmpty();
     }
 
+    @Test
+    @DisplayName("JDBC：处置备注与附件落库后可完整读回，状态分组筛选在 SQL 层生效")
+    void jdbcTreatmentNoteRoundTripAndStatusGroups() {
+        DataSource pgDs = wrapH2PgCompatDataSource(newH2DataSource("treatment-note"));
+        JdbcTemplate h2 = new JdbcTemplate(pgDs);
+        h2.execute("CREATE SCHEMA safety");
+        createH2AlertAndAiTables(h2);
+        Clock clock = Clock.fixed(Instant.parse("2026-12-27T04:00:00Z"), ZONE);
+        JdbcAlertRepository repo = new JdbcAlertRepository(
+                new NamedParameterJdbcTemplate(pgDs), mapper, new DemoMasterData(), clock);
+
+        List<String> statuses = List.of(AlertStatuses.PENDING_CONFIRM, AlertStatuses.PROCESSING,
+                AlertStatuses.PENDING_REVIEW, AlertStatuses.CLOSED);
+        for (int i = 0; i < statuses.size(); i++) {
+            DemoAlert alert = new DemoAlert();
+            alert.id = "ALM-20261227-20" + i;
+            alert.title = "状态分组";
+            alert.source = "人员安全";
+            alert.eventType = "人员越界";
+            alert.riskCode = RiskLevels.WARNING;
+            alert.statusCode = statuses.get(i);
+            alert.area = "装卸区 A";
+            alert.occurredAt = OffsetDateTime.now(clock).minusMinutes(i);
+            if (AlertStatuses.PENDING_REVIEW.equals(alert.statusCode)) {
+                alert.treatment = new TreatmentRecord(List.of("现场核查"), "仍需观察", null,
+                        "护栏松动，\"已\"临时加固", "12:00:00", "李娜", List.of(), alert.occurredAt);
+            }
+            if (AlertStatuses.CLOSED.equals(alert.statusCode)) {
+                alert.treatment = new TreatmentRecord(List.of("现场核查"), "风险已解除", "巡检记录.pdf",
+                        null, "12:00:00", "李娜", List.of(), alert.occurredAt);
+            }
+            repo.save(alert);
+        }
+
+        TreatmentRecord withNote = repo.findById("ALM-20261227-202").orElseThrow().treatment;
+        assertThat(withNote.note()).isEqualTo("护栏松动，\"已\"临时加固");
+        assertThat(withNote.result()).isEqualTo("仍需观察");
+        assertThat(withNote.attachment()).isNull();
+        assertThat(withNote.photos()).isEmpty();
+
+        TreatmentRecord withAttachment = repo.findById("ALM-20261227-203").orElseThrow().treatment;
+        assertThat(withAttachment.attachment()).isEqualTo("巡检记录.pdf");
+        assertThat(withAttachment.note()).isNull();
+
+        assertThat(idsByStatus(repo, "未关闭")).containsExactlyInAnyOrder(
+                "ALM-20261227-200", "ALM-20261227-201", "ALM-20261227-202");
+        assertThat(idsByStatus(repo, "已确认未关闭")).containsExactlyInAnyOrder(
+                "ALM-20261227-201", "ALM-20261227-202");
+        assertThat(idsByStatus(repo, "已关闭")).containsExactly("ALM-20261227-203");
+        assertThat(idsByStatus(repo, "不存在的状态")).isEmpty();
+    }
+
+    private static List<String> idsByStatus(JdbcAlertRepository repo, String status) {
+        return repo.filter(com.bproject.safety.module.alert.repository.AlertQuery.fromParameters(
+                Map.of("status", status), 1, 20)).stream().map(a -> a.id).toList();
+    }
+
     // ==================== P1-06：CANCELLED 去重防吞单 + <=1000 子表分块加载 + 展示面 SQL 下推 ====================
 
     @Test
@@ -745,7 +802,7 @@ class PlanABoundaryClearanceRegressionTest {
                         .content("{\"mode\":\"fail\"}"))
                 .andExpect(status().isForbidden());
 
-        // 5. POST /api/v1/collision/linkage mode=fail -> 403（而 mode=success 不受 simulator 门控阻断）
+        // 5. POST /api/v1/collision/linkage mode=fail -> 403；mode=success 对未配对设备 -> 422（没有声光设备回执，不能写成“已推送”）
         mvc.perform(post("/api/v1/collision/linkage")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -756,7 +813,7 @@ class PlanABoundaryClearanceRegressionTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"deviceId\":\"VEH-07\",\"mode\":\"success\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isUnprocessableEntity());
     }
 
     // ==================== P1-08：Cookie SSO 禁透传 Authorization 头 + 负缓存保住 lastKnownGood + 有界 LRU ====================
@@ -1149,7 +1206,7 @@ class PlanABoundaryClearanceRegressionTest {
                 new KeyedLock());
     }
 
-    private static DriverManagerDataSource newH2DataSource(String prefix) {
+    static DriverManagerDataSource newH2DataSource(String prefix) {
         return new DriverManagerDataSource(
                 "jdbc:h2:mem:plan_a_" + prefix + "_" + UUID.randomUUID().toString().replace("-", "")
                         + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
@@ -1229,7 +1286,7 @@ class PlanABoundaryClearanceRegressionTest {
         return signingInput + "." + sig;
     }
 
-    private static void createH2AlertAndAiTables(JdbcTemplate h2) {
+    static void createH2AlertAndAiTables(JdbcTemplate h2) {
         h2.execute("""
                 CREATE TABLE safety.safety_alert (
                     id UUID PRIMARY KEY,
@@ -1350,7 +1407,7 @@ class PlanABoundaryClearanceRegressionTest {
         return normalized;
     }
 
-    private static DataSource wrapH2PgCompatDataSource(DataSource delegate) {
+    static DataSource wrapH2PgCompatDataSource(DataSource delegate) {
         return (DataSource) java.lang.reflect.Proxy.newProxyInstance(
                 DataSource.class.getClassLoader(),
                 new Class<?>[]{DataSource.class},

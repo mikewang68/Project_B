@@ -145,7 +145,7 @@ public class AlertController {
         return service.takeover(id, body, idemKey);
     }
 
-    @Operation(summary = "发起联动演示（mode=success 成功链路；mode=fail 仅模拟开启时可用）")
+    @Operation(summary = "发起联动（防碰撞声光告警取设备回读；其余告警仅模拟开启时可用）")
     @PostMapping("/{id}/linkage")
     public DemoAlert linkage(@PathVariable String id,
                              @RequestBody(required = false) LinkageRequest body,

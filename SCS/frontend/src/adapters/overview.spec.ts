@@ -81,15 +81,18 @@ describe('overview adapter', () => {
     expect(rows[3]?.bufferDistance).toBeUndefined()
   })
 
-  it('converts ISO feed time to HH:mm:ss and keeps timeline', () => {
+  it('shows feed and timeline times with their date', () => {
     const feed = mapFeed({
       list: [{
         id: 'ALM-1', title: '人员越界', level: '紧急', summary: 's',
         time: '2026-09-05T22:14:08+08:00', area: '装卸区 A', objectName: '赵磊', status: '处理中',
-        timeline: [{ time: '22:14:08', title: '检测', detail: '进行中' }],
-      }],
+        timeline: [{ time: '22:14:08', at: '2026-09-05T22:14:08+08:00', title: '检测', detail: '进行中' }],
+      }, { id: 'ALM-2', title: '靠近护栏', level: '预警', time: '2026-09-05T22:15:00+08:00', timeline: [{ time: '22:15:00', title: '检测' }] }],
     })
-    expect(feed[0]!.time).toBe('22:14:08')
+    expect(feed[0]!.time).toMatch(/09-05 22:14:08$/)
+    expect(feed[0]!.timeline[0]!.time).toMatch(/09-05 22:14:08$/)
+    expect(feed[1]!.level).toBe('预警')
+    expect(feed[1]!.timeline[0]!.time).toBe('22:15:00')
     expect(feed[0]!.timeline[0]!.title).toBe('检测')
   })
 

@@ -28,6 +28,9 @@ const acting = ref(false)
 
 const incident = computed(() => store.byId(detailId.value))
 const waitingForDispatch = computed(() => incident.value && ['待确认', '待派单', '已确认'].includes(incident.value.alertStatus))
+/** 未接联动设备的紧急告警只在模拟开启、或已有联动记录时展示联动状态。 */
+const showScriptedLinkage = computed(() => incident.value?.risk === '紧急'
+  && (auth.simulatorEnabled || !!incident.value.linkage?.requested || !!incident.value.linkage?.takeover))
 const showForm = ref(false)
 const escalateOpen = ref(false)
 
@@ -147,7 +150,7 @@ async function onSubmitted(): Promise<void> {
       <div>
         <h2>{{ incident.title }}</h2>
         <p>
-          <span class="m-risk-tag">{{ incident.risk }}</span>
+          <span class="m-risk-tag" :data-risk="incident.risk">{{ incident.risk }}</span>
           <span class="m-status-tag" :data-tone="incident.status">{{ waitingForDispatch ? incident.alertStatus : incident.status }}</span>
           <span class="m-source">{{ incident.source }}</span>
         </p>
@@ -167,7 +170,7 @@ async function onSubmitted(): Promise<void> {
       <h4>现场照片</h4>
       <div class="m-upload__list">
         <div v-for="photo in incident.photos" :key="photo.id" class="m-upload__item">
-          <a v-if="photo.thumb !== 'mock'" :href="photo.thumb" target="_blank" rel="noopener" :aria-label="'查看原图 ' + photo.name">
+          <a :href="photo.thumb" target="_blank" rel="noopener" :aria-label="'查看原图 ' + photo.name">
             <img :src="photo.thumb" :alt="photo.name" width="96" height="72" loading="lazy" />
           </a>
           <div><b>{{ photo.name }}</b><small v-if="photo.uploadedBy">{{ photo.uploadedBy }} · {{ photo.time }}</small></div>
@@ -224,16 +227,17 @@ async function onSubmitted(): Promise<void> {
         <li v-if="incident.linkage.takeover" data-state="done">已记录人工现场确认</li>
       </ul>
     </section>
-    <section v-else-if="incident.risk === '紧急'" class="m-info-card m-linkage-card">
+    <section v-else-if="showScriptedLinkage" class="m-info-card m-linkage-card">
       <h4>紧急联动状态（只读）</h4>
       <ul>
         <li :data-state="incident.linkage?.soundLight === 'done' ? 'done' : incident.linkage?.soundLight === 'failed' ? 'fail' : 'wait'">现场声光提醒</li>
         <li :data-state="incident.linkage?.shutdown === 'done' ? 'done' : incident.linkage?.shutdown === 'failed' ? 'fail' : 'wait'">推送紧急防护告警通知（非停机指令）</li>
         <li :data-state="incident.linkage?.plc === 'done' ? 'done' : incident.linkage?.plc === 'running' ? 'run' : incident.linkage?.plc === 'failed' ? 'fail' : 'wait'">
-          等待本地 PLC 本体保护回执{{ incident.linkage?.plc === 'running' ? '（确认中）' : incident.linkage?.plc === 'failed' ? '（超时，需人工接管）' : '' }}
+          等待本地 PLC 本体保护回执{{ incident.linkage?.plc === 'running' ? '（确认中）' : incident.linkage?.plc === 'failed' ? '（超时，需现场确认）' : '' }}
         </li>
       </ul>
       <button
+        v-if="auth.simulatorEnabled"
         v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:mobile-alerts', action: 'CONFIRM' }"
         type="button"
         class="m-btn m-btn--danger m-btn--block"

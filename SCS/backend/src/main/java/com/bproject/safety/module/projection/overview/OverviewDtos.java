@@ -75,7 +75,8 @@ public final class OverviewDtos {
         }
     }
 
-    public record FeedTimeline(String time, String title, String detail) {
+    /** time 为时分秒文字，at 为带日期的规范时间。 */
+    public record FeedTimeline(String time, String title, String detail, java.time.OffsetDateTime at) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

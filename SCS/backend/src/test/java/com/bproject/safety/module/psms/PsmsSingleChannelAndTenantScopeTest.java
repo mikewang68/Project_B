@@ -2,8 +2,11 @@ package com.bproject.safety.module.psms;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.bproject.iam.context.ScopeSql;
@@ -237,9 +240,10 @@ class PsmsSingleChannelAndTenantScopeTest {
             alertContexts.add(ScsCentralScope.current());
             return "ALM-SCOPE-01".equals(inv.getArgument(0)) ? Optional.of(inspAlert) : Optional.empty();
         });
-        when(alertRepo.findAll()).thenAnswer(inv -> {
+        when(alertRepo.findInspectionCandidates(any())).thenAnswer(inv -> {
             alertContexts.add(ScsCentralScope.current());
-            return List.of(inspAlert);
+            String key = inv.getArgument(0);
+            return key == null || key.equals(inspAlert.dedupKey) ? List.of(inspAlert) : List.of();
         });
 
         PsmsInspectionService inspectionService = new PsmsInspectionService(alertRepo, catalog, scopeValidator);
@@ -259,6 +263,7 @@ class PsmsSingleChannelAndTenantScopeTest {
                 .isInstanceOf(ApiException.class);
         assertThat(ScsCentralScope.current()).isNull();
 
+        verify(alertRepo, never()).findAll();
         // 每次 AlertRepository 读取都必须处于 SCOPED (PROJECT_B, SHEN_TIE, SCS) 作用域
         assertThat(alertContexts).hasSizeGreaterThanOrEqualTo(5);
         for (UserContext ctx : alertContexts) {

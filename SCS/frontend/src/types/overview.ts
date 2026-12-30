@@ -1,5 +1,5 @@
 export type MarkerState = 'normal' | 'warning' | 'danger' | 'offline'
-export type AlertLevel = '紧急' | '严重' | '一般'
+export type AlertLevel = '紧急' | '严重' | '预警' | '一般'
 
 export type ZoneRiskStatus = 'NORMAL' | 'IN_DANGER' | 'IN_BUFFER' | 'PENDING_REVIEW' | 'BUFFER_RECOVERING'
 

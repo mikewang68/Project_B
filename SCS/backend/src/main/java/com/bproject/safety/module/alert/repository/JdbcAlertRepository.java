@@ -209,6 +209,32 @@ public class JdbcAlertRepository implements AlertRepository {
         return alertMap.values().stream().findFirst().map(DemoAlert::copy);
     }
 
+    /**
+     * 先锁行再读：READ COMMITTED 下后续 SELECT 会看到前一事务已提交的状态。
+     * 锁走未套范围过滤的物理表（范围子查询不能 FOR UPDATE）；是否可见仍由随后的 findById 判定。
+     */
+    @Override
+    public Optional<DemoAlert> findByIdForUpdate(String id) {
+        if (id == null || id.isBlank()) {
+            return Optional.empty();
+        }
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            rawJdbcTemplate.query(
+                    "SELECT id FROM " + com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("safety_alert")
+                            + " WHERE alert_no = :alertNo OR id = :uuid FOR UPDATE",
+                    new MapSqlParameterSource()
+                            .addValue("alertNo", id.trim())
+                            .addValue("uuid", resolveUuid(id)),
+                    rs -> { });
+        }
+        return findById(id);
+    }
+
+    @Override
+    public boolean supportsRowLock() {
+        return true;
+    }
+
     @Override
     public int stampScope(String alertNo, com.bproject.iam.context.ScopeTriple scope) {
         if (alertNo == null || alertNo.isBlank() || scope == null) return 0;
@@ -537,6 +563,57 @@ public class JdbcAlertRepository implements AlertRepository {
     }
 
     @Override
+    public List<DemoAlert> findRecentByObjectTerms(java.util.Collection<String> terms, int limit) {
+        List<String> needles = AlertRepository.objectTerms(terms);
+        if (needles.isEmpty()) {
+            return List.of();
+        }
+        MapSqlParameterSource params = new MapSqlParameterSource().addValue("limit", Math.max(1, limit));
+        List<String> matches = new ArrayList<>();
+        for (int i = 0; i < needles.size(); i++) {
+            String name = "term" + i;
+            params.addValue(name, "%" + escapeLike(needles.get(i)) + "%");
+            for (String column : List.of("target_object_name_snapshot", "target_object_id", "dedup_key")) {
+                matches.add(column + " ILIKE :" + name + " ESCAPE '!'");
+            }
+        }
+        return queryAggregates(BASE_SELECT_ROOT + " WHERE status_code <> 'CANCELLED' AND ("
+                + String.join(" OR ", matches) + ") ORDER BY occurred_at DESC, id DESC LIMIT :limit", params);
+    }
+
+    @Override
+    public List<DemoAlert> findInspectionCandidates(String sourceEventId) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        StringBuilder sql = new StringBuilder(BASE_SELECT_ROOT).append("""
+                 WHERE status_code <> 'CANCELLED'
+                   AND (rule_code = 'MOBILE_HAZARD' OR source IN ('现场上报', '安全巡检')
+                        OR dedup_key LIKE 'MOBILE!_HAZARD:%' ESCAPE '!')
+                """);
+        if (sourceEventId != null && !sourceEventId.isBlank()) {
+            sql.append(" AND (dedup_key = :eventId OR dedup_key LIKE :eventIdSuffix ESCAPE '!') ");
+            params.addValue("eventId", sourceEventId.trim());
+            params.addValue("eventIdSuffix", "%:" + escapeLike(sourceEventId.trim()));
+        }
+        return queryAggregates(sql.append(" ORDER BY occurred_at DESC, id DESC").toString(), params);
+    }
+
+    /** 查主表并按批装配子表。 */
+    private List<DemoAlert> queryAggregates(String sql, MapSqlParameterSource params) {
+        Map<UUID, DemoAlert> alertMap = new LinkedHashMap<>();
+        jdbcTemplate.query(sql, params, rs -> {
+            UUID id = (UUID) rs.getObject("id");
+            alertMap.put(id, mapAlertRoot(rs));
+        });
+        loadAggregateChildren(alertMap);
+        return alertMap.values().stream().map(DemoAlert::copy).toList();
+    }
+
+    /** 用户输入按字面匹配：以 '!' 转义 LIKE 通配符（与 ESCAPE '!' 配套）。 */
+    private static String escapeLike(String raw) {
+        return raw.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+    }
+
+    @Override
     public List<DemoAlert> findRecent(int limit) {
         int capped = Math.max(1, limit);
         String sql = BASE_SELECT_ROOT + " WHERE status_code <> 'CANCELLED' ORDER BY occurred_at DESC, id DESC LIMIT :limit";
@@ -623,24 +700,29 @@ public class JdbcAlertRepository implements AlertRepository {
                 Map.of("lockId", lockId), rs -> { });
     }
 
+    /**
+     * 是否为 PostgreSQL / openGauss。借当前事务已绑定的连接探测，不再另占一个连接；
+     * 只缓存成功的结果——一次探测失败不能让去重锁一直关到重启。
+     */
     private boolean supportsPgAdvisoryLock() {
         Boolean cached = this.pgAdvisoryLockSupported;
         if (cached != null) {
             return cached;
         }
-        var ops = rawJdbcTemplate.getJdbcOperations();
-        if (!(ops instanceof org.springframework.jdbc.core.JdbcTemplate jt) || jt.getDataSource() == null) {
-            this.pgAdvisoryLockSupported = false;
+        String product;
+        try {
+            product = rawJdbcTemplate.getJdbcOperations().execute(
+                    (org.springframework.jdbc.core.ConnectionCallback<String>) conn ->
+                            conn.getMetaData().getDatabaseProductName());
+        } catch (RuntimeException ex) {
+            log.warn("数据库类型探测失败，本次未加去重锁，下次重试: {}", ex.getMessage());
             return false;
         }
-        boolean supported = false;
-        try (var conn = jt.getDataSource().getConnection()) {
-            String product = conn.getMetaData().getDatabaseProductName();
-            String lower = product == null ? "" : product.toLowerCase(java.util.Locale.ROOT);
-            supported = lower.contains("postgres") || lower.contains("opengauss");
-        } catch (Exception ignored) {
-            supported = false;
+        if (product == null) {
+            return false;
         }
+        String lower = product.toLowerCase(java.util.Locale.ROOT);
+        boolean supported = lower.contains("postgres") || lower.contains("opengauss");
         this.pgAdvisoryLockSupported = supported;
         return supported;
     }
@@ -957,6 +1039,10 @@ public class JdbcAlertRepository implements AlertRepository {
         var attachments = objectMapper.createArrayNode();
         if (tr.attachment() != null) attachments.add(tr.attachment());
         tr.photos().forEach(photo -> attachments.add(objectMapper.valueToTree(photo)));
+        // 表内没有备注列：备注作为无 id 的对象随附件数组保存，旧版本读取时会忽略它
+        if (tr.note() != null && !tr.note().isBlank()) {
+            attachments.addObject().put("kind", TREATMENT_NOTE_KIND).put("text", tr.note());
+        }
         PGobject attachmentsPg = attachments.isEmpty() ? null : toPgJsonb(attachments.toString());
         Timestamp submittedAtTs = resolveEventStepTimestamp(tr.submittedAt(), tr.submitTime(), a.occurredAt);
         if (submittedAtTs == null) {
@@ -1179,7 +1265,7 @@ public class JdbcAlertRepository implements AlertRepository {
                     Timestamp subTs = rs.getTimestamp("submitted_at");
                     OffsetDateTime submittedAt = subTs != null ? subTs.toInstant().atZone(ZONE).toOffsetDateTime() : null;
                     String submitTime = submittedAt != null ? submittedAt.format(HMS) : null;
-                    a.treatment = new TreatmentRecord(measures, summary, attachments.legacy(), null, submitTime, handler,
+                    a.treatment = new TreatmentRecord(measures, summary, attachments.legacy(), attachments.note(), submitTime, handler,
                             attachments.photos(), submittedAt);
                 }
             });
@@ -1310,8 +1396,13 @@ public class JdbcAlertRepository implements AlertRepository {
             params.addValue("risk", RiskLevels.normalize(q.risk()));
         }
         if (q.status() != null && !q.status().isBlank()) {
-            sql.append(" AND status_code = :status ");
-            params.addValue("status", AlertStatuses.normalize(q.status()));
+            java.util.Set<String> codes = AlertStatuses.filterCodes(q.status());
+            if (codes.isEmpty()) {
+                sql.append(" AND 1 = 0 ");
+            } else {
+                sql.append(" AND status_code IN (:status) ");
+                params.addValue("status", codes);
+            }
         }
         if (q.area() != null && !q.area().isBlank()) {
             sql.append(" AND (area_code = :area OR area_name_snapshot = :area) ");
@@ -1526,21 +1617,25 @@ public class JdbcAlertRepository implements AlertRepository {
         }
     }
 
-    private record TreatmentAttachments(String legacy, List<AlertPhoto> photos) {}
+    private static final String TREATMENT_NOTE_KIND = "note";
+
+    private record TreatmentAttachments(String legacy, List<AlertPhoto> photos, String note) {}
 
     private TreatmentAttachments deserializeAttachments(String attachmentsJson) {
-        if (attachmentsJson == null || attachmentsJson.isBlank()) return new TreatmentAttachments(null, List.of());
+        if (attachmentsJson == null || attachmentsJson.isBlank()) return new TreatmentAttachments(null, List.of(), null);
         String legacy = null;
+        String note = null;
         List<AlertPhoto> photos = new ArrayList<>();
         try {
             for (JsonNode entry : objectMapper.readTree(attachmentsJson)) {
                 if (entry.isTextual() && legacy == null) legacy = entry.asText();
                 if (entry.isObject() && entry.hasNonNull("id")) photos.add(objectMapper.treeToValue(entry, AlertPhoto.class));
+                else if (TREATMENT_NOTE_KIND.equals(entry.path("kind").asText())) note = entry.path("text").asText(null);
             }
         } catch (JsonProcessingException e) {
             log.warn("Unable to read saved treatment attachments", e);
         }
-        return new TreatmentAttachments(legacy, photos);
+        return new TreatmentAttachments(legacy, photos, note);
     }
 
     private String toJson(Object obj) {

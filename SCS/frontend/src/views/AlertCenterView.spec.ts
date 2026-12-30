@@ -105,6 +105,24 @@ describe('alert center live refresh', () => {
     wrapper.unmount()
   })
 
+  it('filters the list by the clicked stat card and clears it on the second click', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const overview = wrapper.findComponent({ name: 'AlertOverview' })
+    expect(overview.props('selected')).toBe('total')
+
+    overview.vm.$emit('select', 'severe')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(alertApi.getAlerts).toHaveBeenLastCalledWith(expect.objectContaining({ risk: '严重', status: '未关闭', page: 1 }))
+    expect(overview.props('selected')).toBe('severe')
+
+    overview.vm.$emit('select', 'severe')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(alertApi.getAlerts).toHaveBeenLastCalledWith(expect.objectContaining({ risk: undefined, status: undefined }))
+    expect(overview.props('selected')).toBe('total')
+    wrapper.unmount()
+  })
+
   it('keeps current rows when the background refresh fails', async () => {
     const wrapper = mountView()
     await flushPromises()

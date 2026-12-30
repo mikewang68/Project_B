@@ -65,8 +65,10 @@ public class OperationsController {
     }
 
     @PostMapping("/edge-nodes/{id}/maintain")
-    @Operation(summary = "节点维护：reconnect 发起恢复 / resyncTime 校时 / redeliverRule 重下发规则")
+    @Operation(summary = "节点维护演示（仅模拟开启时可用）：reconnect 发起恢复 / resyncTime 校时 / redeliverRule 重下发规则")
     public DemoEdgeNode maintain(@PathVariable String id, @RequestBody(required = false) MaintainRequest body) {
+        // 平台没有到边缘节点的维护通道：这里只改平台侧状态，不能在生产里留下“已校时 / 已重下发”的记录
+        demoGuard.requireSimulator();
         String action = body == null ? "reconnect" : body.action();
         return service.maintain(id, action);
     }

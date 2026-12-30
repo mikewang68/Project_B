@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapAlertToMobileIncident, mapMobileStatus, targetPersonId } from './mobileAlert'
+import { isDispatched, linkageSummary, mapAlertToMobileIncident, mapMobileStatus, screenStatus, targetPersonId } from './mobileAlert'
 
 function baseDto(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -38,12 +38,12 @@ describe('mapMobileStatus', () => {
 })
 
 describe('mapAlertToMobileIncident', () => {
-  it('keeps the same alert id across the three clients and formats HH:mm', () => {
+  it('keeps the same alert id across the three clients and shows the date with the time', () => {
     const m = mapAlertToMobileIncident(baseDto())
     expect(m.id).toBe('ALM-20260904-005')
     expect(m.alertStatus).toBe('待处理')
     expect(m.status).toBe('待接单')
-    expect(m.time).toBe('22:14')
+    expect(m.time).toMatch(/09-04 22:14$/)
   })
 
   it('retains map references without synthesizing an event position', () => {
@@ -51,7 +51,7 @@ describe('mapAlertToMobileIncident', () => {
     const incident = mapAlertToMobileIncident(baseDto(source))
     expect(incident).toMatchObject(source)
     expect(incident).not.toHaveProperty('pos')
-    expect(incident.distanceM).toBe(mapAlertToMobileIncident(baseDto()).distanceM)
+    expect(incident).not.toHaveProperty('distanceM')
   })
 
   it('projects accepted/arrived timestamps and mobile stage', () => {
@@ -62,8 +62,8 @@ describe('mapAlertToMobileIncident', () => {
       arrivedAt: '2026-09-04T22:18:30+08:00',
     }))
     expect(m.status).toBe('已到场')
-    expect(m.acceptTime).toBe('22:15')
-    expect(m.arriveTime).toBe('22:18')
+    expect(m.acceptTime).toMatch(/09-04 22:15$/)
+    expect(m.arriveTime).toMatch(/09-04 22:18$/)
   })
 
   it('projects the 7-step linkage into the mobile three-state card', () => {
@@ -81,7 +81,7 @@ describe('mapAlertToMobileIncident', () => {
     expect(m.linkage?.requested).toBe(true)
   })
 
-  it('projects treatment measures and mock photo count from attachment', () => {
+  it('projects treatment measures and never turns attachment text into photos', () => {
     const m = mapAlertToMobileIncident(baseDto({
       status: '待复核',
       treatment: {
@@ -95,8 +95,39 @@ describe('mapAlertToMobileIncident', () => {
     }))
     expect(m.measures).toEqual(['人员已撤离', '设备已停止'])
     expect(m.riskCleared).toBe(true)
-    expect(m.photos).toHaveLength(1)
+    expect(m.photos).toEqual([])
     expect(m.submitTime).toBe('22:30')
+  })
+})
+
+describe('isDispatched', () => {
+  it('keeps alerts still handled by the back office out of the mobile to-do list', () => {
+    expect((['待确认', '已确认', '待派单'] as const).map((alertStatus) => isDispatched({ alertStatus }))).toEqual([false, false, false])
+    expect((['待处理', '处理中', '待复核', '已关闭'] as const).every((alertStatus) => isDispatched({ alertStatus }))).toBe(true)
+  })
+})
+
+describe('screenStatus', () => {
+  it('shows the back-office status until the alert is dispatched', () => {
+    expect(screenStatus({ alertStatus: '待确认', status: '待接单' })).toBe('待确认')
+    expect(screenStatus({ alertStatus: '待处理', status: '已到场' })).toBe('已到场')
+  })
+})
+
+describe('linkageSummary', () => {
+  const idle = { soundLight: 'idle', shutdown: 'idle', plc: 'idle', requested: false } as const
+
+  it('does not claim a linkage that never happened', () => {
+    expect(linkageSummary(undefined)).toBe('该事件没有联动')
+    expect(linkageSummary(idle)).toBe('尚未触发联动')
+  })
+
+  it('reports only the receipts that arrived', () => {
+    expect(linkageSummary({ ...idle, requested: true, soundLight: 'done', plc: 'running' })).toBe('现场声光已触发 · 等待设备侧回执')
+    expect(linkageSummary({ ...idle, requested: true, soundLight: 'done', plc: 'done' })).toBe('现场声光已触发 · 已收到设备侧回执')
+    expect(linkageSummary({ ...idle, requested: true, soundLight: 'done', plc: 'failed' })).toBe('联动异常，需人工现场确认')
+    expect(linkageSummary({ ...idle, requested: true, soundLight: 'failed', takeover: true })).toBe('已记录人工现场确认')
+    expect(linkageSummary({ ...idle, requested: true, soundLight: 'done', soundLightOnly: true, soundLightDetail: '三色灯已回读' })).toBe('三色灯已回读')
   })
 })
 

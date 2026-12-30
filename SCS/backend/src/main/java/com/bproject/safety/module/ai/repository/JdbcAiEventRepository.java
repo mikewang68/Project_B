@@ -76,6 +76,8 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
             """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
+    /** 未套范围过滤的模板，仅用于按编号锁行（范围子查询不能 FOR UPDATE）。 */
+    private final NamedParameterJdbcTemplate rawJdbcTemplate;
     private final ObjectMapper objectMapper;
     private final DemoMasterData masterData;
     private final Clock clock;
@@ -84,6 +86,7 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
                                  ObjectMapper objectMapper,
                                  DemoMasterData masterData,
                                  Clock clock) {
+        this.rawJdbcTemplate = jdbcTemplate;
         this.jdbcTemplate = new com.bproject.safety.config.ScsScopedJdbcTemplate(jdbcTemplate);
         this.objectMapper = objectMapper;
         this.masterData = masterData;
@@ -187,6 +190,32 @@ public class JdbcAiEventRepository implements AiEventRepository, DemoClearableSt
 
         loadTimelineChildren(map);
         return map.values().stream().findFirst().map(DemoAiEvent::copy);
+    }
+
+    /**
+     * 先锁行再读：READ COMMITTED 下后续 SELECT 会看到前一事务已提交的状态。
+     * 锁只按编号占物理行；是否可见仍由随后的 findById 判定。
+     */
+    @Override
+    public Optional<DemoAiEvent> findByIdForUpdate(String id) {
+        if (id == null || id.isBlank()) {
+            return Optional.empty();
+        }
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            rawJdbcTemplate.query(
+                    "SELECT id FROM " + com.bproject.safety.config.ScsDatabaseSchemas.legacyTable("ai_event")
+                            + " WHERE event_no = :eventNo OR id = :uuid FOR UPDATE",
+                    new MapSqlParameterSource()
+                            .addValue("eventNo", id.trim())
+                            .addValue("uuid", resolveUuid(id)),
+                    rs -> { });
+        }
+        return findById(id);
+    }
+
+    @Override
+    public boolean supportsRowLock() {
+        return true;
     }
 
     @Override

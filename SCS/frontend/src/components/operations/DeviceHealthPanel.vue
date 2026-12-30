@@ -5,7 +5,7 @@ import { onlineCount } from '@/adapters/operations'
 import OpsHealthBadge from './OpsHealthBadge.vue'
 import OpsDeviceSiteMap from './OpsDeviceSiteMap.vue'
 
-defineProps<{ categories: DeviceCategory[] }>()
+defineProps<{ categories: DeviceCategory[]; simulatorEnabled?: boolean }>()
 const emit = defineEmits<{ reconnect: [device: OpsDevice]; diagnose: [device: OpsDevice] }>()
 
 const viewMode = shallowRef<'map' | 'list'>('map')
@@ -69,7 +69,7 @@ const abnormalOf = (c: DeviceCategory) => c.devices.filter((d) => d.state !== 'n
           </div>
           <OpsHealthBadge :state="d.state" :label="d.state === 'offline' ? '离线' : d.issue" />
           <button type="button" class="ops-btn small" @click="emit('diagnose', d)">诊断</button>
-          <button v-permission="'safety:module:ops:execute'" type="button" class="ops-btn small" @click="emit('reconnect', d)">重新连接</button>
+          <button v-if="simulatorEnabled" v-permission="'safety:module:ops:execute'" type="button" class="ops-btn small" @click="emit('reconnect', d)">重新连接</button>
         </div>
       </div>
     </template>

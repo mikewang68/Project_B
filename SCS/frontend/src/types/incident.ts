@@ -10,7 +10,7 @@ export type IncidentSource = AlertSource
 export type IncidentPhoto = {
   id: string
   name: string
-  /** 上传预览、已关联附件地址或历史附件占位。 */
+  /** 上传预览或已关联附件地址。 */
   thumb: string
   time: string
   uploadedBy?: string
@@ -24,8 +24,7 @@ export interface MobileIncident extends AlertMapSource {
   source: IncidentSource
   area: string
   target: string
-  /** 距安全员当前位置（米，Demo 派生：无真实定位） */
-  distanceM: number
+  /** 发生时间（月-日 时:分） */
   time: string
   status: IncidentStatus
   /** 后端 Alert 主状态（管理端状态机原文） */

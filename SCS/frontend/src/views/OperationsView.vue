@@ -19,7 +19,7 @@ import RecoveryDialog from '@/components/operations/RecoveryDialog.vue'
 import DeviceDiagnosticDialog from '@/components/operations/DeviceDiagnosticDialog.vue'
 import EdgeReconcilePanel from '@/components/operations/EdgeReconcilePanel.vue'
 import { useOperationsStore } from '@/stores/operations'
-import { operationsApi } from '@/api/operations'
+import { operationsApi, type BackendEdgeNode } from '@/api/operations'
 import {
   onlineCount,
   toCloudLink,
@@ -36,6 +36,7 @@ import { LOCAL_RISK_POOL, type DeviceCategory, type EdgeNode, type LocalEvent, t
 const route = useRoute()
 const auth = getActivePinia() ? useAuthStore() : null
 const canVisit = (path: string): boolean => !auth || !auth.user || auth.canPage(path)
+const simulatorEnabled = computed(() => auth ? auth.simulatorEnabled : import.meta.env.MODE !== 'production')
 const opsStore = useOperationsStore()
 const link = computed(() => opsStore.linkState)
 let pendingNodeId = typeof route?.query?.node === 'string' ? route.query.node.trim() : ''
@@ -43,6 +44,8 @@ let pendingDeviceId = typeof route?.query?.device === 'string' ? route.query.dev
 
 // 复查：数据源从 mock/opsData 切换为后端 /ops + /edge（adapters/operations 已有完整映射）
 const nodes = ref<EdgeNode[]>([])
+/** 最近一次节点读取失败，页面上仍是更早的数据 */
+const nodesStale = ref(false)
 const categories = ref<DeviceCategory[]>([])
 const interfaces = ref<OpsInterface[]>([])
 const opsEvents = ref<OpsEvent[]>([])
@@ -50,6 +53,7 @@ const queue = ref<LocalEvent[]>([])
 
 const loadGuard = createLatestGuard()
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
+let nodeTimer: ReturnType<typeof setInterval> | undefined
 let disposeOps: (() => void) | undefined
 
 async function fetchQuietly<T>(run: () => Promise<T>): Promise<T | null> {
@@ -73,7 +77,7 @@ async function loadAll(): Promise<void> {
   ])
   if (!loadGuard.isLatest(token)) return
   if (linkRes) opsStore.setLink(toCloudLink(linkRes.state))
-  if (nodesRes) nodes.value = nodesRes.list.map(toEdgeNode)
+  applyNodes(nodesRes)
   if (devicesRes) categories.value = toDeviceCategories(devicesRes.list)
   if (interfacesRes) interfaces.value = toOpsInterfaces(interfacesRes.list)
   if (eventsRes) opsEvents.value = toOpsEvents(eventsRes.list)
@@ -81,7 +85,7 @@ async function loadAll(): Promise<void> {
   if (pendingNodeId) {
     const target = nodes.value.find((node) => node.id === pendingNodeId)
     pendingNodeId = ''
-    if (target) openNode(target)
+    if (target) showNode(target)
   }
   if (pendingDeviceId) {
     const target = categories.value.flatMap((category) => category.devices)
@@ -91,6 +95,18 @@ async function loadAll(): Promise<void> {
   }
 }
 
+function applyNodes(res: { list: BackendEdgeNode[] } | null): void {
+  nodesStale.value = !res
+  if (!res) return
+  const readAt = new Date()
+  nodes.value = res.list.map((node) => toEdgeNode(node, readAt))
+}
+
+/** 只重新读取边缘节点：打开详情时用，也用于定时更新心跳 */
+async function loadNodes(): Promise<void> {
+  applyNodes(await fetchQuietly(() => operationsApi.edgeNodes()))
+}
+
 function scheduleReload(): void {
   if (reloadTimer) clearTimeout(reloadTimer)
   reloadTimer = setTimeout(() => { void loadAll() }, 300)
@@ -98,6 +114,8 @@ function scheduleReload(): void {
 
 onMounted(() => {
   void loadAll()
+  // 心跳变化没有推送：页面开着时每分钟读一次，超时提醒才跟得上
+  nodeTimer = setInterval(() => { if (!document.hidden) void loadNodes() }, 60_000)
   disposeOps = sharedLiveSocket.onMessage((raw) => {
     const type = typeof raw === 'object' && raw !== null ? String((raw as { type?: unknown }).type ?? '') : ''
     if (type.startsWith('ops.')) scheduleReload()
@@ -107,9 +125,12 @@ onMounted(() => {
 onUnmounted(() => {
   disposeOps?.()
   if (reloadTimer) clearTimeout(reloadTimer)
+  clearInterval(nodeTimer)
 })
 
-const drawerNode = ref<EdgeNode | null>(null)
+const drawerNodeId = ref('')
+/** 始终取节点列表里最新的一份，重新加载后抽屉内容跟着更新 */
+const drawerNode = computed(() => nodes.value.find((n) => n.id === drawerNodeId.value) ?? null)
 const drawerOpen = ref(false)
 const recoveryOpen = ref(false)
 const recovering = ref(false)
@@ -132,12 +153,14 @@ const cameraCat = computed(() => categories.value.find((c) => c.kind === '摄像
 const radarCat = computed(() => categories.value.find((c) => c.kind === '雷达') ?? null)
 const stationCat = computed(() => categories.value.find((c) => c.kind === '定位基站') ?? null)
 const pendingCount = computed(() => queue.value.filter((e) => e.status === '待补传' || e.status === '补传中').length)
-const avgSuccess = computed(() => {
-  const activeCloud = interfaces.value.filter(
-    (i) => i.cloudSide && i.state !== 'disabled' && typeof i.successRate === 'number',
-  )
-  if (activeCloud.length === 0) return '—'
-  return (activeCloud.reduce((s, i) => s + (i.successRate ?? 0), 0) / activeCloud.length).toFixed(2)
+/** 接口成功率：只平均有真实调用记录的接口，一个都没有时不给数字 */
+const successKpi = computed(() => {
+  const rates = interfaces.value
+    .filter((i) => i.cloudSide && i.state !== 'disabled')
+    .flatMap((i) => i.successRate ?? [])
+  if (!rates.length) return { value: '—', hint: '暂无调用记录可统计' }
+  const average = rates.reduce((sum, rate) => sum + rate, 0) / rates.length
+  return { value: `${average.toFixed(2)}%`, hint: `${rates.length} 个有调用记录的接口平均` }
 })
 
 /** 分类在线数文案：台账缺失时显示占位符，不参与除法/取值 */
@@ -190,8 +213,8 @@ const kpis = computed<OpsKpi[]>(() => {
     },
     {
       key: 'api', label: '接口成功率',
-      value: disconnected ? '中心侧不可达' : avgSuccess.value === '—' ? '—' : `${avgSuccess.value}%`,
-      hint: '已启用链路实时统计', tone: disconnected ? 'danger' : 'primary', icon: 'api',
+      value: disconnected ? '中心侧不可达' : successKpi.value.value,
+      hint: successKpi.value.hint, tone: disconnected ? 'danger' : 'primary', icon: 'api',
     },
     {
       key: 'queue', label: '待补传事件',
@@ -290,32 +313,42 @@ async function simulateDeviceFault(): Promise<void> {
   if (cam) openDeviceDiagnostic(cam)
   ElMessage.error('CAM-12 网络中断，已打开设备诊断')
 }
-async function reconnectDevice(d: OpsDevice): Promise<void> {
-  await fetchQuietly(() => operationsApi.reconnectDevice(d.id))
+/** 维护操作：失败时如实报错，不能照样提示成功。 */
+async function runMaintenance(run: () => Promise<unknown>, success: string): Promise<boolean> {
+  try {
+    await run()
+  } catch (err) {
+    await loadAll()
+    ElMessage.error(err instanceof Error ? err.message : '操作失败，请稍后重试')
+    return false
+  }
   await loadAll()
-  ElMessage.success(`${d.id} 已重新连接，恢复正常`)
+  ElMessage.success(success)
+  return true
+}
+async function reconnectDevice(d: OpsDevice): Promise<void> {
+  await runMaintenance(() => operationsApi.reconnectDevice(d.id), `${d.id} 已重新连接，恢复正常`)
 }
 
 /* ---------- 节点 Drawer 操作 ---------- */
-function openNode(n: EdgeNode): void {
-  drawerNode.value = n
+function showNode(n: EdgeNode): void {
+  drawerNodeId.value = n.id
   drawerOpen.value = true
 }
+/** 点开详情时重新读取，不停留在进页面时的旧数据 */
+function openNode(n: EdgeNode): void {
+  showNode(n)
+  void loadNodes()
+}
 async function reconnectNode(n: EdgeNode): Promise<void> {
-  await fetchQuietly(() => operationsApi.maintain(n.id, 'reconnect'))
-  await loadAll()
-  ElMessage.success(`${n.id} 连接已恢复`)
+  await runMaintenance(() => operationsApi.maintain(n.id, 'reconnect'), `${n.id} 连接已恢复`)
 }
 async function resyncNodeTime(n: EdgeNode): Promise<void> {
-  await fetchQuietly(() => operationsApi.maintain(n.id, 'resyncTime'))
-  await loadAll()
-  if (n.id === 'EDGE-02') timeDriftPending.value = false
-  ElMessage.success(`${n.id} 时间同步完成`)
+  const done = await runMaintenance(() => operationsApi.maintain(n.id, 'resyncTime'), `${n.id} 时间同步完成`)
+  if (done && n.id === 'EDGE-02') timeDriftPending.value = false
 }
 async function redeliverNode(n: EdgeNode): Promise<void> {
-  await fetchQuietly(() => operationsApi.maintain(n.id, 'redeliverRule'))
-  await loadAll()
-  ElMessage.success(`${n.id} 规则已重新下发`)
+  await runMaintenance(() => operationsApi.maintain(n.id, 'redeliverRule'), `${n.id} 规则已重新下发`)
 }
 
 /* ---------- 恢复流程 ---------- */
@@ -401,7 +434,7 @@ async function onRecoveryFinished(): Promise<void> {
         <EdgeReconcilePanel />
 
         <div class="ops-layout__row">
-          <DeviceHealthPanel :categories="categories" @reconnect="reconnectDevice" @diagnose="openDeviceDiagnostic" />
+          <DeviceHealthPanel :categories="categories" :simulator-enabled="simulatorEnabled" @reconnect="reconnectDevice" @diagnose="openDeviceDiagnostic" />
           <InterfaceMonitor :list="interfaces" :link="link" />
         </div>
       </div>
@@ -417,6 +450,8 @@ async function onRecoveryFinished(): Promise<void> {
     <EdgeNodeDrawer
       v-model="drawerOpen"
       :node="drawerNode"
+      :stale="nodesStale"
+      :simulator-enabled="simulatorEnabled"
       @reconnect="reconnectNode"
       @resync-time="resyncNodeTime"
       @redeliver="redeliverNode"
@@ -432,6 +467,6 @@ async function onRecoveryFinished(): Promise<void> {
       @time-resync="onTimeResync"
       @finished="onRecoveryFinished"
     />
-    <DeviceDiagnosticDialog v-model="diagOpen" :device="diagDevice" @reconnect="reconnectDevice" />
+    <DeviceDiagnosticDialog v-model="diagOpen" :device="diagDevice" :simulator-enabled="simulatorEnabled" @reconnect="reconnectDevice" />
   </div>
 </template>

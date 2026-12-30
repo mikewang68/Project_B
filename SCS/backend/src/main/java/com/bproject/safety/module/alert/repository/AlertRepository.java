@@ -28,6 +28,20 @@ public interface AlertRepository {
     Optional<DemoAlert> findById(String id);
 
     /**
+     * 为“先校验状态、再整行回写”的处置动作读取告警。支持行锁的实现会占用该行直到当前事务结束，
+     * 后到的操作人等前一人提交后读到最新状态，再由状态校验给出 409，而不是互相覆盖。
+     * 缺省等价于 {@link #findById(String)}，互斥由调用方的进程内锁保证。
+     */
+    default Optional<DemoAlert> findByIdForUpdate(String id) {
+        return findById(id);
+    }
+
+    /** {@link #findByIdForUpdate(String)} 是否自带跨副本互斥（数据库行锁）。 */
+    default boolean supportsRowLock() {
+        return false;
+    }
+
+    /**
      * 按去重键查找未关闭告警（未来 SQL：WHERE dedup_key=? AND status_code &lt;&gt; 'CLOSED'）。
      * 供风险事件去重 / 升级复用同一 Alert，替代 Service 层 findAll 内存过滤。
      */
@@ -124,6 +138,48 @@ public interface AlertRepository {
     default List<DemoAlert> filterRecent(AlertQuery query, int limit) {
         List<DemoAlert> all = filter(query);
         return all.size() <= limit ? all : all.subList(0, limit);
+    }
+
+    /**
+     * 对象文本或去重键中出现任一关键词（忽略大小写）的非 CANCELLED 告警，按发生时间倒序取至多 {@code limit} 条。
+     * 只做粗筛（结果是超集），设备 / 人员台账的精确归属由调用方判断。关键词全空时返回空列表。
+     */
+    default List<DemoAlert> findRecentByObjectTerms(java.util.Collection<String> terms, int limit) {
+        List<String> needles = objectTerms(terms);
+        if (needles.isEmpty()) {
+            return List.of();
+        }
+        return filter(new AlertQuery(null, null, null, null, null, null, null, null, null, null, 1, 1)).stream()
+                .filter(a -> needles.stream().anyMatch(n -> containsIgnoreCase(a.target, n)
+                        || containsIgnoreCase(a.dedupKey, n)))
+                .limit(Math.max(1, limit))
+                .toList();
+    }
+
+    /** 去空、去重后的查询关键词。 */
+    static List<String> objectTerms(java.util.Collection<String> terms) {
+        return terms == null ? List.of() : terms.stream()
+                .filter(t -> t != null && !t.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+    }
+
+    private static boolean containsIgnoreCase(String text, String needle) {
+        return text != null && text.toLowerCase(java.util.Locale.ROOT)
+                .contains(needle.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /**
+     * 安全巡检来源的候选告警（按发生时间倒序）。{@code sourceEventId} 非空时只取去重键等于该值、
+     * 或以 {@code ":" + sourceEventId} 结尾的记录。结果是超集，是否归口由调用方判断。
+     */
+    default List<DemoAlert> findInspectionCandidates(String sourceEventId) {
+        return findAll().stream()
+                .filter(a -> sourceEventId == null || sourceEventId.isBlank()
+                        || (a.dedupKey != null && (a.dedupKey.equals(sourceEventId.trim())
+                        || a.dedupKey.endsWith(":" + sourceEventId.trim()))))
+                .toList();
     }
 
     /** 按发生时间倒序取最近至多 {@code limit} 条非 CANCELLED 告警（SQL 层 LIMIT 下推，防全表加载）。 */
