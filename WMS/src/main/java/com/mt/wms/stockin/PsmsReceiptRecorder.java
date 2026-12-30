@@ -24,7 +24,7 @@ class PsmsReceiptRecorder {
         var task=repository.byOrder(order,true);
         if(task.isEmpty())return;
         // Do not accept new physical receipts whose callback cannot be delivered by the active binding.
-        settings.requireEnabled();settings.requireScope(task.get().companyCode(),task.get().ownerCode());
+        settings.requireWrite();settings.requireScope(task.get().companyCode(),task.get().ownerCode());
         if(!task.get().projectId().equals(settings.projectId())||!task.get().regionId().equals(settings.regionId()))
             throw new PsmsInboundException(403,"PSMS_SCOPE_FORBIDDEN","关联入库单不属于当前服务项目与区域，暂停收货并联系维护者");
         if(task.get().status().equals("EXCEPTION"))throw PsmsInboundException.conflict("联动任务处于异常状态，请先协调处理");
@@ -44,6 +44,7 @@ class PsmsReceiptRecorder {
     }
     void beforeComplete(long order){
         var task=repository.byOrder(order,true);if(task.isEmpty())return;
+        if(settings.steel01())settings.requireWrite();
         if(!task.get().status().equals("FULLY_RECEIVED"))
             throw PsmsInboundException.conflict("调度关联单尚未完成实收回执，不能确认完成");
         repository.markReceiptTransaction(order);

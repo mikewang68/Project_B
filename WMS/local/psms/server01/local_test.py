@@ -42,16 +42,36 @@ GRANT USAGE,SELECT ON SEQUENCE inv_serial_label_id_seq,inv_serial_movement_id_se
     source=tool.read_text(encoding='utf8').replace('SP-01','REBAR-BAY-01')
     tool.write_bytes(source.replace('   if(args[0].equals("install")){\n    c.setAutoCommit','''   if(args[0].equals("block"))s.execute("INSERT INTO wms_location_assignment(location_id,state) SELECT id,'IN_PROGRESS' FROM wms_location WHERE code='01-03'");
    if(args[0].equals("free"))s.execute("UPDATE wms_location_assignment SET state='RELEASED',released_at=now() WHERE state='IN_PROGRESS'");
+   if(args[0].equals("drift"))s.execute("UPDATE inv_serial SET weight_kg=weight_kg+1 WHERE id=(SELECT min(id) FROM inv_serial)");
+   if(args[0].equals("restore"))s.execute("UPDATE inv_serial SET weight_kg=(SELECT b.weight_kg FROM psms01_bundle b WHERE b.serial_id=inv_serial.id) WHERE id=(SELECT min(id) FROM inv_serial)");
    if(args[0].equals("verify")){
+       if(!value(s,"SELECT count(*) FROM inv_balance WHERE available_qty=12 AND allocated_qty=0 AND frozen_qty=0").equals("1"))throw new Exception("Balance mismatch");
+       if(!value(s,"SELECT count(*) FROM stockin_receipt").equals("2"))throw new Exception("Receipt count mismatch");
        if(!value(s,"SELECT count(*) FROM inv_serial_label l JOIN inv_serial_movement m ON m.serial_id=l.serial_id JOIN psms01_bundle b ON b.serial_id=m.serial_id AND b.receipt_id=m.stockin_receipt_id JOIN inv_operation o ON o.id=m.operation_id JOIN stockin_receipt r ON r.id=b.receipt_id AND r.operation_code=o.operation_code WHERE l.label_type='BARCODE' AND m.movement_kind='RECEIVE' AND m.to_location_id=r.location_id").equals("12"))throw new Exception("Trace mismatch");
        if(!value(s,"SELECT count(*) FROM wms_psms_outbox WHERE attempts=0 AND state='PENDING'").equals("3"))throw new Exception("Outbox mismatch");
     }
     if(args[0].equals("install")){
     c.setAutoCommit''').encode())
+    if '--callback' in sys.argv:
+        tool.write_bytes(tool.read_bytes().replace(b"attempts=0 AND state='PENDING'",b"attempts>0 AND state='DELIVERED'"))
     assert b'Trace mismatch' in tool.read_bytes()
     sp.run(['javac','-encoding','UTF-8','-cp','.;lib/*','Tools.java'],cwd=work,check=True)
+    import secrets
+    task='GY-'+secrets.token_hex(6)
+    callback='--callback' in sys.argv
+    if '--browser' in sys.argv and not callback:raise ValueError('Use --browser with --callback')
+    mock=None
     ps=work/'run.ps1'
     script=ps.read_text(encoding='utf-8-sig').replace('currentSchema=public','currentSchema=wms').replace('-Dwms.portable.bundles=true','-DWMS_PSMS_STEEL01_ENABLED=true')
+    script=script.replace("$env:WMS_PSMS_ENABLED='true'", "$env:WMS_PSMS_ENABLED='true'\n$env:WMS_PSMS_STEEL01_WRITE_ENABLED='true'")
+    script=script.replace("='dev,panel'", "='dev'").replace('Callback OFF.', 'Verify callback state via reconciliation.')
+    if callback:
+        import mock_process
+        mock=mock_process.start(work,task)
+        script=script.replace("$env:WMS_PSMS_CALLBACK_ENABLED='false'",
+            f"$env:WMS_PSMS_CALLBACK_ENABLED='true'\n$env:WMS_PSMS_STEEL01_CALLBACK_TASK='{task}'\n$env:WMS_PSMS_POLL_MS='300'\n$env:WMS_PSMS_INITIAL_MS='500'")
+        script=script.replace('127.0.0.1:20910/',f'127.0.0.1:{mock.server_port}/')
+        assert f'127.0.0.1:{mock.server_port}/api/integrations/wms/inbound-events' in script
     ps.write_text('\n'.join(line for line in script.splitlines() if 'Wrong instance' not in line),encoding='utf-8-sig')
     def run(mode):
         with (work/'runner.log').open('ab') as log:
@@ -59,7 +79,7 @@ GRANT USAGE,SELECT ON SEQUENCE inv_serial_label_id_seq,inv_serial_movement_id_se
                    stdin=sp.DEVNULL,stdout=log,stderr=sp.STDOUT,check=True)
     try:
         run('start')
-        sp.run([sys.executable,here/'verify.py',work],check=True)
+        sp.run([sys.executable,here/'verify.py',work,task,*sys.argv[1:]],check=True)
         env=dict(os.environ,PGPASSWORD=(work/'private/db.keys').read_text().splitlines()[0])
         sp.run(['java','-cp','.;lib/*','Tools','verify'],env=env,cwd=work,check=True)
         print('PASS unified label, movement and outbox checks')
@@ -68,4 +88,7 @@ GRANT USAGE,SELECT ON SEQUENCE inv_serial_label_id_seq,inv_serial_movement_id_se
             if file.exists(): shutil.copyfile(file,app/'.run'/('r01-'+file.name))
         raise
     finally:
+        if mock:
+            mock.shutdown()
+            mock.server_close()
         if (work/'private/db.keys').exists():run('stop')

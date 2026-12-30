@@ -27,7 +27,7 @@ class PsmsInboundService {
     }
     @Transactional
     PsmsInboundModels.Accepted accept(PsmsInboundModels.TaskRequest original){
-        settings.requireEnabled();settings.requireScope(original.companyCode(),original.ownerCode());
+        settings.requireWrite();settings.requireScope(original.companyCode(),original.ownerCode());
         var request=normalize(original);var scope=repository.lockScope(request.companyCode(),request.ownerCode());
         String body=json.write(request),hash=PsmsJson.hashText(body);
         var event=repository.byEvent(request.eventId());
@@ -90,13 +90,15 @@ class PsmsInboundService {
     }
     @Transactional
     PsmsInboundModels.TaskView retryDelivery(String task,WmsPrincipal principal,HttpSession session){
-        settings.requireEnabled();requireAction("EDIT");var context=tenants.current(principal,session);
+        settings.requireWrite();requireAction("EDIT");var context=tenants.current(principal,session);
         var row=scoped(task,principal,context,true);requireServiceBinding(row);
+        if(settings.steel01() && (!settings.canSendCallbacks()||!task.equals(settings.callbackTask())))
+            throw PsmsInboundException.conflict("该任务未获准投递");
         repository.retryDelivery(row.id());return view(row,true);
     }
     @Transactional
     PsmsInboundModels.TaskView confirm(String task,PsmsInboundModels.ConfirmRequest request,WmsPrincipal principal,HttpSession session){
-        settings.requireEnabled();requireAction("ADD");var context=tenants.current(principal,session);
+        settings.requireWrite();requireAction("ADD");var context=tenants.current(principal,session);
         if(!context.currentWarehouse().code().equals(request.warehouseCode())||!context.currentOwner().code().equals(request.ownerCode()))
             throw new PsmsInboundException(403,"PSMS_CONTEXT_CHANGED","请先切换到有权限的仓库和货主，再确认此任务");
         var row=scoped(task,principal,context,true);

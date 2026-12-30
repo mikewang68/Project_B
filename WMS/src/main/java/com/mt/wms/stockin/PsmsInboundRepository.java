@@ -221,15 +221,25 @@ class PsmsInboundRepository {
     Optional<Delivery> delivery(long task){return jdbc.sql("SELECT state,last_error FROM wms_psms_outbox WHERE task_id=:t ORDER BY CASE WHEN state='DELIVERED' THEN 1 ELSE 0 END,sequence LIMIT 1").param("t",task).query(Delivery.class).optional();}
     void retryDelivery(long task){jdbc.sql("UPDATE wms_psms_outbox SET state='PENDING',next_attempt_at=CURRENT_TIMESTAMP,last_error=NULL,updated_at=CURRENT_TIMESTAMP WHERE task_id=:t AND state IN ('PENDING','BLOCKED')").param("t",task).update();}
     Optional<Outbox> claim(String lease,String company,String owner,String project,String region){
+        return claim(lease,company,owner,project,region,"","");
+    }
+    Optional<Outbox> claim(String lease,String company,String owner,String project,String region,String task,String warehouse){
         record Candidate(long id,String eventId,String taskId,String payload,int attempts){}
-        var row=jdbc.sql("""
+        // Keep the generic queue independent of the optional pilot tables.
+        String pilot=task.isBlank()?"":" AND t.task_id=:task AND t.warehouse_code=:warehouse "+
+            "AND EXISTS (SELECT 1 FROM psms01_claim c JOIN wms_psms_reservation r ON r.id=c.reservation_key "+
+            "WHERE c.task_key=t.id AND r.state='BOUND' AND r.warehouse_id=t.warehouse_id) ";
+        var sql="""
                 SELECT x.id,x.event_id,t.task_id,x.payload,x.attempts FROM wms_psms_outbox x
                   JOIN wms_psms_task t ON t.id=x.task_id
                  WHERE t.company_code=:company AND t.owner_code=:owner AND t.project_id=:project AND t.region_id=:region AND ((x.state='PENDING' AND x.next_attempt_at<=CURRENT_TIMESTAMP)
                       OR (x.state='SENDING' AND x.lease_until<CURRENT_TIMESTAMP))
                   AND NOT EXISTS(SELECT 1 FROM wms_psms_outbox prior WHERE prior.task_id=x.task_id AND prior.sequence<x.sequence AND prior.state<>'DELIVERED')
-                 ORDER BY x.id LIMIT 1 FOR UPDATE OF x
-                """).param("company",company).param("owner",owner).param("project",project).param("region",region).query(Candidate.class).optional();
+                """ + pilot + " ORDER BY x.id LIMIT 1 FOR UPDATE OF x";
+        var query=jdbc.sql(sql)
+            .param("company",company).param("owner",owner).param("project",project).param("region",region);
+        if(!task.isBlank())query=query.param("task",task).param("warehouse",warehouse);
+        var row=query.query(Candidate.class).optional();
         if(row.isEmpty())return Optional.empty();var x=row.get();
         jdbc.sql("UPDATE wms_psms_outbox SET state='SENDING',lease_token=:l,lease_until=CURRENT_TIMESTAMP+INTERVAL '60 seconds',attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id")
                 .param("l",lease).param("id",x.id()).update();

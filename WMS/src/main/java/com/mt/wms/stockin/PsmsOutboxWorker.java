@@ -22,7 +22,9 @@ class PsmsOutboxWorker {
     void sendPending(){
         if(!settings.canSendCallbacks())return;
         for(int i=0;i<5;i++){
-            Optional<PsmsInboundRepository.Outbox> found=transaction.execute(tx->repository.claim(UUID.randomUUID().toString(),settings.companyCode(),settings.ownerCode(),settings.projectId(),settings.regionId()));
+            Optional<PsmsInboundRepository.Outbox> found=transaction.execute(tx->settings.steel01()
+                ?repository.claim(UUID.randomUUID().toString(),settings.companyCode(),settings.ownerCode(),settings.projectId(),settings.regionId(),settings.callbackTask(),settings.warehouse())
+                :repository.claim(UUID.randomUUID().toString(),settings.companyCode(),settings.ownerCode(),settings.projectId(),settings.regionId()));
             if(found==null||found.isEmpty())return;
             var row=found.get();
             try{

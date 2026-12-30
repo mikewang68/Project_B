@@ -28,7 +28,11 @@ def req(path,data=None,status=200,headers=None):
     return body if wire or status>=400 else body.get('data')
 assert machine.open(root+'/health/ready').status==200
 req('/api/v1/auth/login',dict(company='LAB',username='operator',password=settings['OPPASS']))
-task='GY-'+secrets.token_hex(6)
+task=sys.argv[2]
+callback='--callback' in sys.argv
+browser='--browser' in sys.argv
+def ui(action):
+    subprocess.run(['node',Path(__file__).with_name('operate.cjs'),folder,action,task],check=True)
 path=base+'/inbound-tasks'
 loc='01-03'
 line=dict(lineId='01',goodCode='R16',plannedQty=12,unit='捆',batchCode=task)
@@ -58,6 +62,7 @@ confirm('01-02',409)
 assignment('block')
 confirm(loc,409)
 assignment('free')
+if browser:ui('confirm')
 info=confirm(loc,200)
 assert req(ex+'/reservations/'+rid+'/recheck',{})['state']=='BOUND'
 print('PASS strict hold / batch / replay / second task / wrong location / binding')
@@ -69,8 +74,26 @@ ops=[]
 def export():
     with client.open(root+detail+'/bundles.csv') as r:
         assert 'no-store' in r.headers['Cache-Control']
-        return list(csv.DictReader(io.StringIO(r.read().decode('utf-8-sig'))))
+        raw=r.read()
+        result=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
+        if len(result) in (5,12):
+            key='callback' if callback else 'off'
+            (Path('.run')/f'stage2-{key}-{len(result)}.csv').write_bytes(raw)
+        return result
+def reconcile(end):
+    for _ in range(100):
+        a=req(detail+'/reconciliation')
+        if not callback or a['delivered']==a['events']:break
+        time.sleep(.2)
+    print('RECONCILE',a,flush=True)
+    assert a['matched'] and a['received']==a['labels']==end and a['writable']
+    assert a['events']=={0:1,5:2,12:3}[end] and not a['blocked']
+    assert a['callbackEnabled']==callback and a['complete']==(callback and end==12)
+    assert a['delivered']==(a['events'] if callback else 0)
+    assert a['attempts']==(a['events']+int(end>=5) if callback else 0)
+    assert a['weightKg']==sum(1997+2*i for i in range(1,end+1))
 assert export()==[]
+reconcile(0)
 for seq,start,end in [(2,1,5),(3,6,12)]:
     weights=[dict(label=task+'-'+str(i),kg=1997+2*i,evidence='TEST-'+str(i)) for i in range(start,end+1)]
     row=dict(lineId=lid,quantity=len(weights),locationCode=loc,serialCodes=[v['label'] for v in weights])
@@ -91,13 +114,21 @@ for seq,start,end in [(2,1,5),(3,6,12)]:
         row['serialCodes'][0]=saved
         assert len(export())==5
     assert req(path+'/'+task)['lastSequence']==seq-1
-    op=receive(weights)['operationCode']
-    assert op==receive(weights)['operationCode']
-    receive([dict(weights[0],kg=1)]+weights[1:],409)
+    if browser:
+        ui(str(end))
+        sent=json.loads((folder/'browser-body.json').read_text())
+        op=req(detail+'/receipts',sent)['operationCode']
+        sent['lines'][0]['bundleWeights'][0]['kg']=1
+        req(detail+'/receipts',sent,409)
+    else:
+        op=receive(weights)['operationCode']
+        assert op==receive(weights)['operationCode']
+        receive([dict(weights[0],kg=1)]+weights[1:],409)
+    reconcile(end)
     ops.append(op)
     rows=export()
     assert len(rows)==end and len({r['唯一标签'] for r in rows})==end
-    assert all(r['预留号']==rid and r['实际货位']==loc and r['仓储单号']==info['wmsOrderCode'] and r['投递尝试次数']=='0' and r['投递状态']=='PENDING' for r in rows)
+    assert all(r['预留号']==rid and r['实际货位']==loc and r['仓储单号']==info['wmsOrderCode'] and r['投递尝试次数']==(('2' if r['事件序号']=='2' else '1') if callback else '0') and r['投递状态']==('DELIVERED' if callback else 'PENDING') for r in rows)
     assert all(r['收货操作号']==op and r['事件序号']==str(seq) for r in rows[start-1:])
     assert len({r['收货事件号'] for r in rows})==seq-1
     for r in rows:
@@ -108,4 +139,28 @@ for seq,start,end in [(2,1,5),(3,6,12)]:
     print('PASS rollback / idempotency / export',end)
 assert len(set(ops))==2 and sum(float(r['逐捆实重kg']) for r in rows)==24120
 assert all(r['任务状态']=='FULLY_RECEIVED' and float(r['未收捆数'])==0 for r in rows)
-print('PASS 24120 kg, 2 distinct operations, 12 labels, zero attempts')
+print('PASS 24120 kg, 2 operations, 12 labels')
+if callback:
+    import sqlite3
+    with sqlite3.connect(folder/'private-receiver.sqlite') as db:
+        seen=db.execute('SELECT body,attempts FROM inbox ORDER BY seq').fetchall()
+    assert [n for _,n in seen]==[1,2,1]
+    for i,(body,_) in enumerate(seen):
+        e=json.loads(body)
+        assert e['eventType']==['WAREHOUSE_CONFIRMED','PARTIALLY_RECEIVED','FULLY_RECEIVED'][i]
+        assert e['wmsOrderCode']==info['wmsOrderCode'] and e['sequence']==i+1
+        if i==0:
+            assert e['receiptOperationCode'] is None and e['lines']==[]
+        else:
+            assert e['lines']==[dict(lineId='01',goodCode='R16',unit='捆',receivedDelta=[0,5,7][i],receivedQty=[0,5,12][i],remainingQty=[12,7,0][i])]
+            assert e['receiptOperationCode']==ops[i-1]
+            assert sum(r['收货事件号']==e['eventId'] for r in rows)==[0,5,7][i]
+    print('PASS mock PSMS 3 committed events / 4 attempts / same-event retry after 503')
+else:
+    print('PASS callback off, no attempts')
+assignment('drift')
+bad=req(detail+'/reconciliation')
+assert not bad['matched'] and not bad['complete']
+assignment('restore')
+assert req(detail+'/reconciliation')['matched']
+print('PASS +1 kg mismatch detected, fixture restored')

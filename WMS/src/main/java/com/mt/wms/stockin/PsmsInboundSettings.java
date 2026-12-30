@@ -50,6 +50,12 @@ public final class PsmsInboundSettings {
     private boolean deliveryEnabled;
     private boolean steel01;
     private boolean preflightOnly;
+    private String callbackTask="";
+    String callbackTask(){return callbackTask;}
+    void requireWrite(){
+        requireEnabled();
+        if(preflightOnly)throw new PsmsInboundException(403,"PSMS_PREFLIGHT_ONLY","01 跨仅开放只读预检");
+    }
     public boolean preflightOnly(){return preflightOnly;}
     public boolean steel01(){return steel01;}
     boolean bundles(){return steel01 || PortableBundles.enabled();}
@@ -64,8 +70,17 @@ public final class PsmsInboundSettings {
         deliveryEnabled = environment.getProperty("WMS_PSMS_CALLBACK_ENABLED", Boolean.class, false);
         preflightOnly=environment.getProperty("WMS_PSMS_PREFLIGHT_ONLY",Boolean.class,false);
         if(preflightOnly && !steel01)throw new IllegalStateException("只读预检要求启用 01 跨专项");
-        if(steel01 && (!exchange() || deliveryEnabled || PortableBundles.enabled()))
-            throw new IllegalStateException("01 跨专项要求启用工艺及预留、关闭回调，禁止和便携模式混用");
+        if(steel01){
+            boolean write=environment.getProperty("WMS_PSMS_STEEL01_WRITE_ENABLED",Boolean.class,false);
+            if(!exchange() || PortableBundles.enabled() || (preflightOnly && write))
+                throw new IllegalStateException("01 跨需要工艺扩展，禁止混用预检与写入或便携模式");
+            preflightOnly=!write;
+            callbackTask=environment.getProperty("WMS_PSMS_STEEL01_CALLBACK_TASK","").strip();
+            if(deliveryEnabled && (!write || environment.matchesProfiles("panel") || !callbackTask.matches("[A-Za-z0-9_-]{1,64}")
+                    || environment.getProperty("WMS_PSMS_CALLBACK_URL","").isBlank()
+                    || (environment.matchesProfiles("prod","joint") && !"https".equals(callback.getScheme()))))
+                throw new IllegalStateException("01 跨回调要求显式开放写入、指定单一任务和接收地址，公共环境仅限 HTTPS");
+        }
         if (enabled && joint && deliveryEnabled && !"https".equals(callback.getScheme())) {
             throw new IllegalStateException("公共联调必须明确指定已批准的 HTTPS 回调");
         }
