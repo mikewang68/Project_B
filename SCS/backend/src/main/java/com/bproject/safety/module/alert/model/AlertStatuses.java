@@ -33,6 +33,10 @@ public final class AlertStatuses {
     public static final Set<String> ACTIVE = Set.of(
             CONFIRMED, PENDING_ASSIGNMENT, PENDING_PROCESS, PROCESSING, PENDING_REVIEW, ESCALATED);
 
+    /** 列表筛选用的状态分组，口径与顶部指标一致：未关闭 = 待确认 + ACTIVE。 */
+    public static final String GROUP_OPEN = "未关闭";
+    public static final String GROUP_ACTIVE = "已确认未关闭";
+
     private static final Map<String, String> LABELS = Map.ofEntries(
             Map.entry(PENDING_CONFIRM, "待确认"),
             Map.entry(CONFIRMED, "已确认"),
@@ -69,6 +73,20 @@ public final class AlertStatuses {
             return codeOrLabel;
         }
         return BY_LABEL.get(codeOrLabel);
+    }
+
+    /** 筛选入参 → 命中的状态 code 集合；支持单个状态与分组名，非法值返回空集合（不命中任何行）。 */
+    public static Set<String> filterCodes(String codeOrLabelOrGroup) {
+        String raw = codeOrLabelOrGroup == null ? "" : codeOrLabelOrGroup.trim();
+        if (GROUP_ACTIVE.equals(raw)) {
+            return ACTIVE;
+        }
+        if (GROUP_OPEN.equals(raw)) {
+            return java.util.stream.Stream.concat(ACTIVE.stream(), java.util.stream.Stream.of(PENDING_CONFIRM))
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+        String code = normalize(raw);
+        return code == null ? Set.of() : Set.of(code);
     }
 
     public static boolean isValid(String code) {

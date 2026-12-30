@@ -43,6 +43,10 @@ class AnalyticsModuleIntegrationTest {
     @Autowired
     private InMemoryRuleRepository ruleRepository;
     @Autowired
+    private com.bproject.safety.module.collision.repository.CollisionRepository collisionRepository;
+    @Autowired
+    private com.bproject.safety.module.personnel.repository.PersonnelRepository personnelRepository;
+    @Autowired
     private Clock clock;
 
     @BeforeEach
@@ -63,6 +67,26 @@ class AnalyticsModuleIntegrationTest {
                 .andExpect(jsonPath("$.areas", hasSize(greaterThanOrEqualTo(4))))
                 .andExpect(jsonPath("$.levels", hasSize(4)))
                 .andExpect(jsonPath("$.teams", hasSize(greaterThanOrEqualTo(3))));
+    }
+
+    @Test
+    @DisplayName("今日只统计场区时区当天 0 点之后的告警，不含昨天")
+    void todayStartsAtMidnight() throws Exception {
+        ((InMemoryAlertRepository) alertRepository).clearDemoData();
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.OffsetDateTime midnight = java.time.LocalDate.now(clock.withZone(zone))
+                .atStartOfDay(zone).toOffsetDateTime();
+        var seeds = AlertDemoSeeder.buildSeeds(clock);
+        seeds.get(0).occurredAt = midnight;
+        seeds.get(1).occurredAt = midnight.minusSeconds(1);
+        alertRepository.save(seeds.get(0));
+        alertRepository.save(seeds.get(1));
+
+        mvc.perform(get("/api/v1/analytics/dataset").param("period", "今日"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kpi[0].value", is("1")));
+        mvc.perform(get("/api/v1/analytics/dataset").param("period", "本周"))
+                .andExpect(jsonPath("$.kpi[0].value", is("2")));
     }
 
     @Test
@@ -114,6 +138,44 @@ class AnalyticsModuleIntegrationTest {
                 .andExpect(jsonPath("$.total", is(1)))
                 .andExpect(jsonPath("$.list[0].personId", is("P-ZHAO")))
                 .andExpect(jsonPath("$.list[0].personLinked", is(true)));
+    }
+
+    @Test
+    @DisplayName("设备 / 人员详情改为先查关键词后，每个台账对象的事件数仍与明细下钻一致")
+    void detailMatchesDrillDownForEveryLedgerObject() throws Exception {
+        int matched = 0;
+        for (var device : collisionRepository.findAll()) {
+            matched += assertSameTotal("devices", "deviceId", device.id);
+        }
+        for (var person : personnelRepository.findAll()) {
+            matched += assertSameTotal("persons", "person", person.id);
+        }
+        org.assertj.core.api.Assertions.assertThat(matched).isPositive();
+    }
+
+    private int assertSameTotal(String path, String param, String id) throws Exception {
+        String drill = mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO).param(param, id))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        int total = com.jayway.jsonpath.JsonPath.read(drill, "$.total");
+        mvc.perform(get("/api/v1/analytics/" + path + "/" + id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events", hasSize(total)));
+        return total;
+    }
+
+    @Test
+    @DisplayName("设备 / 人员详情不再读取整表")
+    void detailNeverLoadsWholeTable() {
+        AlertRepository repository = org.mockito.Mockito.mock(AlertRepository.class);
+        var service = new com.bproject.safety.module.analytics.service.AnalyticsService(
+                repository, personnelRepository, collisionRepository, null, clock);
+        service.deviceDetail("G-CRANE-01");
+        service.personDetail("P-ZHAO");
+        org.mockito.Mockito.verify(repository).findRecentByObjectTerms(
+                org.mockito.ArgumentMatchers.argThat(t -> t.contains("CRANE-01")), org.mockito.ArgumentMatchers.eq(2000));
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.times(2))
+                .findRecentByObjectTerms(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(2000));
+        org.mockito.Mockito.verifyNoMoreInteractions(repository);
     }
 
     @Test

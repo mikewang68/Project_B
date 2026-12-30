@@ -38,6 +38,20 @@ public interface AiEventRepository {
 
     Optional<DemoAiEvent> findById(String id);
 
+    /**
+     * 为“先校验状态、再整行回写”的复核动作读取事件。支持行锁的实现会占用该行直到当前事务结束，
+     * 后到的复核人等前一人提交后读到最新状态，再由状态校验给出 409，而不是互相覆盖。
+     * 缺省等价于 {@link #findById(String)}，互斥由调用方的进程内锁保证。
+     */
+    default Optional<DemoAiEvent> findByIdForUpdate(String id) {
+        return findById(id);
+    }
+
+    /** {@link #findByIdForUpdate(String)} 是否自带跨副本互斥（数据库行锁，仅在事务内有效）。 */
+    default boolean supportsRowLock() {
+        return false;
+    }
+
     /** 新增或整体更新（聚合快照，由实现负责 copy-on-write）。 */
     DemoAiEvent save(DemoAiEvent event);
 

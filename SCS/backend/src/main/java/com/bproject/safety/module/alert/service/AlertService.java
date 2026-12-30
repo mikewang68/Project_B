@@ -87,6 +87,9 @@ public class AlertService {
     private com.bproject.safety.module.platform.SysTaskEventReporter taskEventReporter;
     @Autowired
     private AlertPhotoStore photoStore;
+    /** 未注入时按“模拟关闭”处理。 */
+    @Autowired(required = false)
+    private com.bproject.safety.support.demo.DemoFeatureGuard demoGuard;
     /** 复查-D6：告警闭环监听器（AI 事件镜像同步等）；ObjectProvider 惰性解析避免构造期循环依赖。 */
     private final org.springframework.beans.factory.ObjectProvider<AlertClosureListener> closureListeners;
 
@@ -132,6 +135,29 @@ public class AlertService {
             return transactionTemplate.execute(status -> action.get());
         }
         return action.get();
+    }
+
+    /**
+     * 对同一条告警的“读取 → 校验状态 → 回写”互斥执行。
+     *
+     * <p>数据库实现靠行锁跨副本互斥，此时不能再套进程内锁：外层事务可能已持有行锁（如 AI 派单在一个事务里
+     * 先确认再派单），两种锁交叉等待时数据库检测不到死锁。进程内锁只留给没有行锁的内存实现。</p>
+     */
+    private <T> T exclusively(String alertId, Supplier<T> action) {
+        if (transactionTemplate != null && repository.supportsRowLock()) {
+            return executeInTransaction(action);
+        }
+        return keyedLock.execute(alertId, () -> executeInTransaction(action));
+    }
+
+    /**
+     * 供关联方（AI 事件）在自己的事务里先占住告警行。告警关闭是“先告警、后 AI 事件”，
+     * AI 侧若反过来先占事件再改告警，两边会互相等死；因此改动已关联的事件前先调用本方法。
+     */
+    public void holdForLinkedChange(String id) {
+        if (id != null && !id.isBlank()) {
+            repository.findByIdForUpdate(id);
+        }
     }
 
     // ---------- 查询 ----------
@@ -319,7 +345,10 @@ public class AlertService {
         long startNs = System.nanoTime();
         java.util.concurrent.atomic.AtomicBoolean executed = new java.util.concurrent.atomic.AtomicBoolean(false);
         DemoAlert result = mutate(id, idemKey, "treatment", List.of(AlertStatuses.PROCESSING), alert -> {
-            String handler = firstNonBlank(alert.assignee, demoUser.name());
+            // 处置人以实际提交的登录主体为准；无会话主体时才回落责任人
+            String handler = firstNonBlank(
+                    com.bproject.safety.config.ScsRequestActor.displayName().orElse(null),
+                    alert.assignee, demoUser.name());
             var submittedPhotos = req.photoIds() == null ? List.<com.bproject.safety.module.alert.model.AlertPhoto>of()
                     : photoStore.resolve(req.photoIds(), id);
             if (!submittedPhotos.isEmpty()) {
@@ -333,9 +362,9 @@ public class AlertService {
             OffsetDateTime submittedNow = OffsetDateTime.now(clock);
             TreatmentRecord record = new TreatmentRecord(
                     List.copyOf(req.measures()),
-                    firstNonBlank(req.result(), "风险已解除"),
-                    req.photoIds() == null ? firstNonBlank(req.attachment(), req.evidence(), "现场处置证据（Mock）")
-                            : req.attachment(),
+                    treatmentResult(req),
+                    // 没有附件就如实留空，不生成占位附件名
+                    req.photoIds() == null ? firstNonBlank(req.attachment(), req.evidence()) : req.attachment(),
                     req.note(), submittedNow.format(HMS), handler, List.copyOf(photos), submittedNow);
             alert.treatment = record;
             alert.statusCode = AlertStatuses.PENDING_REVIEW;
@@ -348,12 +377,16 @@ public class AlertService {
         });
         if (executed.get()) {
             reportTaskEvent(result, com.bproject.safety.module.platform.SysTaskEventReporter.ACTION_TYPE_BIZ_STEP,
-                    "ALERT_TREATMENT", result.assignee,
+                    "ALERT_TREATMENT", result.treatment.handler(),
                     "提交告警处置结果：" + String.join("、", req.measures()),
                     elapsedMs(startNs), Map.of("measures", List.copyOf(req.measures()),
-                            "result", firstNonBlank(req.result(), "风险已解除")));
+                            "result", treatmentResult(req)));
         }
         return result;
+    }
+
+    private static String treatmentResult(TreatmentRequest req) {
+        return firstNonBlank(req.result(), Boolean.FALSE.equals(req.riskResolved()) ? "仍需观察" : "风险已解除");
     }
 
     /** 复核通过并关闭：待复核 → 已关闭。 */
@@ -556,7 +589,10 @@ public class AlertService {
         return result;
     }
 
-    /** 发起联动演示：mode=success 七步全部成功；mode=fail 在 PLC 回执处失败。 */
+    /**
+     * 发起联动。防碰撞声光告警取设备真实回读；其余告警没有接入联动设备，七步脚本（手环 / 安全员 / PLC 回执）
+     * 只是演示，仅在模拟开启时可用——否则会把没有发生过的联动写进告警时间线。
+     */
     @Transactional
     public DemoAlert linkage(String id, LinkageRequest req, String idemKey) {
         boolean failMode = req != null && "fail".equalsIgnoreCase(req.mode());
@@ -567,6 +603,9 @@ public class AlertService {
                     if (alert.isSoundLightOnly()) {
                         if (failMode) throw ApiException.unprocessable("声光示警状态由设备回读确认");
                         return recordSoundLight(alert);
+                    }
+                    if (demoGuard == null || !demoGuard.isSimulatorEnabled()) {
+                        throw ApiException.unprocessable("该告警未接入联动设备，无法发起联动，请通知现场人员处置");
                     }
                     List<LinkageStep> tpl = AlertDemoSeeder.linkageTemplate();
                     List<LinkageStep> steps = new ArrayList<>();
@@ -721,8 +760,8 @@ public class AlertService {
      */
     @Transactional
     public DemoAlert upgradeRisk(String id, String targetCodeOrLabel, String reason) {
-        return keyedLock.execute(id, () -> executeInTransaction(() -> {
-            DemoAlert alert = requireAlert(id);
+        return exclusively(id, () -> {
+            DemoAlert alert = requireAlertForUpdate(id);
             String target = RiskLevels.normalize(targetCodeOrLabel);
             if (!RiskLevels.isValid(target)) {
                 throw ApiException.unprocessable("非法风险等级: " + targetCodeOrLabel);
@@ -743,7 +782,7 @@ public class AlertService {
             DemoAlert upgraded = get(id);
             bindAuditTaskId(upgraded);
             return upgraded;
-        }));
+        });
     }
 
     /** 由已确认违规的 AI 事件创建一条新的安全告警（状态：待确认，来源：AI违规）。 */
@@ -770,6 +809,7 @@ public class AlertService {
     }
 
     private DemoAlert doCreateEdgeReplayAlert(EdgeReplayDraft draft, String dedupKey) {
+        repository.acquireDedupLock(dedupKey);
         DemoAlert open = findOpenByDedupKey(dedupKey);
         if (open != null) {
             log.info("命中未关闭边缘重放去重键 {}，复用告警 {}", dedupKey, open.id);
@@ -893,9 +933,9 @@ public class AlertService {
 
     private DemoAlert mutate(String id, String idemKey, String op, List<String> allowed,
                              UnaryOperator<DemoAlert> changer) {
-        return keyedLock.execute(id, () -> executeInTransaction(() -> {
+        return exclusively(id, () -> {
             idempotency.process(idemKey, () -> {
-                DemoAlert alert = requireAlert(id);
+                DemoAlert alert = requireAlertForUpdate(id);
                 bindAuditTaskId(alert);
                 requireStatus(alert, allowed);
                 DemoAlert changed = changer.apply(alert);
@@ -910,7 +950,7 @@ public class AlertService {
             DemoAlert updated = get(id);
             bindAuditTaskId(updated);
             return updated;
-        }));
+        });
     }
 
     private static void bindAuditTaskId(DemoAlert alert) {
@@ -920,6 +960,10 @@ public class AlertService {
 
     private DemoAlert requireAlert(String id) {
         return repository.findById(id).orElseThrow(() -> ApiException.notFound("告警不存在: " + id));
+    }
+
+    private DemoAlert requireAlertForUpdate(String id) {
+        return repository.findByIdForUpdate(id).orElseThrow(() -> ApiException.notFound("告警不存在: " + id));
     }
 
     private void requireStatus(DemoAlert alert, List<String> allowed) {

@@ -358,9 +358,9 @@ public class AnalyticsService {
     public Map<String, Object> deviceDetail(String id) {
         AnalyticsLedger ledger = ledger();
         String canonical = AnalyticsLedger.normalizeDeviceId(id);
-        // 最近事件窗口内按统一设备编号解析匹配（兼容旧编号别名），避免仅靠 target 文本遗漏规范化后的对象
-        List<DemoAlert> scope = alerts.filter(new AlertQuery(null, null, null, null, null, null, null,
-                        null, null, null, 1, 2000)).stream()
+        // 先按编号 / 台账名称在存储侧粗筛，再按统一设备编号精确匹配（兼容旧编号别名）
+        List<DemoAlert> scope = alerts.findRecentByObjectTerms(
+                        ledger.deviceSearchTerms(id), PANEL_SAMPLE_LIMIT).stream()
                 .filter(a -> matchesDevice(a, id, ledger) || matchesDevice(a, canonical, ledger))
                 .toList();
         HotDevice device = buildDevices(scope, ledger).stream()
@@ -376,9 +376,9 @@ public class AnalyticsService {
 
     public Map<String, Object> personDetail(String id) {
         AnalyticsLedger ledger = ledger();
-        // 同 deviceDetail：按统一人员台账编号解析，兼容旧编号/姓名匹配
-        List<DemoAlert> scope = alerts.filter(new AlertQuery(null, null, null, null, null, null, null,
-                        null, null, null, 1, 2000)).stream()
+        // 同 deviceDetail：存储侧粗筛后按统一人员台账编号解析，兼容旧编号 / 工号 / 姓名匹配
+        List<DemoAlert> scope = alerts.findRecentByObjectTerms(
+                        ledger.personSearchTerms(id), PANEL_SAMPLE_LIMIT).stream()
                 .filter(a -> matchesPerson(a, id, ledger)
                         || (a.target != null && a.target.contains(id)))
                 .toList();
@@ -487,12 +487,12 @@ public class AnalyticsService {
         if (from != null && !from.isBlank()) {
             start = parseBoundaryOrThrow(from);
         } else {
-            int back = switch (nz(period)) {
-                case "今日" -> 48; // DEMO 窗口：种子固定 2026-09-04，今日放宽到 48h 保证演示数据可见
-                case "本月" -> 24 * 31;
-                default -> 24 * 7;
+            start = switch (nz(period)) {
+                // 今日 = 场区时区当天 0 点起，与大屏“今日告警”口径一致
+                case "今日" -> now.atZoneSameInstant(ZONE).toLocalDate().atStartOfDay(ZONE).toOffsetDateTime();
+                case "本月" -> now.minusDays(31);
+                default -> now.minusDays(7);
             };
-            start = now.minusHours(back);
         }
         if (to != null && !to.isBlank()) {
             end = parseBoundaryOrThrow(to);

@@ -54,6 +54,9 @@ public class CollisionService {
     private final LiveEventGate gate;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RuleRuntimeService ruleRuntime;
+    /** 未注入时按“模拟关闭”处理。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.bproject.safety.support.demo.DemoFeatureGuard demoGuard;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.bproject.safety.module.platform.SysEffectiveConfigClient sysEffectiveConfigClient;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -346,23 +349,32 @@ public class CollisionService {
         if (value < warningM) {
             step(pair, "detect", "success", "识别到设备持续接近");
             if (pair.pairId == null) {
-                step(pair, "alarm", "success", "现场声光提醒已触发");
-                step(pair, "driver", "success", "司机终端安全提醒已推送");
+                if (scriptedLinkage()) {
+                    step(pair, "alarm", "success", "现场声光提醒已触发");
+                    step(pair, "driver", "success", "司机终端安全提醒已推送");
+                } else {
+                    step(pair, "alarm", "waiting", "未收到现场声光设备回执");
+                    step(pair, "driver", "waiting", "未收到车载终端回执");
+                }
             }
         }
         var matchedRule = ruleRuntime == null
                 ? java.util.Optional.<MatchedRule>empty()
                 : ruleRuntime.matchCollision(value);
         if (matchedRule.isPresent()) {
-            step(pair, "slow", "success", "规则阈值命中，减速与避让建议已推送设备控制层");
+            step(pair, "slow", "success", scriptedLinkage()
+                    ? "规则阈值命中，减速与避让建议已推送设备控制层" : "规则阈值命中，建议减速避让，请现场通知司机");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, matchedRule.get());
         } else if (value <= Math.min(severeM, thresholds.severeAlertM())) {
-            step(pair, "slow", "success", "减速与避让建议已推送设备控制层");
+            step(pair, "slow", "success", scriptedLinkage()
+                    ? "减速与避让建议已推送设备控制层" : "建议减速避让，请现场通知司机");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, null);
         }
         if (value < urgentM) {
             step(pair, "stop", pair.deviceStopped ? "success" : "running",
-                    pair.deviceStopped ? "已接收本体安全停机状态回执" : "已向设备控制层推送紧急防护告警（非停机指令），本体保护由本地 PLC 独立执行");
+                    pair.deviceStopped ? "已接收本体安全停机状态回执"
+                            : scriptedLinkage() ? "已向设备控制层推送紧急防护告警（非停机指令），本体保护由本地 PLC 独立执行"
+                            : "等待设备上报停机状态，本体保护由本地 PLC 独立执行");
             ensureCollisionAlert(pair, CollisionRiskLevels.SEVERE, matchedRule.orElse(null));
             if (pair.activeAlertId != null) {
                 // 持续处于 <3m 时每个轮询周期都会走到这里；已 URGENT 的告警不重复升级，
@@ -385,6 +397,11 @@ public class CollisionService {
         if (riskChanged) {
             broadcastPair(pair, LiveEventTypes.COLLISION_RISK_CHANGED);
         }
+    }
+
+    /** 未配对设备没有声光 / 车载终端 / 控制层回执，“已触发、已推送”只在模拟开启时作为演示脚本出现。 */
+    private boolean scriptedLinkage() {
+        return demoGuard != null && demoGuard.isSimulatorEnabled();
     }
 
     private List<CollisionStep> receiptSteps(PairState pair) {
@@ -575,7 +592,7 @@ public class CollisionService {
                     if (pair != null) {
                         pair.deviceStopped = true;
                         pair.controlFailure = false;
-                        pair.plcStatus = "PLC 已确认停机";
+                        pair.plcStatus = "设备上报已停机";
                         step(pair, "stop", "success", "已接收本体安全停机状态回执（" + d.status + "）");
                         step(pair, "plc", "success", "设备侧上报停机状态：" + d.status);
                     }
@@ -832,6 +849,9 @@ public class CollisionService {
             broadcastPair(pair, LiveEventTypes.COLLISION_LINKAGE_CHANGED);
             return receiptSteps(pair);
         }
+        if (!scriptedLinkage()) {
+            throw ApiException.unprocessable("该设备对未接入声光设备，无法发起联动，请通知现场人员处置");
+        }
         boolean fail = "fail".equalsIgnoreCase(mode);
         // ★1.3.1 边界：SCS 属业务管控层，只向设备控制层推送防护通知/作业条件建议，不直接下发停机指令。
         // 本体是否停机完全由本地 PLC 状态回执（device-state 上报）或人工现场确认（takeover）决定。
@@ -847,7 +867,7 @@ public class CollisionService {
                         pair.deviceStopped ? "已接收本体安全停机状态回执" : "防护告警已推送设备控制层，本体保护由本地 PLC 独立执行");
                 step(pair, "plc", pair.deviceStopped ? "success" : "running",
                         pair.deviceStopped ? "设备侧 PLC 停机状态回执已确认" : "等待设备侧 PLC 本体安全状态回执（平台不下发停机指令）");
-                pair.plcStatus = pair.deviceStopped ? "PLC 已确认停机" : "已推送防护通知，等待本体回执";
+                pair.plcStatus = pair.deviceStopped ? "设备上报已停机" : "已推送防护通知，等待本体回执";
             }
             broadcastPair(pair, LiveEventTypes.COLLISION_LINKAGE_CHANGED);
         });

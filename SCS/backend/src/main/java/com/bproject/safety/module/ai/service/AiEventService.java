@@ -593,18 +593,10 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
      */
     private DemoAiEvent mutate(String id, String idemKey, String op, List<String> allowed,
                                java.util.function.Consumer<DemoAiEvent> changer) {
-        // review-#6：弃用 synchronized(id.intern())——字符串常量池对象做锁监视器全局共享且锁域不可控，
-        // 改用与 AlertService 同款 KeyedLock（引用计数分段锁，不同事件并行）
-        keyedLock.lock(id);
-        try {
+        return exclusively(id, () -> {
             idempotency.process(idemKey, () -> {
                 gate.buffer(() -> {
-                    DemoAiEvent event = repository.findById(id)
-                            .orElseThrow(() -> ApiException.notFound("AI 事件不存在: " + id));
-                    if (!allowed.contains(event.statusCode)) {
-                        throw ApiException.conflict("当前状态不允许执行该操作（当前状态："
-                                + AiReviewStatuses.label(event.statusCode) + "）");
-                    }
+                    DemoAiEvent event = requireEventForUpdate(id, allowed);
                     changer.accept(event);
                     event.updatedAt = OffsetDateTime.now(clock);
                     repository.save(event);
@@ -613,9 +605,40 @@ public class AiEventService implements com.bproject.safety.module.alert.service.
                 return op + ":" + id;
             });
             return get(id);
-        } finally {
-            keyedLock.unlock(id);
+        });
+    }
+
+    /**
+     * 对同一条事件的“读取 → 校验状态 → 回写”互斥执行（与 AlertService 同一取舍）：
+     * 事务内由数据库行锁跨副本互斥，此时不再套进程内锁，避免两种锁交叉等待而数据库检测不到；
+     * 进程内锁只留给没有行锁的内存实现。
+     */
+    private <T> T exclusively(String id, java.util.function.Supplier<T> action) {
+        if (repository.supportsRowLock()
+                && org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            return action.get();
         }
+        return keyedLock.execute(id, action);
+    }
+
+    /**
+     * 占用事件并校验状态。已关联告警的事件先占告警、再占事件，与告警关闭的加锁顺序一致；
+     * 等锁期间才被别人关联上告警的，此时补占告警会颠倒顺序，直接让本次操作刷新后重试。
+     */
+    private DemoAiEvent requireEventForUpdate(String id, List<String> allowed) {
+        String linkedBefore = get(id).linkedAlertId;
+        alertService.holdForLinkedChange(linkedBefore);
+        DemoAiEvent event = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> ApiException.notFound("AI 事件不存在: " + id));
+        if (!allowed.contains(event.statusCode)) {
+            throw ApiException.conflict("当前状态不允许执行该操作（当前状态："
+                    + AiReviewStatuses.label(event.statusCode) + "）");
+        }
+        if (!java.util.Objects.equals(linkedBefore, event.linkedAlertId)) {
+            throw ApiException.conflict("该事件刚被其他人处理，请刷新后重试（当前状态："
+                    + AiReviewStatuses.label(event.statusCode) + "）");
+        }
+        return event;
     }
 
     private void appendTimeline(DemoAiEvent event, String text, String state) {
