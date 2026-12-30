@@ -10,7 +10,7 @@ defineEmits<{ select: [alert: OverviewAlert] }>()
   <article class="dashboard-card realtime-feed-card">
     <header class="dashboard-card__header">
       <div><span>REAL-TIME ALERTS</span><h2>实时告警</h2><p>现场风险与设备事件持续更新</p></div>
-      <span class="feed-count">{{ pending }} 待处理</span>
+      <span class="feed-count">{{ pending }} 处置中</span>
     </header>
     <TransitionGroup name="alert-feed" tag="div" class="realtime-feed">
       <AlertItem v-for="alert in alerts" :key="alert.id" :alert="alert" @select="$emit('select', $event)" />

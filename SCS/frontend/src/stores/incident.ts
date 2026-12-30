@@ -1,22 +1,32 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import type { AlertRisk } from '@/types/alert'
+import type { AlertEvent, AlertRisk } from '@/types/alert'
 import type { IncidentPhoto, MobileIncident } from '@/types/incident'
 import { alertApi, type TreatmentPayload } from '@/api/alerts'
 import { mobileApi, type MobileHome } from '@/api/mobile'
 import { screenApi, type ScreenOverview } from '@/api/screen'
 import { mapAlertPage, mapAlertEvent } from '@/adapters/alert'
-import { mapAlertToMobileIncident } from '@/adapters/mobileAlert'
+import { isDispatched, mapAlertToMobileIncident } from '@/adapters/mobileAlert'
 
 function hms(d = new Date()): string {
   return d.toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+const PAGE_SIZE = 200
+
+/** 最近一页 + 仍未关闭的告警；较早的待办不会因为超出一页而从列表和角标里消失。 */
+async function loadAlerts(): Promise<AlertEvent[]> {
+  const recent = mapAlertPage(await alertApi.getAlerts({ page: 1, pageSize: PAGE_SIZE }))
+  if (recent.total <= recent.list.length) return recent.list
+  const open = mapAlertPage(await alertApi.getAlerts({ page: 1, pageSize: PAGE_SIZE, status: '未关闭' }))
+  const known = new Set(recent.list.map((alert) => alert.id))
+  return [...recent.list, ...open.list.filter((alert) => !known.has(alert.id))]
 }
 
 /**
  * 大屏 + 移动端共享事件 store。
  * 第四阶段起：Alert 后端是唯一权威事件源，本 store 只做加载/投影与写操作转发；
  * 跨页面联动经 Backend WebSocket 触发 reload，不再使用 BroadcastChannel 同步业务状态。
- * 地图坐标、距离、照片仍为 Mock（见 MobileAlertAdapter / MobileEvidenceUpload）。
  */
 export const useIncidentStore = defineStore('incident', () => {
   const incidents = ref<MobileIncident[]>([])
@@ -30,11 +40,15 @@ export const useIncidentStore = defineStore('incident', () => {
   const syncAt = ref('')
 
   // ---- 统计 ----
-  const pendingCount = computed(() => incidents.value.filter((i) => i.status === '待接单').length)
-  const handlingCount = computed(() =>
-    incidents.value.filter((i) => ['已接单', '已到场', '处理中', '待复核'].includes(i.status)).length)
-  const criticalCount = computed(() => incidents.value.filter((i) => i.risk === '紧急' && i.status !== '已关闭').length)
-  const closedToday = computed(() => home.value?.closedToday ?? incidents.value.filter((i) => i.status === '已关闭').length)
+  // 移动端首页卡片、列表页签和底部角标共用这一组，避免同一个词出现不同数字
+  const dispatched = computed(() => incidents.value.filter(isDispatched))
+  const pending = computed(() => dispatched.value.filter((i) => i.status === '待接单'))
+  const handling = computed(() => dispatched.value.filter((i) => ['已接单', '已到场', '处理中'].includes(i.status)))
+  const reviewing = computed(() => dispatched.value.filter((i) => i.status === '待复核'))
+  const urgentOpen = computed(() => dispatched.value.filter((i) => i.risk === '紧急' && i.status !== '已关闭'))
+  const pendingCount = computed(() => pending.value.length)
+  /** 累计已关闭数（后端字段名为 closedToday，但口径是全部已关闭） */
+  const closedCount = computed(() => home.value?.closedToday ?? incidents.value.filter((i) => i.status === '已关闭').length)
 
   /** 当前需要大屏弹窗的紧急未关闭事件（未确认已读、按时间最新） */
   const criticalIncident = computed(() => {
@@ -61,13 +75,12 @@ export const useIncidentStore = defineStore('incident', () => {
     loading.value = true
     error.value = ''
     try {
-      const [pageResult, overviewResult, homeResult] = await Promise.all([
-        alertApi.getAlerts({ page: 1, pageSize: 200 }),
+      const [alerts, overviewResult, homeResult] = await Promise.all([
+        loadAlerts(),
         screenApi.getOverview(),
         mobileApi.getHome(),
       ])
-      const page = mapAlertPage(pageResult)
-      incidents.value = page.list.map(mapAlertToMobileIncident)
+      incidents.value = alerts.map(mapAlertToMobileIncident)
       overview.value = overviewResult
       home.value = homeResult
       loaded.value = true
@@ -115,7 +128,7 @@ export const useIncidentStore = defineStore('incident', () => {
     acknowledged.value = new Set(acknowledged.value)
   }
 
-  /** 演示按钮：重新定位当前紧急事件（清除其已读标记并重新拉取，不构造虚假事件） */
+  /** 重新定位当前紧急事件（清除其已读标记并重新拉取，不构造虚假事件） */
   async function spotlightCritical(): Promise<boolean> {
     await loadAll()
     const current = incidents.value.find((i) => i.risk === '紧急' && i.status !== '已关闭')
@@ -177,18 +190,12 @@ export const useIncidentStore = defineStore('incident', () => {
     await loadDetail(id)
   }
 
-  // 现场照片仍为本地 Mock（无对象存储）
-  function makePhoto(name: string, thumb = 'mock'): IncidentPhoto {
-    return { id: `ph-${Date.now()}`, name, thumb, time: hms() }
-  }
-
   return {
     incidents, overview, home, loading, error, loaded, syncAt,
-    pendingCount, handlingCount, criticalCount, closedToday,
+    dispatched, pending, handling, reviewing, urgentOpen, pendingCount, closedCount,
     criticalIncident, breachActive,
     byId, loadAll, loadDetail, scheduleRefresh, scheduleOverviewRefresh,
     acknowledgeCritical, spotlightCritical,
     accept, arrive, startHandle, submitTreatment, reviewClose, escalate, requestLinkage,
-    makePhoto,
   }
 })

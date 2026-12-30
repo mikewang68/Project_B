@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { markRaw } from 'vue'
+import { computed, markRaw } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { usePlatformConfigStore } from '@/stores/platformConfig'
 const auth=useAuthStore()
+const platformConfig=usePlatformConfigStore()
+const siteName=computed(()=>platformConfig.resolveRegionName(auth.activeProjectId,auth.activeRegionId)
+  || platformConfig.resolveProjectName(auth.activeProjectId) || '未绑定场区')
 const visible=(path:string):boolean => auth.canPage(path)
 // 分组同时受分组权限码与"至少一个子项可见"约束；无 groupPermission 的分组只看子项
 type NavGroup={label:string;groupPermission?:string;items:{path:string;label:string;icon:unknown}[]}
@@ -79,8 +83,7 @@ const displayEnds = [
 
     <div class="site-selector">
       <span class="site-selector__icon"><el-icon><Location /></el-icon></span>
-      <div><small>当前场区</small><b>B区装卸作业场</b></div>
-      <i aria-hidden="true">⌄</i>
+      <div><small>当前场区</small><b :title="siteName">{{ siteName }}</b></div>
     </div>
 
     <nav class="sidebar-nav" aria-label="主导航">
@@ -113,11 +116,6 @@ const displayEnds = [
         <span class="nav-link__icon"><el-icon><component :is="item.icon" /></el-icon></span>
         <span>{{ item.label }}</span>
       </a>
-    </div>
-
-    <div class="sidebar-footer">
-      <span class="edge-status-icon"><i></i></span>
-      <div><b>边缘服务运行中</b><small>EDGE-2.6.1 · 状态正常</small></div>
     </div>
   </aside>
 </template>

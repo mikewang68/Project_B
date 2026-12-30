@@ -1,6 +1,7 @@
 import { RouterLinkStub, flushPromises, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AlertDetailDrawer from './AlertDetailDrawer.vue'
+import AlertLinkageStatus from './AlertLinkageStatus.vue'
 import { aiEventApi } from '@/api/aiEvents'
 import type { AlertEvent } from '@/types/alert'
 import type { AiEvent } from '@/types/ai'
@@ -39,9 +40,9 @@ const aiEvent = {
   id: 'AI-E-1', camera: 'CAM-03', model: 'PPE-Detection-v2.4.1',
 } as unknown as AiEvent
 
-function mountDrawer(alert = aiAlert) {
+function mountDrawer(alert = aiAlert, simulatorEnabled?: boolean) {
   return shallowMount(AlertDetailDrawer, {
-    props: { modelValue: true, alert },
+    props: { modelValue: true, alert, simulatorEnabled },
     global: {
       stubs: {
         ElDrawer: { props: ['modelValue'], template: '<aside v-if="modelValue"><slot /></aside>' },
@@ -97,5 +98,28 @@ describe('AlertDetailDrawer cross-module links', () => {
     const targets = wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'))
     expect(targets).toContainEqual({ path: '/ai', query: {} })
     expect(targets).toContainEqual({ path: '/operations', query: { device: 'CAM-03' } })
+  })
+})
+
+describe('告警详情的联动状态', () => {
+  const waiting = { ...aiAlert, linkageAvailable: true, linkage: [{ id: 'plc', label: 'PLC', state: 'wait', detail: '等待回执' }] } as AlertEvent
+  const shown = (alert: AlertEvent, simulatorEnabled: boolean) =>
+    mountDrawer(alert, simulatorEnabled).findComponent(AlertLinkageStatus).exists()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    canPage.mockReturnValue(false)
+  })
+
+  it('未接联动设备且没有记录时，模拟关闭不展示“等待执行”的步骤', () => {
+    expect(shown(waiting, false)).toBe(false)
+    expect(shown(waiting, true)).toBe(true)
+  })
+
+  it('声光告警、已有执行记录或已登记现场确认的告警照常展示', () => {
+    expect(shown({ ...waiting, soundLightOnly: true }, false)).toBe(true)
+    expect(shown({ ...waiting, linkageFailed: true }, false)).toBe(true)
+    expect(shown({ ...waiting, takeover: true }, false)).toBe(true)
+    expect(shown({ ...waiting, linkage: [{ ...waiting.linkage[0]!, state: 'success' }] }, false)).toBe(true)
   })
 })

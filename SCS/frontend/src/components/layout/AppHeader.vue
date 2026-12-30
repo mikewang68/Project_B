@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { ArrowDown, Expand } from '@element-plus/icons-vue'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus/es'
-import type { LiveState } from '@/api/live'
+import type { LiveConnection } from '@/api/live'
 import { useOperationsStore } from '@/stores/operations'
 import { useAuthStore } from '@/stores/auth'
 import { usePlatformConfigStore } from '@/stores/platformConfig'
@@ -29,9 +29,10 @@ function onUserCommand(command: string | number | object) {
 const props = defineProps<{
   title: string
   subtitle: string
+  /** 没有班次来源时传空字符串，顶栏不显示该项 */
   shift: string
-  connection: LiveState
-  usingFallback: boolean
+  /** polling：当前账号没有实时推送通道，页面靠定时重新读取 */
+  connection: LiveConnection | 'polling'
 }>()
 
 defineEmits<{ menu: [] }>()
@@ -63,15 +64,19 @@ const headerEyebrow = computed(() => {
 const connectionText = computed(() => {
   if (autonomy.value) return '离线自治运行'
   if (recovering.value) return '链路恢复中'
-  if (props.usingFallback) return '演示数据'
-  if (props.connection === 'online') return '云边连接正常'
-  if (props.connection === 'connecting') return '正在连接'
-  return '云边连接中断'
+  switch (props.connection) {
+    case 'connected': return '实时连接正常'
+    case 'connecting': return '正在连接'
+    case 'reconnecting': return '正在重连'
+    case 'polling': return '定时刷新'
+    default: return '实时连接中断'
+  }
 })
 
 const chipState = computed(() => {
   if (autonomy.value || recovering.value) return 'autonomy'
-  return props.usingFallback ? 'fallback' : props.connection
+  if (props.connection === 'connected' || props.connection === 'polling') return 'online'
+  return props.connection === 'disconnected' ? 'offline' : 'connecting'
 })
 </script>
 
@@ -93,7 +98,7 @@ const chipState = computed(() => {
         <b>{{ activeScopeLabel }}</b>
       </div>
 
-      <div class="shift-chip">
+      <div v-if="shift" class="shift-chip" data-testid="shift-chip">
         <small>当前班次</small>
         <b>{{ shift }}</b>
       </div>

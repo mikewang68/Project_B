@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { CloudLink, HealthState, OpsInterface } from '@/types/operations'
+import { formatEventTime } from '@/utils/eventTime'
 import OpsHealthBadge from './OpsHealthBadge.vue'
 
 const props = defineProps<{ list: OpsInterface[]; link: CloudLink }>()
@@ -21,6 +22,13 @@ function successRateText(i: OpsInterface): string {
   return `${i.successRate.toFixed(2)}%`
 }
 
+/** 未启用的接口本来就不检查，不显示检查时间 */
+function checkText(i: OpsInterface): string {
+  if (i.state === 'disabled') return ''
+  const time = formatEventTime(i.lastCheck)
+  return time ? `检查于 ${time}` : '尚未检查'
+}
+
 function badgeLabel(i: OpsInterface): string {
   if (i.state === 'disabled') return '未启用'
   if (props.link === 'disconnected' && i.cloudSide) return '中断'
@@ -39,7 +47,7 @@ function latencyTone(ms: number | null): string {
   <div class="dashboard-card ops-panel">
     <div class="ops-card-head">
       <div><span>KEY INTERFACES</span><h3>关键接口</h3></div>
-      <small>延迟 / 成功率 / 错误次数</small>
+      <small>延迟 / 成功率 / 最近检查</small>
     </div>
     <div class="if-list">
       <div
@@ -56,8 +64,8 @@ function latencyTone(ms: number | null): string {
         <div class="if-row__metrics">
           <span :class="latencyTone(i.latencyMs)">{{ latencyText(i) }}</span>
           <span>{{ successRateText(i) }}</span>
-          <span>错误 {{ i.errorCount }}</span>
-          <span>{{ i.lastCall }}</span>
+          <span v-if="checkText(i)">{{ checkText(i) }}</span>
+          <small v-if="i.message">{{ i.message }}</small>
         </div>
         <OpsHealthBadge :state="displayState(i)" :label="badgeLabel(i)" />
       </div>

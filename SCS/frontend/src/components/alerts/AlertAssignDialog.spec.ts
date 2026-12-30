@@ -41,8 +41,13 @@ const sevenUsers = {
 const globalStubs = {
   global: {
     stubs: {
-      ElSelect: defineComponent({ template: '<select><slot /></select>' }),
-      ElOption: defineComponent({ props: ['label', 'value'], template: '<option><slot /></option>' }),
+      ElSelect: defineComponent({
+        name: 'ElSelect',
+        props: ['modelValue'],
+        emits: ['update:modelValue'],
+        template: '<select @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>',
+      }),
+      ElOption: defineComponent({ props: ['label', 'value', 'disabled'], template: '<option :value="value" :disabled="disabled"><slot /></option>' }),
       ElInput: defineComponent({ template: '<input />' }),
       ElIcon: true,
     },
@@ -81,13 +86,37 @@ describe('AlertAssignDialog 责任人字典', () => {
     })
     await flushPromises()
 
+    // 不预选责任人：没选之前不能派单
     const confirm = wrapper.findAll('button').find((b) => b.text().includes('确认派单'))!
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await wrapper.findAllComponents({ name: 'ElSelect' })[0]!.setValue('USR-001')
     await confirm.trigger('click')
 
     const payload = wrapper.emitted('confirm')?.[0]?.[0] as Record<string, unknown>
     expect(payload.assignee).toBe('李娜')
     expect(payload.assigneeId).toBe('USR-001')
     expect(payload.assigneeName).toBe('李娜')
+  })
+
+  it.each([
+    ['紧急', '紧急', 15], ['严重', '紧急', 30], ['预警', '普通', 30], ['一般', '普通', 30],
+  ] as const)('%s事件默认优先级 %s、时限 %i 分钟', async (risk, priority, limitMin) => {
+    mockedGetDictionaries.mockResolvedValue(sevenUsers)
+    const wrapper = mount(AlertAssignDialog, { props: { modelValue: true, mode: '派单' as const, risk }, ...globalStubs })
+    await flushPromises()
+    await wrapper.findAllComponents({ name: 'ElSelect' })[0]!.setValue('USR-002')
+    await wrapper.findAll('button').find((b) => b.text().includes('确认派单'))!.trigger('click')
+    expect(wrapper.emitted('confirm')?.[0]?.[0]).toMatchObject({ priority, limitMin, assignee: '王建国' })
+  })
+
+  it('转派时标出当前责任人，且不提供不会生效的优先级和时限', async () => {
+    mockedGetDictionaries.mockResolvedValue(sevenUsers)
+    const wrapper = mount(AlertAssignDialog, { props: { modelValue: true, mode: '转派' as const, current: '李娜' }, ...globalStubs })
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前责任人：李娜')
+    expect(wrapper.text()).not.toContain('处理优先级')
+    expect(wrapper.find('option[value="USR-001"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('option[value="USR-002"]').attributes('disabled')).toBeUndefined()
   })
 
   it('字典加载失败时显示错误与重试，不静默使用本地名单', async () => {

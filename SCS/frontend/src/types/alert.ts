@@ -20,6 +20,8 @@ export interface LinkageStep {
 
 export interface TimelineNode {
   time: string
+  /** 带日期的规范时间（ISO-8601） */
+  at?: string
   text: string
   state: 'done' | 'active' | 'pending'
 }
@@ -81,9 +83,12 @@ export type AlertEvidence = PersonnelEvidence | CollisionEvidence | AiEvidence |
 export interface TreatmentResult {
   measures: string[]
   result: string
-  attachment: string
+  /** 旧记录里的文字附件说明；新记录使用 photos */
+  attachment?: string
   note: string
   submitTime: string
+  /** 提交时间（ISO-8601）；早期记录可能没有 */
+  submittedAt?: string
   handler: string
   photos?: AlertPhoto[]
 }
@@ -121,6 +126,7 @@ export interface AlertEvent extends AlertMapSource {
   timeline: TimelineNode[]
   confirmUser?: string | undefined
   confirmTime?: string | undefined
+  confirmedAt?: string | undefined
   acceptTime?: string | undefined
   priority?: '普通' | '紧急' | undefined
   slaLimitMin?: number | undefined
@@ -150,6 +156,8 @@ export interface AlertMetrics {
   closed: number
 }
 
+export type AlertMetricKey = keyof AlertMetrics
+
 /** 后端分页响应（GET /api/v1/alerts） */
 export interface AlertPageResult {
   page: number
@@ -160,6 +168,8 @@ export interface AlertPageResult {
 
 export const ALERT_RISKS: AlertRisk[] = ['一般', '预警', '严重', '紧急']
 export const ALERT_STATUSES: AlertStatus[] = ['待确认', '已确认', '待派单', '待处理', '处理中', '待复核', '已关闭', '已升级']
+/** 状态分组筛选，口径由后端 AlertStatuses.filterCodes 定义，与顶部指标一致 */
+export const ALERT_STATUS_GROUPS = ['未关闭', '已确认未关闭'] as const
 export const ALERT_SOURCES: AlertSource[] = ['人员安全', '设备防碰撞', 'AI违规', '设备异常', '系统异常', '现场上报']
 export const ALERT_ASSIGNEES = ['安全员 王建国', '安全员 李娜', '班长 刘志明', '值班员 陈晓', '设备管理员 周海'] as const
 export const TREATMENT_MEASURES = ['人员已撤离危险区域', '设备已停止运行', '现场已设置警戒', '现场确认无遗留风险'] as const

@@ -70,7 +70,6 @@
 .site-selector small, .site-selector b { display: block; }
 .site-selector small { color: var(--app-nav-text-secondary); font-size: 11.5px; line-height: 1.2; opacity: .85; }
 .site-selector b { margin-top: 2px; color: #f1f5f9; overflow: hidden; font-size: 14px; font-weight: 650; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
-.site-selector > i { color: var(--app-nav-text-secondary); font-style: normal; }
 
 .sidebar-nav { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 18%) transparent; }
 .sidebar-nav::-webkit-scrollbar { width: 5px; }
@@ -102,22 +101,6 @@
 .nav-link__active-dot { width: 5px; height: 5px; margin-left: auto; border-radius: 50%; background: transparent; }
 .nav-link.router-link-active .nav-link__active-dot { background: #fff; }
 
-.sidebar-footer {
-  min-height: 54px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--app-nav-border);
-  border-radius: 10px;
-  background: var(--app-nav-bg-deep);
-}
-
-.edge-status-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: rgb(103 194 58 / 16%); }
-.edge-status-icon i { width: 9px; height: 9px; border: 2px solid var(--app-nav-bg-deep); border-radius: 50%; background: var(--app-color-success); box-shadow: 0 0 0 3px rgb(103 194 58 / 18%); }
-.sidebar-footer b, .sidebar-footer small { display: block; }
-.sidebar-footer b { color: var(--app-nav-text); font-size: 13px; }
-.sidebar-footer small { margin-top: 2px; color: var(--app-nav-text-secondary); font-size: 11.5px; }
 
 .sidebar-display { flex: none; padding: 8px 0 10px; border-top: 1px solid var(--app-nav-border); margin-bottom: 8px; }
 .sidebar-display p { margin: 0 12px 6px; color: var(--app-nav-text-secondary); font-size: 11.5px; font-weight: 600; letter-spacing: .08em; opacity: .76; }

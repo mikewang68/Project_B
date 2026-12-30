@@ -55,7 +55,7 @@ async function toggleDemo(): Promise<void> {
     return
   }
   const found = await store.spotlightCritical()
-  if (!found) ElMessage.info('当前没有紧急未关闭事件，可在移动端将事件升级为紧急后查看弹窗')
+  if (!found) ElMessage.info('当前没有未关闭的紧急事件')
 }
 
 const locateId = ref('')
@@ -72,7 +72,7 @@ function locate(incident: MobileIncident): void {
       <BigScreenHeader :breach-active="store.breachActive" @toggle-demo="toggleDemo" />
       <main class="bs-main">
         <div class="bs-col bs-col--left">
-          <BigScreenMetrics :incidents="incidents" :overview="overview" />
+          <BigScreenMetrics :overview="overview" />
           <BigScreenDeviceHealth :overview="overview" />
         </div>
         <div class="bs-col bs-col--center">

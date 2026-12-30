@@ -2,36 +2,24 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Avatar, CircleCheck, Clock, WarningFilled } from '@element-plus/icons-vue'
+import { useAuthStore } from '@/stores/auth'
 import { useIncidentStore } from '@/stores/incident'
 import { useLiveStore } from '@/stores/live'
 
+const auth = useAuthStore()
 const store = useIncidentStore()
 const liveStore = useLiveStore()
 const router = useRouter()
 
-// 仅统计已派发现场之后的事件（待确认/待派单属于管理端流程，不进入移动端首页）
-const DISPATCHED = ['待处理', '处理中', '待复核', '已关闭', '已升级']
-const pending = computed(() =>
-  store.incidents.filter((i) => i.status === '待接单' && DISPATCHED.includes(i.alertStatus)))
-const handling = computed(() =>
-  store.incidents.filter((i) => ['已接单', '已到场', '处理中'].includes(i.status) && DISPATCHED.includes(i.alertStatus)))
-const critical = computed(() =>
-  store.incidents.filter((i) => i.risk === '紧急' && i.status !== '已关闭' && DISPATCHED.includes(i.alertStatus)))
-
 const cards = computed(() => [
-  { label: '待处理', value: store.home?.pending ?? store.pendingCount, tone: 'red' },
-  { label: '处理中', value: store.home?.handling ?? handling.value.length, tone: 'amber' },
-  { label: '紧急', value: store.home?.urgent ?? critical.value.length, tone: 'danger' },
-  { label: '今日完成', value: store.closedToday, tone: 'green' },
+  { label: '待接单', value: store.pendingCount, tone: 'red' },
+  { label: '处置中', value: store.handling.length, tone: 'amber' },
+  { label: '紧急', value: store.urgentOpen.length, tone: 'danger' },
+  { label: '已关闭', value: store.closedCount, tone: 'green' },
 ])
 
-const userName = computed(() => store.home?.userName ?? '')
-const userMeta = computed(() => {
-  const h = store.home
-  if (!h) return '安全员 · 装卸一班 · 夜班 22:00-06:00'
-  const shift = h.shift.endsWith('班') ? h.shift : `${h.shift}班`
-  return `${h.role} · ${h.team} · ${shift} 22:00-06:00`
-})
+// 班组、班次只显示登录账号里真实存在的内容
+const userMeta = computed(() => [auth.roleLabel, auth.team, auth.shift].filter(Boolean).join(' · '))
 </script>
 
 <template>
@@ -40,7 +28,7 @@ const userMeta = computed(() => {
       <div class="m-hero__user">
         <span class="m-hero__avatar"><el-icon :size="22"><Avatar /></el-icon></span>
         <div>
-          <b>{{ userName }}</b>
+          <b>{{ auth.displayName }}</b>
           <small>{{ userMeta }}</small>
         </div>
       </div>
@@ -63,12 +51,12 @@ const userMeta = computed(() => {
         <h3><el-icon><WarningFilled /></el-icon>待接单告警</h3>
         <RouterLink to="/mobile/alerts" class="m-block__more">全部<el-icon><ArrowRight /></el-icon></RouterLink>
       </div>
-      <div v-if="pending.length === 0" class="m-empty">
+      <div v-if="store.pending.length === 0" class="m-empty">
         <el-icon :size="22"><CircleCheck /></el-icon>
         <p>暂无待接单告警，现场风险平稳</p>
       </div>
       <RouterLink
-        v-for="i in pending"
+        v-for="i in store.pending"
         :key="i.id"
         :to="`/mobile/alert/${i.id}`"
         class="m-quick-row"
@@ -77,7 +65,7 @@ const userMeta = computed(() => {
         <span class="m-quick-row__risk">{{ i.risk }}</span>
         <div>
           <b>{{ i.title }}</b>
-          <small>{{ i.area }} · {{ i.time }} · 距你 {{ i.distanceM }}m</small>
+          <small>{{ i.area }} · {{ i.time }}</small>
         </div>
         <el-icon class="m-quick-row__go"><ArrowRight /></el-icon>
       </RouterLink>
@@ -85,7 +73,7 @@ const userMeta = computed(() => {
 
     <section class="m-block">
       <div class="m-block__head"><h3><el-icon><Clock /></el-icon>处置中</h3></div>
-      <div v-for="i in handling" :key="i.id" class="m-quick-row" :data-risk="i.risk" @click="router.push(`/mobile/alert/${i.id}`)">
+      <div v-for="i in store.handling" :key="i.id" class="m-quick-row" :data-risk="i.risk" @click="router.push(`/mobile/alert/${i.id}`)">
         <span class="m-quick-row__risk">{{ i.risk }}</span>
         <div>
           <b>{{ i.title }}</b>

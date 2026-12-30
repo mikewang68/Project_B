@@ -24,6 +24,7 @@ import type {
   BackendRecoveryPhase,
   PhaseStatus,
 } from '@/api/operations'
+import { formatDuration } from '@/utils/eventTime'
 
 /** 后端节点状态 → 中文标签（集中映射，唯一权威） */
 export const NODE_STATUS_LABEL: Record<string, string> = {
@@ -42,6 +43,20 @@ export const NODE_STATUS_TONE: Record<string, string> = {
   RECOVERING: 'info',
   ERROR: 'danger',
 }
+
+const NODE_STATUS_HEALTH: Record<string, HealthState> = {
+  ONLINE: 'normal',
+  DEGRADED: 'degraded',
+  OFFLINE: 'offline',
+  RECOVERING: 'degraded',
+  ERROR: 'fault',
+}
+
+/** 系统自己写入的错误码，含义已由连接状态 / 时间偏差表达，不重复展示 */
+const KNOWN_NODE_ERRORS = ['CLOUD_LINK_LOST', 'CLOCK_DRIFT']
+
+/** 心跳超过这个时长没有更新就提醒 */
+const HEARTBEAT_OVERDUE_MS = 5 * 60_000
 
 const EVENT_TYPE_LABEL: Record<string, string> = {
   'person-intrusion': '人员进入危险区域',
@@ -82,50 +97,74 @@ function hms(iso?: string): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-/** 边缘节点：后端模型 → 前端 EdgeNode（组件契约不变） */
-export function toEdgeNode(b: BackendEdgeNode): EdgeNode {
-  const drift = b.clockOffsetMs !== null && Math.abs(b.clockOffsetMs) > 1000
-  const online = b.status === 'ONLINE' || b.status === 'DEGRADED' || b.status === 'RECOVERING'
-  const issue = issueOf(b)
+/** 边缘节点：后端模型 → 前端 EdgeNode。readAt 是读到这份数据的时刻，心跳是否超时以它为准。 */
+export function toEdgeNode(b: BackendEdgeNode, readAt: Date = new Date()): EdgeNode {
+  const clockOffsetMs = b.clockOffsetMs ?? null
   return {
     id: b.id,
     name: b.name,
     ip: b.ip,
-    online,
+    online: isOnline(b),
     autonomy: b.autonomyActive,
-    cpu: b.cpuUsage,
-    memory: b.memoryUsage,
-    storage: b.diskUsage,
-    cacheCapacity: 5000,
+    state: NODE_STATUS_HEALTH[b.status] ?? 'offline',
+    statusLabel: NODE_STATUS_LABEL[b.status] ?? b.status,
+    cloudConnected: b.cloudConnected,
+    latencyMs: b.latencyMs ?? null,
+    cpu: b.cpuUsage ?? null,
+    memory: b.memoryUsage ?? null,
+    storage: b.diskUsage ?? null,
     cacheEvents: b.queueDepth,
-    ruleVersion: b.activeRuleVersion,
-    platformVersion: b.expectedRuleVersion,
+    ruleVersion: b.activeRuleVersion ?? '',
+    platformVersion: b.expectedRuleVersion ?? '',
     // 仅超过 1000ms 阈值才在节点卡片显示时间异常（+120ms 属正常范围）
-    timeOffsetMs: drift ? b.clockOffsetMs : null,
-    lastHeartbeat: b.cloudConnected ? '刚刚' : '已中断',
+    timeOffsetMs: isDrifting(clockOffsetMs) ? clockOffsetMs : null,
+    clockOffsetMs,
+    lastHeartbeat: b.lastHeartbeat ?? null,
+    heartbeatWarning: heartbeatWarningOf(b, readAt),
     localEventCount: b.cachedEventCount,
-    recentIssue: issue,
-    cacheParts: b.cacheParts?.map((p) => ({ label: p.label, percent: p.percent })) ?? [],
+    currentIssue: issuesOf(b).join('；'),
   }
 }
 
-function issueOf(b: BackendEdgeNode): string {
-  if (b.status === 'OFFLINE') return '云连接中断，边缘本地自治运行'
-  if (b.clockOffsetMs !== null && Math.abs(b.clockOffsetMs) > 1000) {
-    return b.status === 'RECOVERING' ? `时间偏差 ${b.clockOffsetMs}ms（恢复中）` : `时间偏差 ${b.clockOffsetMs}ms`
-  }
-  if (b.activeRuleVersion !== b.expectedRuleVersion) {
-    return b.status === 'RECOVERING' ? '规则版本与平台不一致（恢复中）' : '规则版本与平台不一致'
-  }
-  if (b.status === 'RECOVERING') return '云边链路恢复中'
-  if (b.diskUsage >= 85) return '缓存占用达到容量高风险阈值'
-  if (b.diskUsage >= 60) return '缓存占用偏高'
-  return '近 24 小时无异常'
+function isOnline(b: BackendEdgeNode): boolean {
+  return b.status === 'ONLINE' || b.status === 'DEGRADED' || b.status === 'RECOVERING'
 }
 
-/** 设备台账：后端扁平列表 → 前端分类结构 */
-export function toDeviceCategories(list: BackendOpsDevice[]): DeviceCategory[] {
-  const mapped: OpsDevice[] = list.map((d) => ({
+/** 只提醒“显示在线但心跳跟不上”的节点；已经离线或断开的节点，心跳停住是正常结果。 */
+function heartbeatWarningOf(b: BackendEdgeNode, readAt: Date): string {
+  if (!isOnline(b) || !b.cloudConnected) return ''
+  const ageMs = readAt.getTime() - new Date(b.lastHeartbeat ?? '').getTime()
+  if (Number.isNaN(ageMs)) return '没有心跳记录，在线状态可能不准'
+  return ageMs > HEARTBEAT_OVERDUE_MS ? `心跳已 ${formatDuration(ageMs / 1000)}没有更新，在线状态可能不准` : ''
+}
+
+function isDrifting(offsetMs: number | null | undefined): boolean {
+  return Math.abs(offsetMs ?? 0) > 1000
+}
+
+/** 台账里能查到的全部异常；查不到就返回空，不替节点担保“无异常”。 */
+function issuesOf(b: BackendEdgeNode): string[] {
+  const issues: string[] = []
+  if (!b.cloudConnected || b.status === 'OFFLINE') {
+    issues.push(b.autonomyActive ? '云连接中断，边缘本地自治运行' : '云连接中断')
+  }
+  if (b.status === 'RECOVERING') issues.push('云边链路恢复中')
+  if (b.status === 'ERROR') issues.push('节点状态异常')
+  if (isDrifting(b.clockOffsetMs)) issues.push(`时间偏差 ${b.clockOffsetMs}ms`)
+  if (b.activeRuleVersion && b.expectedRuleVersion && b.activeRuleVersion !== b.expectedRuleVersion) {
+    issues.push('规则版本与平台不一致')
+  }
+  const disk = b.diskUsage ?? 0
+  if (disk >= 85) issues.push('缓存占用达到容量高风险阈值')
+  else if (disk >= 60) issues.push('缓存占用偏高')
+  if (b.lastError && !KNOWN_NODE_ERRORS.includes(b.lastError)) issues.push(`节点上报错误：${b.lastError}`)
+  if (!issues.length && b.status === 'DEGRADED') issues.push('节点状态降级')
+  return issues
+}
+
+/** 单台设备：后端台账 → 前端 OpsDevice。后端的 health 只是按状态换算的固定分，不是实测值，不带到前端。 */
+export function toOpsDevice(d: BackendOpsDevice): OpsDevice {
+  return {
     id: d.id,
     name: d.name,
     kind: DEVICE_TYPE_TO_KIND[d.type] ?? '摄像头',
@@ -133,7 +172,14 @@ export function toDeviceCategories(list: BackendOpsDevice[]): DeviceCategory[] {
     issue: d.issue ?? '',
     edgeId: d.edgeNodeId,
     area: d.area ?? '',
-  }))
+    lastSeen: d.lastSeen ?? null,
+    latencyMs: d.latencyMs ?? null,
+  }
+}
+
+/** 设备台账：后端扁平列表 → 前端分类结构 */
+export function toDeviceCategories(list: BackendOpsDevice[]): DeviceCategory[] {
+  const mapped = list.map(toOpsDevice)
   const categories = KIND_ORDER.map((kind) => {
     const devices = mapped.filter((d) => d.kind === kind)
     return { kind, total: devices.length, devices }
@@ -156,19 +202,16 @@ function mapInterfaceState(status: string): HealthState {
 
 /** 接口链路：后端 → 前端（IF-PLC 为现场侧接口，断网时仍可达；disabled 保持未启用态不伪造绿灯也不报故障） */
 export function toOpsInterfaces(list: BackendOpsInterface[]): OpsInterface[] {
-  return list.map((i) => {
-    const state = mapInterfaceState(i.status)
-    return {
-      id: i.id,
-      name: i.name,
-      state,
-      latencyMs: typeof i.latencyMs === 'number' ? i.latencyMs : null,
-      successRate: typeof i.successRate === 'number' ? i.successRate : null,
-      lastCall: i.message ?? '刚刚',
-      errorCount: state === 'normal' || state === 'disabled' ? 0 : 1,
-      cloudSide: i.id !== 'IF-PLC',
-    }
-  })
+  return list.map((i) => ({
+    id: i.id,
+    name: i.name,
+    state: mapInterfaceState(i.status),
+    latencyMs: i.latencyMs ?? null,
+    successRate: i.successRate ?? null,
+    message: i.message ?? '',
+    lastCheck: i.lastCheck ?? null,
+    cloudSide: i.id !== 'IF-PLC',
+  }))
 }
 
 /** 运维日志：后端 OpsEventLog → 前端 OpsEvent，级别集中映射 */

@@ -10,7 +10,7 @@ const emit = defineEmits<{ takeover: [] }>()
   <section class="alert-linkage">
     <header>
       <h4>{{ soundLightOnly ? '声光示警回执' : '联动执行状态' }}</h4>
-      <span v-if="finished" class="alert-linkage__state ok">{{ soundLightOnly ? '设备回读已确认' : '安全联动执行完成' }}</span>
+      <span v-if="finished" class="alert-linkage__state ok">{{ soundLightOnly ? '设备回读已确认' : '联动回执已收齐' }}</span>
       <span v-else-if="failed" class="alert-linkage__state bad">联动执行异常</span>
       <span v-else class="alert-linkage__state running">联动执行中</span>
     </header>
@@ -28,11 +28,11 @@ const emit = defineEmits<{ takeover: [] }>()
     </div>
     <div v-if="failed && !takeover" class="alert-linkage__alarm">
       <el-icon><WarningFilled /></el-icon>
-      <p>{{ soundLightOnly ? '声光示警待人工现场确认。' : '无法确认设备已停止，请立即人工接管。' }}</p>
-      <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:alarms',action:'CONFIRM'}" type="button" class="danger" @click="emit('takeover')">人工接管</button>
+      <p>{{ soundLightOnly ? '声光示警待人工现场确认。' : '未收到设备停止回执，请立即到现场确认。' }}</p>
+      <button v-permission="{permission:'safety:module:alert:handle',menu:'SCS:alarms',action:'CONFIRM'}" type="button" class="danger" @click="emit('takeover')">登记现场确认</button>
     </div>
     <div v-else-if="takeover" class="alert-linkage__taken">
-      <el-icon><Check /></el-icon><span>已由人工接管现场设备，接管动作已记录至时间线</span>
+      <el-icon><Check /></el-icon><span>已记录人工现场确认，详见时间线</span>
     </div>
   </section>
 </template>

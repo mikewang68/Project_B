@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Search } from '@element-plus/icons-vue'
-import { ALERT_RISKS, ALERT_SOURCES, ALERT_STATUSES, type AlertEvent } from '@/types/alert'
+import { ALERT_RISKS, ALERT_SOURCES, ALERT_STATUSES, ALERT_STATUS_GROUPS, type AlertEvent } from '@/types/alert'
 
 export interface AlertFilterState {
   keyword: string
@@ -48,7 +48,7 @@ function assigneesOf(alerts: AlertEvent[]): string[] {
       <el-select v-model="filters.risk"><el-option label="全部" value="全部" /><el-option v-for="r in ALERT_RISKS" :key="r" :label="r" :value="r" /></el-select>
     </label>
     <label><small>当前状态</small>
-      <el-select v-model="filters.status"><el-option label="全部" value="全部" /><el-option v-for="s in ALERT_STATUSES" :key="s" :label="s" :value="s" /></el-select>
+      <el-select v-model="filters.status"><el-option label="全部" value="全部" /><el-option v-for="g in ALERT_STATUS_GROUPS" :key="g" :label="g" :value="g" /><el-option v-for="s in ALERT_STATUSES" :key="s" :label="s" :value="s" /></el-select>
     </label>
     <label><small>责任人</small>
       <el-select v-model="filters.assignee"><el-option label="全部" value="全部" /><el-option v-for="p in assigneesOf(alerts)" :key="p" :label="p" :value="p" /></el-select>

@@ -32,26 +32,28 @@ export interface BackendEdgeNode {
   status: BackendNodeStatus
   cloudConnected: boolean
   autonomyActive: boolean
-  lastHeartbeat?: string
-  latencyMs: number | null
-  cpuUsage: number
-  memoryUsage: number
-  diskUsage: number
-  temperature: number
+  lastHeartbeat?: string | null
+  // 后端省略空字段：以下指标没上报时不会出现在响应里
+  latencyMs?: number | null
+  cpuUsage?: number | null
+  memoryUsage?: number | null
+  diskUsage?: number | null
+  temperature?: number | null
   queueDepth: number
   cachedEventCount: number
-  activeRuleVersion: string
-  expectedRuleVersion: string
-  activeFenceVersion: string
-  expectedFenceVersion: string
-  clockOffsetMs: number | null
+  activeRuleVersion?: string | null
+  expectedRuleVersion?: string | null
+  activeFenceVersion?: string | null
+  expectedFenceVersion?: string | null
+  clockOffsetMs?: number | null
   agentVersion: string
   uptimeSec: number
   lastSyncAt?: string
   lastError?: string | null
   recoveryPhases?: BackendRecoveryPhase[]
   recoveryPhase?: string | null
-  cacheParts: BackendCachePart[]
+  /** 后端按磁盘占用加减固定值推算，不是实测，页面不展示 */
+  cacheParts?: BackendCachePart[]
 }
 
 export interface BackendLocalLinkage {
@@ -105,7 +107,7 @@ export interface BackendOpsDevice {
   area: string
   edgeNodeId: string
   status: 'online' | 'degraded' | 'offline' | 'fault'
-  lastSeen?: string
+  lastSeen?: string | null
   latencyMs?: number | null
   health?: number
   issue?: string | null
@@ -117,8 +119,10 @@ export interface BackendOpsInterface {
   type: string
   status: 'normal' | 'degraded' | 'fault' | 'disabled'
   latencyMs?: number | null
+  /** 只有按真实次数算得出来的接口才返回 */
   successRate?: number | null
-  lastCheck?: string
+  /** 从未检查过或未启用时后端不返回 */
+  lastCheck?: string | null
   message?: string
 }
 

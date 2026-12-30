@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { TimelineNode } from '@/types/alert'
+import { formatEventTime } from '@/utils/eventTime'
+
 defineProps<{ nodes: TimelineNode[] }>()
 </script>
 
@@ -9,7 +11,7 @@ defineProps<{ nodes: TimelineNode[] }>()
     <ol>
       <li v-for="(node, index) in nodes" :key="`${node.time}-${index}`" :data-state="node.state">
         <span class="alert-timeline__dot"></span>
-        <time>{{ node.time }}</time>
+        <time :datetime="node.at">{{ formatEventTime(node.at, node.time) }}</time>
         <p>{{ node.text }}</p>
         <i v-if="index < nodes.length - 1" class="alert-timeline__line"></i>
       </li>

@@ -63,8 +63,7 @@ onBeforeUnmount(() => previews.forEach(url => URL.revokeObjectURL(url)))
     </div>
     <div v-if="props.photos.length" class="m-upload__list">
       <div v-for="p in props.photos" :key="p.id" class="m-upload__item">
-        <img :src="p.thumb === 'mock' ? undefined : p.thumb" alt="现场证据" width="96" height="72" loading="lazy" />
-        <span v-if="p.thumb === 'mock'" class="m-upload__placeholder">已上传</span>
+        <img :src="p.thumb" alt="现场证据" width="96" height="72" loading="lazy" />
         <div>
           <b>{{ p.name }}</b>
           <small>{{ p.uploadedBy }} · 已上传</small>

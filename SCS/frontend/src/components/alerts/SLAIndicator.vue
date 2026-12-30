@@ -33,9 +33,10 @@ const effectiveSec = computed(() => {
 
 function fmt(sec: number): string {
   const abs = Math.abs(sec)
-  const m = Math.floor(abs / 60)
-  const s = abs % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  if (abs >= 86400) return `${Math.floor(abs / 86400)} 天`
+  const hours = Math.floor(abs / 3600)
+  const clock = [Math.floor((abs % 3600) / 60), abs % 60].map((n) => String(n).padStart(2, '0')).join(':')
+  return hours ? `${hours}:${clock}` : clock
 }
 
 const tone = computed<'closed' | 'unset' | 'ok' | 'warn' | 'over'>(() => {

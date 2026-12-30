@@ -78,14 +78,16 @@ const summaryStats = computed(() => {
   { label: '在线设备', value: `${online} / ${devices.value.length}`, icon: Connection, tone: 'primary' },
   { label: '雷达正常', value: radarOk + ' / ' + devices.value.length, icon: DataLine, tone: radarDown.value ? 'warning' : 'success' },
   { label: '当前风险', value: risk.value, icon: WarningFilled, tone: risk.value === '紧急' ? 'danger' : risk.value === '安全' ? 'success' : 'warning' },
-  { label: '控制链路', value: pair.value?.pairId ? '声光示警' : !pair.value || controlFailure.value ? '待确认' : '正常', icon: Cpu, tone: controlFailure.value ? 'danger' : pair.value ? 'success' : 'warning' },
+  { label: '示警链路', value: pair.value?.pairId ? '声光示警' : !pair.value || controlFailure.value ? '待确认' : '正常', icon: Cpu, tone: controlFailure.value ? 'danger' : pair.value ? 'success' : 'warning' },
   ]
 })
+// 「PLC 已确认停机」是旧版后端的文案，滚动升级期间仍可能收到
+const STOP_CONFIRMED = ['设备上报已停机', '人工确认停机', 'PLC 已确认停机']
 const releaseChecks = computed(() => [
   { label: '设备已经停止', passed: deviceStopped.value },
   { label: '安全回撤路径已确认', passed: deviceStopped.value },
   { label: '传感器工作正常', passed: risk.value !== '待确认' },
-  { label: 'PLC 或人工停机已有确认', passed: ['PLC 已确认停机', '人工确认停机'].includes(plcStatus.value) },
+  { label: '已有设备上报或人工确认停机', passed: STOP_CONFIRMED.includes(plcStatus.value) },
 ])
 
 function upsertDevice(device: CollisionEquipment): void {
@@ -218,8 +220,8 @@ function simulateApproach(): void {
         linkageSteps.value = steps
         if (steps.some((item) => item.id === 'plc' && item.state === 'success')) {
           deviceStopped.value = true
-          plcStatus.value = 'PLC 已确认停机'
-          ElMessage.success('已收到本体 PLC 停机回执，风险控制成功')
+          plcStatus.value = '设备上报已停机'
+          ElMessage.success('已收到设备侧上报的停机状态')
         } else {
           ElMessage.warning('防护通知已推送设备控制层，本体安全停机由本地 PLC 独立执行')
         }
@@ -242,7 +244,7 @@ async function simulateFailure(): Promise<void> {
   simulationRunning.value = true
   try {
     const result = await simulate('linkageFail', selection)
-    if (result?.controlFailure) ElMessage.error('未确认设备已停机，请立即人工接管')
+    if (result?.controlFailure) ElMessage.error('未收到设备侧停机回执，请现场确认')
   } catch (err) {
     if (selection === selectionVersion) ElMessage.error(err instanceof Error ? err.message : '联动失败模拟失败')
   } finally {
@@ -260,11 +262,11 @@ async function confirmTakeover(): Promise<void> {
     takeoverDone.value = true
     deviceStopped.value = true
     plcStatus.value = result.plcStatus
-    ElMessage.success('人工接管完成，设备状态已确认为停止')
+    ElMessage.success('已登记现场确认，设备记录为停止')
     void loadDevices()
     void loadPair()
   } catch (err) {
-    if (selection === selectionVersion) ElMessage.error(err instanceof Error ? err.message : '人工接管失败')
+    if (selection === selectionVersion) ElMessage.error(err instanceof Error ? err.message : '现场确认登记失败')
   }
 }
 
@@ -290,7 +292,7 @@ async function toggleRadar(): Promise<void> {
 function releaseRisk(): void {
   releaseOpen.value = false
   const selection = selectionVersion
-  ElMessageBox.confirm('确认提交设备运行限制解除申请？此操作仅用于 Demo 展示。', '申请解除限制', { confirmButtonText: '确认申请', cancelButtonText: '取消', type: 'warning' })
+  ElMessageBox.confirm('确认提交设备运行限制解除申请？提交后由人员审批，不会控制设备。', '申请解除限制', { confirmButtonText: '确认申请', cancelButtonText: '取消', type: 'warning' })
     .then(async () => {
       if (selection !== selectionVersion) return
       try {
@@ -298,7 +300,7 @@ function releaseRisk(): void {
         if (selection !== selectionVersion) return
         if (await simulate('reset', selection)) {
           takeoverDone.value = false
-          ElMessage.success('解除限制申请 ' + response.requestId + ' 已提交，设备恢复安全状态')
+          ElMessage.success('解除限制申请 ' + response.requestId + ' 已提交，等待审批')
         }
       } catch (err) {
         if (selection === selectionVersion) ElMessage.error(err instanceof Error ? err.message : '解除申请失败')

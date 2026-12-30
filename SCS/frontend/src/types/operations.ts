@@ -14,22 +14,31 @@ export interface EdgeNode {
   online: boolean
   /** 自治模式（中心断网后边缘继续运行） */
   autonomy: boolean
-  cpu: number
-  memory: number
+  /** 后端节点状态的健康态与中文 */
+  state: HealthState
+  statusLabel: string
+  cloudConnected: boolean
+  /** 通信延迟 ms；以下运行指标为 null 均表示未上报 */
+  latencyMs: number | null
+  cpu: number | null
+  memory: number | null
   /** 缓存占用 % */
-  storage: number
-  cacheCapacity: number
+  storage: number | null
   /** 缓存事件数 */
   cacheEvents: number
   ruleVersion: string
   platformVersion: string
-  /** 时间同步偏差 ms；null 表示正常 */
+  /** 超过告警阈值的时间偏差 ms；null 表示没有异常（正常或未上报，见 clockOffsetMs） */
   timeOffsetMs: number | null
-  lastHeartbeat: string
+  /** 节点上报的原始偏差 ms；null 表示未上报 */
+  clockOffsetMs: number | null
+  /** 最后一次心跳时间（ISO）；null 表示未上报 */
+  lastHeartbeat: string | null
+  /** 显示为在线、但心跳超时时的提醒；空串表示不用提醒。只作提示，不影响在线状态与统计 */
+  heartbeatWarning: string
   localEventCount: number
-  recentIssue: string
-  /** 缓存分区：事件 / 视频证据 / 日志 */
-  cacheParts: { label: string; percent: number }[]
+  /** 台账当前记录的全部异常；空串表示没有记录 */
+  currentIssue: string
 }
 
 /** 感知设备 */
@@ -41,6 +50,10 @@ export interface OpsDevice {
   issue: string
   edgeId: string
   area?: string | undefined
+  /** 台账最近一次更新 / 上报时间（ISO）；空表示从未上报 */
+  lastSeen?: string | null | undefined
+  /** 通信延迟，目前只有边缘节点上报 */
+  latencyMs?: number | null | undefined
 }
 
 export type DeviceKind = '摄像头' | '雷达' | '定位基站' | 'PLC接口' | '声光设备' | '防碰撞监视' | '边缘节点'
@@ -57,9 +70,12 @@ export interface OpsInterface {
   name: string
   state: HealthState
   latencyMs: number | null
+  /** 按真实次数算出的成功率 %；null 表示没有可统计的记录 */
   successRate: number | null
-  lastCall: string
-  errorCount: number
+  /** 后端给出的状态说明；空串表示没有 */
+  message: string
+  /** 最近一次检查时间（ISO）；null 表示还没检查过 */
+  lastCheck: string | null
   /** 是否中心侧接口（断网后不可达） */
   cloudSide: boolean
 }

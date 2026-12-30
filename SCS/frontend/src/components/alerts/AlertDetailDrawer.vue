@@ -17,6 +17,7 @@ import { alertPhotoUrl } from '@/api/http'
 import { aiEventApi } from '@/api/aiEvents'
 import { canonicalModelIdForRuntime } from '@/adapters/aiModelLink'
 import { useAuthStore } from '@/stores/auth'
+import { formatDuration, formatEventTime } from '@/utils/eventTime'
 
 const props = withDefaults(
   defineProps<{
@@ -63,23 +64,23 @@ const progress = computed(() => {
   return progressText[alert.status]
 })
 
-const deadline = computed(() => {
-  const value = props.alert?.slaDeadline
-  if (!value) return undefined
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? undefined : date.toLocaleString('zh-CN', { hour12: false })
-})
-
-function duration(sec: number): string {
-  if (!sec) return '瞬时'
-  return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`
-}
+const deadline = computed(() => formatEventTime(props.alert?.slaDeadline))
+/** 开始处理只存了时分秒，日期取自同一时刻的时间线节点。 */
+const startedAt = computed(() => props.alert?.timeline.find((node) => node.time === props.alert?.acceptTime)?.at)
 
 // 告警 → AI 原始事件反向查找：AI 复核确认生成的告警可回到原始 AI 识别事件
 const auth = useAuthStore()
 const isSimulatorEnabled = computed(() =>
   props.simulatorEnabled ?? (auth.simulatorEnabled ?? (import.meta.env.MODE !== 'production')),
 )
+/** 未接联动设备的告警不展示“等待执行”的步骤；已有记录的仍照常展示。 */
+const showLinkage = computed(() => {
+  const alert = props.alert
+  if (!alert?.linkageAvailable) return false
+  return alert.soundLightOnly === true || isSimulatorEnabled.value
+    || !!alert.linkageFinished || !!alert.linkageFailed || !!alert.takeover
+    || alert.linkage.some((step) => step.state !== 'wait')
+})
 const canViewAi = computed(() => auth.canPage('/ai'))
 const linkedAiEvent = ref<AiEvent>()
 let linkedAiRequest = 0
@@ -167,11 +168,11 @@ const relatedLinks = computed(() => {
         <AlertLocationMiniMap :alert="alert" @locate="emit('locate')" />
 
         <dl class="alert-base-grid">
-          <div><dt>发生时间</dt><dd>{{ alert.time }}</dd></div>
+          <div><dt>发生时间</dt><dd>{{ formatEventTime(alert.occurredAt, alert.time) }}</dd></div>
           <div><dt>区域</dt><dd>{{ alert.area }}</dd></div>
           <div><dt>对象</dt><dd>{{ alert.target }}</dd></div>
           <div><dt>来源</dt><dd>{{ alert.source }}</dd></div>
-          <div><dt>持续时间</dt><dd>{{ duration(alert.durationSec) }}</dd></div>
+          <div><dt>持续时间</dt><dd>{{ alert.durationSec ? formatDuration(alert.durationSec) : '瞬时' }}</dd></div>
           <div><dt>规则编号</dt><dd>
             <button v-if="alert.ruleId" type="button" class="rule-link" @click="emit('open-rule', alert.ruleId)">{{ alert.ruleId }} ↗</button>
             <span v-else class="alert-muted">未关联规则</span>
@@ -181,10 +182,10 @@ const relatedLinks = computed(() => {
           <div v-if="relatedLinks.length" class="wide"><dt>关联业务</dt><dd class="alert-related-links">
             <RouterLink v-for="link in relatedLinks" :key="link.label" :to="link.to">{{ link.label }} ↗</RouterLink>
           </dd></div>
-          <div v-if="alert.confirmUser" class="wide"><dt>确认人 / 时间</dt><dd>{{ alert.confirmUser }} · {{ alert.confirmTime }}</dd></div>
-          <div v-if="alert.acceptedAt"><dt>接单时间</dt><dd>{{ alert.acceptedAt.slice(11, 19) }}</dd></div>
-          <div v-if="alert.arrivedAt"><dt>到场时间</dt><dd>{{ alert.arrivedAt.slice(11, 19) }}</dd></div>
-          <div v-if="alert.acceptTime"><dt>{{ alert.acceptedAt ? '开始处理时间' : '接单时间' }}</dt><dd>{{ alert.acceptTime }}</dd></div>
+          <div v-if="alert.confirmUser" class="wide"><dt>确认人 / 时间</dt><dd>{{ alert.confirmUser }} · {{ formatEventTime(alert.confirmedAt, alert.confirmTime) }}</dd></div>
+          <div v-if="alert.acceptedAt"><dt>接单时间</dt><dd>{{ formatEventTime(alert.acceptedAt) }}</dd></div>
+          <div v-if="alert.arrivedAt"><dt>到场时间</dt><dd>{{ formatEventTime(alert.arrivedAt) }}</dd></div>
+          <div v-if="alert.acceptTime"><dt>{{ alert.acceptedAt ? '开始处理时间' : '接单时间' }}</dt><dd>{{ formatEventTime(startedAt, alert.acceptTime) }}</dd></div>
         </dl>
 
         <AlertEvidence :evidence="alert.evidence" />
@@ -194,11 +195,11 @@ const relatedLinks = computed(() => {
             <a :href="alertPhotoUrl(alert.id, photo.id)" target="_blank" rel="noopener">
               <img :src="alertPhotoUrl(alert.id, photo.id)" :alt="photo.name" width="96" height="72" loading="lazy" />
             </a>
-            <span>{{ photo.name }} · {{ photo.uploadedBy }} · {{ photo.uploadedAt }}</span>
+            <span>{{ photo.name }} · {{ photo.uploadedBy }} · {{ formatEventTime(photo.uploadedAt, photo.uploadedAt) }}</span>
           </div>
         </section>
 
-        <template v-if="alert.linkageAvailable">
+        <template v-if="showLinkage">
           <div v-if="isSimulatorEnabled && !alert.soundLightOnly && !alert.linkageFinished && !alert.linkageFailed && alert.risk === '紧急'"
             v-permission="{ permission: 'safety:module:alert:handle', menu: 'SCS:alarms', action: 'CONFIRM' }" class="linkage-demo-bar">
             <el-icon><WarningFilled /></el-icon>
@@ -220,9 +221,9 @@ const relatedLinks = computed(() => {
             <a :href="alertPhotoUrl(alert.id, photo.id)" target="_blank" rel="noopener">
               <img :src="alertPhotoUrl(alert.id, photo.id)" :alt="photo.name" width="96" height="72" loading="lazy" />
             </a>
-            <span>{{ photo.name }} · {{ photo.uploadedBy }} · {{ photo.uploadedAt }}</span>
+            <span>{{ photo.name }} · {{ photo.uploadedBy }} · {{ formatEventTime(photo.uploadedAt, photo.uploadedAt) }}</span>
           </div>
-          <div class="alert-treatment-record__row"><small>处置人 / 时间</small><b>{{ alert.treatment.handler }} · {{ alert.treatment.submitTime }}</b></div>
+          <div class="alert-treatment-record__row"><small>处置人 / 时间</small><b>{{ alert.treatment.handler }} · {{ formatEventTime(alert.treatment.submittedAt, alert.treatment.submitTime) }}</b></div>
           <div v-if="alert.treatment.note" class="alert-treatment-record__row"><small>备注</small><b>{{ alert.treatment.note }}</b></div>
         </section>
 
@@ -230,7 +231,7 @@ const relatedLinks = computed(() => {
       </div>
 
       <footer class="alert-drawer-footer">
-        <AlertActionBar :alert="alert" :action-pending="actionPending" @confirm="emit('confirm')" @assign="emit('assign')" @transfer="emit('transfer')"
+        <AlertActionBar :alert="alert" :action-pending="actionPending" :simulator-enabled="isSimulatorEnabled" @confirm="emit('confirm')" @assign="emit('assign')" @transfer="emit('transfer')"
           @start="emit('start')" @treat="emit('treat')" @linkage="emit('linkage')" @review="emit('review')" @escalate="emit('escalate')" />
       </footer>
     </template>

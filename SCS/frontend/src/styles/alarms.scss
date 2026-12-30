@@ -212,7 +212,7 @@
 .alert-dialog-heading h2 { margin: 5px 0 4px; font-size: 17px; }
 .alert-dialog-heading p { margin: 0; color: var(--color-text-tertiary); font-size: 12px; }
 .alert-form { display: flex; flex-direction: column; gap: 13px; }
-.alert-form > label { color: var(--color-text-tertiary); font-size: 12px; }
+.alert-form > label, .alert-form-field { color: var(--color-text-tertiary); font-size: 12px; }
 .alert-form .el-select__wrapper, .alert-form .el-textarea__inner { border-radius: 11px; box-shadow: 0 0 0 1px var(--color-border) inset; }
 .alert-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .alert-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 5px; }

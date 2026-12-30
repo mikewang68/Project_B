@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createLatestGuard } from '@/composables/useLatestGuard'
 import { ElMessage, ElMessageBox } from 'element-plus/es'
@@ -151,9 +151,20 @@ function applyChanged(changed: AiEvent): void {
   void loadList()
 }
 
+/** 重新读取列表与当前打开的事件，不改变用户正在看的是哪一条 */
+function syncWithServer(): void {
+  void loadList()
+  if (!selectedId.value) return
+  aiEventApi.getAiEventDetail(selectedId.value)
+    .then((detail) => { if (selectedEvent.value?.id === detail.id) selectedEvent.value = detail })
+    .catch(() => undefined)
+}
+
 function reportError(error: unknown, fallback: string): void {
   const message = error instanceof ApiError ? error.message : fallback
   ElMessage.error(message)
+  // 409：事件已被别人先处理，换成最新状态，避免继续停留在旧状态和旧按钮上
+  if (error instanceof ApiError && error.status === 409) syncWithServer()
   if (error instanceof ApiError && import.meta.env.DEV) {
     console.warn(`[ai] ${error.status} ${error.code} traceId=${error.traceId}`)
   }
@@ -338,12 +349,7 @@ onMounted(() => {
   disposeLive = liveStore.onAlertEvent((event) => {
     if (!event.type.startsWith('ai.')) return
     // 本地刚发起的写操作已乐观更新，这里做一次权威同步即可
-    void loadList()
-    if (selectedId.value) {
-      aiEventApi.getAiEventDetail(selectedId.value)
-        .then((detail) => { if (selectedEvent.value?.id === detail.id) selectedEvent.value = detail })
-        .catch(() => undefined)
-    }
+    syncWithServer()
   })
   disposeReconnect = liveStore.onReconnected(() => loadList())
 })
