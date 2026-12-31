@@ -67,7 +67,11 @@ public class SysClient {
         refreshParams();
         refreshAiRuntime();
     }
-    private void refreshParams(){
+    synchronized Params liveLayout(){
+        if(enabled())refreshParams();
+        return current;
+    }
+    private synchronized void refreshParams(){
         try {
             var v=call("configs/business-params?projectId=PROJECT_B&subsystemCode=WMS",null).path("values");
             current=new Params(positive(v,"wms.steel.spanCount",99),positive(v,"wms.steel.slotsPerSpan",60),

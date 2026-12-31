@@ -145,7 +145,7 @@ const logs=computed(()=>(board.value?.history??[]).map(h=>{
     <el-skeleton v-else-if="!board" :rows="10" animated />
     <el-empty v-else-if="!board.revision && !preview" :description="isLive?'当前仓库尚未配置筒仓或钢材跨库位，请切换至含一期库位的仓库':'当前仓库与货主下没有演示数据，请切换至 LAB-01 和 LAB-A'" />
     <template v-else>
-      <SysPreview v-if="!silo && !preview" :board="board" :active="!!target" @inspect="inspect" />
+      <SysPreview v-if="!silo && !preview" :board="board" :active="!!target" @inspect="inspect" @applied="refresh" />
       <DeviceLab v-if="devices && localDevices && !target" :board="board" :writable="writable" :silo="silo" @close="devices=false" @locate="locateDevice" />
       <HealthPanel v-if="localDevices && !target && !preview" :silo="silo" :writable="writable" @update="health=$event" />
       <HealthPanel v-if="preview" browser :silo="silo" writable @update="health=$event" />

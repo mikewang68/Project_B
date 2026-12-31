@@ -158,6 +158,10 @@ public class SharedPanelController {
                    AND l.warehouse_id = ?
                    AND l.deleted_at IS NULL
                    AND a.deleted_at IS NULL
+                   AND NOT (COALESCE(a.area_kind,'')='STEEL_SPAN' AND l.status='DISABLED'
+                     AND COALESCE(l.remark,'') LIKE '[SYS-LAYOUT-%'
+                     AND NOT EXISTS (SELECT 1 FROM inv_balance ib WHERE ib.location_id=l.id
+                            AND (ib.available_qty<>0 OR ib.allocated_qty<>0 OR ib.frozen_qty<>0)))
                    AND (l.location_kind IN ('SILO', 'STEEL_STORAGE')
                         OR s.location_id IS NOT NULL
                         OR a.area_kind = 'STEEL_SPAN')

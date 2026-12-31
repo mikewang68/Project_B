@@ -64,6 +64,30 @@ public class SysEvents {
         if(quantity!=null)params.put("quantity",quantity);
         db.sql("INSERT INTO wms_sys_event_outbox(event_id,payload) VALUES(?,?)").params(id,e.toString()).update();
     }
+    String layout(SteelLayout.Plan p,long warehouse,com.bproject.iam.context.UserContext actor,String reason){
+        if(!client.enabled()||!TransactionSynchronizationManager.isActualTransactionActive())
+            throw new IllegalStateException("SYS layout audit unavailable");
+        String id="WMS-SPAN-APPLY-"+warehouse+"-"+p.newRevision.substring(0,32);
+        var e=json.createObjectNode();
+        e.put("clientEventId",id).put("taskId",id).put("stepSeq",1)
+          .put("eventTime",OffsetDateTime.now(ZoneOffset.ofHours(8)).truncatedTo(ChronoUnit.MILLIS).toString())
+          .put("projectId","PROJECT_B").put("regionId","SHEN_TIE").put("subsystemCode","WMS")
+          .put("actionType","BIZ_STEP").put("actionCode","STEEL_SPAN_CONFIG_APPLY")
+          .put("objectType","LOCATION_LAYOUT").put("objectId","REBAR-BAY-LAYOUT")
+          .put("actorUserId",actor.userId()).put("username",actor.username())
+          .put("roleCode",actor.roles().stream().sorted().findFirst().orElse(actor.adminLevel()))
+          .put("sourceKind","BIZ_BACKEND").put("statusCode","SUCCESS")
+          .put("outcomeSummary","钢材布局 "+p.fromSpanCount+" 跨 "+p.fromStorageCount+" 位 → "+p.spanCount+" 跨 × "+p.slotsPerSpan+" 位");
+        var params=e.putObject("params").put("warehouseId",warehouse).put("reason",reason)
+          .put("fromSpanCount",p.fromSpanCount).put("fromStorageCount",p.fromStorageCount)
+          .put("toSpanCount",p.spanCount).put("toSlotsPerSpan",p.slotsPerSpan)
+          .put("createdCount",p.createdLocations.size()).put("disabledCount",p.disabledLocations.size())
+          .put("reactivatedCount",p.reactivatedLocations.size()).put("revision",p.newRevision);
+        if(p.fromSpanCount>0 && p.fromStorageCount%p.fromSpanCount==0)
+            params.put("fromSlotsPerSpan",p.fromStorageCount/p.fromSpanCount);
+        db.sql("INSERT INTO wms_sys_event_outbox(event_id,payload) VALUES(?,?)").params(id,e.toString()).update();
+        return id;
+    }
     // Compare-and-set lease works across replicas. A crashed worker releases its lease by timeout.
     void drain(){
         try{

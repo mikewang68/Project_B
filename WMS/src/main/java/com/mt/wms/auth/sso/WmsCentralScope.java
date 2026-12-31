@@ -77,7 +77,17 @@ public final class WmsCentralScope {
   private static boolean allowed(UserContext c,String menu,String op) {
     return c.hasAction(menu,op)&&(!c.readOnly()||READONLY.contains(op));
   }
+  public static boolean layoutAdmin(UserContext c) {
+    if(c==null || c.readOnly() || !allowed(c,"WMS:inventory","VIEW")
+        || !(allowed(c,"WMS:master-data","EDIT") || allowed(c,"WMS:master-data","ADD")))return false;
+    if(c.global())return "L1_SUPER".equals(c.adminLevel());
+    return Set.of("L1_SUPER","L2_PROJECT","L3_SUBSYSTEM").contains(c.adminLevel())
+        && c.scopeMode()==ScopeSql.Mode.SCOPED && c.activeScope().size()==1
+        && c.activeScope().get(0).equals(new ScopeTriple("PROJECT_B","SHEN_TIE","WMS"));
+  }
   public static boolean route(UserContext c,String method,String path) {
+    if(path.equals("/api/v1/panels/sys-params/apply-plan"))return method.equals("GET")&&layoutAdmin(c);
+    if(path.equals("/api/v1/panels/sys-params/apply"))return method.equals("POST")&&layoutAdmin(c);
     if(path.matches("/api/v1/shared-dispatch/(plans|work-orders)(/[-_a-zA-Z0-9]{1,128})?"))
       return Set.of("GET","HEAD").contains(method)&&allowed(c,"WMS:stockin","VIEW");
     if(Set.of("GET","HEAD").contains(method)&&Set.of("/api/v1/auth/me","/api/v1/auth/tenant").contains(path)
