@@ -157,6 +157,9 @@ function isBoxFullyInside(
   return box.l >= bounds.left && box.r <= bounds.right && box.t >= bounds.top && box.b <= bounds.bottom
 }
 
+/** 防碰撞距离胶囊相对连线中点的最大允许避让半径（px），防止拥挤场景把距离胶囊推飞到屏幕顶端或他组设备上。 */
+export const PAIR_MAX_OFFSET_PX = 42
+
 function buildCandidates(kind: LayoutItemKind): Array<[number, number]> {
   const list: Array<[number, number]> = [[0, 0]]
   if (kind === 'equip') {
@@ -165,10 +168,22 @@ function buildCandidates(kind: LayoutItemKind): Array<[number, number]> {
       [0, 26], [48, 18], [-48, 18],
     )
   } else if (kind === 'pair') {
+    // 仅在连线中点附近 <= PAIR_MAX_OFFSET_PX 小范围内由近及远避让，绝不用 [48, 72, 98] 外圈把距离胶囊推飞
     list.push(
-      [0, -24], [-34, -20], [34, -20], [0, -42], [-56, 0], [56, 0],
-      [0, 26], [-44, 22], [44, 22],
+      [0, -18], [0, 18],
+      [-20, -14], [20, -14], [-20, 14], [20, 14],
+      [-28, 0], [28, 0],
+      [0, -28], [0, 28],
+      [-28, -22], [28, -22], [-28, 22], [28, 22],
+      [-34, -22], [34, -22], [-34, 22], [34, 22],
+      [-38, -12], [38, -12], [-38, 12], [38, 12],
+      [0, -38], [0, 38],
+      [-40, 0], [40, 0],
+      [-28, -28], [28, -28], [-28, 28], [28, 28],
+      [0, -42], [0, 42],
+      [-42, 0], [42, 0],
     )
+    return list
   } else if (kind === 'fence') {
     list.push(
       [0, 22], [-56, 18], [56, 18], [0, 40],
@@ -268,7 +283,9 @@ export function layout3DAnnotations(
       }
       const area = totalOverlapArea(box, occupied)
       const dist = Math.hypot(cx - item.anchorX, cy - item.anchorY)
-      const score = area * 12 + dist
+      const score = item.kind === 'pair'
+        ? area * 4 + dist * 16
+        : area * 12 + dist
       if (score < bestScore) {
         bestScore = score
         chosenX = cx

@@ -151,8 +151,10 @@
 }
 
 .map3d-person-pin:hover,
+.map3d-person-pin.is-hovered,
+.map3d-person-pin:focus-visible,
 .map3d-person-pin.is-selected {
-  z-index: 18;
+  z-index: 22;
   transform: translate(-50%, -50%) scale(1.1);
 }
 
@@ -172,6 +174,12 @@
   white-space: nowrap;
   box-shadow: 0 2px 6px rgb(15 23 42 / 12%);
   pointer-events: none;
+}
+
+.map3d-pin-name.is-hover-overlay {
+  background: rgb(255 255 255 / 98%);
+  border-color: rgb(37 99 235 / 45%);
+  box-shadow: 0 4px 12px rgb(15 23 42 / 20%);
 }
 
 /* 设备悬浮立式徽标 */
@@ -397,6 +405,12 @@
   background: rgb(10 25 46 / 90%);
   border-color: rgb(92 174 255 / 40%);
   color: #e6f2ff;
+}
+
+.map3d-layer[data-theme="dark"] .map3d-pin-name.is-hover-overlay {
+  background: rgb(10 25 46 / 98%);
+  border-color: rgb(96 165 250 / 72%);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 48%);
 }
 
 .map3d-layer[data-theme="dark"] .map3d-equip-pin__badge {

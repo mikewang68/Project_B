@@ -199,7 +199,8 @@ const elevationPairs = computed<ElevationPair[]>(() => {
   <span
     v-for="ev in elevationPairs"
     :key="`elev-badge-${ev.id}`"
-    class="collision-elev-badge"
+    class="collision-elev-badge notranslate"
+    translate="no"
     :data-elev-state="ev.state"
     :style="{ left: `${ev.hookPctX}%`, top: `${ev.hookPctY}%` }"
   >{{ ev.badge }}</span>
@@ -208,7 +209,8 @@ const elevationPairs = computed<ElevationPair[]>(() => {
     v-for="item in renderedPairs"
     :key="`pill-${item.pair.id}`"
     type="button"
-    class="collision-distance-pill"
+    class="collision-distance-pill notranslate"
+    translate="no"
     :data-state="item.pair.state"
     :data-emphasis="item.emphasis"
     :style="{ left: `${item.midX}%`, top: `${item.midY}%` }"
@@ -216,6 +218,6 @@ const elevationPairs = computed<ElevationPair[]>(() => {
     @click.stop="emit('selectPair', item.pair)"
   >
     <i aria-hidden="true"></i>
-    <span>{{ item.label }}</span>
+    <span translate="no">{{ item.label }}</span>
   </button>
 </template>

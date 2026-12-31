@@ -89,4 +89,36 @@ describe('MapCollisionLayer', () => {
     await wrapper.get('.collision-distance-pill').trigger('click')
     expect(wrapper.emitted('selectPair')).toEqual([[dangerPair]])
   })
+
+  it('marks distance pills and elevation badges translate="no" with a single m unit', () => {
+    const elevPair: MapCollisionPair = {
+      id: 'VEH-08:CRANE-01',
+      fromId: 'VEH-08',
+      toId: 'CRANE-01',
+      distance: 12.6,
+      risk: '高空错层',
+      state: 'mitigated',
+      radarDown: false,
+      hookHeight: 9.2,
+      vehicleHeight: 3.6,
+      verticalClearance: 5.6,
+      mitigationCode: 'HEIGHT_CLEAR',
+      mitigationLabel: '高空错层',
+      live: true,
+    }
+    const wrapper = mount(MapCollisionLayer, {
+      props: { pairs: [elevPair], equipment, zoom: 1, is25d: true },
+    })
+    const pill = wrapper.get('.collision-distance-pill')
+    expect(pill.attributes('translate')).toBe('no')
+    expect(pill.classes()).toContain('notranslate')
+    expect(pill.text()).toContain('12.6m')
+    expect(pill.text()).not.toContain('米')
+    expect(pill.text().match(/12\.6m/g)).toHaveLength(1)
+
+    const elevBadge = wrapper.get('.collision-elev-badge')
+    expect(elevBadge.attributes('translate')).toBe('no')
+    expect(elevBadge.classes()).toContain('notranslate')
+    expect(elevBadge.text()).not.toContain('米')
+  })
 })

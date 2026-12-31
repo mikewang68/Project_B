@@ -312,7 +312,7 @@ function updateProjections() {
   const regularFenceDraft = new Map<string, { fence: FenceRecord; x: number; y: number }>()
   const siteLabelDraft = new Map<string, { key: string; text: string; level: string; x: number; y: number }>()
 
-  // 1. 人员悬浮立式头像（远视距仅显头像，告警/选中/悬停或拉近镜头后展示姓名牌）
+  // 1. 人员悬浮立式头像（远视距仅显头像，告警/选中或拉近镜头后入排姓名牌；鼠标悬停仅以高 z-index 浮层显名，绝不改变占位盒或触发全局重排）
   if (props.showPeople) {
     for (const person of props.people) {
       const [wx, wz] = pctToWorld(person.x, person.y)
@@ -323,7 +323,6 @@ function updateProjections() {
         personId: person.id,
         state: person.state,
         selectedPersonId: props.selectedPersonId,
-        hoveredPersonId: hoveredPersonId.value,
         camDist,
       })
       const id = `person:${person.id}`
@@ -1037,7 +1036,6 @@ watch(
     () => props.selectedFenceId,
     () => props.highlightedEquipmentIds,
     () => props.showOverlay,
-    hoveredPersonId,
   ],
   () => { needsProjection = true },
 )
@@ -1056,8 +1054,8 @@ watch(
       当前环境不支持 WebGL 硬件渲染，请切换回 2D 平面视图。
     </div>
 
-    <!-- 悬浮立式标签、人员、设备、碰撞距离胶囊与详情弹窗（正对镜头不压扁） -->
-    <div v-else class="map3d-overlay">
+    <!-- 悬浮立式标签、人员、设备、碰撞距离胶囊与详情弹窗（正对镜头不压扁；禁止浏览器/插件翻译工程单位与编号） -->
+    <div v-else class="map3d-overlay notranslate" translate="no">
       <svg
         v-if="projectedLeaders.length"
         class="map3d-leaders"
@@ -1073,16 +1071,18 @@ watch(
       <span
         v-for="item in projectedLabels"
         :key="item.key"
-        class="map3d-site-label"
+        class="map3d-site-label notranslate"
         :class="`map3d-site-label--${item.level}`"
+        translate="no"
         :style="{ left: `${item.x}px`, top: `${item.y}px` }"
       >{{ item.text }}</span>
 
       <span
         v-for="item in projectedFences"
         :key="`fl-${item.fence.id}`"
-        class="map3d-fence-label"
+        class="map3d-fence-label notranslate"
         :class="{ 'is-selected': item.selected, 'is-dynamic-active': item.dynamicActive }"
+        translate="no"
         :style="{ left: `${item.x}px`, top: `${item.y}px` }"
       >{{ fenceMapLabel(item.fence) }}<small v-if="item.dynamicActive"> · 运行中 · 禁入</small></span>
 
@@ -1090,21 +1090,27 @@ watch(
         v-for="item in projectedPairs"
         :key="`pair-${item.pair.id}`"
         type="button"
-        class="collision-distance-pill map3d-pair-pill"
+        class="collision-distance-pill map3d-pair-pill notranslate"
+        translate="no"
         :data-state="item.pair.state"
         :style="{ left: `${item.x}px`, top: `${item.y}px` }"
         @click.stop="emit('selectPair', item.pair)"
       >
         <i></i>
-        <span>{{ item.label }}</span>
+        <span translate="no">{{ item.label }}</span>
       </button>
 
       <button
         v-for="item in projectedPeople"
         :key="`p-${item.person.id}`"
         type="button"
-        class="personnel-marker map3d-person-pin"
-        :class="{ 'is-selected': item.selected, 'has-name': item.showName }"
+        class="personnel-marker map3d-person-pin notranslate"
+        :class="{
+          'is-selected': item.selected,
+          'is-hovered': hoveredPersonId === item.person.id,
+          'has-name': item.showName || hoveredPersonId === item.person.id,
+        }"
+        translate="no"
         :data-state="item.person.state"
         :data-low-battery="item.person.battery < 20"
         :style="{ left: `${item.x}px`, top: `${item.y}px` }"
@@ -1117,22 +1123,28 @@ watch(
       >
         <span class="personnel-marker__core"><el-icon><UserFilled /></el-icon></span>
         <i></i>
-        <em v-if="item.showName" class="map3d-pin-name">{{ item.person.name }}</em>
+        <em
+          v-if="item.showName || hoveredPersonId === item.person.id"
+          class="map3d-pin-name notranslate"
+          :class="{ 'is-hover-overlay': !item.showName && hoveredPersonId === item.person.id }"
+          translate="no"
+        >{{ item.person.name }}</em>
       </button>
 
       <button
         v-for="item in projectedEquipment"
         :key="`eq-${item.equipment.id}`"
         type="button"
-        class="map3d-equip-pin"
+        class="map3d-equip-pin notranslate"
         :class="{ 'is-selected': item.selected, 'is-highlighted': item.highlighted }"
+        translate="no"
         :data-state="item.equipment.state"
         :data-type="item.equipment.type"
         :style="{ left: `${item.x}px`, top: `${item.y}px` }"
         :aria-label="item.equipment.name"
         @click.stop="emit('selectEquipment', item.equipment)"
       >
-        <span class="map3d-equip-pin__badge">
+        <span class="map3d-equip-pin__badge notranslate" translate="no">
           <i></i>
           <b>{{ item.equipment.id }}</b>
           <small v-if="item.heightBadge">{{ item.heightBadge }}</small>

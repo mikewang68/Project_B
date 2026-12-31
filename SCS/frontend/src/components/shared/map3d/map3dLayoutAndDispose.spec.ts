@@ -5,6 +5,7 @@ import type { FenceRecord } from '@/types/fence'
 import {
   estimateTextWidth,
   layout3DAnnotations,
+  PAIR_MAX_OFFSET_PX,
   shouldShowPersonName,
 } from './labelLayout3d'
 import type { BusinessLabelInput, StaticLabelInput } from './labelLayout3d'
@@ -97,6 +98,34 @@ describe('2.5D screen-space annotation layout', () => {
     expect(shouldShowPersonName({ personId: 'P-1', state: 'normal', hoveredPersonId: 'P-1', camDist: 62 })).toBe(true)
     expect(shouldShowPersonName({ personId: 'P-1', state: 'normal', camDist: 38 })).toBe(true)
     expect(estimateTextWidth('钢筋仓库', 12)).toBeGreaterThan(estimateTextWidth('VEH-08', 11.5))
+  })
+
+  it('keeps pair distance capsules tightly anchored within PAIR_MAX_OFFSET_PX even under heavy crowding', () => {
+    const business: BusinessLabelInput[] = [
+      // Dense ring of higher-priority people & equipment right around the pair midpoint (480, 270)
+      { id: 'person:P-1', kind: 'person', anchorX: 480, anchorY: 270, halfW: 20, halfH: 20, priority: 90, tone: 'normal' },
+      { id: 'person:P-2', kind: 'person', anchorX: 460, anchorY: 252, halfW: 20, halfH: 20, priority: 89, tone: 'normal' },
+      { id: 'person:P-3', kind: 'person', anchorX: 500, anchorY: 252, halfW: 20, halfH: 20, priority: 88, tone: 'normal' },
+      { id: 'person:P-4', kind: 'person', anchorX: 460, anchorY: 288, halfW: 20, halfH: 20, priority: 87, tone: 'normal' },
+      { id: 'person:P-5', kind: 'person', anchorX: 500, anchorY: 288, halfW: 20, halfH: 20, priority: 86, tone: 'normal' },
+      { id: 'equip:CRANE-01', kind: 'equip', anchorX: 445, anchorY: 270, halfW: 48, halfH: 14, priority: 80, tone: 'warning' },
+      { id: 'equip:VEH-07', kind: 'equip', anchorX: 515, anchorY: 270, halfW: 48, halfH: 14, priority: 79, tone: 'warning' },
+      { id: 'equip:TIP-02', kind: 'equip', anchorX: 480, anchorY: 236, halfW: 48, halfH: 14, priority: 78, tone: 'normal' },
+      { id: 'equip:VEH-08', kind: 'equip', anchorX: 480, anchorY: 304, halfW: 48, halfH: 14, priority: 77, tone: 'normal' },
+      { id: 'pair:CRANE-01:VEH-07', kind: 'pair', anchorX: 480, anchorY: 270, halfW: 36, halfH: 13, priority: 71, tone: 'normal' },
+      { id: 'pair:VEH-07:TIP-02', kind: 'pair', anchorX: 492, anchorY: 274, halfW: 36, halfH: 13, priority: 71, tone: 'warning' },
+    ]
+
+    const result = layout3DAnnotations(business, [], { width: 960, height: 540 })
+    const p1 = result.business.get('pair:CRANE-01:VEH-07')!
+    const p2 = result.business.get('pair:VEH-07:TIP-02')!
+    expect(p1).toBeDefined()
+    expect(p2).toBeDefined()
+    expect(p1.offsetDist).toBeLessThanOrEqual(PAIR_MAX_OFFSET_PX + 0.01)
+    expect(p2.offsetDist).toBeLessThanOrEqual(PAIR_MAX_OFFSET_PX + 0.01)
+    // Must stay close to its connecting-line midpoint instead of flying to viewport edges
+    expect(Math.hypot(p1.x - 480, p1.y - 270)).toBeLessThanOrEqual(PAIR_MAX_OFFSET_PX + 0.1)
+    expect(Math.hypot(p2.x - 492, p2.y - 274)).toBeLessThanOrEqual(PAIR_MAX_OFFSET_PX + 0.1)
   })
 })
 
