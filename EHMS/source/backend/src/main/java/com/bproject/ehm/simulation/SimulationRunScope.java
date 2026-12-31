@@ -16,11 +16,19 @@ public final class SimulationRunScope {
         return RUN.get();
     }
     public static AutoCloseable bindDemo(){
+        return bind(REGION);
+    }
+    static AutoCloseable bindFleet(String region){
+        if(!java.util.Set.of("SHEN_TIE","WUHAN_TIE","XIZANG_TIE").contains(region))
+            throw new IllegalArgumentException("Unknown fleet simulation region");
+        return bind(region);
+    }
+    private static AutoCloseable bind(String region){
         if(EhmCentralScope.current()!=null||RequestContextHolder.getRequestAttributes()!=null)
             throw new IllegalStateException("DEMO_WORKER_CANNOT_INHERIT_REQUEST_CONTEXT");
         if(!PROJECT.equals(ProjectContext.require("UNASSIGNED")))
             throw new IllegalStateException("DEMO_WORKER_PROJECT_MISMATCH");
-        var previous=RUN.get();RUN.set(new ScopeTriple(PROJECT,REGION,"EHMS"));
+        var previous=RUN.get();RUN.set(new ScopeTriple(PROJECT,region,"EHMS"));
         return ()->{if(previous==null)RUN.remove();else RUN.set(previous);};
     }
 }

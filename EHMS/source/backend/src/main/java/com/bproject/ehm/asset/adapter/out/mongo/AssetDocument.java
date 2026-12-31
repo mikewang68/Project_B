@@ -19,11 +19,12 @@ public class AssetDocument {
     private final boolean archived;
     private final Instant createdAt;
     private final Instant updatedAt;
+    private final String animationKey;
     @Version
     private final Long version;
 
     public AssetDocument(String code, String name, String type, String area, String maintenanceDate,
-                         String owner, boolean archived, Instant createdAt, Instant updatedAt, Long version) {
+                         String owner, boolean archived, Instant createdAt, Instant updatedAt, Long version, String animationKey) {
         this.code = code;
         this.name = name;
         this.type = type;
@@ -34,14 +35,15 @@ public class AssetDocument {
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
         this.version = version;
+        this.animationKey = animationKey;
     }
 
     static AssetDocument fromDomain(Asset asset) {
         return new AssetDocument(asset.code(), asset.name(), asset.type(), asset.area(), asset.maintenanceDate(),
-                asset.owner(), asset.archived(), asset.createdAt(), asset.updatedAt(), asset.version());
+                asset.owner(), asset.archived(), asset.createdAt(), asset.updatedAt(), asset.version(), asset.animationKey());
     }
 
     Asset toDomain() {
-        return new Asset(code, name, type, area, maintenanceDate, owner, archived, createdAt, updatedAt, version);
+        return new Asset(code, name, type, area, maintenanceDate, owner, archived, createdAt, updatedAt, version, animationKey);
     }
 }

@@ -60,7 +60,7 @@ public class DeviceApplicationService implements AssetQueryFacade {
         try {
             Instant now = clock.instant();
             Asset asset = Asset.create(command.code(), command.name(), command.type(), command.area(),
-                    command.maintenanceDate(), command.owner(), now);
+                    command.maintenanceDate(), command.owner(), now).withAnimation(command.animationKey());
             if (assets.existsByCode(asset.code())) {
                 throw new DomainConflictException("设备编码已存在：" + asset.code());
             }
@@ -80,7 +80,7 @@ public class DeviceApplicationService implements AssetQueryFacade {
             Instant now = clock.instant();
             Asset current = findAsset(code);
             Asset saved = assets.save(current.update(command.name(), command.type(), command.area(),
-                    command.maintenanceDate(), command.owner(), now));
+                    command.maintenanceDate(), command.owner(), now).withAnimation(command.animationKey()));
             DeviceSnapshot currentSnapshot = monitoring.findSnapshot(saved.code())
                     .orElseGet(() -> DeviceSnapshot.initial(saved.code(), null, null, null, null,
                             null, null, null, null, null, null, null, now));

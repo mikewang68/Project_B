@@ -1,0 +1,17 @@
+{
+  "id": "example-yard",
+  "projectId": "PROJECT_B",
+  "name": "示例站场（非实际布局）",
+  "bounds": [0, 0, 200, 140],
+  "views": [["全场", [0, 0, 200, 140]]],
+  "roads": [[[8, 10], [188, 10]]],
+  "green": [],
+  "zones": [["示例设备区", [16, 48, 176, 115], "steel"]],
+  "tracks": [[10, 190, 24, 31]],
+  "bayBoundsX": [],
+  "bayBoundsY": [0, 0],
+  "anchors": [],
+  "labels": [],
+  "cadPaths": {"outline": [], "road": [], "rail": [], "equipment": []},
+  "cadLabels": []
+}

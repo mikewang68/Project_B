@@ -178,6 +178,13 @@ class OpenGaussMeasurementPointRepository extends OpenGaussAdapterSupport implem
         return store.findAll(TYPE, MeasurementPoint.class).stream()
                 .filter(value -> !value.archived() && selected.contains(value.code())).toList();
     }
+    @Override
+    public List<MeasurementPoint> findEnabledForMetric(Set<String> assets, String metric) {
+        if (assets.isEmpty()) return List.of();
+        return store.findAll(TYPE, MeasurementPoint.class).stream()
+                .filter(p -> p.enabled() && !p.archived() && metric.equals(p.metric()) && assets.contains(p.assetCode()))
+                .toList();
+    }
     public List<String> findActiveCodesByAssetCode(String assetCode) {
         return active(assetCode).stream().map(MeasurementPoint::code).toList();
     }
@@ -212,6 +219,12 @@ class OpenGaussAlarmRepository extends OpenGaussAdapterSupport implements AlarmR
                 .sorted(Comparator.comparing(Alarm::occurredAt, newestFirst())).toList(), query);
     }
     public Optional<Alarm> findByAlarmNo(String alarmNo) { return store.find(TYPE, alarmNo, Alarm.class); }
+    @Override
+    public List<Alarm> findForDevices(Set<String> codes) {
+        if (codes.isEmpty()) return List.of();
+        return store.findAll(TYPE, Alarm.class).stream()
+                .filter(value -> codes.contains(value.deviceCode())).toList();
+    }
     public List<Alarm> findOpenByDeviceCode(String deviceCode, int limit) {
         return store.findAll(TYPE, Alarm.class).stream()
                 .filter(value -> deviceCode.equals(value.deviceCode()) && isOpen(value))

@@ -7,9 +7,23 @@ import com.bproject.ehm.shared.page.PageResult;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 public interface MeasurementPointRepository {
     PageResult<MeasurementPoint> catalog(PageQuery page);
+
+    default List<MeasurementPoint> findEnabledForMetric(Set<String> assets, String metric) {
+        if (assets.isEmpty()) return List.of();
+        var results = new java.util.ArrayList<MeasurementPoint>();
+        int index = 0;
+        PageResult<MeasurementPoint> batch;
+        do {
+            batch = catalog(new PageQuery(index++, 200));
+            batch.content().stream().filter(p -> p.enabled() && !p.archived() && metric.equals(p.metric())
+                    && assets.contains(p.assetCode())).forEach(results::add);
+        } while (index < batch.totalPages());
+        return List.copyOf(results);
+    }
 
     PageResult<MeasurementPoint> findActiveByAssetCode(String assetCode, PageQuery page, String keyword);
 

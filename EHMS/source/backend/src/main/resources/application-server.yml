@@ -32,6 +32,11 @@ spring:
 ehm:
   sample-data:
     enabled: ${EHM_SAMPLE_DATA_ENABLED:false}
+  fleet-simulation:
+    enabled: ${EHM_FLEET_SIMULATION_ACTIVE:false}
+  cockpit:
+    site-plan-file: ${EHM_COCKPIT_SITE_PLAN_FILE:}
+    site-bindings-file: ${EHM_COCKPIT_SITE_BINDINGS_FILE:}
   auth:
     mode: ${EHM_AUTH_MODE:local}
     bootstrap-file: ${EHM_AUTH_BOOTSTRAP_FILE:}

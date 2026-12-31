@@ -36,6 +36,10 @@ public class TelemetryController {
             throw new com.bproject.ehm.shared.error.ValidationException("请选择有效起止时间，单次历史查询不超过90天");
         if(limit<1||limit>2000)throw new com.bproject.ehm.shared.error.ValidationException("历史查询条数须为1至2000");
         if(pointCode.startsWith("MQ-SIM-")){
+            if(telemetry instanceof com.bproject.ehm.simulation.FleetSyntheticTelemetry simulator){
+                var samples=simulator.syntheticHistory(pointCode,start,end,limit);
+                if(!samples.isEmpty())return samples;
+            }
             if(committed==null)throw new IllegalStateException("PUBLIC_COMMITTED_TELEMETRY_STORE_UNAVAILABLE");
             return committed.recent("committed-observation","pointCode",pointCode,"sourceTimestamp",start,end,limit,com.fasterxml.jackson.databind.JsonNode.class)
                 .stream().map(raw->{var point=raw.path("rawPoint");var value=point.path("value");

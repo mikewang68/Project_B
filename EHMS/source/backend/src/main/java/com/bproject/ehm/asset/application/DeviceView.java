@@ -24,8 +24,15 @@ public record DeviceView(
         Double current,
         Integer rulDays,
         Instant updatedAt,
-        Long version
+        Long version,
+        String animationKey
 ) {
+    public DeviceView(String code,String name,String type,String area,String condition,Integer health,String risk,
+                      String riskClass,Double quality,String ready,String alarm,String maintenanceDate,String owner,
+                      Double temperature,Double vibration,Double current,Integer rulDays,Instant updatedAt,Long version) {
+        this(code,name,type,area,condition,health,risk,riskClass,quality,ready,alarm,maintenanceDate,owner,temperature,
+                vibration,current,rulDays,updatedAt,version,null);
+    }
     static DeviceView compose(Asset asset, DeviceSnapshot snapshot) {
         return new DeviceView(asset.code(), asset.name(), asset.type(), asset.area(),
                 snapshot == null ? "待接入" : snapshot.condition(),
@@ -40,6 +47,6 @@ public record DeviceView(
                 snapshot == null ? null : snapshot.vibration(),
                 snapshot == null ? null : snapshot.current(),
                 snapshot == null ? null : snapshot.rulDays(),
-                snapshot == null ? asset.updatedAt() : snapshot.updatedAt(), asset.version());
+                snapshot == null ? asset.updatedAt() : snapshot.updatedAt(), asset.version(), asset.animationKey());
     }
 }

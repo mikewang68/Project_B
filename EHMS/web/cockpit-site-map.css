@@ -1,0 +1,65 @@
+ehm-cockpit-site-map{display:block;margin:0 0 14px}
+.yard-health-map{overflow:hidden;color:#172e45;--yard-border:#dbe5e8}
+.yard-health-map .yard-head,.yard-tools,.yard-meta,.yard-views,.yard-legend,.yard-pager{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.yard-head{justify-content:space-between;padding:15px 17px;background:linear-gradient(112deg,#e4f3ee,#edf5fa);border-bottom:1px solid var(--yard-border)}
+.yard-head h2{margin:0;font-size:21px}
+.yard-read,.yard-legend,.yard-info p,.yard-info small,.yard-pending p,.yard-pending small{color:#486276;font-size:12px}
+.yard-tools,.yard-meta{padding:9px 16px;border-bottom:1px solid var(--yard-border)}
+.yard-tools label{display:inline-flex;gap:6px;align-items:center;color:#355166;font-size:13px}
+.yard-tools .control{height:34px;min-width:84px}
+.yard-tools input{width:min(220px,56vw)}
+.yard-views .button[aria-pressed=true]{background:#e1f0ec;border-color:#96c5b8;color:#145549}
+.yard-meta b{font-size:12px;margin-right:7px}
+.yard-read{margin-left:auto}
+.yard-demo{font-size:11px;color:#734812;background:#fff3db;border-radius:4px;padding:2px 5px}
+.yard-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,25%);gap:11px;padding:12px 16px;align-items:start}
+.yard-frame{min-width:0;border:1px solid #cbdcde;border-radius:8px;overflow:hidden}
+.yard-canvas{width:100%;height:auto;display:block;overflow:hidden}
+.yard-info{border:1px solid #dce6eb;border-radius:8px;min-height:140px;padding:13px;background:#f7fafc}
+.yard-info h3,.yard-pending h3{font-size:15px;margin:0 0 8px}
+.yard-info dl{display:grid;grid-template-columns:minmax(53px,auto) 1fr;gap:5px 8px;margin:9px 0;font-size:12px;overflow-wrap:anywhere}
+.yard-info dd{margin:0;font-weight:600}
+.yard-device+.yard-device{border-top:1px solid var(--yard-border);margin-top:10px;padding-top:10px}
+.yard-device h3{overflow-wrap:anywhere}
+.yard-legend{justify-content:flex-end;border-top:1px solid var(--yard-border);padding:6px 9px}
+.yard-pending{padding:10px 16px 15px;border-top:1px solid var(--yard-border)}
+.yard-pending h3 span{font-size:12px;font-weight:500;color:#4f6876;margin-left:5px}
+.yard-pending ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(208px,1fr));gap:6px;list-style:none;margin:0 0 8px;padding:0}
+.yard-pending li{display:flex;align-items:center;justify-content:space-between;border:1px solid #e0e8ec;border-radius:5px;padding:4px 6px;gap:6px}
+.yard-pending li button{background:none;border:0;color:#185d64;text-align:left;cursor:pointer;font-size:12px;overflow-wrap:anywhere}
+.yard-pending li small{display:block;font-size:10px}
+.yard-pager .button{font-size:12px}
+.yard-empty{padding:16px;color:#52667b}
+.yard-status{background:var(--yard-tint);color:var(--yard-tone);padding:2px 6px;border-radius:5px;font-size:11px;font-weight:700;white-space:nowrap}
+.yard-health-map [data-band=GOOD]{--yard-tone:#216f54;--yard-tint:#e0f4e9}
+.yard-health-map [data-band=WATCH]{--yard-tone:#865805;--yard-tint:#fff2d3}
+.yard-health-map [data-band=RISK]{--yard-tone:#a12635;--yard-tint:#ffeaed}
+.yard-health-map [data-band=UNKNOWN]{--yard-tone:#647185;--yard-tint:#eceff3}
+.yard-boundary{fill:none;stroke:#839a9d;stroke-width:2;stroke-dasharray:7 5}
+.yard-green{fill:#cbdfd1;stroke:#a1bdae}
+.yard-road,.yard-road-center{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.yard-road{stroke:#cbd5d9;stroke-width:12}
+.yard-road-center{stroke:#fff;stroke-width:1.3;stroke-dasharray:8 6}
+.yard-zone-building{fill:#cedde4;stroke:#8ca9b9}
+.yard-zone-planned{fill:#eee6d8;stroke:#b2a079;stroke-dasharray:4 3}
+.yard-zone-silo{fill:#d6e5ea;stroke:#7fa0ab}
+.yard-bay{fill:#dae6ef;stroke:#9bb5c6}
+.yard-rail{fill:none;stroke:#526a7a;stroke-width:1.1}
+.yard-conveyor{fill:none;stroke:#758b8a;stroke-width:1.4;stroke-dasharray:5 4}
+.yard-zone-label,.yard-bay-label{text-anchor:middle;fill:#365567;pointer-events:none}
+.yard-line-label{font-weight:800;fill:#285367}
+.yard-cad-outline,.yard-cad-road,.yard-cad-rail,.yard-cad-equipment{fill:none;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+.yard-cad-outline{stroke:#72928f;stroke-width:.85}
+.yard-cad-road{stroke:#a3b7be;stroke-width:.75}
+.yard-cad-rail{stroke:#526d7d;stroke-width:.8}
+.yard-cad-equipment{stroke:#88a1a8;stroke-width:.65}
+.yard-cad-label{fill:#15384c;font-weight:700;paint-order:stroke;stroke:#edf3f2;stroke-width:1.5;stroke-linejoin:round}
+.yard-reference{cursor:pointer;outline:none}
+.yard-reference rect{fill:#f8fbfb;stroke:#436f7c;stroke-width:1.4;stroke-dasharray:3 2}
+.yard-reference text{fill:#305565}
+.yard-pin{cursor:pointer;outline:none}
+.yard-pin text{fill:#fff;font-weight:700;pointer-events:none}
+.yard-pin-hit{fill:transparent}
+.yard-pin-dot{fill:var(--yard-tone);stroke:#fff;stroke-width:2}
+.yard-pin:hover .yard-pin-dot,.yard-pin:focus-visible .yard-pin-dot,.yard-pin[aria-pressed=true] .yard-pin-dot,.yard-reference:hover rect,.yard-reference:focus-visible rect{stroke:#142e4e;stroke-width:2.5}
+@media(max-width:840px){.yard-split{grid-template-columns:1fr}.yard-info{min-height:0}.yard-read{margin-left:0}}

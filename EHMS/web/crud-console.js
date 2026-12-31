@@ -82,7 +82,8 @@ function deviceForm(item=null){
   return `<div class="form-grid">
     <div class="field"><label>设备编码 <em>*</em></label><input id="assetCode" value="${esc(item?.code||'')}" placeholder="例如 GT-05" ${edit?'disabled':''}/></div>
     <div class="field"><label>设备名称 <em>*</em></label><input id="assetName" value="${esc(item?.name||'')}" placeholder="例如 5#门式起重机"/></div>
-    <div class="field"><label>设备类型</label><input id="assetType" value="${esc(item?.type||'门吊')}"/></div>
+    <div class="field"><label for="assetType">设备类型</label><input id="assetType" list="assetTypeChoices" value="${esc(item?.type||'门吊')}"/><datalist id="assetTypeChoices">${[...new Set([...EQUIPMENT.map(d=>d.type),...(window.EhmFleetGlyphs?.options||[]).map(([,label])=>label)].filter(Boolean))].map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist></div>
+    ${window.EhmFleetGlyphs?`<div class="field"><label for="assetAnimationKey">二维动画 / 图标</label><select id="assetAnimationKey"><option value="auto">按设备类型自动匹配</option>${window.EhmFleetGlyphs.options.map(([key,label])=>`<option value="${key}" ${item?.animationKey===key?'selected':''}>${esc(label)}</option>`).join('')}</select><ehm-fleet-icon-preview></ehm-fleet-icon-preview></div>`:''}
     <div class="field"><label>所属区域</label><input id="assetArea" value="${esc(item?.area||'装卸作业区')}"/></div>
     <div class="field"><label>运行状态</label><select id="assetCondition">${['运行','重载作业','待机','检修','停机','离线','待接入'].map(v=>`<option ${v===(item?.condition||'待接入')?'selected':''}>${v}</option>`).join('')}</select></div>
     <div class="field"><label>接入状态</label><select id="assetReady">${['待接入','可接入','已接入','需新增传感器','仅人工点检'].map(v=>`<option ${v===(item?.ready||'待接入')?'selected':''}>${v}</option>`).join('')}</select></div>
@@ -102,6 +103,7 @@ function assetPayload(code){
     code,
     name:$('#assetName')?.value.trim(),
     type:$('#assetType')?.value.trim(),
+    animationKey:$('#assetAnimationKey')?.value,
     area:$('#assetArea')?.value.trim(),
     condition:$('#assetCondition')?.value,
     health:numberValue('#assetHealth'),
@@ -138,6 +140,7 @@ async function updateAsset(code){
   if(!state.backendConnected){toast('后端未连接，当前仅可查看演示数据。');return false;}
   try{
     const updated=await apiRequest('/devices/'+encodeURIComponent(code),{method:'PUT',body:JSON.stringify(assetPayload(code))});
+    document.dispatchEvent(new Event('ehm-fleet-asset-changed'));
     await loadBackendData();
     state.asset=updated.code;
     toast(`设备 ${updated.code} 已保存，可在详情和操作日志中核对。`);
@@ -157,6 +160,7 @@ async function archiveAsset(item){
   if(!state.backendConnected){toast('后端未连接，不能归档设备。');return false;}
   try{
     await apiRequest('/devices/'+encodeURIComponent(item.code),{method:'DELETE'});
+    document.dispatchEvent(new Event('ehm-fleet-asset-changed'));
     if(state.asset===item.code) state.asset=EQUIPMENT.find(value=>value.code!==item.code)?.code||'';
     await loadBackendData();
     setPage('asset-tree');
@@ -302,6 +306,7 @@ createDeviceFromForm=async function(){
   const code=$('#assetCode')?.value.trim().toUpperCase();
   try{
     const created=await apiRequest('/devices',{method:'POST',body:JSON.stringify(assetPayload(code))});
+    document.dispatchEvent(new Event('ehm-fleet-asset-changed'));
     await loadBackendData();
     state.asset=created.code;
     setPage('asset-detail');

@@ -7,9 +7,22 @@ import com.bproject.ehm.shared.page.PageResult;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 public interface AlarmRepository {
     PageResult<Alarm> findAll(PageQuery page);
+
+    default List<Alarm> findForDevices(Set<String> codes) {
+        if (codes.isEmpty()) return List.of();
+        var results = new java.util.ArrayList<Alarm>();
+        int index = 0;
+        PageResult<Alarm> batch;
+        do {
+            batch = findAll(new PageQuery(index++, 200));
+            batch.content().stream().filter(a -> codes.contains(a.deviceCode())).forEach(results::add);
+        } while (index < batch.totalPages());
+        return List.copyOf(results);
+    }
 
     default PageResult<Alarm> search(PageQuery page,String keyword,String level,String status,String category){
         var values=new java.util.ArrayList<Alarm>();int n=0;PageResult<Alarm> batch;

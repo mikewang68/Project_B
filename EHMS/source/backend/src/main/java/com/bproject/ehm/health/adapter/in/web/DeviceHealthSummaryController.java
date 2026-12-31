@@ -20,7 +20,8 @@ public class DeviceHealthSummaryController {
     public Summary get(@PathVariable String code){
         var device=assets.get(code);var tuple=store.readTuple("asset",device.code());
         var assessment=assessments.findRecentByAssetCode(device.code(),100).stream()
-            .filter(a->a.method()!=null&&!a.method().contains("回放")).findFirst().orElse(null);
+            .filter(a->a.method()!=null&&!a.method().contains("回放")
+                    &&!com.bproject.ehm.simulation.FleetSyntheticData.METHOD.equals(a.method())).findFirst().orElse(null);
         var now=Instant.now();
         String status=assessment==null?"UNKNOWN":assessment.validUntil()==null||!assessment.validUntil().isAfter(now)?"STALE":"AVAILABLE";
         Boolean simulated=device.code().startsWith("MQ-SIM-")||device.code().startsWith("SAMPLE-LIVE-")?Boolean.TRUE:null;

@@ -12,6 +12,9 @@ public final class EhmFeatureRoutes {
                 &&menus.stream().anyMatch(menu->c.hasAction("EHMS:"+menu,action));}
         public boolean nativeAllowed(EhmSsoSessions.Actor actor){
             if(actor.context()==null||!action.equals("VIEW"))return actor.permissions().contains(nativePermission);
+            // PSMS reads share menu actions with the EHMS UI, but must never inherit its ledger view permission.
+            if(nativePermission.startsWith("ehealth:psms:"))
+                return permits(actor.context())&&actor.permissions().contains(nativePermission);
             return menus.stream().anyMatch(menu->actor.context().hasAction("EHMS:"+menu,action)
                 &&actor.permissions().contains(viewPermission(menu,nativePermission)));
         }
@@ -60,6 +63,9 @@ public final class EhmFeatureRoutes {
         }
         if(read&&p.matches("devices(?:/[^/]+)?")&&!p.matches("devices/(export|download|backup)"))
             return rule("fleet,asset-tree,asset-profile","VIEW","ehealth:asset:archive:view");
+        if(p.equals("realtime/fleet")&&read)return rule("realtime","VIEW","ehealth:rt:realtime:view");
+        if(p.matches("dashboard/site-health(?:/layout)?")&&read)return rule("cockpit","VIEW","ehealth:wb:cockpit:view");
+        if(p.matches("realtime/fleet/[^/]+/alarms")&&read)return rule("alarm-center","VIEW","ehealth:alert:center:view");
         if(p.equals("analytics/overview")&&read)return rule(ANALYTICS,"VIEW","ehealth:wb:cockpit:view");
         if(p.equals("data-quality/catalog-board")&&read)return rule("data-quality","VIEW","ehealth:edge:quality:view");
         if(p.equals("data-quality/catalog-preview")&&read)return rule("data-quality","VIEW","ehealth:edge:quality:view");

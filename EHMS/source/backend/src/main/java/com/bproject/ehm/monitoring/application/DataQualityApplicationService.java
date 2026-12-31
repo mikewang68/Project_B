@@ -11,6 +11,7 @@ import com.bproject.ehm.monitoring.ports.TelemetrySeriesPort;
 import com.bproject.ehm.shared.error.ResourceNotFoundException;
 import com.bproject.ehm.shared.page.PageQuery;
 import com.bproject.ehm.shared.page.PageResult;
+import com.bproject.ehm.simulation.FleetSyntheticData;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -28,6 +29,7 @@ public class DataQualityApplicationService {
     private final AssetQueryFacade assets;
     private final TelemetrySeriesPort telemetry;
     private final Clock clock;
+    @Autowired(required=false) private FleetSyntheticData synthetic;
 
     @Autowired
     public DataQualityApplicationService(MeasurementPointQueryFacade points, PointQualityRepository quality,
@@ -60,6 +62,32 @@ public class DataQualityApplicationService {
     public DataQualitySummary summary(String assetCode) {
         String normalizedAsset = requireAsset(assetCode);
         return summarize(normalizedAsset, allPoints(normalizedAsset));
+    }
+
+    // Read-side display only; ingestion, field metrics, health rules and process checks use the
+    // unmodified quality and registry methods above/below.
+    public PageResult<DataQualityPointView> displayList(String assetCode,PageQuery page,String keyword){
+        var physical=list(assetCode,page,keyword);
+        var frame=synthetic==null?null:synthetic.current(Asset.normalizeCode(assetCode),clock.instant()).orElse(null);
+        if(frame==null)return physical;
+        return physical.map(p->{
+            var point=points.getDomain(p.pointCode());
+            var value=frame.values().get(p.pointCode());
+            if(value==null||!FleetSyntheticData.simulatedPoint(point))return p;
+            return new DataQualityPointView(p.pointCode(),p.assetCode(),p.componentCode(),p.name(),p.metric(),p.unit(),
+                    p.sourceProtocol(),p.sourceAddress(),p.sampleIntervalSeconds(),p.lowerLimit(),p.upperLimit(),p.enabled(),
+                    "GOOD","模拟采样",value,frame.observedAt(),frame.observedAt(),clock.instant(),
+                    "当前为模拟样本，不计入实测质量，不启用现场测点",0);
+        });
+    }
+
+    public DataQualitySummary displaySummary(String assetCode){
+        var base=summary(assetCode);
+        var frame=synthetic==null?null:synthetic.current(base.assetCode(),clock.instant()).orElse(null);
+        if(frame==null)return base;
+        return new DataQualitySummary(base.assetCode(),base.totalPoints(),base.enabledPoints(),base.goodPoints(),base.delayedPoints(),
+                base.missingPoints(),base.outOfRangePoints(),base.invalidPoints(),base.disabledPoints(),base.availabilityPercent(),false,
+                "模拟采样 "+frame.values().size()+" 点；实测质量与自动判定未被替换",clock.instant());
     }
 
     public List<DataQualityPointView> allPoints(String assetCode) {

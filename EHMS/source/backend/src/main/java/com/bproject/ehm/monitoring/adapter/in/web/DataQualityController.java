@@ -32,12 +32,12 @@ public class DataQualityController {
                                                   @RequestParam(defaultValue = "0") int page,
                                                   @RequestParam(defaultValue = "50") int size,
                                                   @RequestParam(required = false) String keyword) {
-        return dataQuality.list(assetCode, new PageQuery(page, size), keyword);
+        return dataQuality.displayList(assetCode, new PageQuery(page, size), keyword);
     }
 
     @GetMapping("/summary")
     public DataQualitySummary summary(@RequestParam String assetCode) {
-        return dataQuality.summary(assetCode);
+        return dataQuality.displaySummary(assetCode);
     }
 
     @PostMapping("/points/{pointCode}/sample")

@@ -79,154 +79,6 @@
    document.getElementById('authScopeBack').onclick=()=>{const target=new URL(location.href);target.searchParams.delete('project');location.assign(target.toString());};
    auth.refresh();
    let refreshing=false;
---- a/EHMS/web/index.html
-+++ b/EHMS/web/index.html
-@@ -5,29 +5,30 @@
-   <meta name="viewport" content="width=device-width,initial-scale=1" />
-   <title>B项目 · 设备健康管理系统（EHM）</title>
-   <meta name="description" content="设备档案、运行监测、故障处置与维护管理" />
--  <script src="./mobile-entry.js?v=EHMS-mobile-workbench-20261119-r1"></script>
--  <script src="./preference.js?v=1.0"></script>
--  <link rel="stylesheet" href="./styles.css?v=5.0" />
--  <link rel="stylesheet" href="./closed-loop.css?v=1.0" />
--  <link rel="stylesheet" href="./health-prediction.css?v=1.0" />
--  <link rel="stylesheet" href="./maintenance-program.css?v=1.0" />
--  <link rel="stylesheet" href="./spares-inventory.css?v=1.0" />
--  <link rel="stylesheet" href="./reliability-governance.css?v=1.0" />
--  <link rel="stylesheet" href="./delivery-console.css?v=1.7.4" />
--  <link rel="stylesheet" href="./auth-session.css?v=1.8.0" />
--  <link rel="stylesheet" href="./unified-theme.css?v=2.0" />
--  <link rel="stylesheet" href="./ai-assistant.css?v=EHMS-maintenance-ux-20261117-r2" />
--  <link rel="stylesheet" href="./simulation-console.css?v=1.0.0" />
--  <link rel="stylesheet" href="./industrial-ux.css?v=20261110-business-r1" />
--  <link rel="stylesheet" href="./data-scope-context.css?v=20261110-demo-scope-r1" />
--  <link rel="stylesheet" href="./business-workspace.css?v=point-catalog-1" />
--<link rel="stylesheet" href="./page-read-feedback.css?v=EHMS-page-read-20261111-r1" />
--  <link rel="stylesheet" href="./requirements-workflow.css?v=EHMS-requirements-20261117-r1"/>
--  <link rel="stylesheet" href="./maintenance-workspace.css?v=EHMS-maintenance-ux-20261117-r2"/>
--  <link rel="stylesheet" href="./integrated-workspace.css?v=EHMS-integrated-demo-20261117-r1"/>
--  <link rel="stylesheet" href="./cockpit-ux.css?v=EHMS-cockpit-ux-20261118-r1"/>
--  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-mobile-workbench-20261119-r1"/>
--  <link rel="stylesheet" href="./equipment-map.css?v=catalog-run-1" />
-+  <script src="./mobile-entry.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./preference.js?v=EHMS-public-20261226-r1"></script>
-+  <link rel="stylesheet" href="./styles.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./closed-loop.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./health-prediction.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./maintenance-program.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./spares-inventory.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./reliability-governance.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./delivery-console.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./auth-session.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./unified-theme.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./ai-assistant.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./simulation-console.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./industrial-ux.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./data-scope-context.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./business-workspace.css?v=EHMS-public-20261226-r1" />
-+<link rel="stylesheet" href="./page-read-feedback.css?v=EHMS-public-20261226-r1" />
-+  <link rel="stylesheet" href="./requirements-workflow.css?v=EHMS-public-20261226-r1"/>
-+  <link rel="stylesheet" href="./maintenance-workspace.css?v=EHMS-public-20261226-r1"/>
-+  <link rel="stylesheet" href="./integrated-workspace.css?v=EHMS-public-20261226-r1"/>
-+  <link rel="stylesheet" href="./cockpit-ux.css?v=EHMS-public-20261226-r1"/>
-+  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-public-20261226-r1"/>
-+  <link rel="stylesheet" href="./equipment-map.css?v=EHMS-public-20261226-r1" />
-+<script defer src="./release-marker.js?v=EHMS-public-20261226-r1"></script>
- </head>
- <body>
-   <div class="app-shell" id="appShell" data-layout="side">
-@@ -160,33 +161,33 @@
- 
-   <div class="toast" id="toast" role="status"></div>
- 
--  <script src="./central-scope-policy.js?v=EHMS-local-20261217"></script>
--  <script src="./workspace-policy.js?v=EHMS-stage2-local-20261212"></script>
--  <script src="./auth-session.js?v=EHMS-stage2-local-20261212"></script>
--  <script src="./governance-console.js?v=1.0"></script>
--  <script src="./app.js?v=point-catalog-1"></script>
--  <script src="./project-scope.js?v=1.8.1-project-scope"></script>
--  <script src="./asset-structure.js?v=catalog-operations-1"></script>
--  <script src="./closed-loop.js?v=EHMS-stage2-local-20261212"></script>
--  <script src="./health-prediction.js?v=EHMS-local-20261217"></script>
--  <script src="./maintenance-program.js?v=EHMS-stage2-local-20261212"></script>
--  <script src="./spares-inventory.js?v=20261113-business-workspace-r1"></script>
--  <script src="./reliability-governance.js?v=20261113-business-workspace-r1"></script>
--  <script src="./delivery-console.js?v=1.8.1-project-scope-ehms-r4"></script>
--  <script src="./audit-browser.js?v=1.8.1-project-scope"></script>
--  <script src="./ai-assistant.js?v=EHMS-maintenance-ux-20261117-r2"></script>
--  <script src="./crud-console.js?v=catalog-run-2"></script>
--  <script src="./catalog-simulation.js?v=catalog-operations-1"></script>
--  <script src="./live-visuals.js?v=catalog-run-2"></script>
--  <script src="./audit-events.js?v=1.7.0"></script>
--  <script src="./asset-detail-data.js?v=20261113-business-workspace-r1"></script>
--  <script src="./sample-workbench.js?v=catalog-only-20261219"></script>
--  <script src="./simulation-console.js?v=1.1.0"></script>
--  <script src="./auth-users.js?v=20261113-business-workspace-r1"></script>
--  <script src="./business-review.js?v=20261113-business-workspace-r1"></script>
--  <script src="./central-scope.js?v=point-catalog-1"></script>
--  <script src="./equipment-dossier.js?v=point-catalog-1"></script>
--  <script src="./industrial-ux.js?v=20261113-business-workspace-r1"></script>
-+  <script src="./central-scope-policy.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./workspace-policy.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./auth-session.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./governance-console.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./app.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./project-scope.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./asset-structure.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./closed-loop.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./health-prediction.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./maintenance-program.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./spares-inventory.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./reliability-governance.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./delivery-console.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./audit-browser.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./ai-assistant.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./crud-console.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./catalog-simulation.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./live-visuals.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./audit-events.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./asset-detail-data.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./sample-workbench.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./simulation-console.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./auth-users.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./business-review.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./central-scope.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./equipment-dossier.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./industrial-ux.js?v=EHMS-public-20261226-r1"></script>
-   <script id="prototype-fallback">
-     document.addEventListener('click', function(event){
-       const button = event.target.closest('button');
-@@ -200,18 +201,18 @@
-       }
-     });
-   </script>
--  <script src="./data-scope-context.js?v=20261113-business-workspace-r1"></script>
--  <script src="./live-read.js?v=EHMS-admin-history-20261118-r1"></script>
--  <script src="./cockpit-ux.js?v=EHMS-mobile-workbench-20261119-r1"></script>
--  <script src="./business-workspace.js?v=point-catalog-1"></script>
--  <script src="./requirements-workflow.js?v=catalog-operations-1"></script>
--  <script src="./maintenance-workspace.js?v=EHMS-cockpit-ux-20261118-r1"></script>
--  <script src="./integrated-workspace.js?v=EHMS-integrated-demo-20261117-r1"></script>
--  <script src="./stage2-workflows.js?v=EHMS-stage2-local-20261212"></script>
--  <script src="./device-ai-analysis.js?v=EHMS-local-20261217"></script>
--  <script src="./equipment-schematics.js?v=catalog-2"></script>
--  <script src="./equipment-map.js?v=catalog-run-1"></script>
--  <script src="./catalog-operations.js?v=1"></script>
-+  <script src="./data-scope-context.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./live-read.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./cockpit-ux.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./business-workspace.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./requirements-workflow.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./maintenance-workspace.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./integrated-workspace.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./stage2-workflows.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./device-ai-analysis.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./equipment-schematics.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./equipment-map.js?v=EHMS-public-20261226-r1"></script>
-+  <script src="./catalog-operations.js?v=EHMS-public-20261226-r1"></script>
- </body>
- </html>
- 
 --- a/EHMS/web/mobile.html
 +++ b/EHMS/web/mobile.html
 @@ -6,8 +6,9 @@
@@ -255,7 +107,160 @@
 +  <script src="./mobile-workbench.js?v=EHMS-public-20261226-r1"></script>
  </body>
  </html>
+--- a/EHMS/web/index.html
++++ b/EHMS/web/index.html
+@@ -5,31 +5,32 @@
+   <meta name="viewport" content="width=device-width,initial-scale=1" />
+   <title>B项目 · 设备健康管理系统（EHM）</title>
+   <meta name="description" content="设备档案、运行监测、故障处置与维护管理" />
+-  <script src="./mobile-entry.js?v=EHMS-mobile-workbench-20261119-r1"></script>
+-  <script src="./preference.js?v=1.0"></script>
+-  <link rel="stylesheet" href="./styles.css?v=5.0" />
+-  <link rel="stylesheet" href="./closed-loop.css?v=1.0" />
+-  <link rel="stylesheet" href="./health-prediction.css?v=1.0" />
+-  <link rel="stylesheet" href="./maintenance-program.css?v=1.0" />
+-  <link rel="stylesheet" href="./spares-inventory.css?v=1.0" />
+-  <link rel="stylesheet" href="./reliability-governance.css?v=1.0" />
+-  <link rel="stylesheet" href="./delivery-console.css?v=1.7.4" />
+-  <link rel="stylesheet" href="./auth-session.css?v=1.8.0" />
+-  <link rel="stylesheet" href="./unified-theme.css?v=2.0" />
+-  <link rel="stylesheet" href="./ai-assistant.css?v=EHMS-maintenance-ux-20261117-r2" />
+-  <link rel="stylesheet" href="./simulation-console.css?v=1.0.0" />
+-  <link rel="stylesheet" href="./industrial-ux.css?v=20261110-business-r1" />
+-  <link rel="stylesheet" href="./data-scope-context.css?v=20261110-demo-scope-r1" />
+-  <link rel="stylesheet" href="./business-workspace.css?v=point-catalog-1" />
+-<link rel="stylesheet" href="./page-read-feedback.css?v=EHMS-page-read-20261111-r1" />
+-  <link rel="stylesheet" href="./requirements-workflow.css?v=EHMS-requirements-20261117-r1"/>
+-  <link rel="stylesheet" href="./maintenance-workspace.css?v=EHMS-maintenance-ux-20261117-r2"/>
+-  <link rel="stylesheet" href="./integrated-workspace.css?v=EHMS-integrated-demo-20261117-r1"/>
+-  <link rel="stylesheet" href="./cockpit-ux.css?v=EHMS-cockpit-ux-20261118-r1"/>
+-  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-mobile-workbench-20261119-r1"/>
+-  <link rel="stylesheet" href="./equipment-map.css?v=catalog-run-1" />
++  <script src="./mobile-entry.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./preference.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <link rel="stylesheet" href="./styles.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./closed-loop.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./health-prediction.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./maintenance-program.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./spares-inventory.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./reliability-governance.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./delivery-console.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./auth-session.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./unified-theme.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./ai-assistant.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./simulation-console.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./industrial-ux.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./data-scope-context.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./business-workspace.css?v=EHMS-public-20261227-fleet2d-r1" />
++<link rel="stylesheet" href="./page-read-feedback.css?v=EHMS-public-20261227-fleet2d-r1" />
++  <link rel="stylesheet" href="./requirements-workflow.css?v=EHMS-public-20261227-fleet2d-r1"/>
++  <link rel="stylesheet" href="./maintenance-workspace.css?v=EHMS-public-20261227-fleet2d-r1"/>
++  <link rel="stylesheet" href="./integrated-workspace.css?v=EHMS-public-20261227-fleet2d-r1"/>
++  <link rel="stylesheet" href="./cockpit-ux.css?v=EHMS-public-20261227-fleet2d-r1"/>
++  <link rel="stylesheet" href="./mobile-workbench.css?v=EHMS-public-20261227-fleet2d-r1"/>
++  <link rel="stylesheet" href="./equipment-map.css?v=EHMS-public-20261227-fleet2d-r1" />
++<script defer src="./release-marker.js?v=EHMS-public-20261230-cockpit-map-r1"></script>
+   <link rel="stylesheet" href="./fleet-monitor.css?v=fleet2d-1">
+-  <link rel="stylesheet" href="./cockpit-site-map.css?v=site-map-1">
++  <link rel="stylesheet" href="./cockpit-site-map.css?v=site-map-r1">
+ </head>
+ <body>
+   <div class="app-shell" id="appShell" data-layout="side">
+@@ -162,33 +163,33 @@
+ 
+   <div class="toast" id="toast" role="status"></div>
+ 
+-  <script src="./central-scope-policy.js?v=EHMS-local-20261217"></script>
+-  <script src="./workspace-policy.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./auth-session.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./governance-console.js?v=1.0"></script>
+-  <script src="./app.js?v=point-catalog-1"></script>
+-  <script src="./project-scope.js?v=1.8.1-project-scope"></script>
+-  <script src="./asset-structure.js?v=catalog-operations-1"></script>
+-  <script src="./closed-loop.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./health-prediction.js?v=EHMS-local-20261217"></script>
+-  <script src="./maintenance-program.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./spares-inventory.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./reliability-governance.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./delivery-console.js?v=1.8.1-project-scope-ehms-r4"></script>
+-  <script src="./audit-browser.js?v=1.8.1-project-scope"></script>
+-  <script src="./ai-assistant.js?v=EHMS-maintenance-ux-20261117-r2"></script>
++  <script src="./central-scope-policy.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./workspace-policy.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./auth-session.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./governance-console.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./app.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./project-scope.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./asset-structure.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./closed-loop.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./health-prediction.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./maintenance-program.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./spares-inventory.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./reliability-governance.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./delivery-console.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./audit-browser.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./ai-assistant.js?v=EHMS-public-20261227-fleet2d-r1"></script>
+   <script src="./crud-console.js?v=fleet2d-1"></script>
+-  <script src="./catalog-simulation.js?v=catalog-operations-1"></script>
++  <script src="./catalog-simulation.js?v=EHMS-public-20261227-fleet2d-r1"></script>
+   <script src="./live-visuals.js?v=fleet2d-1"></script>
+-  <script src="./audit-events.js?v=1.7.0"></script>
+-  <script src="./asset-detail-data.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./sample-workbench.js?v=catalog-only-20261219"></script>
+-  <script src="./simulation-console.js?v=1.1.0"></script>
+-  <script src="./auth-users.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./business-review.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./central-scope.js?v=point-catalog-1"></script>
+-  <script src="./equipment-dossier.js?v=point-catalog-1"></script>
+-  <script src="./industrial-ux.js?v=20261113-business-workspace-r1"></script>
++  <script src="./audit-events.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./asset-detail-data.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./sample-workbench.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./simulation-console.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./auth-users.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./business-review.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./central-scope.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./equipment-dossier.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./industrial-ux.js?v=EHMS-public-20261227-fleet2d-r1"></script>
+   <script id="prototype-fallback">
+     document.addEventListener('click', function(event){
+       const button = event.target.closest('button');
+@@ -202,21 +203,21 @@
+       }
+     });
+   </script>
+-  <script src="./data-scope-context.js?v=20261113-business-workspace-r1"></script>
+-  <script src="./live-read.js?v=EHMS-admin-history-20261118-r1"></script>
+-  <script src="./cockpit-ux.js?v=site-map-1"></script>
+-  <script src="./business-workspace.js?v=point-catalog-1"></script>
+-  <script src="./requirements-workflow.js?v=catalog-operations-1"></script>
+-  <script src="./maintenance-workspace.js?v=EHMS-cockpit-ux-20261118-r1"></script>
+-  <script src="./integrated-workspace.js?v=EHMS-integrated-demo-20261117-r1"></script>
+-  <script src="./stage2-workflows.js?v=EHMS-stage2-local-20261212"></script>
+-  <script src="./device-ai-analysis.js?v=EHMS-local-20261217"></script>
+-  <script src="./equipment-schematics.js?v=catalog-2"></script>
+-  <script src="./equipment-map.js?v=catalog-run-1"></script>
+-  <script src="./catalog-operations.js?v=1"></script>
++  <script src="./data-scope-context.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./live-read.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./cockpit-ux.js?v=site-map-r1"></script>
++  <script src="./business-workspace.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./requirements-workflow.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./maintenance-workspace.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./integrated-workspace.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./stage2-workflows.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./device-ai-analysis.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./equipment-schematics.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./equipment-map.js?v=EHMS-public-20261227-fleet2d-r1"></script>
++  <script src="./catalog-operations.js?v=EHMS-public-20261227-fleet2d-r1"></script>
+   <script src="./fleet-glyphs.js?v=fleet2d-1"></script>
+   <script src="./fleet-monitor.js?v=fleet2d-1"></script>
+-  <script src="./cockpit-site-map.js?v=site-map-1"></script>
++  <script src="./cockpit-site-map.js?v=site-map-r1"></script>
+ </body>
+ </html>
+ 
 --- /dev/null
 +++ b/EHMS/web/release-marker.js
 @@ -0,0 +1 @@
-+window.EHMS_PUBLIC_RELEASE="EHMS-public-20261226-r1";
++window.EHMS_PUBLIC_RELEASE="EHMS-public-20261230-cockpit-map-r1";

@@ -76,11 +76,12 @@ public class DeviceController {
             Double temperature,
             Double vibration,
             Double current,
-            Integer rulDays
+            Integer rulDays,
+            String animationKey
     ) {
         DeviceCommand toCommand() {
             return new DeviceCommand(code, name, type, area, condition, health, risk, riskClass, quality,
-                    ready, alarm, maintenanceDate, owner, temperature, vibration, current, rulDays);
+                    ready, alarm, maintenanceDate, owner, temperature, vibration, current, rulDays, animationKey);
         }
     }
 }

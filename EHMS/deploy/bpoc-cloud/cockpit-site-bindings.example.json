@@ -1,0 +1,11 @@
+[
+  {
+    "projectId": "PROJECT_B",
+    "regionId": "SHEN_TIE",
+    "assetCode": "EXAMPLE-ASSET",
+    "sceneId": "example-yard",
+    "cadX": 60,
+    "cadY": 78,
+    "evidence": "合成测试坐标，不对应实际设备"
+  }
+]

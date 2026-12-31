@@ -55,4 +55,15 @@ class RestoredFeaturePermissionsTest {
         assertFalse(EhmBusinessPermissions.permits(chat,"POST",route));
         assertFalse(EhmBusinessPermissions.permits(edit,"GET",route));
     }
+    @Test void psmsRecheckDoesNotInheritTheEquipmentInspectionLedgerGrant(){
+        String route="/api/ehm/v1/psms/recheck";
+        var c=context("peer","REGION_A",true,Map.of("EHMS:inspection",Set.of("VIEW")));
+        var exact=new EhmSsoSessions.Actor("peer","operator","USER","S",true,Set.of("PROJECT_B"),
+                Set.of("ehealth:psms:recheck:view"),false,c);
+        var ledger=new EhmSsoSessions.Actor("peer","operator","USER","S",true,Set.of("PROJECT_B"),
+                Set.of("ehealth:maint:check:view"),false,c);
+        assertTrue(EhmBusinessPermissions.permits(exact,"GET",route));
+        assertFalse(EhmBusinessPermissions.permits(ledger,"GET",route));
+        assertFalse(EhmBusinessPermissions.permits(exact,"GET","/api/ehm/v1/inspection-tasks"));
+    }
 }

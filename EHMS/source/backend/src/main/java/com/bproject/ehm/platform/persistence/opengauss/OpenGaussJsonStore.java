@@ -101,6 +101,15 @@ public class OpenGaussJsonStore {
                 (result, rowNum) -> decode(result.getString(1), valueType), project(), type);
     }
 
+    /** Same trusted project/region filter as findAll, retaining the region for safe joins. */
+    public <T> List<Regional<T>> findAllWithRegion(String type, Class<T> valueType) {
+        return jdbc.query("SELECT region_id,payload FROM " + qualifiedTable
+                        + " o WHERE project_id=? AND aggregate_type=?" + scope(),
+                (row, n) -> new Regional<>(row.getString(1), decode(row.getString(2), valueType)), project(), type);
+    }
+
+    public record Regional<T>(String regionId, T value) {}
+
     private volatile Boolean h2Dialect;
     private boolean isH2(){
         if(h2Dialect==null)h2Dialect=jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)

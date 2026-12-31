@@ -74,10 +74,12 @@
   }
   function dashboard(summary,overview){
     const heading=pageHead('综合驾驶舱','查看当前授权范围的运行概况。选择任一指标可下钻到对应业务明细。',button('刷新数据','refreshBackend')+(root.EhmMobileEntry?.qrButton()||''));
-    if(!summary||!overview)return `<div class="page dashboard-page">${heading}<section class="panel"><div class="panel-body">暂无可用汇总，请刷新重试。</div></section></div>`;
+    const siteMap='<ehm-cockpit-site-map></ehm-cockpit-site-map>';
+    if(!summary||!overview)return `<div class="page dashboard-page">${heading}${siteMap}<section class="panel"><div class="panel-body">暂无可用汇总，请刷新重试。</div></section></div>`;
     return `<div class="page dashboard-page cockpit-page">${heading}
       <div class="notice-bar cockpit-scope"><strong>当前授权范围</strong><span>统计时间：${time(summary.updatedAt)}（北京时间）</span></div>
       ${cards(summary)}
+      ${siteMap}
       <div class="grid cockpit-two-col">${panel('登记健康分分布',distributions(overview.healthDistribution,'healthBand'))}
       ${panel('业务作业区分布',distributions(overview.areaDistribution,'area'))}</div>
       ${panel('每日业务事件',daily(overview),'<span class="mini-badge">最新日期在前</span>')}
