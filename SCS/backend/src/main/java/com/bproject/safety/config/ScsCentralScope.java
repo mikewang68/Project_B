@@ -134,6 +134,11 @@ public final class ScsCentralScope {
   public static boolean readOnlyQuery(String method,String path){
     return method.equals("POST")&&(path.equals("/api/v1/ai/models/infer")||path.equals("/api/v1/rules/conflict-check"));
   }
+  /** Strictly read-only AI advisory POST endpoints (no state mutation or control action; CSRF still applies). */
+  public static boolean isReadOnlyAdvisoryPost(String method,String path){
+    return method.equals("POST")&&path!=null
+        &&path.matches("/api/v1/ai-assistant/(?:alerts/[^/]+/advice|ai-events/[^/]+/advice|tasks/[^/]+/summary)");
+  }
   private static boolean action(UserContext c,String operation,String... menus){
     if(c.readOnly()&&!Set.of("VIEW","DOWNLOAD","EXPORT","AUDIT_VERIFY").contains(operation))return false;
     return Arrays.stream(menus).anyMatch(menu->c.hasAction(menu,operation));
@@ -162,6 +167,10 @@ public final class ScsCentralScope {
     if(post&&(p.equals("edge/reconcile/batches")||p.equals("edge/reconcile/simulate")))return action(c,"CONFIRM","SCS:operations");
     if(read&&p.matches("video/(segments|cameras|live-url|recordings|playback-url)"))return action(c,"VIEW","SCS:alarms","SCS:overview","SCS:ai");
     if(read&&p.matches("review/tasks/[^/]+/(timeline|review-pack)"))return action(c,"VIEW","SCS:alarms","SCS:operations");
+    if(read&&p.equals("ai-assistant/status"))return action(c,"VIEW","SCS:alarms","SCS:ai","SCS:operations");
+    if(post&&p.matches("ai-assistant/alerts/[^/]+/advice"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");
+    if(post&&p.matches("ai-assistant/ai-events/[^/]+/advice"))return action(c,"VIEW","SCS:ai");
+    if(post&&p.matches("ai-assistant/tasks/[^/]+/summary"))return action(c,"VIEW","SCS:alarms","SCS:operations");
     if(read&&p.matches("alerts/[^/]+/review-pack"))return action(c,"VIEW","SCS:alarms");
     if(read&&p.matches("alerts/[^/]+/photos/[^/]+"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");
     if(read&&p.matches("alerts(?:/[^/]+)?"))return action(c,"VIEW","SCS:alarms","SCS:mobile-alerts");

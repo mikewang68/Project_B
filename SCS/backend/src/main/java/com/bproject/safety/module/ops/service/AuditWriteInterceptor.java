@@ -86,6 +86,7 @@ public class AuditWriteInterceptor implements HandlerInterceptor {
         String path = request.getRequestURI();
         if (path == null || !path.startsWith("/api/v1/")) return;
         if (ScsCentralScope.readOnlyQuery(method, path)
+                || ScsCentralScope.isReadOnlyAdvisoryPost(method, path)
                 || path.startsWith("/api/v1/ingest/") || path.startsWith("/api/v1/ai-events/ingest")
                 || path.startsWith("/api/v1/auth/") || path.startsWith("/api/v1/ops/audit-logs")
                 || path.equals("/api/v1/edge/reconcile/simulate")) {
@@ -127,7 +128,7 @@ public class AuditWriteInterceptor implements HandlerInterceptor {
         String suffix = p.contains("/") ? p.substring(p.lastIndexOf('/') + 1) : "";
         String upperSuffix = suffix.replace('-', '_').toUpperCase();
         if (Set.of("CONFIRM", "REVIEW", "ASSIGN", "START", "TREATMENT", "LINKAGE", "TAKEOVER", "ESCALATE",
-                "PUBLISH", "ENABLE", "DISABLE", "CLOSE", "SIMULATE").contains(upperSuffix)) {
+                "PUBLISH", "ENABLE", "DISABLE", "CLOSE", "SIMULATE", "ADVICE", "SUMMARY").contains(upperSuffix)) {
             return upperSuffix;
         }
         return switch (method) {
@@ -144,6 +145,7 @@ public class AuditWriteInterceptor implements HandlerInterceptor {
         if (path.startsWith("/api/v1/rules/")) return "RULE";
         if (path.startsWith("/api/v1/collision/")) return "DEVICE";
         if (path.startsWith("/api/v1/ai-events/")) return "AI_EVENT";
+        if (path.startsWith("/api/v1/ai-assistant/")) return "AI_ADVISORY";
         if (path.startsWith("/api/v1/psms/")) return "PSMS_PERMIT";
         if (path.startsWith("/api/v1/personnel/")) return "PERSONNEL";
         if (path.startsWith("/api/v1/ops/") || path.startsWith("/api/v1/edge/")) return "OPS";
@@ -154,6 +156,9 @@ public class AuditWriteInterceptor implements HandlerInterceptor {
     static String extractEntityId(String path, String action) {
         String p = path.startsWith("/api/v1/") ? path.substring(8) : path;
         String[] parts = p.split("/");
+        if (parts.length >= 3 && "ai-assistant".equals(parts[0]) && !parts[2].isBlank()) {
+            return parts[2];
+        }
         if (parts.length >= 2) {
             String candidate = parts[1];
             if (!candidate.isBlank() && !candidate.equals(action.toLowerCase().replace('_', '-'))

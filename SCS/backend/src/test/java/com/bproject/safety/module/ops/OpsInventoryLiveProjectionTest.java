@@ -30,6 +30,8 @@ import com.bproject.safety.module.ops.repository.EdgeNodeRepository;
 import com.bproject.safety.module.ops.repository.InMemoryEdgeNodeRepository;
 import com.bproject.safety.module.ops.service.EdgeOpsService;
 import com.bproject.safety.module.ops.service.OpsInventory;
+import com.bproject.safety.module.platform.AiModelProxyClient;
+import com.bproject.safety.module.platform.SysAiRuntimeClient;
 import com.bproject.safety.module.platform.SysEffectiveConfigClient;
 import com.bproject.safety.module.platform.SysTaskEventReporter;
 import com.bproject.safety.module.psms.PsmsActiveOrderService;
@@ -283,7 +285,7 @@ class OpsInventoryLiveProjectionTest {
 
         List<OpsInventory.OpsInterface> interfaces = inventory.interfaces();
         assertThat(interfaces).extracting(OpsInventory.OpsInterface::id)
-                .containsExactly("IF-DB", "IF-MQTT", "IF-SYS-CFG", "IF-SYS-LOG", "IF-PSMS", "IF-WMS");
+                .containsExactly("IF-DB", "IF-MQTT", "IF-SYS-CFG", "IF-SYS-LOG", "IF-PSMS", "IF-WMS", "IF-AI-PROXY");
 
         Map<String, OpsInventory.OpsInterface> byId = new java.util.LinkedHashMap<>();
         interfaces.forEach(i -> byId.put(i.id(), i));
@@ -297,6 +299,10 @@ class OpsInventoryLiveProjectionTest {
         assertThat(byId.get("IF-PSMS").latencyMs()).isNull();
         assertThat(byId.get("IF-PSMS").successRate()).isNull();
         assertThat(byId.get("IF-WMS").status()).isEqualTo(OpsInventory.IF_DISABLED);
+        assertThat(byId.get("IF-AI-PROXY").status()).isEqualTo(OpsInventory.IF_DISABLED);
+        assertThat(byId.get("IF-AI-PROXY").latencyMs()).isNull();
+        assertThat(byId.get("IF-AI-PROXY").successRate()).isNull();
+        assertThat(byId.get("IF-AI-PROXY").lastCheck()).isNull();
 
         // 验证绝无阻塞式外呼调用
         verify(dbProbe, never()).probe();
@@ -321,7 +327,7 @@ class OpsInventoryLiveProjectionTest {
         assertThat(psmsAfterEnable.status()).isEqualTo(OpsInventory.IF_NORMAL);
         verify(psmsActive, never()).syncAndSnapshot();
 
-        // EdgeOpsService.overview() 统计：apiHealthy=5, apiDisabled=1, apiDegraded=0（不再为 apiHealthy=0）
+        // EdgeOpsService.overview() 统计：apiHealthy=5, apiDisabled=2(WMS + AI-PROXY), apiDegraded=0
         var nodeRepo = mock(EdgeNodeRepository.class);
         when(nodeRepo.findAll()).thenReturn(List.of());
         var queueRepo = mock(com.bproject.safety.module.ops.repository.EdgeEventQueueRepository.class);
@@ -336,7 +342,7 @@ class OpsInventoryLiveProjectionTest {
                 alertSvc, List.of(), FIXED_CLOCK);
         Map<String, Object> ov = opsService.overview();
         assertThat(ov.get("apiHealthy")).isEqualTo(5L);
-        assertThat(ov.get("apiDisabled")).isEqualTo(1L);
+        assertThat(ov.get("apiDisabled")).isEqualTo(2L);
         assertThat(ov.get("apiDegraded")).isEqualTo(0L);
 
         // 本地 Demo 模式（reset()）保持 60 台模拟设备与 6 条模拟链路不被破坏
@@ -352,7 +358,7 @@ class OpsInventoryLiveProjectionTest {
         OpsInventory inventory = new OpsInventory(FIXED_CLOCK, DEVICE_MASTER_DATA);
 
         // 什么都没装配：全部未启用
-        assertThat(inventory.interfaces()).hasSize(6).allSatisfy(i -> {
+        assertThat(inventory.interfaces()).hasSize(7).allSatisfy(i -> {
             assertThat(i.status()).isEqualTo(OpsInventory.IF_DISABLED);
             assertThat(i.lastCheck()).as(i.id()).isNull();
         });
@@ -379,6 +385,12 @@ class OpsInventoryLiveProjectionTest {
         when(wms.status()).thenReturn(new WmsClientStatusView(
                 true, true, null, "PROJECT_B", "SHEN_TIE", "SITE-ZSB-01",
                 null, "scs", "svc-scs", "wms", "wms:scs:read", 120, 2000, 65536, 3000, 5000, 1000, 60, true, 0));
+        SysAiRuntimeClient aiRuntime = mock(SysAiRuntimeClient.class);
+        when(aiRuntime.isConfigured()).thenReturn(true);
+        when(aiRuntime.status()).thenReturn(new SysAiRuntimeClient.AiRuntimeStatus(
+                true, false, false, null, null, null, false, "", "",
+                null, null, null, 0L, null, null, SysAiRuntimeClient.SOURCE_DISABLED,
+                null, null, null, 0L, 0L, null));
 
         ReflectionTestUtils.setField(inventory, "dataSource", mock(javax.sql.DataSource.class));
         ReflectionTestUtils.setField(inventory, "corefluxMqttGateway", mqtt);
@@ -387,6 +399,7 @@ class OpsInventoryLiveProjectionTest {
         ReflectionTestUtils.setField(inventory, "psmsIntegrationProperties", psmsProps);
         ReflectionTestUtils.setField(inventory, "psmsActiveOrderService", psmsActive);
         ReflectionTestUtils.setField(inventory, "wmsEvidenceService", wms);
+        ReflectionTestUtils.setField(inventory, "sysAiRuntimeClient", aiRuntime);
 
         assertThat(inventory.interfaces()).allSatisfy(i -> {
             assertThat(i.status()).isNotEqualTo(OpsInventory.IF_DISABLED);
@@ -406,8 +419,13 @@ class OpsInventoryLiveProjectionTest {
         when(sysLog.lastAttemptAt()).thenReturn(checkedAt);
         when(psmsActive.currentSnapshot()).thenReturn(new ActiveOrdersBoardSnapshot(
                 "CONNECTED", "已同步", 10L, "2026-12-28T09:02:03+08:00", 0, false, List.of(), List.of()));
+        when(aiRuntime.status()).thenReturn(new SysAiRuntimeClient.AiRuntimeStatus(
+                true, true, true, "openai-compatible",
+                "http://ai-model-proxy.bpoc-cloud.svc.cluster.local:18047/v1", "Qwen3.8-27B",
+                true, "sk-****8888", "8888", 0.2, 1000, 55000, 8L, "GLOBAL", "2026-12-28T09:02:03",
+                SysAiRuntimeClient.SOURCE_SYS, checkedAt, checkedAt, 15L, 1L, 0L, null));
         assertThat(inventory.interfaces()).filteredOn(i -> !List.of("IF-MQTT", "IF-WMS").contains(i.id()))
-                .hasSize(4)
+                .hasSize(5)
                 .allSatisfy(i -> assertThat(i.lastCheck()).as(i.id())
                         .isEqualTo(OffsetDateTime.parse("2026-12-28T09:02:03+08:00")));
     }
@@ -447,6 +465,17 @@ class OpsInventoryLiveProjectionTest {
                 null, "scs", "svc-scs", "wms", "wms:scs:read", 120, 2000, 65536, 3000, 5000, 1000, 60, true, 0));
         when(wms.recentVerdicts(20, null)).thenReturn(List.of(ok, failed));
 
+        SysAiRuntimeClient aiRuntime = mock(SysAiRuntimeClient.class);
+        when(aiRuntime.isConfigured()).thenReturn(true);
+        when(aiRuntime.status()).thenReturn(new SysAiRuntimeClient.AiRuntimeStatus(
+                true, true, true, "openai-compatible",
+                "http://ai-model-proxy.bpoc-cloud.svc.cluster.local:18047/v1", "Qwen3.8-27B",
+                true, "sk-****8888", "8888", 0.2, 1000, 55000, 8L, "GLOBAL", "2026-12-29T12:00:00",
+                SysAiRuntimeClient.SOURCE_SYS, FIXED_CLOCK.instant(), FIXED_CLOCK.instant(), 20L, 4L, 0L, null));
+        AiModelProxyClient aiProxy = mock(AiModelProxyClient.class);
+        when(aiProxy.callHealthSnapshot()).thenReturn(new AiModelProxyClient.CallHealthSnapshot(
+                4L, 3L, 1L, 0, false, 260L, FIXED_CLOCK.instant(), "OK", null));
+
         ReflectionTestUtils.setField(inventory, "databaseProbe", dbProbe);
         ReflectionTestUtils.setField(inventory, "corefluxMqttGateway", mqtt);
         ReflectionTestUtils.setField(inventory, "sysEffectiveConfigClient", sysCfg);
@@ -455,9 +484,12 @@ class OpsInventoryLiveProjectionTest {
         ReflectionTestUtils.setField(inventory, "psmsActiveOrderService", psmsActive);
         ReflectionTestUtils.setField(inventory, "psmsRevocationOutboxService", psmsOutbox);
         ReflectionTestUtils.setField(inventory, "wmsEvidenceService", wms);
+        ReflectionTestUtils.setField(inventory, "sysAiRuntimeClient", aiRuntime);
+        ReflectionTestUtils.setField(inventory, "aiModelProxyClient", aiProxy);
 
         assertThat(successRates(inventory)).containsExactly(
-                "IF-DB=null", "IF-MQTT=null", "IF-SYS-CFG=75.0", "IF-SYS-LOG=66.67", "IF-PSMS=null", "IF-WMS=50.0");
+                "IF-DB=null", "IF-MQTT=null", "IF-SYS-CFG=75.0", "IF-SYS-LOG=66.67",
+                "IF-PSMS=null", "IF-WMS=50.0", "IF-AI-PROXY=75.0");
 
         // PSMS 有回执待确认：降级，但不编 85%
         when(psmsOutbox.listUnconfirmed()).thenReturn(List.of(mock(OutboxItemView.class)));
@@ -475,10 +507,76 @@ class OpsInventoryLiveProjectionTest {
         when(psmsActive.currentSnapshot()).thenReturn(new ActiveOrdersBoardSnapshot(
                 "DISCONNECTED", "连接失败", 10L, null, 0, false, List.of(), List.of()));
         when(wms.recentVerdicts(20, null)).thenReturn(List.of(failed));
+        when(aiProxy.callHealthSnapshot()).thenReturn(new AiModelProxyClient.CallHealthSnapshot(
+                3L, 0L, 3L, 3, true, 510L, FIXED_CLOCK.instant(), "ERROR", "PROXY_UPSTREAM_ERROR"));
         assertThat(inventory.interfaces()).allSatisfy(i ->
                 assertThat(i.status()).as(i.id()).isEqualTo(OpsInventory.IF_FAULT));
         assertThat(successRates(inventory)).containsExactly(
-                "IF-DB=null", "IF-MQTT=null", "IF-SYS-CFG=0.0", "IF-SYS-LOG=0.0", "IF-PSMS=null", "IF-WMS=0.0");
+                "IF-DB=null", "IF-MQTT=null", "IF-SYS-CFG=0.0", "IF-SYS-LOG=0.0",
+                "IF-PSMS=null", "IF-WMS=0.0", "IF-AI-PROXY=0.0");
+    }
+
+    @Test
+    @DisplayName("IF-AI-PROXY 运维实测态专项投影：disabled / normal / degraded / fault 完整覆盖且非阻塞 O(1)")
+    void aiProxyInterfaceProjectionCoversDisabledNormalDegradedAndFault() {
+        OpsInventory inventory = new OpsInventory(FIXED_CLOCK, DEVICE_MASTER_DATA);
+        SysAiRuntimeClient aiRuntime = mock(SysAiRuntimeClient.class);
+        AiModelProxyClient aiProxy = mock(AiModelProxyClient.class);
+        ReflectionTestUtils.setField(inventory, "sysAiRuntimeClient", aiRuntime);
+        ReflectionTestUtils.setField(inventory, "aiModelProxyClient", aiProxy);
+
+        // 1. 未配置 -> disabled（不虚报 normal，lastCheck/latency/rate 全留空）
+        when(aiRuntime.isConfigured()).thenReturn(false);
+        var disabled = findInterface(inventory, "IF-AI-PROXY");
+        assertThat(disabled.status()).isEqualTo(OpsInventory.IF_DISABLED);
+        assertThat(disabled.latencyMs()).isNull();
+        assertThat(disabled.successRate()).isNull();
+        assertThat(disabled.lastCheck()).isNull();
+
+        // 2. 已配置且热同步就绪（v8 Qwen3.8-27B），尚未发生代理调用 -> normal，使用真实同步延迟与成功率
+        when(aiRuntime.isConfigured()).thenReturn(true);
+        when(aiRuntime.status()).thenReturn(new SysAiRuntimeClient.AiRuntimeStatus(
+                true, true, true, "openai-compatible",
+                "http://ai-model-proxy.bpoc-cloud.svc.cluster.local:18047/v1", "Qwen3.8-27B",
+                true, "sk-****8888", "8888", 0.2, 1000, 55000, 8L, "GLOBAL", "2026-12-29T12:00:00",
+                SysAiRuntimeClient.SOURCE_SYS, FIXED_CLOCK.instant(), FIXED_CLOCK.instant(), 14L, 2L, 0L, null));
+        when(aiProxy.callHealthSnapshot()).thenReturn(new AiModelProxyClient.CallHealthSnapshot(
+                0L, 0L, 0L, 0, false, null, null, null, null));
+        var normal = findInterface(inventory, "IF-AI-PROXY");
+        assertThat(normal.status()).isEqualTo(OpsInventory.IF_NORMAL);
+        assertThat(normal.latencyMs()).isEqualTo(14);
+        assertThat(normal.successRate()).isEqualTo(100.0);
+        assertThat(normal.message()).contains("Qwen3.8-27B", "v8", "只读辅助");
+
+        // 3. SYS 热同步降级保底（CACHE） -> degraded
+        when(aiRuntime.status()).thenReturn(new SysAiRuntimeClient.AiRuntimeStatus(
+                true, true, true, "openai-compatible",
+                "http://ai-model-proxy.bpoc-cloud.svc.cluster.local:18047/v1", "Qwen3.8-27B",
+                true, "sk-****8888", "8888", 0.2, 1000, 55000, 8L, "GLOBAL", "2026-12-29T12:00:00",
+                SysAiRuntimeClient.SOURCE_CACHE, FIXED_CLOCK.instant(), FIXED_CLOCK.instant(), 3000L, 2L, 1L, "SYS HTTP 503"));
+        var degraded = findInterface(inventory, "IF-AI-PROXY");
+        assertThat(degraded.status()).isEqualTo(OpsInventory.IF_DEGRADED);
+        assertThat(degraded.successRate()).isEqualTo(66.67);
+        assertThat(degraded.message()).contains("缓存");
+
+        // 4. 代理调用熔断打开 -> fault
+        when(aiProxy.callHealthSnapshot()).thenReturn(new AiModelProxyClient.CallHealthSnapshot(
+                4L, 1L, 3L, 3, true, 420L, FIXED_CLOCK.instant(), "ERROR", "大模型代理服务暂不可用（HTTP 503）"));
+        var fault = findInterface(inventory, "IF-AI-PROXY");
+        assertThat(fault.status()).isEqualTo(OpsInventory.IF_FAULT);
+        assertThat(fault.latencyMs()).isEqualTo(420);
+        assertThat(fault.successRate()).isEqualTo(25.0);
+
+        // 严禁在监控读取中触发阻塞外呼
+        verify(aiRuntime, never()).refreshNow();
+        verify(aiProxy, never()).complete(any());
+    }
+
+    private static OpsInventory.OpsInterface findInterface(OpsInventory inventory, String id) {
+        return inventory.interfaces().stream()
+                .filter(i -> id.equals(i.id()))
+                .findFirst()
+                .orElseThrow();
     }
 
     private static List<String> successRates(OpsInventory inventory) {

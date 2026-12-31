@@ -14,6 +14,10 @@ public final class ScsRoutePermissions {
     if(p.matches("edge/reconcile/(?:batches(?:/[^/]+)?|simulate)"))return read?"safety:module:ops:view":"safety:module:ops:execute";
     if(read&&p.matches("video/(segments|cameras|live-url|recordings|playback-url)"))return "safety:module:alert:view";
     if(read&&p.matches("review/tasks/[^/]+/(timeline|review-pack)"))return "safety:module:alert:view";
+    if(read&&p.equals("ai-assistant/status"))return "safety:module:alert:view";
+    if(method.equals("POST")&&p.matches("ai-assistant/alerts/[^/]+/advice"))return "safety:module:alert:view";
+    if(method.equals("POST")&&p.matches("ai-assistant/ai-events/[^/]+/advice"))return "safety:module:ai:view";
+    if(method.equals("POST")&&p.matches("ai-assistant/tasks/[^/]+/summary"))return "safety:module:alert:view";
     if(read&&p.equals("ops/audit-logs/export"))return "safety:module:ops:export";
     if(read&&p.matches("psms/(active-orders|site-mappings)"))return "safety:home:map:view";
     if(read&&p.matches("psms/work-orders(?:/[^/]+)?/timeline"))return "safety:module:alert:view";

@@ -467,7 +467,8 @@ public class SecurityInterceptor implements HandlerInterceptor {
                     || HttpMethod.DELETE.matches(request.getMethod())
                     || HttpMethod.PATCH.matches(request.getMethod());
 
-            if (isWriteOperation && !ScsCentralScope.readOnlyQuery(request.getMethod(), path)) {
+            if (isWriteOperation && !ScsCentralScope.readOnlyQuery(request.getMethod(), path)
+                    && !ScsCentralScope.isReadOnlyAdvisoryPost(request.getMethod(), path)) {
                 log.warn("硬拦截只读角色写操作: user={}, role={}, path={}, method={}",
                         principal.sub(), ROLE_PLATFORM_AUDITOR_READONLY, path, request.getMethod());
                 sendForbidden(request, response, ErrorCodes.FORBIDDEN_READONLY_ROLE,

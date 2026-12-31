@@ -117,12 +117,19 @@ public class ScsLocalPolicy {
     if(actor.context()!=null&&!ScsCentralScope.permits(actor.context(),method,path))return false;
     // Logout is session maintenance, available to read-only users too; CSRF is checked by the interceptor.
     if (method.equals("POST") && path.equals("/api/v1/auth/sso/logout")) return true;
-    boolean safe=Set.of("GET","HEAD","OPTIONS").contains(method)||ScsCentralScope.readOnlyQuery(method,path);
+    boolean safe=Set.of("GET","HEAD","OPTIONS").contains(method)||ScsCentralScope.readOnlyQuery(method,path)||ScsCentralScope.isReadOnlyAdvisoryPost(method,path);
     boolean export=path.matches(".*/(export|download)(/.*)?");
     if(actor.readOnly()&&!safe)return false;
     if(safe&&path.equals("/api/v1/auth/me"))return true;
     if(safe&&(path.equals("/api/v1/meta/effective-config")||path.matches("/api/v1/meta/projects(?:/[^/]+/regions)?")))
       return actor.admin()||actor.permissions().stream().anyMatch(p->p.endsWith(":view")||p.endsWith(":read"));
+    if(safe&&path.equals("/api/v1/ai-assistant/status"))
+      return actor.admin()||actor.permissions().contains("safety:module:alert:view")
+          ||actor.permissions().contains("safety:module:ai:view")
+          ||actor.permissions().contains("safety:module:ops:view");
+    if(method.equals("POST")&&path.matches("/api/v1/ai-assistant/tasks/[^/]+/summary"))
+      return actor.admin()||actor.permissions().contains("safety:module:alert:view")
+          ||actor.permissions().contains("safety:module:ops:view");
     if(safe&&path.equals("/ws/live"))return actor.context()!=null?com.bproject.safety.common.realtime.ScopedLiveEventPolicy.mayConnect(actor):actor.admin() || actor.permissions().stream().anyMatch(p->p.endsWith(":view") || p.endsWith(":read"));
     if(actor.admin())return true;
     if(method.equals("POST")&&path.equals("/api/v1/rules/conflict-ignore")){

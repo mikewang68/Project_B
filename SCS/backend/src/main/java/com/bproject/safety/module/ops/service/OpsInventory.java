@@ -21,6 +21,8 @@ import com.bproject.safety.module.ops.model.DemoEdgeNode;
 import com.bproject.safety.module.ops.model.EdgeNodeStatuses;
 import com.bproject.safety.module.ops.repository.EdgeNodeRepository;
 import com.bproject.safety.module.ops.repository.InMemoryEdgeNodeRepository;
+import com.bproject.safety.module.platform.AiModelProxyClient;
+import com.bproject.safety.module.platform.SysAiRuntimeClient;
 import com.bproject.safety.module.platform.SysEffectiveConfigClient;
 import com.bproject.safety.module.platform.SysTaskEventReporter;
 import com.bproject.safety.module.psms.PsmsActiveOrderService;
@@ -116,6 +118,10 @@ public class OpsInventory {
     private PsmsRevocationOutboxService psmsRevocationOutboxService;
     @Autowired(required = false)
     private WmsEvidenceService wmsEvidenceService;
+    @Autowired(required = false)
+    private SysAiRuntimeClient sysAiRuntimeClient;
+    @Autowired(required = false)
+    private AiModelProxyClient aiModelProxyClient;
 
     private final Map<String, OpsDevice> devices = new LinkedHashMap<>();
     private final Map<String, OpsInterface> interfaces = new LinkedHashMap<>();
@@ -419,13 +425,14 @@ public class OpsInventory {
             return List.of();
         }
         OffsetDateTime now = OffsetDateTime.now(clock.withZone(ZONE));
-        List<OpsInterface> list = new ArrayList<>(6);
+        List<OpsInterface> list = new ArrayList<>(7);
         list.add(projectDatabaseInterface(now));
         list.add(projectCorefluxInterface(now));
         list.add(projectSysConfigInterface());
         list.add(projectSysTaskEventsInterface());
         list.add(projectPsmsInterface());
         list.add(projectWmsInterface());
+        list.add(projectAiModelProxyInterface());
         return List.copyOf(list);
     }
 
@@ -629,6 +636,75 @@ public class OpsInventory {
         return new OpsInterface("IF-WMS", "WMS 仓储只读证据接口", "外部联调",
                 IF_FAULT, latency, rate, lastCheck,
                 "WMS 只读证据通道连续不可达（最近原因：" + safeText(latest.reasonCode()) + "）");
+    }
+
+    private OpsInterface projectAiModelProxyInterface() {
+        if (sysAiRuntimeClient == null || !sysAiRuntimeClient.isConfigured()) {
+            return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                    IF_DISABLED, null, null, null, "平台大模型热同步未启用或未配置 SYS 服务参数");
+        }
+        SysAiRuntimeClient.AiRuntimeStatus rt = sysAiRuntimeClient.status();
+        AiModelProxyClient.CallHealthSnapshot callSnap =
+                aiModelProxyClient == null ? null : aiModelProxyClient.callHealthSnapshot();
+        long syncTotal = rt.syncSuccessCount() + rt.syncFailureCount();
+        Double syncRate = successRate(rt.syncSuccessCount(), syncTotal);
+        Integer syncLatency = rt.lastLatencyMs() == null
+                ? null : (int) Math.min(Integer.MAX_VALUE, Math.max(0L, rt.lastLatencyMs()));
+        OffsetDateTime syncChecked = toZone(rt.lastCheckedAt());
+
+        if (rt.lastCheckedAt() == null && rt.version() == 0L) {
+            return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                    IF_DEGRADED, null, null, null, "已配置 SYS 热同步，等待首次拉取大模型运行时配置");
+        }
+        if (rt.version() == 0L && rt.syncFailureCount() > 0 && rt.syncSuccessCount() == 0) {
+            return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                    IF_FAULT, syncLatency, syncRate, syncChecked,
+                    "SYS 大模型运行时同步失败：" + clip(rt.lastError(), 100));
+        }
+        if (!rt.enabled()) {
+            return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                    IF_DISABLED, null, null, null,
+                    "SYS 运行时配置已停用平台大模型（v" + rt.version() + "）");
+        }
+        if (!rt.ready()) {
+            return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                    IF_DEGRADED, syncLatency, syncRate, syncChecked,
+                    "SYS 大模型运行时配置不完整（v" + rt.version() + "，缺少有效地址/模型/密钥）");
+        }
+
+        String modelTag = safeText(rt.model()) + " · v" + rt.version();
+        boolean cacheFallback = SysAiRuntimeClient.SOURCE_CACHE.equals(rt.source());
+        if (callSnap != null && callSnap.totalCalls() > 0) {
+            Integer latency = callSnap.lastCallLatencyMs() == null
+                    ? syncLatency : (int) Math.min(Integer.MAX_VALUE, Math.max(0L, callSnap.lastCallLatencyMs()));
+            Double rate = successRate(callSnap.successCalls(), callSnap.totalCalls());
+            OffsetDateTime checked = callSnap.lastCallAt() != null ? toZone(callSnap.lastCallAt()) : syncChecked;
+            if (callSnap.circuitOpen() || (callSnap.failedCalls() > 0 && callSnap.successCalls() == 0)) {
+                return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                        IF_FAULT, latency, rate, checked,
+                        "大模型代理调用异常（" + modelTag + "）：" + clip(callSnap.lastCallError(), 100));
+            }
+            if (cacheFallback || "ERROR".equals(callSnap.lastCallStatus())) {
+                String msg = cacheFallback
+                        ? "SYS 同步降级保底（缓存 " + modelTag + "，累计调用 " + callSnap.totalCalls() + " 次）"
+                        : "大模型代理近期调用存在失败（" + modelTag + "，成功 "
+                                + callSnap.successCalls() + "/" + callSnap.totalCalls() + "）";
+                return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                        IF_DEGRADED, latency, rate, checked, msg);
+            }
+            return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                    IF_NORMAL, latency, rate, checked,
+                    "大模型代理就绪（" + modelTag + "，只读辅助已调用 " + callSnap.totalCalls() + " 次）");
+        }
+
+        if (cacheFallback) {
+            return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                    IF_DEGRADED, syncLatency, syncRate, syncChecked,
+                    "SYS 热同步降级保底（缓存 " + modelTag + "，最近原因：" + clip(rt.lastError(), 80) + "）");
+        }
+        return new OpsInterface("IF-AI-PROXY", "平台统一大模型代理（只读辅助）", "智能辅助",
+                IF_NORMAL, syncLatency, syncRate, syncChecked,
+                "大模型代理热同步就绪（" + modelTag + " · 仅只读辅助）");
     }
 
     // ==================== 本地 Demo 种子（仅 app.demo.seed-enabled=true） ====================
