@@ -141,6 +141,21 @@ app:
       batch-size: ${APP_SYS_TASK_EVENTS_BATCH_SIZE:50}
       flush-interval-ms: ${APP_SYS_TASK_EVENTS_FLUSH_INTERVAL_MS:2000}
       max-retries: ${APP_SYS_TASK_EVENTS_MAX_RETRIES:2}
+    ai-runtime:
+      # 平台统一大模型代理运行时 15 秒热同步（GET /api/v1/sys/internal/ai-runtime），复用 SYS 基址与服务令牌，零本地明文密钥
+      enabled: ${APP_SYS_AI_RUNTIME_ENABLED:true}
+      endpoint: ${APP_SYS_AI_RUNTIME_ENDPOINT:/api/v1/sys/internal/ai-runtime}
+      project-id: ${APP_SYS_AI_RUNTIME_PROJECT_ID:PROJECT_B}
+      region-id: ${APP_SYS_AI_RUNTIME_REGION_ID:SHEN_TIE}
+      poll-interval-ms: ${APP_SYS_AI_RUNTIME_POLL_INTERVAL_MS:15000}
+      timeout-ms: ${APP_SYS_AI_RUNTIME_TIMEOUT_MS:3000}
+      allow-loopback-http: ${APP_SYS_AI_RUNTIME_ALLOW_LOOPBACK_HTTP:false}
+      allowed-internal-hosts: ${APP_SYS_AI_RUNTIME_ALLOWED_INTERNAL_HOSTS:ai-model-proxy,ai-model-proxy.bpoc-cloud.svc.cluster.local,wms-agent-model-proxy,wms-agent-model-proxy.bpoc-cloud.svc.cluster.local}
+      max-concurrent-requests: ${APP_AI_PROXY_MAX_CONCURRENT:4}
+      connect-timeout-ms: ${APP_AI_PROXY_CONNECT_TIMEOUT_MS:5000}
+      default-max-tokens: ${APP_AI_PROXY_DEFAULT_MAX_TOKENS:800}
+      max-tokens-cap: ${APP_AI_PROXY_MAX_TOKENS_CAP:2048}
+      default-temperature: ${APP_AI_PROXY_DEFAULT_TEMPERATURE:0.2}
   video:
     # 第 26 次组会契约三：只读视频接口与复盘时段窗口（SYS video.record.pre/postEventSec 优先，不可用时回退本地值）
     review-window-before-seconds: ${APP_VIDEO_REVIEW_WINDOW_BEFORE_SECONDS:15}
