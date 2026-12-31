@@ -4,6 +4,7 @@ import { getActivePinia } from 'pinia'
 import { taskReviewApi, type TaskTimelineItem, type TaskTimelineResult } from '@/api/taskReview'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import AiAdvisoryPanel from '@/components/shared/AiAdvisoryPanel.vue'
 
 const auth = getActivePinia() ? useAuthStore() : null
 const canVisit = (path: string): boolean => !auth || !auth.user || auth.canPage(path)
@@ -173,6 +174,13 @@ onBeforeUnmount(() => stopTimer())
         <div class="tr-stat tr-stat--wide"><span>结束时间</span><strong>{{ formatTime(result.summary.endAt) }}</strong></div>
         <div class="tr-stat tr-stat--readonly"><span>边界</span><strong>只读回放</strong></div>
       </div>
+
+      <AiAdvisoryPanel
+        target-type="task"
+        :target-id="result.taskId"
+        title="AI 复盘智能摘要"
+        button-label="生成 AI 摘要"
+      />
 
       <ul v-if="result.warnings.length" class="dashboard-card tr-warnings">
         <li v-for="(w, i) in result.warnings" :key="i">{{ w }}</li>

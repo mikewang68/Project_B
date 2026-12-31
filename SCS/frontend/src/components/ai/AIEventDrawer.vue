@@ -8,6 +8,7 @@ import ConfidenceBadge from './ConfidenceBadge.vue'
 import CameraHealthBadge from './CameraHealthBadge.vue'
 import AITimeline from './AITimeline.vue'
 import ReviewActionBar from './ReviewActionBar.vue'
+import AiAdvisoryPanel from '@/components/shared/AiAdvisoryPanel.vue'
 import type { AiEvent } from '@/types/ai'
 import { canonicalModelIdForRuntime } from '@/adapters/aiModelLink'
 
@@ -134,6 +135,13 @@ const emit = defineEmits<{
             <span class="wide"><small>检测模型</small><b>{{ event.model }}</b></span>
           </div>
         </section>
+
+        <AiAdvisoryPanel
+          target-type="ai-event"
+          :target-id="event.id"
+          title="AI 复核处置建议"
+          button-label="生成复核建议"
+        />
 
         <section v-if="event.reviewer || event.falseReason || event.assignee" class="ai-review-result">
           <h4>人工复核记录</h4>

@@ -67,27 +67,31 @@ function mergeSignal(external: AbortSignal | null | undefined, timeoutSignal: Ab
   return external && anyAbort.any ? anyAbort.any([external, timeoutSignal]) : timeoutSignal
 }
 
-export async function apiRequest<T>(path: string, init: RequestInit = {},
+export type ApiRequestInit = RequestInit & { timeoutMs?: number }
+
+export async function apiRequest<T>(path: string, init: ApiRequestInit = {},
   read: (response: Response) => Promise<T> = response => response.json()): Promise<T> {
+  const { timeoutMs, ...fetchInit } = init
+  const effectiveTimeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 8_000
   const controller = new AbortController()
-  const timeout = window.setTimeout(() => controller.abort(), 8_000)
+  const timeout = window.setTimeout(() => controller.abort(), effectiveTimeout)
   const requestTraceId = traceId()
-  const headers = new Headers(init.headers)
+  const headers = new Headers(fetchInit.headers)
   if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   headers.set('X-Trace-Id', requestTraceId)
-  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+  if (typeof fetchInit.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json; charset=utf-8')
   }
-  if (init.method && init.method !== 'GET' && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', traceId())
+  if (fetchInit.method && fetchInit.method !== 'GET' && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', traceId())
   // 性能计时起点（毫秒时间戳），与后端 ACCESS 日志的 traceId/startMs/endMs 对应
   const perfStartMs = Date.now()
 
   try {
-    if (init.method && !['GET','HEAD','OPTIONS'].includes(init.method.toUpperCase())) {
+    if (fetchInit.method && !['GET','HEAD','OPTIONS'].includes(fetchInit.method.toUpperCase())) {
       const csrf = await loadCsrfToken()
       if (csrf) headers.set('X-SCS-CSRF', csrf)
     }
-    const response = await fetch(`${API_BASE}${path}`, { ...init, headers, credentials:'same-origin', signal: mergeSignal(init.signal, controller.signal) })
+    const response = await fetch(`${API_BASE}${path}`, { ...fetchInit, headers, credentials:'same-origin', signal: mergeSignal(fetchInit.signal, controller.signal) })
     if (response.status === 401 || response.status === 403) invalidateCsrf()
     if (response.status === 401) window.dispatchEvent(new CustomEvent('scs:unauthenticated'))
     if (!response.ok) throw await buildError(response, requestTraceId)
@@ -109,8 +113,8 @@ export async function apiRequest<T>(path: string, init: RequestInit = {},
   }
 }
 
-export const postJson = <T>(path: string, body: unknown = {}) =>
-  apiRequest<T>(path, { method: 'POST', body: JSON.stringify(body) })
+export const postJson = <T>(path: string, body: unknown = {}, options: { timeoutMs?: number } = {}) =>
+  apiRequest<T>(path, { method: 'POST', body: JSON.stringify(body), ...options })
 
 export const putJson = <T>(path: string, body: unknown = {}) =>
   apiRequest<T>(path, { method: 'PUT', body: JSON.stringify(body) })

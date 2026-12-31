@@ -11,6 +11,7 @@ import AlertActionBar from './AlertActionBar.vue'
 import AlertLocationMiniMap from './AlertLocationMiniMap.vue'
 import AlertReviewPack from './AlertReviewPack.vue'
 import SLAIndicator from './SLAIndicator.vue'
+import AiAdvisoryPanel from '@/components/shared/AiAdvisoryPanel.vue'
 import type { AlertEvent, AlertStatus } from '@/types/alert'
 import type { AiEvent } from '@/types/ai'
 import { alertPhotoUrl } from '@/api/http'
@@ -164,6 +165,13 @@ const relatedLinks = computed(() => {
         </dl>
 
         <AlertReviewPack :key="alert.id" :event-id="alert.id" />
+
+        <AiAdvisoryPanel
+          target-type="alert"
+          :target-id="alert.id"
+          title="AI 智能处置建议"
+          button-label="生成处置建议"
+        />
 
         <AlertLocationMiniMap :alert="alert" @locate="emit('locate')" />
 

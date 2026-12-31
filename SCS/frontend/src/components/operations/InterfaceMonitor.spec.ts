@@ -81,4 +81,53 @@ describe('InterfaceMonitor', () => {
     expect(rows[2]!.attributes('data-fault')).toBe('false')
     expect(rows[2]!.text()).toContain('未启用')
   })
+
+  it('automatically renders IF-AI-PROXY measured telemetry across normal, degraded and disabled states', () => {
+    const aiRows: OpsInterface[] = [
+      {
+        id: 'IF-AI-PROXY',
+        name: '平台统一大模型代理（只读辅助）',
+        state: 'normal',
+        latencyMs: 245,
+        successRate: 100,
+        message: '大模型代理就绪（Qwen3.8-27B · v8，只读辅助已调用 3 次）',
+        lastCheck: '2026-12-31T10:00:00+08:00',
+        cloudSide: true,
+      },
+      {
+        id: 'IF-AI-PROXY-DEG',
+        name: '平台统一大模型代理（只读辅助）',
+        state: 'degraded',
+        latencyMs: 90,
+        successRate: 50,
+        message: 'SYS 同步降级保底（缓存 Qwen3.8-27B · v8）',
+        lastCheck: '2026-12-31T10:01:00+08:00',
+        cloudSide: true,
+      },
+      {
+        id: 'IF-AI-PROXY-OFF',
+        name: '平台统一大模型代理（只读辅助）',
+        state: 'disabled',
+        latencyMs: null,
+        successRate: null,
+        message: '平台大模型热同步未启用或未配置 SYS 服务参数',
+        lastCheck: null,
+        cloudSide: true,
+      },
+    ]
+
+    const wrapper = mount(InterfaceMonitor, {
+      props: { list: aiRows, link: 'online' },
+    })
+
+    const rows = wrapper.findAll('.if-row')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]!.text()).toContain('IF-AI-PROXY')
+    expect(rows[0]!.text()).toContain('Qwen3.8-27B · v8')
+    expect(rows[0]!.text()).toContain('245ms')
+    expect(rows[0]!.text()).toContain('正常')
+    expect(rows[1]!.text()).toContain('降级')
+    expect(rows[2]!.attributes('data-disabled')).toBe('true')
+    expect(rows[2]!.text()).toContain('未启用')
+  })
 })
