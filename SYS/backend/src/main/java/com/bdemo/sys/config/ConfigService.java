@@ -598,13 +598,26 @@ public class ConfigService {
                 }
             }
             case "textarea" -> {
-                if (value.length() > 4000) {
+                if (isVideoCameraMappingsKey(key)) {
+                    if (value.length() > 32000) {
+                        throw BizException.badRequest("摄像头映射 JSON 过长（最多 32000 字符）：" + key);
+                    }
+                    validateVideoCameraMappingsJson(key, value);
+                } else if (isExtendedJsonConfigKey(key)) {
+                    if (value.length() > 32000) {
+                        throw BizException.badRequest("JSON 配置项内容过长（最多 32000 字符）：" + key);
+                    }
+                    rejectEmbeddedSecretsInText(key, value);
+                } else if (value.length() > 4000) {
                     throw BizException.badRequest("配置项内容过长（textarea 最多 4000 字符）：" + key);
                 }
             }
             default -> {
                 if (value.length() > 500) {
                     throw BizException.badRequest("配置项内容过长（最多 500 字符）：" + key);
+                }
+                if (VIDEO_RECORD_NAMING_PATTERN.equalsIgnoreCase(key)) {
+                    validateVideoNamingPattern(value);
                 }
             }
         }
@@ -615,6 +628,107 @@ public class ConfigService {
     private static final String SCS_URGENT_M = "scs.collision.distance.urgentThresholdM";
     private static final String SCS_SEVERE_ALERT_M = "scs.collision.distance.severeAlertThresholdM";
     private static final String SCS_POS_TTL = "scs.personnel.position.ttlSeconds";
+    private static final String VIDEO_CAM_TOTAL_COUNT = "video.camera.totalCount";
+    private static final String VIDEO_CAM_MAPPINGS_JSON = "video.camera.mappingsJson";
+    private static final String VIDEO_RECORD_SEG_SEC = "video.record.segmentDurationSec";
+    private static final String VIDEO_RECORD_NAMING_PATTERN = "video.record.namingPattern";
+    private static final java.util.regex.Pattern CAM_CODE_PATTERN = java.util.regex.Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
+    private static final java.util.regex.Pattern RAW_RTSP_OR_CRED_URL = java.util.regex.Pattern.compile("(?i)(rtsp://|[a-z][a-z0-9+.-]*://[^\\s/@]+:[^\\s/@]+@)");
+
+    private static boolean isVideoCameraMappingsKey(String key) {
+        return key != null && VIDEO_CAM_MAPPINGS_JSON.equalsIgnoreCase(key.trim());
+    }
+
+    private static boolean isExtendedJsonConfigKey(String key) {
+        if (key == null) return false;
+        String k = key.trim().toLowerCase(Locale.ROOT);
+        return k.endsWith("json") && (k.startsWith("video.") || k.startsWith("dts.") || k.startsWith("scs."));
+    }
+
+    private static void rejectEmbeddedSecretsInText(String key, String text) {
+        if (text == null || text.isBlank()) return;
+        if (RAW_RTSP_OR_CRED_URL.matcher(text).find()) {
+            throw BizException.badRequest("安全规范禁止在「" + key + "」中写入裸 rtsp:// 或携带账号密码的流地址");
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.contains("\"password\"") || lower.contains("\"passwd\"")
+                || lower.contains("\"apikey\"") || lower.contains("\"secret\"")
+                || lower.contains("\"accesstoken\"") || lower.contains("sk-")) {
+            throw BizException.badRequest("安全规范禁止在「" + key + "」中存储明文密码、密钥或令牌");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void validateVideoCameraMappingsJson(String key, String rawJson) {
+        rejectEmbeddedSecretsInText(key, rawJson);
+        List<Object> arr;
+        try {
+            Object parsed = JSON.readValue(rawJson, Object.class);
+            if (!(parsed instanceof List<?> list)) {
+                throw BizException.badRequest("配置项「" + key + "」必须是合法的 JSON 数组");
+            }
+            arr = (List<Object>) list;
+        } catch (BizException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw BizException.badRequest("配置项「" + key + "」JSON 解析失败：" + ex.getMessage());
+        }
+        if (arr.isEmpty() || arr.size() > 64) {
+            throw BizException.badRequest("配置项「" + key + "」摄像头映射条目数量须在 1~64 之间");
+        }
+        Set<String> seenCodes = new HashSet<>();
+        for (int i = 0; i < arr.size(); i++) {
+            Object elem = arr.get(i);
+            if (!(elem instanceof Map<?, ?> map)) {
+                throw BizException.badRequest("配置项「" + key + "」第 " + (i + 1) + " 项必须是 JSON 对象");
+            }
+            Object rawCode = map.get("cameraCode");
+            String code = rawCode == null ? "" : String.valueOf(rawCode).trim();
+            if (!CAM_CODE_PATTERN.matcher(code).matches()) {
+                throw BizException.badRequest("配置项「" + key + "」第 " + (i + 1) + " 项 cameraCode 格式无效");
+            }
+            String upperCode = code.toUpperCase(Locale.ROOT);
+            if (!seenCodes.add(upperCode)) {
+                throw BizException.badRequest("配置项「" + key + "」存在重复 cameraCode：" + upperCode);
+            }
+            Object rawNameZh = map.get("nameZh");
+            String nameZh = rawNameZh == null ? "" : String.valueOf(rawNameZh).trim();
+            if (nameZh.isBlank() || nameZh.length() > 128) {
+                throw BizException.badRequest("配置项「" + key + "」点位 " + upperCode + " 必须提供非空 nameZh（≤128字）");
+            }
+            Object rawNameEn = map.get("nameEn");
+            if (rawNameEn != null && String.valueOf(rawNameEn).length() > 128) {
+                throw BizException.badRequest("配置项「" + key + "」点位 " + upperCode + " 的 nameEn 不能超过 128 字符");
+            }
+            Object rawDevs = map.get("deviceCodes");
+            if (rawDevs != null && !(rawDevs instanceof List<?>)) {
+                throw BizException.badRequest("配置项「" + key + "」点位 " + upperCode + " 的 deviceCodes 必须是数组");
+            }
+            Object rawEnabled = map.get("enabled");
+            if (rawEnabled != null && !(rawEnabled instanceof Boolean)) {
+                throw BizException.badRequest("配置项「" + key + "」点位 " + upperCode + " 的 enabled 必须是布尔值");
+            }
+            for (String coordKey : List.of("cadX", "cadY", "cadZ")) {
+                Object cv = map.get(coordKey);
+                if (cv != null && !(cv instanceof Number)) {
+                    throw BizException.badRequest("配置项「" + key + "」点位 " + upperCode + " 的 " + coordKey + " 必须是数字");
+                }
+            }
+        }
+    }
+
+    private static void validateVideoNamingPattern(String pattern) {
+        String p = pattern.trim();
+        if (p.length() > 128) {
+            throw BizException.badRequest("视频切片命名规范长度不能超过 128 字符");
+        }
+        if (p.contains("..") || p.contains("/") || p.contains("\\")) {
+            throw BizException.badRequest("视频切片命名规范禁止包含路径分隔符或 .. 穿越字符");
+        }
+        if (!p.contains("{cameraCode}") || !p.toLowerCase(Locale.ROOT).endsWith(".mp4")) {
+            throw BizException.badRequest("视频切片命名规范须包含 {cameraCode} 并以 .mp4 结尾");
+        }
+    }
 
     private static void validateKnownNumberRange(String key, String label, double n) {
         if (key == null) return;
@@ -626,6 +740,12 @@ public class ConfigService {
         }
         if (SCS_POS_TTL.equals(key) && (n < 5.0 || n > 300.0 || n != Math.floor(n))) {
             throw BizException.badRequest("配置项「" + label + "」须为 5~300 秒整数");
+        }
+        if (VIDEO_CAM_TOTAL_COUNT.equals(key) && (n < 1.0 || n > 64.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 1~64 路整数");
+        }
+        if (VIDEO_RECORD_SEG_SEC.equals(key) && (n < 60.0 || n > 600.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 60~600 秒整数");
         }
     }
 

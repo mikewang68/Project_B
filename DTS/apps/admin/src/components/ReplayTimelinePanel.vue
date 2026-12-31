@@ -39,9 +39,39 @@ const emit = defineEmits<{
   stepNext: []
   jumpStep: [idx: number]
   locateException: [excIdx: number]
+  openVideo: [payload: { targetTime: string; taskId?: string; deviceCode?: string; areaCode?: string }]
   retryAllProjects: []
   exit: []
 }>()
+
+function toCstIso(msOrIso?: number | string | null): string {
+  const d = msOrIso ? new Date(msOrIso) : new Date()
+  if (!Number.isFinite(d.getTime())) return new Date().toISOString()
+  // 东八区 +08:00 格式化，确保与 MP4 切片东八区规范一致
+  const cst = new Date(d.getTime() + 8 * 3600 * 1000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${cst.getUTCFullYear()}-${p(cst.getUTCMonth() + 1)}-${p(cst.getUTCDate())}T${p(cst.getUTCHours())}:${p(cst.getUTCMinutes())}:${p(cst.getUTCSeconds())}+08:00`
+}
+
+function emitOpenCurrentVideo() {
+  const step = props.frame.step
+  const targetTime = toCstIso(props.frame.approxRawTimeMs || step?.eventTime || Date.now())
+  emit('openVideo', {
+    targetTime,
+    taskId: props.plan?.taskId || props.activeTaskId || undefined,
+    deviceCode: step?.deviceCode || undefined,
+    areaCode: step?.locationCode || undefined,
+  })
+}
+
+function emitOpenExceptionVideo(exc: ReplayExceptionPoint) {
+  emit('openVideo', {
+    targetTime: toCstIso(exc.triggeredAt || props.frame.approxRawTimeMs || Date.now()),
+    taskId: props.plan?.taskId || props.activeTaskId || undefined,
+    deviceCode: exc.deviceCode || undefined,
+    areaCode: exc.locationCode || undefined,
+  })
+}
 
 const showAuditEvents = ref(false)
 const collapsed = ref(false)
@@ -74,8 +104,8 @@ function onSliderInput(evt: Event) {
   <section class="replay-panel" :class="{ collapsed }" role="region" aria-label="TaskID 三维纯动画回放播放器">
     <header class="rp-header">
       <div class="rp-title-wrap">
-        <span class="rp-badge">REPLAY · 纯动画</span>
-        <b>TaskID 全流程三维时序复现播放器</b>
+        <span class="rp-badge">REPLAY · 纯动画复现 · 不动库不控设备</span>
+        <b>TaskID 操作日志三维时序复现播放器（保留总图自由缩放）</b>
         <span v-if="state.loadDurationMs != null" class="rp-latency" :class="{ ok: state.loadDurationMs <= 5000 }">
           定位耗时 {{ state.loadDurationMs }} ms {{ state.loadDurationMs <= 5000 ? '✓ ≤5s' : '' }}
         </span>
@@ -236,10 +266,21 @@ function onSliderInput(evt: Event) {
             <template v-else>
               <!-- 异常高亮提醒 -->
               <div v-if="activeException" class="rp-exc-banner">
-                <span>🚨 异常节点暂停（{{ activeException.actionCode }}）· 设备 {{ activeException.deviceCode || '—' }}：{{ activeException.message }}</span>
+                <span>
+                  🚨 异常节点高亮（{{ activeException.actionCode }}）· 设备 {{ activeException.deviceCode || '—' }}
+                  <template v-if="activeException.fenceCode"> · 围栏 {{ activeException.fenceCode }}</template>：{{ activeException.message }}
+                </span>
+                <button
+                  type="button"
+                  class="rp-video-btn mini"
+                  data-testid="replay-exc-video-btn"
+                  @click="emitOpenExceptionVideo(activeException)"
+                >
+                  📹 提取异常时刻视频
+                </button>
               </div>
 
-              <!-- 播放器主控条：播放/暂停、进度条拖动、倍速、步进 -->
+              <!-- 播放器主控条：播放/暂停、进度条拖动、倍速、步进、视频查看 -->
               <div class="rp-controls">
                 <button type="button" class="rp-ctrl-btn play" data-testid="replay-play-btn" @click="emit('togglePlay')">
                   {{ state.playing ? '⏸ 暂停' : state.completed ? '↻ 重播' : '▶ 播放' }}
@@ -259,6 +300,16 @@ function onSliderInput(evt: Event) {
                     {{ r }}x
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  class="rp-video-btn"
+                  data-testid="replay-open-video-btn"
+                  title="自动带入当前回放时刻与关联设备，提取硬盘 MP4 监控切片按 startOffsetSec 起播"
+                  @click="emitOpenCurrentVideo"
+                >
+                  📹 视频查看 / 提取视频
+                </button>
 
                 <div class="rp-time-readout">
                   <b>{{ fmtSec(state.cursorMs) }} / {{ fmtSec(state.virtualTotalMs) }}</b>
@@ -294,18 +345,26 @@ function onSliderInput(evt: Event) {
                 </div>
               </div>
 
-              <!-- 异常列表一键定位条 -->
+              <!-- 异常列表一键定位条（含一键提取视频） -->
               <div v-if="plan.exceptionPoints.length > 0" class="rp-exc-list">
                 <span class="exc-lbl">异常节点一键定位：</span>
-                <button
-                  v-for="(exc, eIdx) in plan.exceptionPoints"
-                  :key="exc.eventId"
-                  type="button"
-                  class="rp-exc-chip"
-                  @click="emit('locateException', eIdx)"
-                >
-                  🚨 #{{ exc.stepIndex + 1 }} {{ exc.actionCode || '异常' }} · {{ (exc.message || '').slice(0, 28) }}
-                </button>
+                <span v-for="(exc, eIdx) in plan.exceptionPoints" :key="exc.eventId" class="rp-exc-chip-group">
+                  <button
+                    type="button"
+                    class="rp-exc-chip"
+                    @click="emit('locateException', eIdx)"
+                  >
+                    🚨 #{{ exc.stepIndex + 1 }} {{ exc.actionCode || '异常' }} · {{ (exc.message || '').slice(0, 26) }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rp-exc-vid-mini"
+                    title="提取该异常时刻的 MP4 监控切片"
+                    @click="emitOpenExceptionVideo(exc)"
+                  >
+                    📹
+                  </button>
+                </span>
               </div>
 
               <!-- 当前步骤叙述 + 全部步骤可点击时间轴 -->
@@ -515,8 +574,21 @@ function onSliderInput(evt: Event) {
 }
 
 .rp-exc-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   padding: 5px 9px; border-radius: 5px; font-size: 11.5px; font-weight: 600;
-  background: rgba(185, 28, 28, 0.35); border: 1px solid #ef4444; color: #fecaca;
+  background: rgba(185, 28, 28, 0.38); border: 1px solid #ef4444; color: #fecaca;
+}
+.rp-video-btn {
+  padding: 4px 10px; border-radius: 5px; font-size: 11.5px; cursor: pointer; font-weight: 700;
+  background: linear-gradient(90deg, #0369a1, #0284c7); border: 1px solid #38bdf8; color: #fff;
+  &:hover { background: #0284c7; box-shadow: 0 0 10px rgba(56, 189, 248, 0.45); }
+  &.mini { padding: 2px 8px; font-size: 11px; }
+}
+.rp-exc-chip-group { display: inline-flex; align-items: center; gap: 2px; }
+.rp-exc-vid-mini {
+  padding: 2px 6px; border-radius: 99px; font-size: 10.5px; cursor: pointer;
+  background: rgba(2, 132, 199, 0.35); border: 1px solid #38bdf8; color: #e0f2fe;
+  &:hover { background: #0284c7; color: #fff; }
 }
 
 .rp-controls {

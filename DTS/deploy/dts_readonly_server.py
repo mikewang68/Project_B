@@ -66,6 +66,8 @@ WMS_PREFER_EX02 = _env("DTS_WMS_PREFER_EX02", "1") in ("1", "true", "TRUE", "yes
 # DTS -> SYS 任务日志汇聚只读查询通道（纯 HTTP GET + 服务 Token，绝不在 Python 直连 openGauss）
 SYS_BASE_URL = _env("DTS_UPSTREAM_SYS") or _env("SYS_BASE_URL", "http://127.0.0.1:20982")
 SYS_DTS_READONLY_TOKEN = _env("SYS_DTS_READONLY_TOKEN") or _env("DTS_SYS_INBOUND_TOKEN")
+# 方案 A：硬盘只读 MP4 切片目录（默认 /media/video-clips，不进 openGauss 关系库，仅支持 HTTP GET/HEAD + Range 206）
+VIDEO_CLIPS_ROOT = _env("DTS_VIDEO_CLIPS_ROOT", "/media/video-clips")
 SCS_READ_TOKEN_HEADER = _env("SCS_READ_TOKEN_HEADER", "Authorization")
 SCS_PREFER_STANDARD = _env("DTS_SCS_PREFER_STANDARD", "1") in ("1", "true", "TRUE", "yes")
 # PilotDtsView 标准接口固定校验的参数（若 SCS 未参数化 site_id/coordinate_version，可用 env 覆盖）
@@ -1876,8 +1878,18 @@ def _consume_dts_ticket(ticket: str):
     return True, body["data"]
 
 
-REPLAY_SERVICE = ReplayGatewayService(sys_base_url=SYS_BASE_URL, sys_token=SYS_DTS_READONLY_TOKEN)
-VIDEO_SERVICE = VideoGatewayService(sys_base_url=SYS_BASE_URL, sys_token=SYS_DTS_READONLY_TOKEN)
+REPLAY_SERVICE = ReplayGatewayService(
+    sys_base_url=SYS_BASE_URL,
+    sys_token=SYS_DTS_READONLY_TOKEN,
+    scs_base_url=SCS_BASE_URL,
+    scs_token=SCS_INBOUND_SERVICE_TOKEN,
+    scs_token_header=SCS_READ_TOKEN_HEADER,
+)
+VIDEO_SERVICE = VideoGatewayService(
+    sys_base_url=SYS_BASE_URL,
+    sys_token=SYS_DTS_READONLY_TOKEN,
+    clips_root=VIDEO_CLIPS_ROOT,
+)
 
 
 class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
@@ -1891,15 +1903,128 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
         parsed_origin = urllib.parse.urlsplit(origin)
         host = (parsed_origin.hostname or "").lower()
         allowed_origin = (
-            (parsed_origin.scheme == "https" and (host == "bpoc.internal" or host.endswith(".bpoc.internal")))
+            (parsed_origin.scheme == "https" and (
+                host == "bpoc.internal" or host.endswith(".bpoc.internal")
+                or host == "bproject.de5.net" or host.endswith(".bproject.de5.net")
+            ))
             or origin.startswith("http://127.0.0.1")
             or origin.startswith("http://localhost")
         )
         if allowed_origin:
             self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Trace-Id, Authorization, X-DTS-Auth-User")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Trace-Id, Authorization, X-DTS-Auth-User, Range")
+            self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
+
+    def _has_valid_video_access(self) -> bool:
+        """校验视频只读接口访问权：允许有效浏览器 DTS_SESSION Cookie，或集群内受控服务间 X-SSO-Service-Token / Bearer。"""
+        ck = http.cookies.SimpleCookie()
+        try:
+            ck.load(self.headers.get("Cookie", ""))
+        except Exception:
+            ck = http.cookies.SimpleCookie()
+        if "DTS_SESSION" in ck and _verify_dts_session(ck["DTS_SESSION"].value):
+            return True
+        if DTS_SSO_SERVICE_TOKEN:
+            svc_hdr = (self.headers.get("X-SSO-Service-Token") or "").strip()
+            if svc_hdr and _hmac.compare_digest(svc_hdr, DTS_SSO_SERVICE_TOKEN):
+                return True
+        return False
+
+    def _serve_mp4_range(self, file_path: str):
+        """流式只读响应 MP4 文件，完整支持 HTTP Range (206 Partial Content / 416)。"""
+        try:
+            total = os.path.getsize(file_path)
+        except OSError:
+            self._reply_json(404, {"ok": False, "code": "CLIP_NOT_FOUND", "message": "切片文件不可读"})
+            return
+        if total <= 0:
+            self._reply_json(404, {"ok": False, "code": "CLIP_EMPTY", "message": "切片文件为空"})
+            return
+
+        range_hdr = (self.headers.get("Range") or "").strip()
+        start = 0
+        end = total - 1
+        is_partial = False
+
+        if range_hdr:
+            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr)
+            if not m:
+                self.send_response(416)
+                self._cors_headers()
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+                return
+            r_start, r_end = m.group(1), m.group(2)
+            if r_start == "" and r_end == "":
+                self.send_response(416)
+                self._cors_headers()
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+                return
+            if r_start == "":
+                suffix = int(r_end)
+                if suffix <= 0:
+                    self.send_response(416)
+                    self._cors_headers()
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
+                    self.end_headers()
+                    return
+                start = max(0, total - suffix)
+                end = total - 1
+            else:
+                start = int(r_start)
+                end = int(r_end) if r_end != "" else (total - 1)
+                if start >= total or end < start:
+                    self.send_response(416)
+                    self._cors_headers()
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
+                    self.end_headers()
+                    return
+                end = min(end, total - 1)
+            is_partial = True
+
+        length = end - start + 1
+        self.send_response(206 if is_partial else 200)
+        self._cors_headers()
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if is_partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.send_header("Cache-Control", "private, max-age=300")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(file_path, "rb") as fp:
+            fp.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fp.read(min(65536, remaining))
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    break
+                remaining -= len(chunk)
 
     def _reply_json(self, status: int, payload: dict, extra_headers: dict = None):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -2202,6 +2327,20 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             self._reply_json(st_code, body)
             return
 
+        # ---------------- 只读 MP4 切片 HTTP Range (206) 媒体网关（方案 A，兼容 SCS buildGatewayPlaybackUrl）----------------
+        if path.startswith("/api/v1/dts/video/media/playback/"):
+            if not self._has_valid_video_access():
+                self._reply_json(401, {"ok": False, "code": 40101, "message": "未登录或 DTS_SESSION 会话已过期"})
+                return
+            raw_cam = urllib.parse.unquote(path[len("/api/v1/dts/video/media/playback/"):]).strip("/")
+            clip_id_q = (qs.get("clipId") or [""])[0]
+            st_code, file_path, err_msg = VIDEO_SERVICE.resolve_clip_file(raw_cam, clip_id_q)
+            if st_code != 200 or not file_path:
+                self._reply_json(st_code, {"ok": False, "code": "CLIP_ACCESS_DENIED" if st_code == 403 else "CLIP_NOT_FOUND", "message": err_msg or "切片不可访问"})
+                return
+            self._serve_mp4_range(file_path)
+            return
+
         # ---------------- 多路视频监控公共只读接口（SYS-E-12 / 契约三）----------------
         if path in (
             "/api/v1/dts/video/cameras",
@@ -2210,15 +2349,7 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             "/api/v1/dts/video/playback-url",
             "/api/v1/dts/video/config",
         ):
-            ck = http.cookies.SimpleCookie()
-            try:
-                ck.load(self.headers.get("Cookie", ""))
-            except Exception:
-                ck = http.cookies.SimpleCookie()
-            sess_user = None
-            if "DTS_SESSION" in ck:
-                sess_user = _verify_dts_session(ck["DTS_SESSION"].value)
-            if not sess_user:
+            if not self._has_valid_video_access():
                 self._reply_json(401, {"ok": False, "code": 40101, "message": "未登录或 DTS_SESSION 会话已过期"})
                 return
 
@@ -2266,9 +2397,15 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
                 return
 
             clip_q = (qs.get("clipId") or [""])[0]
+            target_q = (qs.get("targetTime") or [""])[0]
+            pre_raw = (qs.get("preSec") or [""])[0]
+            post_raw = (qs.get("postSec") or [""])[0]
+            pre_val = int(pre_raw) if pre_raw.isdigit() else None
+            post_val = int(post_raw) if post_raw.isdigit() else None
             st_code, body = VIDEO_SERVICE.get_playback_url(
                 cams, system_code=sys_code, camera_code=cam_code, start_time=st_q, end_time=et_q,
-                clip_id=clip_q, task_id=task_id_q, project_id=eff_pid, region_id=eff_rid,
+                target_time=target_q, clip_id=clip_q, task_id=task_id_q,
+                pre_sec=pre_val, post_sec=post_val, project_id=eff_pid, region_id=eff_rid,
             )
             self._reply_json(st_code, body)
             return

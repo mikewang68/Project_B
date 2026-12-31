@@ -239,7 +239,7 @@ const timelineSummary = computed(() => ({
 function openDtsReplay() {
   if (!activeTaskId.value) return
   const url = buildDtsReplaySsoUrl(activeTaskId.value, taskQuery.value.projectId || undefined)
-  window.open(url, '_blank', 'noopener,noreferrer')
+  window.location.assign(url)
 }
 
 async function exportTaskCsvDownload() {

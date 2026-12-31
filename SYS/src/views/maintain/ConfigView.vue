@@ -7,13 +7,16 @@ import { useAuthStore } from '@/stores/auth'
 import type { ConfigType, SysConfigItem } from '@/sys/types'
 import {
   CONFIG_TABS,
-  classifyConfigTab,
   filterConfigsForTab,
   isLongTextConfig,
+  isVideoMappingsJsonKey,
   missingPresetsForTab,
   numberBoundsForConfig,
+  syncCameraMappingsToTotalCount,
   validateConfigDraftValue,
+  validateVideoCameraMappingsJsonText,
   type ConfigTabValue,
+  type VideoCameraMappingItem,
 } from '@/sys/configGrouping'
 
 const sys = useSysStore()
@@ -546,6 +549,40 @@ function canRemoveRow(c: SysConfigItem): boolean {
   return !c.id.startsWith('cfg-biz-')
 }
 
+const videoMappingsPreviewOpen = ref(false)
+
+function getVideoTotalCountDraft(items: SysConfigItem[]): number {
+  const totalItem = items.find((x) => x.key === 'video.camera.totalCount')
+    || activeItems.value.find((x) => x.key === 'video.camera.totalCount')
+  if (!totalItem) return 8
+  const raw = Number(draft[dKey(totalItem)] ?? totalItem.value)
+  return Number.isFinite(raw) ? Math.max(1, Math.min(64, Math.floor(raw))) : 8
+}
+
+function videoMappingsValidation(c: SysConfigItem): { ok: boolean; items: VideoCameraMappingItem[]; error?: string } {
+  return validateVideoCameraMappingsJsonText(draft[dKey(c)] ?? c.value)
+}
+
+function autoFillVideoMappings(c: SysConfigItem, items: SysConfigItem[]) {
+  const target = getVideoTotalCountDraft(items)
+  draft[dKey(c)] = syncCameraMappingsToTotalCount(draft[dKey(c)] ?? c.value, target)
+  ElMessage.success(`已按总数 ${target} 路自动补齐摄像头中英文点位映射，请点击「保存」生效`)
+}
+
+function formatVideoMappingsJson(c: SysConfigItem) {
+  const res = videoMappingsValidation(c)
+  if (!res.ok) {
+    ElMessage.warning(res.error || 'JSON 语法校验未通过')
+    return
+  }
+  try {
+    draft[dKey(c)] = JSON.stringify(JSON.parse(draft[dKey(c)] ?? c.value), null, 2)
+    ElMessage.success(`JSON 校验通过并已格式化（共 ${res.items.length} 路机位）`)
+  } catch {
+    ElMessage.warning('JSON 格式化失败')
+  }
+}
+
 function selectPlaceholder(): string {
   return scopeMode.value !== 'GLOBAL' && !selectedProject.value ? '请先选择项目' : ''
 }
@@ -849,6 +886,54 @@ function selectPlaceholder(): string {
             />
           </template>
 
+          <div v-else-if="c.type === 'textarea' && isVideoMappingsJsonKey(c.key)" class="video-json-editor">
+            <div class="video-json-toolbar">
+              <el-tag size="small" :type="videoMappingsValidation(c).ok ? 'success' : 'danger'">
+                {{ videoMappingsValidation(c).ok ? `JSON 合法 · 已配置 ${videoMappingsValidation(c).items.length} 路机位` : `校验未通过：${videoMappingsValidation(c).error}` }}
+              </el-tag>
+              <span class="video-json-len">{{ (draft[dKey(c)] ?? '').length }} / 32000 字符</span>
+              <el-button v-if="canEdit" size="small" type="primary" plain @click="autoFillVideoMappings(c, g.items)">
+                按总数({{ getVideoTotalCountDraft(g.items) }}路)补齐机位
+              </el-button>
+              <el-button v-if="canEdit" size="small" plain @click="formatVideoMappingsJson(c)">校验并格式化</el-button>
+              <el-button size="small" link type="primary" @click="videoMappingsPreviewOpen = !videoMappingsPreviewOpen">
+                {{ videoMappingsPreviewOpen ? '收起机位预览' : '预览机位清单' }}
+              </el-button>
+            </div>
+            <el-input
+              :model-value="draft[dKey(c)]"
+              type="textarea"
+              :rows="8"
+              :disabled="!canEdit"
+              style="max-width:760px;font-family:Consolas,monospace"
+              placeholder="JSON 数组，每项含 cameraCode/nameZh/nameEn/areaCode/deviceCodes/enabled（≤32000字，禁裸 rtsp://）"
+              @update:model-value="(v: string) => { draft[dKey(c)] = v }"
+            />
+            <el-table
+              v-if="videoMappingsPreviewOpen && videoMappingsValidation(c).ok"
+              :data="videoMappingsValidation(c).items"
+              size="small"
+              border
+              max-height="260"
+              style="margin-top:8px;max-width:760px"
+            >
+              <el-table-column prop="cameraCode" label="机位编码" width="100" />
+              <el-table-column prop="nameZh" label="中文名称" min-width="160" />
+              <el-table-column prop="nameEn" label="英文名称" min-width="160" />
+              <el-table-column prop="areaCode" label="区域" width="130" />
+              <el-table-column label="关联设备" min-width="120">
+                <template #default="{ row }">{{ (row.deviceCodes || []).join(', ') || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="CAD 标定" width="90" align="center">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.cadX != null ? 'success' : 'warning'">
+                    {{ row.cadX != null ? '已标定' : '待标定' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+
           <el-input
             v-else-if="c.type === 'textarea'"
             :model-value="draft[dKey(c)]"
@@ -964,4 +1049,7 @@ function selectPlaceholder(): string {
 .cfg-label { font-size: 13px; color: var(--iam-text-base); }
 .cfg-unit { margin-left: 10px; font-size: 12px; color: var(--iam-text-muted); }
 .cfg-remark { width: 100%; font-size: 11px; color: var(--iam-text-muted); margin-top: 4px; line-height: 1.5; }
+.video-json-editor { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.video-json-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.video-json-len { font-size: 11px; color: var(--iam-text-muted); }
 </style>

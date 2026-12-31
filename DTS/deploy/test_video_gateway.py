@@ -272,6 +272,93 @@ class DtsVideoHttpHandlerTest(unittest.TestCase):
             self.assertEqual(st405, 405)
             self.assertEqual(b405["code"], "READONLY_SYSTEM")
 
+    def test_5_dynamic_25_cameras_and_mp4_range_206_and_gap(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clip_dir = os.path.join(tmpdir, "2027-01-01", "CAM-04")
+            os.makedirs(clip_dir, exist_ok=True)
+            clip_name = "CAM-04_20270101T090000_20270101T090300.mp4"
+            clip_path = os.path.join(clip_dir, clip_name)
+            payload_bytes = b"0123456789ABCDEF" * 64  # 1024 bytes synthetic MP4 fixture
+            with open(clip_path, "wb") as f:
+                f.write(payload_bytes)
+
+            op = FakeSysOpener()
+            op.resp_values["video.camera.totalCount"] = "25"
+            op.resp_values["video.record.segmentDurationSec"] = "180"
+            op.resp_values["video.record.namingPattern"] = "{cameraCode}_{startCST}_{endCST}.mp4"
+            op.resp_values["video.camera.mappingsJson"] = json.dumps([
+                {"cameraCode": "CAM-04", "nameZh": "钢筋库07跨", "nameEn": "Rebar Bay 07", "areaCode": "REBAR_HANDOVER", "deviceCodes": ["CR-02", "BC-07"], "enabled": True, "cadX": 3726, "cadY": 1720, "cadZ": 11.2},
+            ], ensure_ascii=False)
+
+            orig = self.srv.VIDEO_SERVICE
+            self.srv.VIDEO_SERVICE = vg.VideoGatewayService(
+                sys_base_url="http://sys.fake:20982",
+                sys_token="fake-tok-0123456789abcdef0123456789",
+                opener=op,
+                clips_root=tmpdir,
+            )
+            try:
+                hdr = {"Cookie": "DTS_SESSION=good-video-session"}
+                st, cams_body = self._req("GET", "/api/v1/dts/video/cameras?systemCode=SCS&regionId=SHEN_TIE", headers=hdr)
+                self.assertEqual(st, 200)
+                self.assertEqual(cams_body["count"], 25)
+                cam04 = next(c for c in cams_body["cameras"] if c["cameraCode"] == "CAM-04")
+                self.assertEqual(cam04["nameEn"], "Rebar Bay 07")
+                self.assertEqual(cam04["calibrationStatus"], "CALIBRATED")
+                cam25 = next(c for c in cams_body["cameras"] if c["cameraCode"] == "CAM-25")
+                self.assertEqual(cam25["calibrationStatus"], "PENDING_CALIBRATION")
+
+                # Exact deviceCode lookup
+                st_d, dev_body = self._req("GET", "/api/v1/dts/video/cameras?systemCode=PSMS&deviceCode=CR-02", headers=hdr)
+                self.assertEqual(st_d, 200)
+                self.assertEqual([c["cameraCode"] for c in dev_body["cameras"]], ["CAM-04"])
+
+                # Recordings hit + targetTime playback startOffsetSec calculation
+                st_pb, pb = self._req(
+                    "GET",
+                    "/api/v1/dts/video/playback-url?systemCode=SCS&cameraCode=CAM-04&targetTime=2027-01-01T09:01:25%2B08:00",
+                    headers=hdr,
+                )
+                self.assertEqual(st_pb, 200)
+                self.assertEqual(pb["status"], "READY")
+                self.assertEqual(pb["startOffsetSec"], 85)
+                self.assertTrue(pb["playUrl"].startswith("/api/v1/dts/video/media/playback/CAM-04?clipId="))
+
+                # HTTP Range 206 Partial Content verification
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                conn.request("GET", pb["playUrl"], headers={**hdr, "Range": "bytes=0-15"})
+                resp = conn.getresponse()
+                chunk = resp.read()
+                self.assertEqual(resp.status, 206)
+                self.assertEqual(resp.getheader("Accept-Ranges"), "bytes")
+                self.assertEqual(resp.getheader("Content-Range"), "bytes 0-15/1024")
+                self.assertEqual(chunk, b"0123456789ABCDEF")
+                conn.close()
+
+                # Path traversal & wrong camera rejection
+                st_trav, _ = self._req("GET", "/api/v1/dts/video/media/playback/CAM-04?clipId=../../etc/passwd.mp4", headers=hdr)
+                self.assertEqual(st_trav, 400)
+                st_mismatch, _ = self._req("GET", "/api/v1/dts/video/media/playback/CAM-01?clipId=2027-01-01/CAM-04/" + clip_name, headers=hdr)
+                self.assertEqual(st_mismatch, 403)
+
+                # RECORDING_GAP negative verification
+                st_gap, gap = self._req(
+                    "GET",
+                    "/api/v1/dts/video/playback-url?systemCode=SCS&cameraCode=CAM-04&targetTime=2027-01-01T15:00:00%2B08:00",
+                    headers=hdr,
+                )
+                self.assertEqual(st_gap, 200)
+                self.assertEqual(gap["status"], "RECORDING_GAP")
+                self.assertIsNone(gap["playUrl"])
+
+                # Write method still rejected with 405
+                st_post, b_post = self._req("POST", pb["playUrl"], headers=hdr, body="{}")
+                self.assertEqual(st_post, 405)
+                self.assertEqual(b_post["code"], "READONLY_SYSTEM")
+            finally:
+                self.srv.VIDEO_SERVICE = orig
+
 
 if __name__ == "__main__":
     unittest.main()

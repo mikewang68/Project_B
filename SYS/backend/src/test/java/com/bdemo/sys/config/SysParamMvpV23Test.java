@@ -537,4 +537,82 @@ class SysParamMvpV23Test {
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("不能为空");
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dynamicVideoCameraParamsSupportUpTo64AndRejectSecrets() {
+        InMemoryHolder store = new InMemoryHolder();
+        ConfigService service = buildService(store);
+
+        // 1) video.camera.totalCount 合法范围 1~64，越界拒绝
+        var totalReq = new ConfigService.CreateConfigRequest(
+                "video.camera.totalCount", "监控摄像头总数", "视频监控参数(VIDEO)", "number", "25",
+                null, "路", "支持 1~64 路", "GLOBAL", null, null, null);
+        SysConfigItem totalItem = service.createConfig(totalReq);
+        assertThat(totalItem.getValue()).isEqualTo("25");
+        assertThatThrownBy(() -> service.updateItemValueById(totalItem.getId(), "65"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("1~64");
+        assertThatThrownBy(() -> service.updateItemValueById(totalItem.getId(), "0"))
+                .isInstanceOf(BizException.class);
+
+        // 2) video.record.segmentDurationSec 60~600 整数
+        var segReq = new ConfigService.CreateConfigRequest(
+                "video.record.segmentDurationSec", "MP4切片周期", "视频监控参数(VIDEO)", "number", "180",
+                null, "秒", "推荐180秒(3分钟)", "GLOBAL", null, null, null);
+        SysConfigItem segItem = service.createConfig(segReq);
+        assertThat(segItem.getValue()).isEqualTo("180");
+        assertThatThrownBy(() -> service.updateItemValueById(segItem.getId(), "30"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("60~600");
+
+        // 3) video.record.namingPattern 防路径穿越 + 须含 {cameraCode} 与 .mp4
+        var namingReq = new ConfigService.CreateConfigRequest(
+                "video.record.namingPattern", "MP4命名规范", "视频监控参数(VIDEO)", "string",
+                "{cameraCode}_{startCST}_{endCST}.mp4", null, null, "东八区+08:00", "GLOBAL", null, null, null);
+        SysConfigItem namingItem = service.createConfig(namingReq);
+        assertThat(namingItem.getValue()).isEqualTo("{cameraCode}_{startCST}_{endCST}.mp4");
+        assertThatThrownBy(() -> service.updateItemValueById(namingItem.getId(), "../{cameraCode}.mp4"))
+                .isInstanceOf(BizException.class);
+
+        // 4) video.camera.mappingsJson 超过 4000 字（模拟 32 路完整 JSON）应放行至 32000 字
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 1; i <= 32; i++) {
+            if (i > 1) sb.append(",");
+            String code = String.format("CAM-%02d", i);
+            sb.append("{\"cameraCode\":\"").append(code)
+              .append("\",\"nameZh\":\"示范场站监控点位").append(code).append("区段实时监看通道\"")
+              .append(",\"nameEn\":\"Rail Freight Hub Surveillance Camera ").append(code).append(" Channel\"")
+              .append(",\"areaCode\":\"REBAR_HANDOVER\",\"deviceCodes\":[\"CR-01\",\"BC-07\"],\"enabled\":true}");
+        }
+        sb.append("]");
+        String bigJson = sb.toString();
+        assertThat(bigJson.length()).isGreaterThan(4000);
+        var mapReq = new ConfigService.CreateConfigRequest(
+                "video.camera.mappingsJson", "摄像头中英文位置映射", "视频监控参数(VIDEO)", "textarea", bigJson,
+                null, null, "1~64路", "GLOBAL", null, null, null);
+        SysConfigItem mapItem = service.createConfig(mapReq);
+        assertThat(mapItem.getValue().length()).isGreaterThan(4000);
+
+        // 5) 含裸 rtsp:// 或重复 cameraCode 必须拦截
+        String badRtsp = "[{\"cameraCode\":\"CAM-01\",\"nameZh\":\"东门\",\"stream\":\"rtsp://admin:pass@10.0.0.1/live\"}]";
+        assertThatThrownBy(() -> service.updateItemValueById(mapItem.getId(), badRtsp))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("rtsp");
+        String dupCode = "[{\"cameraCode\":\"CAM-01\",\"nameZh\":\"一\"},{\"cameraCode\":\"cam-01\",\"nameZh\":\"二\"}]";
+        assertThatThrownBy(() -> service.updateItemValueById(mapItem.getId(), dupCode))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("重复");
+
+        // 6) DTS 与 SCS 业务参数专口均能拉到全部 4 项 video.* 参数
+        Map<String, String> dtsVals = (Map<String, String>) service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "DTS").get("values");
+        Map<String, String> scsVals = (Map<String, String>) service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "SCS").get("values");
+        for (Map<String, String> vals : List.of(dtsVals, scsVals)) {
+            assertThat(vals).containsKeys(
+                    "video.camera.totalCount",
+                    "video.camera.mappingsJson",
+                    "video.record.segmentDurationSec",
+                    "video.record.namingPattern");
+        }
+    }
 }

@@ -140,8 +140,8 @@ onBeforeUnmount(() => {
 
           <div class="vsm-actions">
             <button type="button" class="vsm-btn" @click="emit('focus-camera', camera)">飞至该机位三维视角</button>
-            <a :href="scsUrl" target="_blank" rel="noopener noreferrer" class="vsm-btn primary">进入 S4 安全监控系统复核 →</a>
-            <a v-if="psmsUrl" :href="psmsUrl" target="_blank" rel="noopener noreferrer" class="vsm-btn">进入 S1 工艺系统处置 →</a>
+            <a :href="scsUrl" class="vsm-btn primary">进入 S4 安全监控系统复核 →</a>
+            <a v-if="psmsUrl" :href="psmsUrl" class="vsm-btn">进入 S1 工艺系统处置 →</a>
           </div>
         </div>
 

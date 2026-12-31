@@ -8,6 +8,7 @@ import ReplayTimelinePanel from '@/components/ReplayTimelinePanel.vue'
 import VideoStreamModal from '@/components/VideoStreamModal.vue'
 import { useReplayPlayer } from '@/composables/useReplayPlayer'
 import { sendDtsClickTelemetry } from '@/services/replayApi'
+import { openVideoClipByTime } from '@/sdk/bpocReplayVideoSdk'
 import type { LightingPreset } from '@/components/cesium/cesiumInit'
 import { setupCameraInteraction } from '@/components/cesium/cameraControl'
 import { filterByCategory } from '@/components/cesium/layerManager'
@@ -352,6 +353,52 @@ const replayPlayer = useReplayPlayer({
   },
 })
 
+const isEmbedMode = computed(() => {
+  if (typeof window === 'undefined') return false
+  return new URL(window.location.href).searchParams.get('embed') === '1'
+})
+const safeReturnUrl = computed(() => {
+  if (typeof window === 'undefined') return ''
+  const raw = (new URL(window.location.href).searchParams.get('returnUrl') || '').trim()
+  if (!raw) return ''
+  if (raw.startsWith('/')) return raw
+  try {
+    const u = new URL(raw)
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString()
+  } catch {
+    return ''
+  }
+  return ''
+})
+const portalUrl = computed(() => {
+  if (typeof window !== 'undefined') {
+    const h = window.location.hostname.toLowerCase()
+    if (h === 'bproject.de5.net' || h.endsWith('.bproject.de5.net')) return 'https://bproject.de5.net/portal/'
+  }
+  return 'https://portal.bpoc.internal/portal/'
+})
+
+function onReplayOpenVideo(payload: { targetTime: string; taskId?: string; deviceCode?: string; areaCode?: string }) {
+  sendDtsClickTelemetry({
+    action: 'video_extract',
+    taskId: payload.taskId,
+    projectId: replayPlayer.projectFilter.value || undefined,
+    regionId: activeRegion.value,
+    detail: `提取视频 ${payload.deviceCode || payload.areaCode || '默认机位'} @ ${payload.targetTime}`,
+  })
+  void openVideoClipByTime({
+    systemCode: 'DTS',
+    targetTime: payload.targetTime,
+    taskId: payload.taskId,
+    deviceCode: payload.deviceCode,
+    areaCode: payload.areaCode,
+    projectId: replayPlayer.projectFilter.value || undefined,
+    regionId: activeRegion.value,
+    mode: 'modal-iframe',
+    dtsOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+  })
+}
+
 function onToggleReplayPanel() {
   if (replayPlayer.active.value) {
     replayPlayer.exitReplay()
@@ -548,11 +595,12 @@ function applyUrlDeepLinkParams() {
     sp.get('locationCode')
   const taskParam = sp.get('taskId') || sp.get('planNo')
   const projectParam = sp.get('projectId') || ''
+  const focusTimeParam = sp.get('focusTime') || ''
   const fnParam = sp.get('fn')
 
   // 契约二 4.2：?replay=1 优先进入三维纯动画回放隔离模式，绝不启动 PSMS 实时轮询
   if (replayParam === '1' || replayParam === 'true') {
-    void replayPlayer.enterReplay(taskParam || '', projectParam)
+    void replayPlayer.enterReplay(taskParam || '', projectParam, focusTimeParam || undefined)
     return
   }
 
@@ -1216,7 +1264,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="home">
-    <header class="home-header">
+    <header v-if="!isEmbedMode" class="home-header">
       <div class="title-group">
         <span class="home-title">数字孪生可视化系统（S5）</span>
         <span class="cad-badge">B项目示范场站 · 场站平面图.dwg V6.2 Draco/PBR 实测基准</span>
@@ -1275,14 +1323,14 @@ onBeforeUnmount(() => {
           v-for="link in crossLinks"
           :key="link.key"
           :href="link.url"
-          target="_blank"
-          rel="noopener noreferrer"
           class="sys-jump"
           :title="link.name"
-          @click="trackCrossJump(link.key, `顶栏外跳 ${link.name}`)"
+          @click="trackCrossJump(link.key, `顶栏单窗跳转 ${link.name}`)"
         >
           {{ link.key }}
         </a>
+        <a v-if="safeReturnUrl" :href="safeReturnUrl" class="screen-link">← 返回原系统</a>
+        <a :href="portalUrl" class="screen-link">统一门户</a>
         <button class="theme-btn" @click="appStore.toggleTheme()">
           {{ appStore.theme === 'dark' ? '浅色' : '深色' }}
         </button>
@@ -1293,11 +1341,40 @@ onBeforeUnmount(() => {
 
     <main class="scene-area">
       <CesiumViewer @viewer-ready="onViewerReady" @lighting-change="onLightingChange" />
-      <!-- 契约二 4.2 视觉与标识层：历史回放常驻顶部醒目横幅 -->
+      <!-- 契约二 4.2 视觉与标识层：历史回放常驻顶部醒目横幅 + 异常 3D 场景脉冲浮卡（保留总图自由缩放） -->
       <div v-if="replayPlayer.active.value" class="replay-mode-banner" role="status">
         <span class="replay-dot"></span>
-        <span>历史回放 REPLAY · TaskID: {{ replayPlayer.activeTaskId.value || '待选择' }} · 纯动画演示 · 不控设备</span>
+        <span>历史回放 REPLAY · TaskID: {{ replayPlayer.activeTaskId.value || '待选择' }} · 纯动画复现 · 不动库不控设备 · 滚轮/拖拽自由缩放总图</span>
+        <a v-if="safeReturnUrl" :href="safeReturnUrl" class="replay-exit-chip">← 返回原系统</a>
         <button type="button" class="replay-exit-chip" @click="replayPlayer.exitReplay()">退出回放</button>
+      </div>
+      <div
+        v-if="replayPlayer.active.value && replayPlayer.activeExceptionBanner.value"
+        class="replay-3d-exc-callout"
+        role="alert"
+        data-testid="replay-3d-exc-callout"
+      >
+        <span class="exc-pulse"></span>
+        <div class="exc-copy">
+          <b>🚨 越界/告警异常高亮 · {{ replayPlayer.activeExceptionBanner.value.deviceCode || '关键工位' }}</b>
+          <small>
+            {{ replayPlayer.activeExceptionBanner.value.actionCode }}
+            <template v-if="replayPlayer.activeExceptionBanner.value.fenceCode"> · 围栏 {{ replayPlayer.activeExceptionBanner.value.fenceCode }}</template>
+            ：{{ replayPlayer.activeExceptionBanner.value.message }}
+          </small>
+        </div>
+        <button
+          type="button"
+          class="exc-video-chip"
+          @click="onReplayOpenVideo({
+            targetTime: replayPlayer.activeExceptionBanner.value.triggeredAt || new Date().toISOString(),
+            taskId: replayPlayer.activeTaskId.value || undefined,
+            deviceCode: replayPlayer.activeExceptionBanner.value.deviceCode || undefined,
+            areaCode: replayPlayer.activeExceptionBanner.value.locationCode || undefined,
+          })"
+        >
+          📹 视频查看
+        </button>
       </div>
       <div v-if="cinemaTourRunning && cinemaTourLabel" class="cinema-tour-banner">
         <span class="tour-dot"></span>
@@ -1595,7 +1672,7 @@ onBeforeUnmount(() => {
           <div v-if="selectedDeviceState?.ehms" class="ehms-box">
             <div class="ehms-head">
               <span>[F-D03·X03] S3 EHMS 健康: <b>{{ formatEhmsScoreText(selectedDeviceState.ehms) }}</b></span>
-              <a :href="selectedEhmsUrl" target="_blank" rel="noopener noreferrer">BOM详情 →</a>
+              <a :href="selectedEhmsUrl">BOM详情 →</a>
             </div>
             <small>{{ selectedDeviceState.ehms.riskReason }}</small>
           </div>
@@ -1603,7 +1680,7 @@ onBeforeUnmount(() => {
           <div v-if="selectedStorageSummary" class="wms-box">
             <div class="ehms-head">
               <span>[F-D09·X08/X09] 仓位: <b>{{ selectedStorageSummary.locationId }}</b></span>
-              <a :href="selectedWmsUrl" target="_blank" rel="noopener noreferrer">S2台账 →</a>
+              <a :href="selectedWmsUrl">S2台账 →</a>
             </div>
             <div class="wms-meta">
               <span>{{ selectedStorageSummary.materialName }}</span>
@@ -1618,12 +1695,12 @@ onBeforeUnmount(() => {
           <template v-for="(val, key) in selectedInfo.params" :key="key">
             <div class="detail-row"><span class="label">{{ key }}</span><span>{{ val }}</span></div>
           </template>
-          <!-- F-D05: 跨系统带参一键联查按钮组 -->
+          <!-- F-D05: 跨系统带参一键联查按钮组（单窗口切换） -->
           <div class="hud-cross-jumps">
-            <a :href="selectedPsmsUrl" target="_blank" rel="noopener noreferrer" title="协作X04：带参跳转 S1 工艺管理" @click="trackCrossJump('S1', `设备联查 ${selectedInfo.id}`)">S1 工序(X04)</a>
-            <a :href="selectedWmsUrl" target="_blank" rel="noopener noreferrer" title="协作X08：带参跳转 S2 仓储管理" @click="trackCrossJump('S2', `仓位联查 ${selectedInfo.id}`)">S2 仓位(X08)</a>
-            <a :href="selectedEhmsUrl" target="_blank" rel="noopener noreferrer" title="协作X03：带参跳转 S3 设备健康" @click="trackCrossJump('S3', `健康联查 ${selectedInfo.id}`)">S3 健康(X03)</a>
-            <a :href="selectedScsUrl" target="_blank" rel="noopener noreferrer" title="协作X05：带参跳转 S4 安全联锁" @click="trackCrossJump('S4', `安全联查 ${selectedInfo.id}`)">S4 安全(X05)</a>
+            <a :href="selectedPsmsUrl" title="协作X04：带参跳转 S1 工艺管理" @click="trackCrossJump('S1', `设备联查 ${selectedInfo.id}`)">S1 工序(X04)</a>
+            <a :href="selectedWmsUrl" title="协作X08：带参跳转 S2 仓储管理" @click="trackCrossJump('S2', `仓位联查 ${selectedInfo.id}`)">S2 仓位(X08)</a>
+            <a :href="selectedEhmsUrl" title="协作X03：带参跳转 S3 设备健康" @click="trackCrossJump('S3', `健康联查 ${selectedInfo.id}`)">S3 健康(X03)</a>
+            <a :href="selectedScsUrl" title="协作X05：带参跳转 S4 安全联锁" @click="trackCrossJump('S4', `安全联查 ${selectedInfo.id}`)">S4 安全(X05)</a>
           </div>
         </div>
       </div>
@@ -1797,8 +1874,6 @@ onBeforeUnmount(() => {
             <a
               v-if="a.exceptionId || a.interlockReceipt?.sourceSystem === 'S1-PSMS'"
               :href="getAlertPsmsUrl(a)"
-              target="_blank"
-              rel="noopener noreferrer"
               class="alert-psms-jump"
               title="EXT_BIZ_LNK -> PSMS GYE073 按异常联查"
               @click.stop
@@ -1806,8 +1881,6 @@ onBeforeUnmount(() => {
             <a
               v-else-if="a.eventId || a.detailDeepLink || a.interlockReceipt?.sourceSystem === 'S4-SCS'"
               :href="getAlertScsUrl(a)"
-              target="_blank"
-              rel="noopener noreferrer"
               class="alert-psms-jump"
               title="EXT_SCS_LNK -> SCS API_SCS_EX_EVENT_LNK 安全事件详情"
               @click.stop
@@ -1907,6 +1980,7 @@ onBeforeUnmount(() => {
         @step-next="replayPlayer.stepNext()"
         @jump-step="replayPlayer.jumpToStep($event)"
         @locate-exception="replayPlayer.locateException($event)"
+        @open-video="onReplayOpenVideo($event)"
         @retry-all-projects="replayPlayer.retryWithoutProjectFilter()"
         @exit="replayPlayer.exitReplay()"
       />
@@ -2348,8 +2422,30 @@ onBeforeUnmount(() => {
       .replay-dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 10px #ef4444; }
       .replay-exit-chip {
         padding: 2px 9px; border-radius: 99px; border: 1px solid rgba(254, 243, 199, 0.65);
-        background: rgba(7, 18, 40, 0.55); color: #fef3c7; font-size: 11px; cursor: pointer;
+        background: rgba(7, 18, 40, 0.55); color: #fef3c7; font-size: 11px; cursor: pointer; text-decoration: none;
         &:hover { background: rgba(7, 18, 40, 0.85); color: #ffffff; }
+      }
+    }
+
+    .replay-3d-exc-callout {
+      position: absolute; top: 96px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 10px; max-width: min(760px, 92vw);
+      padding: 8px 14px; border-radius: 8px; z-index: 18;
+      background: rgba(127, 29, 29, 0.94); border: 1.5px solid #ef4444;
+      color: #fee2e2; box-shadow: 0 0 22px rgba(239, 68, 68, 0.55);
+      .exc-pulse {
+        width: 11px; height: 11px; border-radius: 50%; flex: none;
+        background: #ff4d4f; box-shadow: 0 0 12px #ff4d4f;
+      }
+      .exc-copy {
+        display: flex; flex-direction: column; gap: 2px; min-width: 0;
+        b { font-size: 12.5px; color: #fef2f2; }
+        small { font-size: 11px; color: #fecaca; }
+      }
+      .exc-video-chip {
+        flex: none; padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+        background: #0284c7; border: 1px solid #38bdf8; color: #fff;
+        &:hover { background: #0369a1; }
       }
     }
 

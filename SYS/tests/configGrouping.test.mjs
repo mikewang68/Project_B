@@ -7,11 +7,15 @@ import test from 'node:test'
 
 import {
   CONFIG_TABS,
+  DEFAULT_VIDEO_CAMERA_MAPPINGS,
   classifyConfigTab,
   filterConfigsForTab,
   isLongTextConfig,
   numberBoundsForConfig,
   PRESET_TEMPLATES_BY_TAB,
+  syncCameraMappingsToTotalCount,
+  validateConfigDraftValue,
+  validateVideoCameraMappingsJsonText,
 } from '../src/sys/configGrouping.ts'
 
 function c(key, group, type = 'string', value = '1') {
@@ -88,4 +92,29 @@ test('长文本提示词判定与数值范围约束元数据合理', () => {
   const tempBounds = numberBoundsForConfig(c('ai.llm.temperature', '大模型参数(AI)', 'number', '0.2'))
   assert.equal(tempBounds.min, 0)
   assert.equal(tempBounds.max, 2)
+})
+
+test('第27次组会动态视频监控参数：支持25~64路mappingsJson超4000字、自动补齐与安全防呆', () => {
+  const expanded = syncCameraMappingsToTotalCount(JSON.stringify(DEFAULT_VIDEO_CAMERA_MAPPINGS), 25)
+  const res = validateVideoCameraMappingsJsonText(expanded)
+  assert.equal(res.ok, true)
+  assert.equal(res.items.length, 25)
+  assert.ok(expanded.length > 4000)
+  assert.equal(validateConfigDraftValue(c('video.camera.mappingsJson', '视频监控参数(VIDEO)', 'textarea', expanded), expanded), null)
+
+  // 禁止裸 rtsp:// 或明文凭据
+  const badRtsp = JSON.stringify([{ cameraCode: 'CAM-01', nameZh: '东门', url: 'rtsp://admin:123@10.0.0.1/live' }])
+  assert.equal(validateVideoCameraMappingsJsonText(badRtsp).ok, false)
+
+  // 命名规范防路径穿越
+  assert.ok(validateConfigDraftValue(c('video.record.namingPattern', '视频监控参数(VIDEO)', 'string', ''), '../{cameraCode}.mp4'))
+  assert.equal(validateConfigDraftValue(c('video.record.namingPattern', '视频监控参数(VIDEO)', 'string', ''), '{cameraCode}_{startCST}_{endCST}.mp4'), null)
+
+  // 总数与切片周期边界
+  const totalBounds = numberBoundsForConfig(c('video.camera.totalCount', '视频监控参数(VIDEO)', 'number', '25'))
+  assert.equal(totalBounds.min, 1)
+  assert.equal(totalBounds.max, 64)
+  const segBounds = numberBoundsForConfig(c('video.record.segmentDurationSec', '视频监控参数(VIDEO)', 'number', '180'))
+  assert.equal(segBounds.min, 60)
+  assert.equal(segBounds.max, 600)
 })

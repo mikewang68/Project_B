@@ -25,8 +25,9 @@ const emit = defineEmits<{
   openPlayback: [cameraCode: string]
 }>()
 
-const GRID_OPTIONS: VideoGridCount[] = [1, 4, 8, 9]
+const GRID_OPTIONS: VideoGridCount[] = [1, 4, 8, 9, 16]
 const gridCount = ref<VideoGridCount>(props.initialGrid ?? props.videoConfig.defaultGrid ?? 8)
+const currentPage = ref(1)
 const zoomedCameraCode = ref<string | null>(null)
 const liveSessions = ref<Record<string, LiveStreamSession>>({})
 const hlsInstances = new Map<string, Hls>()
@@ -48,13 +49,28 @@ const orderedCameras = computed<VideoCameraMeta[]>(() => {
   return props.cameras
 })
 
+const totalPages = computed(() => Math.max(1, Math.ceil(orderedCameras.value.length / gridCount.value)))
+
+watch(
+  () => [orderedCameras.value.length, gridCount.value] as const,
+  () => {
+    if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
+    if (currentPage.value < 1) currentPage.value = 1
+  },
+)
+
+const pageCameras = computed<VideoCameraMeta[]>(() => {
+  const start = (currentPage.value - 1) * gridCount.value
+  return orderedCameras.value.slice(start, start + gridCount.value)
+})
+
 const visibleSlots = computed<Array<VideoCameraMeta | null>>(() => {
   if (zoomedCameraCode.value) {
     const found = orderedCameras.value.find((c) => c.cameraCode === zoomedCameraCode.value)
     return [found ?? orderedCameras.value[0] ?? null]
   }
   const n = gridCount.value
-  const list: Array<VideoCameraMeta | null> = orderedCameras.value.slice(0, n)
+  const list: Array<VideoCameraMeta | null> = [...pageCameras.value]
   while (list.length < n) list.push(null)
   return list
 })
@@ -63,6 +79,7 @@ const gridClass = computed(() => {
   if (zoomedCameraCode.value || gridCount.value === 1) return 'grid-1'
   if (gridCount.value === 4) return 'grid-4'
   if (gridCount.value === 9) return 'grid-9'
+  if (gridCount.value === 16) return 'grid-16'
   return 'grid-8'
 })
 
@@ -101,6 +118,7 @@ function attachVideoElement(cameraCode: string, el: HTMLVideoElement | null) {
 function selectGrid(n: VideoGridCount) {
   zoomedCameraCode.value = null
   gridCount.value = n
+  currentPage.value = 1
   sendDtsClickTelemetry({
     action: 'video_grid',
     taskId: props.taskId,
@@ -108,6 +126,13 @@ function selectGrid(n: VideoGridCount) {
     regionId: props.regionId,
     detail: `切换监控宫格 ${n} 路`,
   })
+}
+
+function goPage(nextPage: number) {
+  const p = Math.max(1, Math.min(totalPages.value, nextPage))
+  if (p === currentPage.value) return
+  zoomedCameraCode.value = null
+  currentPage.value = p
 }
 
 function toggleZoom(cam: VideoCameraMeta | null) {
@@ -142,10 +167,9 @@ function onKeyDown(evt: KeyboardEvent) {
 }
 
 watch(
-  () => [orderedCameras.value.map((c) => c.cameraCode).join(','), gridCount.value] as const,
+  () => [pageCameras.value.map((c) => c.cameraCode).join(','), zoomedCameraCode.value] as const,
   () => {
-    const active = orderedCameras.value.slice(0, gridCount.value)
-    for (const cam of active) {
+    for (const cam of pageCameras.value) {
       if (!liveSessions.value[cam.cameraCode]) {
         void requestStreamForCamera(cam, zoomedCameraCode.value === cam.cameraCode ? 'MAIN' : 'SUB')
       }
@@ -180,6 +204,19 @@ onBeforeUnmount(() => {
         >
           {{ g }} 路
         </button>
+
+        <div v-if="!zoomedCameraCode && totalPages > 1" class="vw-pager" data-testid="video-wall-pager">
+          <button type="button" class="vw-grid-btn" :disabled="currentPage <= 1" @click="goPage(currentPage - 1)">
+            ◀ 上一页
+          </button>
+          <span class="vw-page-info">
+            第 {{ currentPage }} / {{ totalPages }} 页（共 {{ orderedCameras.length }} 路）
+          </span>
+          <button type="button" class="vw-grid-btn" :disabled="currentPage >= totalPages" @click="goPage(currentPage + 1)">
+            下一页 ▶
+          </button>
+        </div>
+
         <button
           v-if="zoomedCameraCode"
           type="button"
@@ -191,10 +228,10 @@ onBeforeUnmount(() => {
       </div>
       <div class="vw-bar-right">
         <span class="vw-policy-chip" :class="{ sys: videoConfig.source === 'SYS_CONFIG' }">
-          参数源：{{ videoConfig.source === 'SYS_CONFIG' ? 'SYS动态配置' : '默认兜底' }}
+          参数源：{{ videoConfig.source === 'SYS_CONFIG' ? 'SYS动态配置' : '默认兜底' }} · 当前 {{ orderedCameras.length }} 路
         </span>
         <span class="vw-policy-chip">
-          子码流 720p@{{ videoConfig.subBitrateMbps }}Mbps · 放大主码流 1080p@{{ videoConfig.mainBitrateMbps }}Mbps · 主推 {{ videoConfig.preferProtocol }}
+          子码流 720p@{{ videoConfig.subBitrateMbps }}Mbps · 切片 {{ videoConfig.segmentDurationSec ?? 180 }}s · 主推 {{ videoConfig.preferProtocol }}
         </span>
         <span class="vw-policy-chip">双击任一画面放大 / ESC 还原 · 严守只监不控</span>
       </div>
@@ -203,7 +240,7 @@ onBeforeUnmount(() => {
     <div class="vw-grid" :class="gridClass">
       <article
         v-for="(cam, idx) in visibleSlots"
-        :key="cam ? cam.cameraCode : `empty-${idx}`"
+        :key="cam ? cam.cameraCode : `empty-${currentPage}-${idx}`"
         class="vw-cell"
         :class="{ zoomed: Boolean(zoomedCameraCode), alert: cam?.status === 'ALERT' }"
         :data-camera-code="cam?.cameraCode || ''"
@@ -214,7 +251,10 @@ onBeforeUnmount(() => {
             <div class="vc-left">
               <span class="vc-dot" :class="cam.online ? 'on' : 'off'"></span>
               <b>{{ cam.cameraCode }}</b>
-              <span class="vc-name">{{ cam.name }}</span>
+              <span class="vc-name" :title="`${cam.nameZh || cam.name}${cam.nameEn ? ' / ' + cam.nameEn : ''}`">
+                {{ cam.nameZh || cam.name }}
+              </span>
+              <span v-if="cam.calibrationStatus === 'PENDING_CALIBRATION'" class="vc-pending">待标定</span>
             </div>
             <div class="vc-right">
               <span class="vc-prof">
@@ -242,34 +282,36 @@ onBeforeUnmount(() => {
             <img
               v-else-if="liveSessions[cam.cameraCode]?.playUrl && (liveSessions[cam.cameraCode]?.protocol === 'MJPEG' || liveSessions[cam.cameraCode]?.protocol === 'SNAPSHOT')"
               :src="liveSessions[cam.cameraCode]?.playUrl || ''"
-              :alt="cam.name"
+              :alt="cam.nameZh || cam.name"
               class="vw-media"
             />
             <iframe
               v-else-if="liveSessions[cam.cameraCode]?.playUrl && (liveSessions[cam.cameraCode]?.protocol === 'IFRAME' || liveSessions[cam.cameraCode]?.protocol === 'WEBRTC')"
               :src="liveSessions[cam.cameraCode]?.playUrl || ''"
               class="vw-media"
-              :title="cam.name"
+              :title="cam.nameZh || cam.name"
               sandbox="allow-scripts allow-same-origin"
             />
             <div v-else class="vw-unbound">
               <span class="u-badge">UNBOUND · 未接入现场流</span>
               <div class="u-cam">{{ cam.cameraCode }} · {{ cam.areaCode }}</div>
+              <div v-if="cam.nameEn && cam.nameEn !== cam.cameraCode" class="u-en">{{ cam.nameEn }}</div>
               <div class="u-spec">
                 目标档位：{{ liveSessions[cam.cameraCode]?.profile || (zoomedCameraCode === cam.cameraCode ? 'MAIN' : 'SUB') }}
                 ({{ liveSessions[cam.cameraCode]?.bitrateKbps ? `${liveSessions[cam.cameraCode]?.bitrateKbps} kbps` : `${videoConfig.subBitrateMbps * 1000} kbps` }})
                 · 协议预留 {{ videoConfig.preferProtocol }} / HLS / MP4
               </div>
-              <small class="u-hint">不以三维画布截帧冒充监控视频；S4/NVR 流媒体网关下发流地址后自动点亮</small>
+              <small class="u-hint">不以三维画布截帧冒充监控视频；点击右上角「回放」可检索只读 MP4 切片</small>
             </div>
           </div>
 
           <footer class="vw-cell-foot">
-            <span>来源：{{ cam.sourceSystem }} ({{ cam.dataSource }})</span>
-            <span v-if="cam.cadX != null">CAD ({{ Number(cam.cadX).toFixed(0) }}, {{ Number(cam.cadY).toFixed(0) }})</span>
+            <span>{{ cam.nameEn && cam.nameEn !== cam.cameraCode ? cam.nameEn : `来源：${cam.sourceSystem}` }}</span>
+            <span v-if="cam.cadX != null && cam.cadY != null">CAD ({{ Number(cam.cadX).toFixed(0) }}, {{ Number(cam.cadY).toFixed(0) }})</span>
+            <span v-else class="foot-pending">CAD 待标定</span>
           </footer>
         </template>
-        <div v-else class="vw-empty-slot">预留通道 #{{ idx + 1 }}（未分配机位）</div>
+        <div v-else class="vw-empty-slot">预留通道 #{{ (currentPage - 1) * gridCount + idx + 1 }}（未分配机位）</div>
       </article>
     </div>
   </section>
@@ -296,11 +338,23 @@ onBeforeUnmount(() => {
   border-radius: 8px;
 }
 
-.vw-bar-left, .vw-bar-right {
+.vw-bar-left, .vw-bar-right, .vw-pager {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.vw-pager {
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+.vw-page-info {
+  font-size: 12px;
+  color: #7dd3fc;
+  font-weight: 600;
 }
 
 .vw-label { font-size: 12px; color: #93c5fd; font-weight: 600; }
@@ -308,6 +362,7 @@ onBeforeUnmount(() => {
 .vw-grid-btn {
   padding: 4px 10px; border-radius: 5px; font-size: 12px; cursor: pointer;
   background: rgba(11, 36, 62, 0.9); border: 1px solid rgba(56, 189, 248, 0.4); color: #bae6fd;
+  &:disabled { opacity: 0.42; cursor: not-allowed; }
   &.active { background: #065a82; border-color: #00e5ff; color: #fff; font-weight: 700; }
   &.restore { background: rgba(180, 83, 9, 0.35); border-color: #f59e0b; color: #fde68a; font-weight: 700; }
 }
@@ -328,10 +383,11 @@ onBeforeUnmount(() => {
   &.grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   &.grid-8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   &.grid-9 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  &.grid-16 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (max-width: 1100px) {
-  .vw-grid.grid-8 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vw-grid.grid-8, .vw-grid.grid-16 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .vw-cell {
@@ -341,7 +397,7 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(56, 189, 248, 0.35);
   border-radius: 8px;
   overflow: hidden;
-  min-height: 215px;
+  min-height: 205px;
   cursor: pointer;
   transition: border-color 0.15s ease;
 
@@ -356,6 +412,10 @@ onBeforeUnmount(() => {
   font-size: 11px;
   .vc-left { display: flex; align-items: center; gap: 5px; min-width: 0; b { color: #00e5ff; flex: none; } }
   .vc-name { color: #e0f2fe; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vc-pending {
+    flex: none; font-size: 9.5px; padding: 1px 5px; border-radius: 3px;
+    background: rgba(245, 158, 11, 0.2); border: 1px solid rgba(245, 158, 11, 0.5); color: #fde68a;
+  }
   .vc-dot {
     width: 7px; height: 7px; border-radius: 50%; flex: none;
     &.on { background: #34d399; box-shadow: 0 0 6px #34d399; }
@@ -377,31 +437,34 @@ onBeforeUnmount(() => {
   justify-content: center;
   background: radial-gradient(circle at 50% 40%, rgba(12, 52, 82, 0.42), rgba(3, 10, 22, 0.96));
   position: relative;
-  min-height: 155px;
+  min-height: 145px;
 }
 
 .vw-media { width: 100%; height: 100%; object-fit: contain; border: 0; background: #000; }
 
 .vw-unbound {
-  padding: 12px;
+  padding: 10px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   .u-badge {
     font-size: 10.5px; font-weight: 700; padding: 2px 9px; border-radius: 99px;
     background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.55); color: #fde68a;
   }
   .u-cam { font-size: 12px; font-weight: 600; color: #e0f2fe; }
-  .u-spec { font-size: 10.5px; color: #7dd3fc; }
+  .u-en { font-size: 10.5px; color: #a5f3fc; }
+  .u-spec { font-size: 10px; color: #7dd3fc; }
   .u-hint { font-size: 10px; color: #94a3b8; max-width: 260px; line-height: 1.4; }
 }
 
 .vw-cell-foot {
-  display: flex; justify-content: space-between; align-items: center;
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
   padding: 3px 8px; font-size: 10px; color: #94a3b8; background: rgba(4, 14, 30, 0.9);
   border-top: 1px solid rgba(56, 189, 248, 0.16);
+  span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .foot-pending { color: #fde68a; flex: none; }
 }
 
 .vw-empty-slot {

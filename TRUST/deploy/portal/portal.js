@@ -123,8 +123,8 @@
       const bottom = element('div', 'card-bottom');
       bottom.append(element('span', 'endpoint', service.endpoint));
       const link = element('a', 'open-link', '进入应用');
-      link.href = service.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      link.setAttribute('aria-label', '进入' + service.title + '（新标签页）');
+      link.href = service.url;
+      link.setAttribute('aria-label', '进入' + service.title);
       link.append(element('span', '', '↗')); bottom.append(link);
       card.append(top, element('h2', '', service.title), element('p', 'description', service.description), bottom);
       list.append(card);

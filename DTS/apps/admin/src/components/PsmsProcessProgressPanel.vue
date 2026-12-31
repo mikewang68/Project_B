@@ -281,8 +281,6 @@ function formatStepSummary(task: PsmsMergedTaskItem): string {
             <a
               v-if="ex.owner !== 'WMS' && getPsmsExceptionHref(ex)"
               :href="getPsmsExceptionHref(ex)!"
-              target="_blank"
-              rel="noopener noreferrer"
               class="psms-jump-link danger"
               data-testid="psms-exception-jump"
               @click.stop
@@ -292,8 +290,6 @@ function formatStepSummary(task: PsmsMergedTaskItem): string {
             <a
               v-else-if="ex.owner === 'WMS' && getWmsExceptionHref(task, ex)"
               :href="getWmsExceptionHref(task, ex)!"
-              target="_blank"
-              rel="noopener noreferrer"
               class="psms-jump-link wms"
               data-testid="wms-exception-jump"
               @click.stop
@@ -310,8 +306,6 @@ function formatStepSummary(task: PsmsMergedTaskItem): string {
           <a
             v-if="getTaskJumpHref(task)"
             :href="getTaskJumpHref(task)!"
-            target="_blank"
-            rel="noopener noreferrer"
             class="psms-jump-link primary"
             data-testid="psms-task-jump"
             @click.stop
@@ -352,8 +346,6 @@ function formatStepSummary(task: PsmsMergedTaskItem): string {
           <a
             v-if="getObservedExceptionHref(ex)"
             :href="getObservedExceptionHref(ex)!"
-            target="_blank"
-            rel="noopener noreferrer"
             class="psms-jump-link danger"
             data-testid="psms-observed-jump"
           >

@@ -22,16 +22,39 @@ const systemCode = computed(() => String(route.query.systemCode || 'DTS').toUppe
 const projectId = computed(() => String(route.query.projectId || ''))
 const regionId = computed(() => String(route.query.regionId || 'SHEN_TIE'))
 const taskId = computed(() => String(route.query.taskId || ''))
+const deviceCodeQuery = computed(() => String(route.query.deviceCode || '').trim())
+const areaCodeQuery = computed(() => String(route.query.areaCode || '').trim())
+const targetTimeQuery = computed(() => String(route.query.targetTime || '').trim())
+const preSecQuery = computed(() => (route.query.preSec ? Number(route.query.preSec) : undefined))
+const postSecQuery = computed(() => (route.query.postSec ? Number(route.query.postSec) : undefined))
+const safeReturnUrl = computed(() => {
+  const raw = String(route.query.returnUrl || '').trim()
+  if (!raw) return ''
+  try {
+    const u = new URL(raw)
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString()
+  } catch {
+    if (raw.startsWith('/')) return raw
+  }
+  return ''
+})
+const portalUrl = computed(() => {
+  if (typeof window !== 'undefined') {
+    const h = window.location.hostname.toLowerCase()
+    if (h === 'bproject.de5.net' || h.endsWith('.bproject.de5.net')) return 'https://bproject.de5.net/portal/'
+  }
+  return 'https://portal.bpoc.internal/portal/'
+})
 const initialGrid = computed<VideoGridCount | undefined>(() =>
   route.query.grid ? normalizeGridCount(String(route.query.grid)) : undefined,
 )
 const selectedCodes = computed<string[]>(() => {
-  const raw = String(route.query.cameraCodes || '').trim()
+  const raw = String(route.query.cameraCodes || route.query.cameraCode || '').trim()
   return raw ? raw.split(',').map((s) => s.trim()).filter(Boolean) : []
 })
 
 const activeTab = ref<'live' | 'playback' | 'sdk'>(
-  route.query.mode === 'playback' ? 'playback' : 'live',
+  route.query.mode === 'playback' || Boolean(route.query.targetTime) ? 'playback' : 'live',
 )
 const playbackCameraCode = ref(selectedCodes.value[0] || 'CAM-01')
 
@@ -42,8 +65,8 @@ const cameras = ref<VideoCameraMeta[]>([])
 const videoConfig = ref<VideoPolicyConfig>({ ...DEFAULT_VIDEO_POLICY })
 const storageNote = ref('')
 
-// 存储测算交互滑块
-const calcCams = ref(32)
+// 存储测算交互滑块（默认 25 路 × 15 天，与第 27 次组会口径对齐）
+const calcCams = ref(25)
 const calcDays = ref(15)
 const subEstimate = computed(() =>
   calcVideoStorageEstimate({
@@ -90,21 +113,40 @@ const ssoUrl = computed(() => {
 async function loadCameras() {
   loading.value = true
   errorMsg.value = ''
-  const res = await fetchVideoCameras({
-    systemCode: systemCode.value,
-    projectId: projectId.value || undefined,
-    regionId: regionId.value || undefined,
-  })
+  const [allRes, matchedRes] = await Promise.all([
+    fetchVideoCameras({
+      systemCode: systemCode.value,
+      projectId: projectId.value || undefined,
+      regionId: regionId.value || undefined,
+    }),
+    deviceCodeQuery.value || areaCodeQuery.value
+      ? fetchVideoCameras({
+          systemCode: systemCode.value,
+          projectId: projectId.value || undefined,
+          regionId: regionId.value || undefined,
+          deviceCode: deviceCodeQuery.value || undefined,
+          areaCode: areaCodeQuery.value || undefined,
+        })
+      : Promise.resolve(null),
+  ])
   loading.value = false
-  unauthorized.value = Boolean(res.unauthorized)
-  if (!res.ok) {
-    errorMsg.value = res.errorMessage || '监控点位加载失败'
+  unauthorized.value = Boolean(allRes.unauthorized)
+  if (!allRes.ok) {
+    errorMsg.value = allRes.errorMessage || '监控点位加载失败'
     return
   }
-  cameras.value = res.cameras
-  videoConfig.value = res.videoConfig
-  storageNote.value = res.storageEstimateNote || ''
-  if (cameras.value.length > 0 && !cameras.value.some((c) => c.cameraCode === playbackCameraCode.value)) {
+  cameras.value = allRes.cameras
+  videoConfig.value = allRes.videoConfig
+  storageNote.value = allRes.storageEstimateNote || ''
+  if (videoConfig.value.totalCount && videoConfig.value.totalCount >= 1) {
+    calcCams.value = videoConfig.value.totalCount
+  }
+
+  if (selectedCodes.value[0]) {
+    playbackCameraCode.value = selectedCodes.value[0].toUpperCase()
+  } else if (matchedRes?.ok && matchedRes.cameras.length > 0) {
+    playbackCameraCode.value = matchedRes.cameras[0].cameraCode
+  } else if (cameras.value.length > 0 && !cameras.value.some((c) => c.cameraCode === playbackCameraCode.value)) {
     playbackCameraCode.value = cameras.value[0].cameraCode
   }
 }
@@ -123,20 +165,22 @@ onMounted(() => {
   <div class="vw-page" :class="{ embed: isEmbed }">
     <header v-if="!isEmbed" class="vw-header">
       <div>
-        <h1>多路视频监控公共中心（SYS-E-12 · 8路同屏 / 双击放大 / 时间段回放）</h1>
-        <p>调用方：<b>{{ systemCode }}</b> · 区域：<b>{{ regionId }}</b> · 在册机位：<b>{{ cameras.length }} 路</b> · 严守只监不控红线</p>
+        <h1>多路视频监控公共中心（SYS-E-12 · 动态多路分页 / 双击放大 / 只读 MP4 切片回放）</h1>
+        <p>调用方：<b>{{ systemCode }}</b> · 区域：<b>{{ regionId }}</b> · 动态在册机位：<b>{{ cameras.length }} 路</b> · 切片周期：<b>{{ videoConfig.segmentDurationSec ?? 180 }}s</b> · 严守只监不控红线</p>
       </div>
       <div class="vw-head-right">
         <button type="button" class="vw-tab" :class="{ active: activeTab === 'live' }" @click="activeTab = 'live'">
           📺 多路实时监控墙 ({{ cameras.length }})
         </button>
         <button type="button" class="vw-tab" :class="{ active: activeTab === 'playback' }" @click="activeTab = 'playback'">
-          ⏪ 按时间段历史回放
+          ⏪ 按时间点 MP4 回放
         </button>
         <button type="button" class="vw-tab" :class="{ active: activeTab === 'sdk' }" @click="activeTab = 'sdk'">
-          🧮 码流测算 & 跨系统嵌入规范
+          🧮 容量测算 & 公共函数 SDK
         </button>
-        <RouterLink to="/" class="vw-back">← 返回三维作业台</RouterLink>
+        <a v-if="safeReturnUrl" :href="safeReturnUrl" class="vw-back">← 返回原系统</a>
+        <RouterLink to="/" class="vw-back">← 三维作业台</RouterLink>
+        <a :href="portalUrl" class="vw-back">统一门户</a>
       </div>
     </header>
 
@@ -144,7 +188,7 @@ onMounted(() => {
       <span>视频公共组件 [{{ systemCode }}] · {{ cameras.length }} 路</span>
       <div class="et-btns">
         <button type="button" class="vw-tab mini" :class="{ active: activeTab === 'live' }" @click="activeTab = 'live'">实时监控墙</button>
-        <button type="button" class="vw-tab mini" :class="{ active: activeTab === 'playback' }" @click="activeTab = 'playback'">时间段回放</button>
+        <button type="button" class="vw-tab mini" :class="{ active: activeTab === 'playback' }" @click="activeTab = 'playback'">MP4 切片回放</button>
       </div>
     </div>
 
@@ -159,7 +203,7 @@ onMounted(() => {
     <div v-else-if="errorMsg" class="vw-banner err">{{ errorMsg }}</div>
 
     <main class="vw-content">
-      <div v-if="loading && cameras.length === 0" class="vw-loading">正在加载 SYS-E-12 摄像头台账与 SYS 视频参数…</div>
+      <div v-if="loading && cameras.length === 0" class="vw-loading">正在加载 SYS-E-12 动态摄像头台账与 SYS 视频参数…</div>
 
       <VideoWall
         v-else-if="activeTab === 'live'"
@@ -181,6 +225,10 @@ onMounted(() => {
         :initial-camera-code="playbackCameraCode"
         :initial-start-time="route.query.startTime ? String(route.query.startTime) : undefined"
         :initial-end-time="route.query.endTime ? String(route.query.endTime) : undefined"
+        :initial-target-time="targetTimeQuery || undefined"
+        :pre-sec="preSecQuery"
+        :post-sec="postSecQuery"
+        :auto-query="Boolean(targetTimeQuery || (route.query.startTime && route.query.endTime))"
         :task-id="taskId || undefined"
         :project-id="projectId || undefined"
         :region-id="regionId || undefined"
@@ -188,7 +236,7 @@ onMounted(() => {
 
       <section v-else class="vw-sdk-panel">
         <div class="sdk-card">
-          <h3>一、中等清晰度码流与存储容量测算（对齐第 26 次组会 P54 & 契约三）</h3>
+          <h3>一、中等清晰度码流与存储容量测算（对齐第 27 次组会笔记本实测基准）</h3>
           <p class="sdk-note">{{ storageNote }}</p>
           <div class="calc-inputs">
             <label>场站总摄像头路数：<input v-model.number="calcCams" type="number" min="1" max="256" /> 路</label>
@@ -200,17 +248,17 @@ onMounted(() => {
                 <th>清晰度档位</th>
                 <th>单路码率</th>
                 <th>8 路同屏带宽（含 15% 开销）</th>
-                <th>{{ calcCams }} 路 × {{ calcDays }} 天 NVR 逻辑容量</th>
+                <th>{{ calcCams }} 路 × {{ calcDays }} 天监控盘容量</th>
                 <th>若误放 Ceph 三副本裸盘占用</th>
               </tr>
             </thead>
             <tbody>
               <tr class="rec">
-                <td><b>推荐 · 720p H.264 子码流（宫格/常态连续录）</b></td>
+                <td><b>推荐 · 720p H.264 15fps 子码流（180s +faststart 切片）</b></td>
                 <td>{{ videoConfig.subBitrateMbps }} Mbps</td>
                 <td>{{ subEstimate.liveWallBandwidthMbps.toFixed(1) }} Mbps（≈{{ subEstimate.liveWallWithOverheadMbps.toFixed(1) }} Mbps）</td>
                 <td><b>{{ subEstimate.logicalTb.toFixed(2) }} TB</b></td>
-                <td>{{ subEstimate.ceph3xTb.toFixed(2) }} TB（建议落 NVR 监控盘）</td>
+                <td>{{ subEstimate.ceph3xTb.toFixed(2) }} TB（建议落 NVR/独立监控盘）</td>
               </tr>
               <tr>
                 <td>1080p H.264 主码流（双击放大 / 告警事件增强）</td>
@@ -231,11 +279,11 @@ onMounted(() => {
         </div>
 
         <div class="sdk-card">
-          <h3>二、五大业务系统三种调用形态（兼容 Vue 3 / React 19 / 原生 HTML）</h3>
+          <h3>二、跨系统公共函数 SDK（<code>bpocReplayVideoSdk.ts/.js</code> · 一行挂按钮，严守单窗规范）</h3>
           <ol class="sdk-list">
-            <li><b>形态 1 · 纯 TS 公共函数 SDK</b>（<code>src/services/videoApi.ts</code>）：<code>fetchVideoCameras</code> / <code>openLiveStream</code> / <code>searchVideoRecordings</code> / <code>openVideoPlayback</code>，零框架依赖。</li>
-            <li><b>形态 2 · Vue 3 组件</b>（WMS / SCS / DTS 直接引入）：<code>&lt;VideoWall&gt;</code> 与 <code>&lt;VideoPlaybackPanel&gt;</code>。</li>
-            <li><b>形态 3 · 可 iframe 嵌入独立页</b>（PSMS React 19 / EHMS 原生 HTML 一行接入）：</li>
+            <li><b>操作日志纯动画复现</b>：<code>openTaskReplay({ taskId, systemCode: 'PSMS', mode: 'same-tab' })</code></li>
+            <li><b>按时间点提取硬盘 MP4 切片</b>：<code>openVideoClipByTime({ systemCode: 'PSMS', deviceCode: 'CR-02', targetTime: '2026-12-25T09:05:30+08:00', mode: 'modal-iframe' })</code></li>
+            <li><b>页内嵌入式 iframe 地址</b>（React 19 / Vue 3 / 原生 JS 通用）：</li>
           </ol>
           <pre class="sdk-code">&lt;iframe src="{{ embedExampleUrl }}" width="100%" height="620" frameborder="0"&gt;&lt;/iframe&gt;</pre>
         </div>

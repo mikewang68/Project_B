@@ -47,6 +47,9 @@ export interface ReplayExceptionPoint {
   relativeMs?: number
   deviceCode?: string | null
   locationCode?: string | null
+  fenceCode?: string | null
+  cadX?: number | null
+  cadY?: number | null
   severity?: string
   message?: string
   actionCode?: string
@@ -67,6 +70,7 @@ export interface ReplayTimelineResponse {
   hasException?: boolean
   steps: ReplayStepRaw[]
   exceptionPoints?: ReplayExceptionPoint[]
+  scsReviewPack?: Record<string, unknown> | null
   auditEvents?: ReplayStepRaw[]
   replayControlCount?: number
   totalRawEventCount?: number
@@ -122,6 +126,7 @@ export interface ReplayPlan {
   virtualTotalMs: number
   steps: ReplayMappedStep[]
   exceptionPoints: ReplayExceptionPoint[]
+  scsReviewPack?: Record<string, unknown> | null
   auditEvents: ReplayStepRaw[]
   replayControlCount: number
 }
@@ -345,6 +350,9 @@ export function buildReplayPlan(timeline: ReplayTimelineResponse): ReplayPlan {
     })
 
     if (isException) {
+      const upstreamEp = Array.isArray(timeline.exceptionPoints)
+        ? timeline.exceptionPoints.find((ep) => ep.stepIndex === i || ep.eventId === String(raw.id || ''))
+        : undefined
       exceptions.push({
         eventId: String(raw.id || `exc-${i + 1}`),
         stepIndex: i,
@@ -352,6 +360,9 @@ export function buildReplayPlan(timeline: ReplayTimelineResponse): ReplayPlan {
         relativeMs: raw.relativeMs ?? Math.max(0, evMs - t0Ms),
         deviceCode: raw.deviceCode,
         locationCode: raw.locationCode,
+        fenceCode: upstreamEp?.fenceCode ?? null,
+        cadX: upstreamEp?.cadX ?? null,
+        cadY: upstreamEp?.cadY ?? null,
         severity: 'HIGH',
         message: raw.outcomeSummary || raw.actionCode,
         actionCode: raw.actionCode,
@@ -375,6 +386,7 @@ export function buildReplayPlan(timeline: ReplayTimelineResponse): ReplayPlan {
     virtualTotalMs: cursor,
     steps: mappedSteps,
     exceptionPoints: exceptions,
+    scsReviewPack: timeline.scsReviewPack ?? null,
     auditEvents,
     replayControlCount: timeline.replayControlCount || 0,
   }

@@ -7,7 +7,7 @@
 
 export type VideoStreamProfile = 'SUB' | 'MAIN'
 export type VideoStreamProtocol = 'WEBRTC' | 'HTTP_FLV' | 'HLS' | 'MP4' | 'MJPEG' | 'SNAPSHOT' | 'IFRAME' | 'UNBOUND'
-export type VideoGridCount = 1 | 4 | 8 | 9
+export type VideoGridCount = 1 | 4 | 8 | 9 | 16
 
 export interface VideoPolicyConfig {
   defaultGrid: VideoGridCount
@@ -20,6 +20,10 @@ export interface VideoPolicyConfig {
   retentionDays: number
   preEventSec: number
   postEventSec: number
+  totalCount?: number
+  segmentDurationSec?: number
+  namingPattern?: string
+  configuredMappingsCount?: number
   source: 'SYS_CONFIG' | 'FALLBACK_DEFAULT' | string
   configVersion?: number | null
 }
@@ -28,9 +32,14 @@ export interface VideoCameraMeta {
   cameraId: string
   cameraCode: string
   name: string
+  nameZh?: string
+  nameEn?: string
   sourceSystem: string
   areaCode: string
   locationName: string
+  deviceCodes?: string[]
+  enabled?: boolean
+  calibrationStatus?: 'CALIBRATED' | 'PENDING_CALIBRATION' | string
   online: boolean
   status: string
   supportedProfiles: VideoStreamProfile[]
@@ -40,9 +49,9 @@ export interface VideoCameraMeta {
   streamUrl: string | null
   bindingStatus: 'READY' | 'UNBOUND' | 'UNBOUND_RAW_RTSP' | string
   dataSource: string
-  cadX?: number
-  cadY?: number
-  cadZ?: number
+  cadX?: number | null
+  cadY?: number | null
+  cadZ?: number | null
   latestAiEvent?: {
     eventId: string
     type: string
@@ -55,6 +64,7 @@ export interface VideoCameraMeta {
 export interface VideoCameraListResult {
   ok: boolean
   unauthorized?: boolean
+  totalConfiguredCount?: number
   count: number
   cameras: VideoCameraMeta[]
   videoConfig: VideoPolicyConfig
@@ -84,12 +94,16 @@ export interface LiveStreamSession {
 
 export interface VideoSegment {
   cameraId: string
+  cameraCode?: string
   clipId: string
+  fileName?: string
   startTime: string
   endTime: string
+  durationSec?: number
   profile: VideoStreamProfile
   codec: string
   sizeBytes?: number
+  playUrl?: string
   type: 'TIMED' | 'EVENT'
 }
 
@@ -100,10 +114,12 @@ export interface VideoRecordingsResult {
   cameraName?: string
   startTime: string
   endTime: string
-  upstreamStatus: 'READY' | 'UNBOUND_NVR' | 'ERROR' | string
+  upstreamStatus: 'READY' | 'RECORDING_GAP' | 'UNBOUND_NVR' | 'ERROR' | string
   segments: VideoSegment[]
   retentionDays?: number
   recordMode?: string
+  segmentDurationSec?: number
+  namingPattern?: string
   note?: string
 }
 
@@ -114,13 +130,23 @@ export interface PlaybackSession {
   cameraName?: string
   clipId?: string | null
   taskId?: string | null
+  targetTime?: string | null
   startTime: string
   endTime: string
+  clipStartTime?: string
+  clipEndTime?: string
   durationSec: number
+  sizeBytes?: number
+  startOffsetSec?: number
+  windowStartOffsetSec?: number
+  preEventSec?: number
+  postEventSec?: number
+  matchedSegmentsCount?: number
   status: 'READY' | 'RECORDING_GAP' | 'UNBOUND_NVR' | 'EXPORTING' | 'ERROR' | string
   playUrl: string | null
   format: 'HLS' | 'MP4' | 'WEBRTC' | string
   seekable: boolean
+  rangeSupported?: boolean
   speedSupported?: number[]
   message?: string
 }
@@ -141,12 +167,15 @@ export const DEFAULT_VIDEO_POLICY: VideoPolicyConfig = {
   retentionDays: 15,
   preEventSec: 15,
   postEventSec: 30,
+  totalCount: 8,
+  segmentDurationSec: 180,
+  namingPattern: '{cameraCode}_{startCST}_{endCST}.mp4',
   source: 'FALLBACK_DEFAULT',
 }
 
 export function normalizeGridCount(raw: number | string | undefined): VideoGridCount {
   const n = Number(raw)
-  if (n === 1 || n === 4 || n === 8 || n === 9) return n
+  if (n === 1 || n === 4 || n === 8 || n === 9 || n === 16) return n
   return 8
 }
 
@@ -203,6 +232,7 @@ export async function fetchVideoCameras(
   }
   return {
     ok: true,
+    totalConfiguredCount: body.totalConfiguredCount ?? body.count ?? (body.cameras?.length ?? 0),
     count: body.count ?? (body.cameras?.length ?? 0),
     cameras: Array.isArray(body.cameras) ? body.cameras : [],
     videoConfig: {
@@ -332,13 +362,16 @@ export async function searchVideoRecordings(
   }
 }
 
-/** 4. 按时间段签发历史录像回放会话（SYS-E-12: VIDEO_CLIP） */
+/** 4. 按时间段或目标时刻签发历史录像回放会话（SYS-E-12: VIDEO_CLIP，支持 startOffsetSec 精准起播） */
 export async function openVideoPlayback(
   params: {
     systemCode: string
     cameraCode: string
-    startTime: string | number
-    endTime: string | number
+    startTime?: string | number
+    endTime?: string | number
+    targetTime?: string | number
+    preSec?: number
+    postSec?: number
     clipId?: string
     taskId?: string
     projectId?: string
@@ -346,13 +379,17 @@ export async function openVideoPlayback(
   },
   opts?: VideoApiOptions,
 ): Promise<PlaybackSession> {
-  const st = toIsoParam(params.startTime)
-  const et = toIsoParam(params.endTime)
+  const st = params.startTime !== undefined ? toIsoParam(params.startTime) : ''
+  const et = params.endTime !== undefined ? toIsoParam(params.endTime) : ''
+  const tt = params.targetTime !== undefined ? toIsoParam(params.targetTime) : ''
   const qs = new URLSearchParams()
   qs.set('systemCode', params.systemCode || 'DTS')
   qs.set('cameraCode', params.cameraCode)
-  qs.set('startTime', st)
-  qs.set('endTime', et)
+  if (st) qs.set('startTime', st)
+  if (et) qs.set('endTime', et)
+  if (tt) qs.set('targetTime', tt)
+  if (params.preSec !== undefined) qs.set('preSec', String(params.preSec))
+  if (params.postSec !== undefined) qs.set('postSec', String(params.postSec))
   if (params.clipId) qs.set('clipId', params.clipId)
   if (params.taskId) qs.set('taskId', params.taskId)
   if (params.projectId) qs.set('projectId', params.projectId)
@@ -371,10 +408,12 @@ export async function openVideoPlayback(
       cameraCode: params.cameraCode,
       startTime: st,
       endTime: et,
+      targetTime: tt || null,
       durationSec: 0,
+      startOffsetSec: 0,
       status: 'ERROR',
       playUrl: null,
-      format: 'HLS',
+      format: 'MP4',
       seekable: false,
       message: '未登录或统一会话已过期（401）',
     }
@@ -386,13 +425,23 @@ export async function openVideoPlayback(
     cameraName: body.cameraName,
     clipId: body.clipId ?? params.clipId ?? null,
     taskId: body.taskId ?? params.taskId ?? null,
-    startTime: st,
-    endTime: et,
+    targetTime: body.targetTime ?? (tt || null),
+    startTime: body.startTime || st,
+    endTime: body.endTime || et,
+    clipStartTime: body.clipStartTime,
+    clipEndTime: body.clipEndTime,
     durationSec: body.durationSec ?? 0,
+    sizeBytes: body.sizeBytes,
+    startOffsetSec: body.startOffsetSec ?? 0,
+    windowStartOffsetSec: body.windowStartOffsetSec,
+    preEventSec: body.preEventSec,
+    postEventSec: body.postEventSec,
+    matchedSegmentsCount: body.matchedSegmentsCount,
     status: body.status || (resp.ok ? 'UNBOUND_NVR' : 'ERROR'),
     playUrl: body.playUrl ?? null,
-    format: body.format || 'HLS',
+    format: body.format || 'MP4',
     seekable: Boolean(body.seekable),
+    rangeSupported: body.rangeSupported,
     speedSupported: body.speedSupported ?? [0.5, 1, 2, 4],
     message: body.message,
   }

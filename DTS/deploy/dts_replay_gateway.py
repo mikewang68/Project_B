@@ -49,6 +49,7 @@ UI_ACTION_MAP = {
     "video_grid": "DTS_VIDEO_GRID_CHANGE",
     "video_zoom": "DTS_VIDEO_ZOOM",
     "video_playback": "DTS_VIDEO_PLAYBACK_QUERY",
+    "video_extract": "DTS_REPLAY_VIDEO_EXTRACT",
 }
 _UI_DETAIL_BAD_KEY_RE = re.compile(r"(?:password|token|ticket|secret|session|authorization|cookie)", re.I)
 
@@ -234,9 +235,15 @@ class ReplayGatewayService:
         opener: Any = None,
         timeout_sec: float = 4.0,
         clock: Optional[Callable[[], float]] = None,
+        scs_base_url: str = "",
+        scs_token: str = "",
+        scs_token_header: str = "Authorization",
     ) -> None:
         self.sys_base_url = (sys_base_url or "").rstrip("/")
         self.sys_token = sys_token or ""
+        self.scs_base_url = (scs_base_url or "").rstrip("/")
+        self.scs_token = scs_token or ""
+        self.scs_token_header = scs_token_header or "Authorization"
         self.opener = opener if opener is not None else _default_opener()
         self.timeout_sec = timeout_sec
         self._clock = clock
@@ -336,6 +343,30 @@ class ReplayGatewayService:
             "tasks": all_tasks,
         }
 
+    def _fetch_scs_review_pack_optional(self, task_id: str) -> Optional[dict[str, Any]]:
+        """按需只读拉取 SCS `/api/v1/review/tasks/{taskId}/review-pack` 叠加围栏/坐标信息（失败优雅降级，不阻塞纯动画回放）。"""
+        if not self.scs_base_url or not self.scs_token or not task_id:
+            return None
+        url = self.scs_base_url + "/api/v1/review/tasks/" + urllib.parse.quote(task_id, safe="") + "/review-pack"
+        hdrs = {"Accept": "application/json"}
+        if self.scs_token_header.lower() == "authorization":
+            hdrs["Authorization"] = f"Bearer {self.scs_token}"
+        else:
+            hdrs[self.scs_token_header] = self.scs_token
+        req = urllib.request.Request(url, headers=hdrs, method="GET")
+        try:
+            with self.opener.open(req, timeout=min(self.timeout_sec, 2.5)) as resp:
+                if int(getattr(resp, "status", 200)) != 200:
+                    return None
+                raw = json.loads(resp.read().decode("utf-8", "replace") or "null")
+            if isinstance(raw, dict):
+                data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            return None
+        return None
+
     def get_timeline(self, task_id: str, project_id: str = "", region_id: str = "") -> tuple[int, dict[str, Any]]:
         tid = (task_id or "").strip()
         if not tid or not _TASK_ID_RE.fullmatch(tid):
@@ -375,6 +406,23 @@ class ReplayGatewayService:
         payload["auditEvents"] = audit_events
         payload["replayControlCount"] = replay_ctrl_count
         payload["totalRawEventCount"] = len(all_norm)
+        has_scs_or_exc = any(
+            (s.get("subsystemCode") == "SCS") or (s.get("actionType") == "EXCEPTION")
+            for s in replay_events
+        )
+        scs_pack = self._fetch_scs_review_pack_optional(tid) if has_scs_or_exc else None
+        payload["scsReviewPack"] = scs_pack
+        if scs_pack and payload.get("exceptionPoints"):
+            fences = scs_pack.get("fences") or scs_pack.get("fenceEvents") or []
+            if isinstance(fences, list) and fences:
+                first_fence = fences[0] if isinstance(fences[0], dict) else {}
+                for ep in payload["exceptionPoints"]:
+                    if not ep.get("fenceCode") and (first_fence.get("fenceCode") or first_fence.get("fenceId")):
+                        ep["fenceCode"] = first_fence.get("fenceCode") or first_fence.get("fenceId")
+                    if ep.get("cadX") is None and isinstance(first_fence.get("cadX"), (int, float)):
+                        ep["cadX"] = first_fence.get("cadX")
+                    if ep.get("cadY") is None and isinstance(first_fence.get("cadY"), (int, float)):
+                        ep["cadY"] = first_fence.get("cadY")
         return 200, payload
 
     def record_ui_event(

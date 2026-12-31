@@ -117,7 +117,7 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
     tasks.value = res.tasks
   }
 
-  async function loadTask(taskId: string, overrideProjectId?: string) {
+  async function loadTask(taskId: string, overrideProjectId?: string, focusTime?: string) {
     const tid = (taskId || '').trim()
     if (!tid) return
     stopTickTimer()
@@ -142,11 +142,28 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
 
     const plan = buildReplayPlan(res.data)
     currentPlan.value = plan
-    const out = engine.load(plan, res.loadDurationMs)
+    let out = engine.load(plan, res.loadDurationMs)
+    if (focusTime && plan.steps.length > 0) {
+      const targetMs = Date.parse(focusTime)
+      if (Number.isFinite(targetMs)) {
+        let bestIdx = 0
+        let bestDiff = Infinity
+        for (const s of plan.steps) {
+          const evMs = s.eventTimeMs ?? Date.parse(s.eventTime || '')
+          if (!Number.isFinite(evMs)) continue
+          const diff = Math.abs(evMs - targetMs)
+          if (diff < bestDiff) {
+            bestDiff = diff
+            bestIdx = s.stepIndex
+          }
+        }
+        out = engine.jumpToStep(bestIdx)
+      }
+    }
     applyTickOutput(out)
   }
 
-  async function enterReplay(initialTaskId?: string, initialProjectId?: string) {
+  async function enterReplay(initialTaskId?: string, initialProjectId?: string, initialFocusTime?: string) {
     const wasActive = active.value
     active.value = true
     if (!wasActive) {
@@ -164,7 +181,7 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
     })
     await refreshTaskList()
     if (initialTaskId && initialTaskId.trim()) {
-      await loadTask(initialTaskId.trim(), projectFilter.value)
+      await loadTask(initialTaskId.trim(), projectFilter.value, initialFocusTime)
     }
   }
 

@@ -1096,7 +1096,7 @@ void SITE_LAYOUT_V4.version
           1+5+2 厂家控制系统 (3套)
         </button>
         <nav class="cross-links" aria-label="业务系统联动跳转">
-          <a v-for="item in crossLinks" :key="item.key" :href="item.url" target="_blank" rel="noopener noreferrer" :title="`${item.name} (${item.badge})`">
+          <a v-for="item in crossLinks" :key="item.key" :href="item.url" :title="`${item.name} (${item.badge})`">
             {{ item.key }}·{{ item.badge }}
           </a>
         </nav>
@@ -1241,13 +1241,13 @@ void SITE_LAYOUT_V4.version
           </div>
           <div v-if="selectedDeviceState?.ehms" class="hud-ehms">
             <span>[F-D03·X03] EHMS 健康 <b>{{ formatEhmsScoreText(selectedDeviceState.ehms) }}</b> · {{ selectedDeviceState.ehms.riskSubsystem }}</span>
-            <a :href="ehmsUrlForSelected" target="_blank" rel="noopener noreferrer">S3 BOM →</a>
+            <a :href="ehmsUrlForSelected">S3 BOM →</a>
           </div>
           <!-- F-D09 (协作 X08/X09): S2 WMS 账面库存与物理料位来源严格分拆 -->
           <div v-if="selectedStorageSummary" class="hud-wms">
             <div class="hud-wms-top">
               <span>[F-D09·X08/X09] 仓位 <b>{{ selectedStorageSummary.locationId }}</b> ({{ selectedStorageSummary.materialName }})</span>
-              <a :href="selectedWmsUrl" target="_blank" rel="noopener noreferrer">S2台账 →</a>
+              <a :href="selectedWmsUrl">S2台账 →</a>
             </div>
             <div class="hud-wms-sub">
               S2账面(X08)：{{ selectedStorageSummary.availableTon }}t / {{ selectedStorageSummary.capacityTon }}t（{{ Math.round(selectedStorageSummary.fillRatio * 100) }}%）· {{ selectedStorageSummary.batchNo ?? '—' }}
@@ -1262,10 +1262,10 @@ void SITE_LAYOUT_V4.version
             </div>
           </div>
           <div class="hud-cross-jumps">
-            <a :href="selectedPsmsUrl" target="_blank" rel="noopener noreferrer">S1工序(X04)</a>
-            <a :href="selectedWmsUrl" target="_blank" rel="noopener noreferrer">S2仓位(X08)</a>
-            <a :href="ehmsUrlForSelected" target="_blank" rel="noopener noreferrer">S3健康(X03)</a>
-            <a :href="selectedScsUrl" target="_blank" rel="noopener noreferrer">S4安全(X05)</a>
+            <a :href="selectedPsmsUrl">S1工序(X04)</a>
+            <a :href="selectedWmsUrl">S2仓位(X08)</a>
+            <a :href="ehmsUrlForSelected">S3健康(X03)</a>
+            <a :href="selectedScsUrl">S4安全(X05)</a>
           </div>
         </div>
 
@@ -1403,7 +1403,7 @@ void SITE_LAYOUT_V4.version
             <p v-if="activeLiveTask?.handoverWaitReason" class="wait-reason-note">
               ⚠️ {{ activeLiveTask.handoverWaitReason }}
             </p>
-            <a :href="selectedPsmsUrl" target="_blank" rel="noopener noreferrer" class="s1-live-jump">
+            <a :href="selectedPsmsUrl" class="s1-live-jump">
               进入 S1 工艺管理系统处置该工单 (X04) →
             </a>
           </template>
@@ -1451,15 +1451,11 @@ void SITE_LAYOUT_V4.version
         <a
           v-if="criticalAlert.interlockReceipt?.sourceSystem === 'S4-SCS'"
           :href="criticalAlertScsUrl"
-          target="_blank"
-          rel="noopener noreferrer"
           class="modal-link-btn"
         >3. 进入 S4 安全告警详情处置 →</a>
         <a
           v-else
           :href="criticalAlertPsmsUrl"
-          target="_blank"
-          rel="noopener noreferrer"
           class="modal-link-btn"
         >3. 进入 S1 工艺管理处置 →</a>
         <button class="primary" @click="acknowledgeCritical">已核实确认</button>

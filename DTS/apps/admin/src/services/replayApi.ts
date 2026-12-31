@@ -32,6 +32,7 @@ export type DtsTelemetryAction =
   | 'video_grid'
   | 'video_zoom'
   | 'video_playback'
+  | 'video_extract'
 
 export interface ReplayTimelineFetchResult {
   ok: boolean
