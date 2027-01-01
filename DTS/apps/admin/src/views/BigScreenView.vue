@@ -66,6 +66,7 @@ import {
   type UnifiedProcessRuntime,
 } from '@/twin3d/processTypes'
 import { SITE_LAYOUT_V4 } from '@/twin3d/siteLayoutV4'
+import { SCENE_Z_LAYERS } from '@/twin3d/sceneGeometryGuard'
 import { SteelUnloadDemoController, type SteelSubMode } from '@/twin3d/steelUnloadDemo'
 
 type ThemeId = 'overview' | 'bulk' | 'steel' | 'safety' | 'ehms' | 'weigh'
@@ -356,7 +357,8 @@ function setCategoryVisible(category: string, visible: boolean) {
 function syncOperationalLayers() {
   phase6Layers?.syncCargo(cargoItems.value)
   phase6Layers?.syncPersonnel(personnelItems.value)
-  phase6Layers?.setCargoVisible(activeTheme.value === 'overview' || activeTheme.value === 'steel' || activeTheme.value === 'bulk')
+  // 禁用旧版 Phase6 巨型圆柱占位体（避免穿插精模筒仓与钢筋库），统一由 DataDrivenOverlayController 精细渲染
+  phase6Layers?.setCargoVisible(false)
   phase6Layers?.setPersonnelVisible(false)
 }
 
@@ -953,10 +955,10 @@ function onViewerReady(nextViewer: Cesium.Viewer) {
       return response.json()
     })
     .then((cadGeoJson) =>
-      Cesium.GeoJsonDataSource.load(cadGeoJsonToWgs84(cadGeoJson), {
-        stroke: Cesium.Color.fromCssColorString('#2A88A8').withAlpha(0.08),
+      Cesium.GeoJsonDataSource.load(cadGeoJsonToWgs84(cadGeoJson, undefined, SCENE_Z_LAYERS.CAD_VECTOR_OVERLAY), {
+        stroke: Cesium.Color.fromCssColorString('#2A88A8').withAlpha(0.14),
         strokeWidth: 1,
-        fill: Cesium.Color.fromCssColorString('#1D5D9B').withAlpha(0.005),
+        fill: Cesium.Color.fromCssColorString('#1D5D9B').withAlpha(0.008),
         clampToGround: false,
         markerSize: 0,
       }),
@@ -982,7 +984,7 @@ function onViewerReady(nextViewer: Cesium.Viewer) {
           activeVideoChannel.value = VIDEO_CHANNELS.find((v) => v.cameraId === cam.cameraId) ?? null
         },
       })
-      twin3d.setVehicleRouteAnimation(true)
+      twin3d.setVehicleRouteAnimation(false)
       twin3d.setHealthOverlayVisible(true)
       twin3d.syncStorageOverlay(feedStatus.storageLocations?.length ? feedStatus.storageLocations : buildDefaultStorageSnapshotV6(activeRegion.value))
       twin3d.syncSafetyOverlay(feedStatus.safetySnapshot ?? buildDefaultSafetySnapshotV6(activeRegion.value))

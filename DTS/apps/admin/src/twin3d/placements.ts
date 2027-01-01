@@ -1,4 +1,5 @@
 import { SITE_LAYOUT_V4 } from './siteLayoutV4'
+import { MECH_BRIDGE_SCALE } from './sceneGeometryGuard'
 
 /**
  * Single authoritative V6.2 placement manifest backed by B项目场站平面图.dwg (siteLayoutV4).
@@ -316,6 +317,7 @@ const MECH_BRIDGE_CRANES: AssetPlacement[] = [
     cadY: 1532.3,
     headingDeg: 0,
     height: 10.5,
+    scale: MECH_BRIDGE_SCALE,
     spanM: 16.5,
     capacityT: 50,
     modelKey: 'bridge-crane-chook',
@@ -333,6 +335,7 @@ const MECH_BRIDGE_CRANES: AssetPlacement[] = [
     cadY: 1532.3,
     headingDeg: 0,
     height: 10.5,
+    scale: MECH_BRIDGE_SCALE,
     spanM: 16.5,
     capacityT: 50,
     modelKey: 'bridge-crane-chook',

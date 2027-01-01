@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildReplayPlan } from '../src/services/replayTimelineAdapter.ts'
-import { ReplayPlayerEngine } from '../src/services/replayEngine.ts'
+import { ReplayPlayerEngine, shouldCommitReplayUi } from '../src/services/replayEngine.ts'
 
 function makeTestPlan() {
   return buildReplayPlan({
@@ -97,4 +97,19 @@ test('2. 异常点仅正向首次跨越触发一次，拖动回退不重复刷�
   assert.equal(eng.getState().cursorMs, 0)
   eng.seekTo(plan.virtualTotalMs + 99999)
   assert.equal(eng.getState().cursorMs, plan.virtualTotalMs)
+})
+
+test('3. Vue UI 节流解耦判断：高频 60fps 推进节流至 ~10Hz，步序/播放态/异常变化立即提交', () => {
+  const base = { playing: true, completed: false, stepIndex: 1, rate: 1, cursorMs: 1000 }
+  // 16ms 帧间隔（60fps）内无关键跳变 -> 抑制 Vue 响应式重渲染
+  assert.equal(shouldCommitReplayUi(base, { ...base, cursorMs: 1016 }, 16), false)
+  assert.equal(shouldCommitReplayUi(base, { ...base, cursorMs: 1064 }, 64), false)
+  // 满 100ms 且位移 >= 80ms -> 允许提交 UI 更新
+  assert.equal(shouldCommitReplayUi(base, { ...base, cursorMs: 1110 }, 105), true)
+  // 步序切换 / 暂停 / 倍速变化 / 触发异常 -> 即使仅过 16ms 也必须立即提交
+  assert.equal(shouldCommitReplayUi(base, { ...base, stepIndex: 2, cursorMs: 1016 }, 16), true)
+  assert.equal(shouldCommitReplayUi(base, { ...base, playing: false, cursorMs: 1016 }, 16), true)
+  assert.equal(shouldCommitReplayUi(base, { ...base, rate: 2, cursorMs: 1016 }, 16), true)
+  assert.equal(shouldCommitReplayUi(base, { ...base, cursorMs: 1016 }, 16, { hasTriggeredException: true }), true)
+  assert.equal(shouldCommitReplayUi(base, { ...base, cursorMs: 1016 }, 16, { force: true }), true)
 })

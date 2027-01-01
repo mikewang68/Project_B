@@ -72,7 +72,11 @@ type GeoJsonCoordinates = unknown[]
  * CAD 导出的 yards.geojson 使用米制本地坐标，不是 WGS84 GeoJSON。
  * Cesium.GeoJsonDataSource 只接受经纬度坐标，因此必须在进入 Cesium 前转换。
  */
-export function cadGeoJsonToWgs84<T>(geoJson: T, origin: [number, number] = ORIGIN_LONLAT): T {
+export function cadGeoJsonToWgs84<T>(
+  geoJson: T,
+  origin: [number, number] = ORIGIN_LONLAT,
+  defaultHeightM = 0,
+): T {
   const transformCoordinates = (coordinates: GeoJsonCoordinates): GeoJsonCoordinates => {
     if (typeof coordinates[0] === 'number') {
       const cadX = coordinates[0]
@@ -80,7 +84,10 @@ export function cadGeoJsonToWgs84<T>(geoJson: T, origin: [number, number] = ORIG
       if (typeof cadX !== 'number' || typeof cadY !== 'number') return coordinates
 
       const [lon, lat] = cadToLonLat(cadX, cadY, origin)
-      return coordinates.length === 3 ? [lon, lat, coordinates[2]] : [lon, lat]
+      if (coordinates.length === 3 && typeof coordinates[2] === 'number') {
+        return [lon, lat, coordinates[2] + defaultHeightM]
+      }
+      return defaultHeightM !== 0 ? [lon, lat, defaultHeightM] : [lon, lat]
     }
 
     return coordinates.filter(Array.isArray).map(transformCoordinates)

@@ -18,6 +18,13 @@ import { BLUE_FLYASH_ROUTE_POINTS, VEHICLE_ROUTES, YELLOW_STEEL_ROUTE_POINTS } f
 import type { ProcessHighlightState } from './processTypes'
 import { DataDrivenOverlayController } from './dataDrivenOverlay'
 import {
+  SCENE_Z_LAYERS,
+  SILO_OVERLAY_RADII,
+  clampBridgeCranePose,
+  clampGantryPose,
+  clampTipperPose,
+} from './sceneGeometryGuard'
+import {
   formatPhysicalLevelText,
   formatProvenanceBadge,
   type DeviceHealthOverlayItemV6,
@@ -52,6 +59,17 @@ export class Twin3dController {
   private vehicleAnimator: VehicleRouteAnimator | null = null
   private gltfProvider: GltfModelProvider | null = null
   private overlayController: DataDrivenOverlayController
+  private pickHandler: Cesium.ScreenSpaceEventHandler | null = null
+  private gantryPositionsX: Record<string, number> = {}
+  private replayExcHaloEntity: Cesium.Entity | null = null
+  private replayExcBeamEntity: Cesium.Entity | null = null
+  private replayExcLabelEntity: Cesium.Entity | null = null
+  private suctionPoints: Array<[number, number, number]> = []
+  private dustLoopPoints: Array<[number, number, number]> = []
+  private beltPoints: Array<[number, number, number]> = []
+  private airSlidePoints: Array<[number, number, number]> = []
+  private elevBasePos = { cadX: 3851.04, southFaceY: 1543.27 }
+  private hopperRefPos = { cadX: 3851.04, southY: 1523.85 }
   private latestStorageMap = new Map<string, StorageLocationStateV6>()
   private latestSafetySnapshot: SafetyTwinSnapshotV6 | null = null
   private dustPuffEntities: Cesium.Entity[] = []
@@ -67,9 +85,10 @@ export class Twin3dController {
   private elevPulseEntity: Cesium.Entity | null = null
   private slideFlowEntity: Cesium.Entity | null = null
   private slidePulseEntity: Cesium.Entity | null = null
-  private spoutStreamEntity: Cesium.Entity | null = null
+  private dynamicBeamCollection: Cesium.PolylineCollection | null = null
+  private spoutBeamLine: Cesium.Polyline | null = null
+  private laserBeamLine: Cesium.Polyline | null = null
   private gapIndicatorEntity: Cesium.Entity | null = null
-  private laserBeamEntity: Cesium.Entity | null = null
   private loadingFenceEntity: Cesium.Entity | null = null
   private underSiloFenceEntity: Cesium.Entity | null = null
   private wbInHighlightEntity: Cesium.Entity | null = null
@@ -131,7 +150,11 @@ export class Twin3dController {
     viewer.dataSources.add(this.dataSource)
 
     if (!this.useProceduralFallback) {
-      this.gltfProvider = new GltfModelProvider(this.dataSource)
+      this.gltfProvider = new GltfModelProvider(this.dataSource, viewer.scene)
+    }
+
+    for (const g of [...SITE_LAYOUT_V4.rebar.gantries, ...SITE_LAYOUT_V4.ash.bulkGantries]) {
+      this.gantryPositionsX[g.id] = g.cadX
     }
 
     this.loadAll()
@@ -145,7 +168,7 @@ export class Twin3dController {
     this.startStartupDracoPump()
     this.vehicleAnimator = new VehicleRouteAnimator(
       VEHICLE_ROUTES,
-      (vehicleId, pose) => this.setVehiclePose(vehicleId, pose),
+      (vehicleId, pose, height) => this.setVehiclePose(vehicleId, pose, height),
       () => this.viewer.scene.requestRender(),
     )
     this.setupPickHandler()
@@ -170,7 +193,8 @@ export class Twin3dController {
     const hopperX = complex2.hopperCenterX ?? complex2.elevatorCadX ?? 3851.04
 
     // Stage 1: CAD A-A剖面 75° Forward-Downward Gravity Dump into Open Hollow Underground 42m³ Hopper
-    const suctionPoints: Array<[number, number, number]> = [
+    this.hopperRefPos = { cadX: hopperX, southY }
+    this.suctionPoints = [
       [unloadX - 3.05, southY, 2.35],
       [hopperX + 0.55, southY, 0.40],
       [hopperX, southY, -2.75],
@@ -180,7 +204,7 @@ export class Twin3dController {
       id: 'BULK-FLOW-SUCTION',
       show: false,
       polyline: {
-        positions: suctionPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
+        positions: this.suctionPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
         width: 11,
         material: new Cesium.PolylineGlowMaterialProperty({
           glowPower: 0.62,
@@ -192,20 +216,15 @@ export class Twin3dController {
     this.suctionPulseEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-SUCTION-PULSE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(() => {
-        const phase = ((performance.now() * 0.00085) % 1) * (suctionPoints.length - 1)
-        const seg = Math.min(suctionPoints.length - 2, Math.floor(phase))
-        const frac = phase - seg
-        const a = suctionPoints[seg]
-        const b = suctionPoints[seg + 1]
-        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac + 0.25)
-      }, false) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.suctionPoints[0][0], this.suctionPoints[0][1], this.suctionPoints[0][2] + 0.25),
+      ),
       point: {
         pixelSize: 12,
         color: Cesium.Color.fromCssColorString('#BAE6FD'),
         outlineColor: Cesium.Color.fromCssColorString('#0284C7'),
         outlineWidth: 2,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
       label: {
         text: '① 75°顺轨前倾重力卸料 → 中空42m³锥斗',
@@ -218,12 +237,12 @@ export class Twin3dController {
         showBackground: true,
         backgroundPadding: new Cesium.Cartesian2(6, 3),
         pixelOffset: new Cesium.Cartesian2(0, -18),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
     })
 
     // Stage 1B: CAD *X71 Upper White Suction Mouth (Z=6.4m) -> Cyan Pulse Baghouse -> 13° Green Screw Return into 42m³ Hopper!
-    const dustLoopPoints: Array<[number, number, number]> = [
+    this.dustLoopPoints = [
       [hopperX - 0.55, southY, 1.35],
       [hopperX - 1.35, southY, 6.25],
       [hopperX - 8.55, southY, 6.65],
@@ -235,7 +254,7 @@ export class Twin3dController {
       id: 'BULK-FLOW-DUST-RETURN',
       show: false,
       polyline: {
-        positions: dustLoopPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
+        positions: this.dustLoopPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
         width: 7,
         material: new Cesium.PolylineGlowMaterialProperty({
           glowPower: 0.50,
@@ -247,20 +266,15 @@ export class Twin3dController {
     this.dustReturnPulseEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-DUST-RETURN-PULSE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(() => {
-        const phase = ((performance.now() * 0.00052) % 1) * (dustLoopPoints.length - 1)
-        const seg = Math.min(dustLoopPoints.length - 2, Math.floor(phase))
-        const frac = phase - seg
-        const a = dustLoopPoints[seg]
-        const b = dustLoopPoints[seg + 1]
-        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac)
-      }, false) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.dustLoopPoints[0][0], this.dustLoopPoints[0][1], this.dustLoopPoints[0][2]),
+      ),
       point: {
         pixelSize: 10,
         color: Cesium.Color.fromCssColorString('#BBF7D0'),
         outlineColor: Cesium.Color.fromCssColorString('#16A34A'),
         outlineWidth: 2,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
       label: {
         text: '负压收尘(白斜口罩) → 布袋除尘 → 13°螺旋返灰入斗',
@@ -273,12 +287,12 @@ export class Twin3dController {
         showBackground: true,
         backgroundPadding: new Cesium.Cartesian2(6, 3),
         pixelOffset: new Cesium.Cartesian2(0, -16),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
     })
 
     // Stage 2: Hopper Bottom Rotary Valve -> 18.4m Open-Grating Underground Conveyor Gallery -> Rear ELV-02 Boot!
-    const beltPoints: Array<[number, number, number]> = [
+    this.beltPoints = [
       [hopperX, southY, -2.95],
       [hopperX, 1532.6, 0.18],
       [complex2.elevatorCadX, complex2.elevatorCadY - 1.5, 0.18],
@@ -288,7 +302,7 @@ export class Twin3dController {
       id: 'BULK-FLOW-BELT',
       show: false,
       polyline: {
-        positions: beltPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
+        positions: this.beltPoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
         width: 10,
         material: new Cesium.PolylineGlowMaterialProperty({
           glowPower: 0.60,
@@ -300,20 +314,15 @@ export class Twin3dController {
     this.beltPulseEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-BELT-PULSE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(() => {
-        const phase = ((performance.now() * 0.00068) % 1) * (beltPoints.length - 1)
-        const seg = Math.min(beltPoints.length - 2, Math.floor(phase))
-        const frac = phase - seg
-        const a = beltPoints[seg]
-        const b = beltPoints[seg + 1]
-        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, Math.max(0.45, a[2] + (b[2] - a[2]) * frac + 0.35))
-      }, false) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.beltPoints[0][0], this.beltPoints[0][1], 0.45),
+      ),
       point: {
         pixelSize: 13,
         color: Cesium.Color.fromCssColorString('#FDE047'),
         outlineColor: Cesium.Color.fromCssColorString('#EA580C'),
         outlineWidth: 2,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
       label: {
         text: '② 斗底给料阀 → 18.4m地下通廊直连后方 ELV-02 底坑',
@@ -326,12 +335,13 @@ export class Twin3dController {
         showBackground: true,
         backgroundPadding: new Cesium.Cartesian2(6, 3),
         pixelOffset: new Cesium.Cartesian2(0, -18),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
     })
 
     // Stage 3: Rear ELV-02 Exterior-Visible Vertical Lift (0.6m -> +40.51m, placed on South exterior face so casing never occludes!)
     const elevSouthFaceY = complex2.elevatorCadY - 1.78
+    this.elevBasePos = { cadX: complex2.elevatorCadX, southFaceY: elevSouthFaceY }
     this.elevFlowEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-ELEVATOR',
       show: false,
@@ -351,16 +361,15 @@ export class Twin3dController {
     this.elevPulseEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-ELEVATOR-PULSE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(() => {
-        const u = (performance.now() * 0.00058) % 1
-        return cadToCartesian3(complex2.elevatorCadX, elevSouthFaceY - 0.15, 0.8 + u * 39.7)
-      }, false) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(complex2.elevatorCadX, elevSouthFaceY - 0.15, 0.8),
+      ),
       point: {
         pixelSize: 13,
         color: Cesium.Color.fromCssColorString('#A7F3D0'),
         outlineColor: Cesium.Color.fromCssColorString('#059669'),
         outlineWidth: 2,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
       label: {
         text: '③ ELV-02 斗提机垂直提升中 (180t/h → +40.51m)',
@@ -373,12 +382,12 @@ export class Twin3dController {
         showBackground: true,
         backgroundPadding: new Cesium.Cartesian2(6, 3),
         pixelOffset: new Cesium.Cartesian2(0, -18),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
     })
 
     // Stage 4: Rooftop Dual-Rule 7.0° Sloped Air Slide (+0.52m above trough cap so 100% unobstructed!) into SILO-09!
-    const airSlidePoints: Array<[number, number, number]> = [
+    this.airSlidePoints = [
       [complex2.elevatorCadX, complex2.elevatorCadY, 41.02],
       [complex2.elevatorCadX, 1554.05, 39.95],
       [silo9.cadX, 1554.05, 35.65],
@@ -389,7 +398,7 @@ export class Twin3dController {
       id: 'BULK-FLOW-AIRSLIDE',
       show: false,
       polyline: {
-        positions: airSlidePoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
+        positions: this.airSlidePoints.map(([x, y, z]) => cadToCartesian3(x, y, z)),
         width: 10,
         material: new Cesium.PolylineGlowMaterialProperty({
           glowPower: 0.58,
@@ -401,20 +410,15 @@ export class Twin3dController {
     this.slidePulseEntity = this.dataSource.entities.add({
       id: 'BULK-FLOW-AIRSLIDE-PULSE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(() => {
-        const phase = ((performance.now() * 0.00062) % 1) * (airSlidePoints.length - 1)
-        const seg = Math.min(airSlidePoints.length - 2, Math.floor(phase))
-        const frac = phase - seg
-        const a = airSlidePoints[seg]
-        const b = airSlidePoints[seg + 1]
-        return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac + 0.15)
-      }, false) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.airSlidePoints[0][0], this.airSlidePoints[0][1], this.airSlidePoints[0][2] + 0.15),
+      ),
       point: {
         pixelSize: 13,
         color: Cesium.Color.fromCssColorString('#CFFAFE'),
         outlineColor: Cesium.Color.fromCssColorString('#0284C7'),
         outlineWidth: 2,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
       label: {
         text: '④ 7.0°空气斜槽流化输灰 → SILO-09 涨库 (+35t)',
@@ -427,16 +431,16 @@ export class Twin3dController {
         showBackground: true,
         backgroundPadding: new Cesium.Cartesian2(6, 3),
         pixelOffset: new Cesium.Cartesian2(0, -18),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 140,
       },
     })
 
-    // CAD Yellow (Steel) & Blue (Fly-Ash) One-Way Truck Loop Ground Guide Lines — DEFAULT HIDDEN (`show: false`), toggleable via Layer Panel!
+    // CAD Yellow (Steel) & Blue (Fly-Ash) One-Way Truck Loop Ground Guide Lines — 严格 Z 分层防共面 Z-fighting
     const yellowGuide = this.dataSource.entities.add({
       id: 'ROUTE-GUIDE-YELLOW-STEEL',
       show: this.routeGuidesVisible,
       polyline: {
-        positions: YELLOW_STEEL_ROUTE_POINTS.map(([x, y]) => cadToCartesian3(x, y, 0.14)),
+        positions: YELLOW_STEEL_ROUTE_POINTS.map(([x, y]) => cadToCartesian3(x, y, SCENE_Z_LAYERS.ROUTE_GUIDE_YELLOW)),
         width: 3.6,
         material: new Cesium.PolylineDashMaterialProperty({
           color: Cesium.Color.fromCssColorString('#FACC15').withAlpha(0.78),
@@ -449,7 +453,7 @@ export class Twin3dController {
       id: 'ROUTE-GUIDE-BLUE-ASH',
       show: this.routeGuidesVisible,
       polyline: {
-        positions: BLUE_FLYASH_ROUTE_POINTS.map(([x, y]) => cadToCartesian3(x, y, 0.11)),
+        positions: BLUE_FLYASH_ROUTE_POINTS.map(([x, y]) => cadToCartesian3(x, y, SCENE_Z_LAYERS.ROUTE_GUIDE_BLUE)),
         width: 3.6,
         material: new Cesium.PolylineDashMaterialProperty({
           color: Cesium.Color.fromCssColorString('#38BDF8').withAlpha(0.82),
@@ -460,42 +464,47 @@ export class Twin3dController {
     })
     this.routeGuideEntities = [yellowGuide, blueGuide]
 
-    // 2. Under-Silo Spout Powder Discharge Stream (aligned with telescoping dust skirt 5.0m -> tank dome 3.65m)
-    this.spoutStreamEntity = this.dataSource.entities.add({
-      id: 'BULK-FLOW-SPOUT',
+    // 2. Native PolylineCollection for High-Frequency Dynamic Beams (Spout Stream + SCS Anti-Collision Laser)
+    // 使用原生 PolylineCollection 替代 Entity Polyline，彻底杜绝每帧重建 CustomDataSource 静态批次导致的卡顿
+    const beams = this.viewer.scene.primitives.add(new Cesium.PolylineCollection()) as Cesium.PolylineCollection
+    this.dynamicBeamCollection = beams
+    this.spoutBeamLine = beams.add({
       show: false,
-      polyline: {
-        positions: new Cesium.CallbackProperty(() => [
-          cadToCartesian3(this.processHighlight.spoutX, this.processHighlight.spoutY, 5.1),
-          cadToCartesian3(this.processHighlight.spoutX, this.processHighlight.spoutY, 3.65),
-        ], false),
-        width: 12,
-        material: new Cesium.PolylineGlowMaterialProperty({
-          glowPower: 0.65,
-          color: Cesium.Color.fromCssColorString('#F5B84C'),
-        }),
-      },
+      positions: [
+        cadToCartesian3(this.processHighlight.spoutX, this.processHighlight.spoutY, 5.1),
+        cadToCartesian3(this.processHighlight.spoutX, this.processHighlight.spoutY, 3.65),
+      ],
+      width: 12,
+      material: Cesium.Material.fromType('PolylineGlow', {
+        glowPower: 0.65,
+        color: Cesium.Color.fromCssColorString('#F5B84C'),
+      }),
+    })
+    this.laserBeamLine = beams.add({
+      show: false,
+      positions: [
+        cadToCartesian3(3751.7, 1648.0, 12.0),
+        cadToCartesian3(3751.7, 1694.0, 12.0),
+      ],
+      width: 7,
+      material: Cesium.Material.fromType('PolylineGlow', {
+        glowPower: 0.65,
+        color: Cesium.Color.fromCssColorString('#34D399'),
+      }),
     })
 
-    // 2b. V6 Lightweight Animated Bulk Powder / Dust Suppression Mist Puffs (tipper extraction & under-silo spout loading)
+    // 2b. V6 Lightweight Animated Bulk Powder / Dust Suppression Mist Puffs (Point sprites — 0 static geometry batch rebuilds)
     for (let i = 0; i < 4; i++) {
-      const idx = i
       const puff = this.dataSource.entities.add({
-        id: `BULK-DUST-PUFF-${idx}`,
+        id: `BULK-DUST-PUFF-${i}`,
         show: false,
-        position: new Cesium.CallbackPositionProperty(() => {
-          const t = ((performance.now() * 0.0012 + idx * 0.25) % 1)
-          const isSpout = this.processHighlight.spoutActive
-          const bx = isSpout ? this.processHighlight.spoutX : hopperX + 0.4
-          const by = isSpout ? this.processHighlight.spoutY : southY
-          const bz = isSpout ? 4.8 - t * 1.15 : 1.1 + t * 2.2
-          const spread = Math.sin(t * Math.PI) * 0.55
-          const ang = idx * 1.57 + t * 2.4
-          return cadToCartesian3(bx + Math.cos(ang) * spread, by + Math.sin(ang) * spread, bz)
-        }, false) as unknown as Cesium.PositionProperty,
-        ellipsoid: {
-          radii: new Cesium.Cartesian3(0.48, 0.48, 0.36),
-          material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#E2E8F0').withAlpha(0.32)),
+        position: new Cesium.ConstantPositionProperty(cadToCartesian3(hopperX + 0.4, southY, 1.5)),
+        point: {
+          pixelSize: 16,
+          color: Cesium.Color.fromCssColorString('#E2E8F0').withAlpha(0.42),
+          outlineColor: Cesium.Color.fromCssColorString('#CBD5E1').withAlpha(0.25),
+          outlineWidth: 2,
+          disableDepthTestDistance: 120,
         },
       })
       this.dustPuffEntities.push(puff)
@@ -505,10 +514,9 @@ export class Twin3dController {
     this.gapIndicatorEntity = this.dataSource.entities.add({
       id: 'SCS-SAFETY-GAP-BADGE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(
-        () => cadToCartesian3(this.processHighlight.gapLabelPos.cadX, this.processHighlight.gapLabelPos.cadY, 21.0),
-        false,
-      ) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.processHighlight.gapLabelPos.cadX, this.processHighlight.gapLabelPos.cadY, 21.0),
+      ),
       label: {
         text: '防碰撞测距 28.5 m (安全)',
         font: '600 12px Microsoft YaHei',
@@ -520,69 +528,22 @@ export class Twin3dController {
         showBackground: true,
         backgroundPadding: new Cesium.Cartesian2(8, 4),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 160,
       },
     })
 
-    // 3b. Dynamic 3D SCS Anti-Collision Laser Scan Beam
-    this.laserBeamEntity = this.dataSource.entities.add({
-      id: 'SCS-LASER-BEAM',
-      show: false,
-      polyline: {
-        positions: new Cesium.CallbackProperty(() => {
-          const from = this.processHighlight.laserFromPos
-          const to = this.processHighlight.laserTargetPos
-          if (!from || !to) return []
-          return [
-            cadToCartesian3(from.cadX, from.cadY, from.cadZ ?? 12.0),
-            cadToCartesian3(to.cadX, to.cadY, to.cadZ ?? 3.5),
-          ]
-        }, false),
-        width: 7,
-        material: new Cesium.PolylineGlowMaterialProperty({
-          glowPower: 0.65,
-          color: new Cesium.CallbackProperty(
-            () =>
-              Cesium.Color.fromCssColorString(
-                this.processHighlight.gapDistanceM <= 6
-                  ? '#EF4444'
-                  : this.processHighlight.gapDistanceM <= 15
-                    ? '#F5B84C'
-                    : '#34D399',
-              ),
-            false,
-          ),
-        }),
-      },
-    })
-
-    // 3c. Loading Bay Electronic Fence Perimeter
+    // 3c. Loading Bay Electronic Fence Perimeter (ConstantPositionProperty)
     this.loadingFenceEntity = this.dataSource.entities.add({
       id: 'SCS-LOADING-FENCE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(
-        () => cadToCartesian3(this.processHighlight.fencePos.cadX, this.processHighlight.fencePos.cadY, 1.5),
-        false,
-      ) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.processHighlight.fencePos.cadX, this.processHighlight.fencePos.cadY, 1.85),
+      ),
       box: {
-        dimensions: new Cesium.Cartesian3(19.0, 6.2, 3.0),
-        material: new Cesium.ColorMaterialProperty(
-          new Cesium.CallbackProperty(
-            () =>
-              Cesium.Color.fromCssColorString(
-                this.processHighlight.gapDistanceM <= 15 ? '#F5B84C' : '#00E5FF',
-              ).withAlpha(0.18),
-            false,
-          ) as unknown as Cesium.Color,
-        ),
+        dimensions: new Cesium.Cartesian3(19.0, 6.2, 2.8),
+        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#00E5FF').withAlpha(0.14)),
         outline: true,
-        outlineColor: new Cesium.CallbackProperty(
-          () =>
-            Cesium.Color.fromCssColorString(
-              this.processHighlight.gapDistanceM <= 15 ? '#FBBF24' : '#38BDF8',
-            ),
-          false,
-        ),
+        outlineColor: new Cesium.ConstantProperty(Cesium.Color.fromCssColorString('#38BDF8')),
       },
       label: {
         text: '装车电子围栏闭锁 · 司机离车确认',
@@ -596,7 +557,7 @@ export class Twin3dController {
         backgroundPadding: new Cesium.Cartesian2(8, 4),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
         pixelOffset: new Cesium.Cartesian2(0, -36),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 160,
       },
     })
 
@@ -604,13 +565,12 @@ export class Twin3dController {
     this.underSiloFenceEntity = this.dataSource.entities.add({
       id: 'SILO-UNDER-FENCE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(
-        () => cadToCartesian3(this.processHighlight.underSiloFencePos.cadX, this.processHighlight.underSiloFencePos.cadY, 1.7),
-        false,
-      ) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.processHighlight.underSiloFencePos.cadX, this.processHighlight.underSiloFencePos.cadY, 1.9),
+      ),
       box: {
-        dimensions: new Cesium.Cartesian3(17.5, 5.2, 3.4),
-        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#10B981').withAlpha(0.20)),
+        dimensions: new Cesium.Cartesian3(17.5, 5.2, 3.2),
+        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#10B981').withAlpha(0.16)),
         outline: true,
         outlineColor: Cesium.Color.fromCssColorString('#34D399'),
       },
@@ -626,7 +586,7 @@ export class Twin3dController {
         backgroundPadding: new Cesium.Cartesian2(8, 4),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
         pixelOffset: new Cesium.Cartesian2(0, -42),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 160,
       },
     })
 
@@ -695,20 +655,16 @@ export class Twin3dController {
       },
     })
 
-    // 3f. Active Rebar Bay High-Inventory Warning Volume (3D Pulsing Highlight)
+    // 3f. Active Rebar Bay High-Inventory Warning Volume (ConstantPositionProperty)
     this.bayWarningEntity = this.dataSource.entities.add({
       id: 'REBAR-BAY-WARNING',
       show: false,
-      position: new Cesium.CallbackPositionProperty(
-        () => {
-          const p = this.processHighlight.bayWarningPos ?? SITE_LAYOUT_V4.rebar.bays[6]
-          return cadToCartesian3(p.cadX, p.cadY, 5.0)
-        },
-        false,
-      ) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(SITE_LAYOUT_V4.rebar.bays[6].cadX, SITE_LAYOUT_V4.rebar.bays[6].cadY, 5.1),
+      ),
       box: {
-        dimensions: new Cesium.Cartesian3(27.5, 52.0, 9.6),
-        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#EF4444').withAlpha(0.24)),
+        dimensions: new Cesium.Cartesian3(27.0, 50.0, 9.2),
+        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#EF4444').withAlpha(0.18)),
         outline: true,
         outlineColor: Cesium.Color.fromCssColorString('#FCA5A5'),
       },
@@ -724,25 +680,23 @@ export class Twin3dController {
         backgroundPadding: new Cesium.Cartesian2(10, 5),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
         pixelOffset: new Cesium.Cartesian2(58, 36),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 160,
       },
     })
 
-    // 3f-2. Floating Active Vehicle Tracker Badge (keeps tracked tanker/flatbed unmistakably visible in wide-angle views)
+    // 3f-2. Floating Active Vehicle Tracker Badge (ConstantPositionProperty)
     this.activeVehicleBadgeEntity = this.dataSource.entities.add({
       id: 'ACTIVE-VEHICLE-BADGE',
       show: false,
-      position: new Cesium.CallbackPositionProperty(() => {
-        const b = this.processHighlight.activeVehicleBadge
-        if (!b) return cadToCartesian3(SITE_LAYOUT_V4.siteShellCenter.cadX, 1616.5, 6.0)
-        return cadToCartesian3(b.cadX, b.cadY, (b.cadZ ?? 0) + 5.6)
-      }, false) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(SITE_LAYOUT_V4.siteShellCenter.cadX, 1616.5, 6.0),
+      ),
       point: {
         pixelSize: 11,
         color: Cesium.Color.fromCssColorString('#38BDF8'),
         outlineColor: Cesium.Color.fromCssColorString('#FDE047'),
         outlineWidth: 3,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 160,
       },
       label: {
         text: '聚焦跟拍车辆',
@@ -756,7 +710,7 @@ export class Twin3dController {
         backgroundPadding: new Cesium.Cartesian2(10, 5),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
         pixelOffset: new Cesium.Cartesian2(0, -18),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: 160,
       },
     })
 
@@ -797,28 +751,84 @@ export class Twin3dController {
     }
     this.scheduleRenderPump()
 
-    // 4. Individual Silo Selection Highlight Ring (for 40 Silos SILO-01..40)
+    // 4. Individual Silo Selection Highlight Ring (ConstantPositionProperty + 精准防擦碰半径 6.55m)
     this.siloHighlightEntity = this.dataSource.entities.add({
       id: 'SILO-SELECT-HIGHLIGHT',
       show: false,
-      position: new Cesium.CallbackPositionProperty(
-        () => cadToCartesian3(this.selectedSiloPos.cadX, this.selectedSiloPos.cadY, 17.0),
-        false,
-      ) as unknown as Cesium.PositionProperty,
+      position: new Cesium.ConstantPositionProperty(
+        cadToCartesian3(this.selectedSiloPos.cadX, this.selectedSiloPos.cadY, 17.5),
+      ),
       cylinder: {
-        length: 34.0,
-        topRadius: 7.75,
-        bottomRadius: 7.75,
-        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#00E5FF').withAlpha(0.22)),
+        length: 33.5,
+        topRadius: SILO_OVERLAY_RADII.SELECT_RING_RADIUS_M,
+        bottomRadius: SILO_OVERLAY_RADII.SELECT_RING_RADIUS_M,
+        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#00E5FF').withAlpha(0.18)),
         outline: true,
         outlineColor: Cesium.Color.fromCssColorString('#00E5FF'),
         numberOfVerticalLines: 16,
       },
     })
+
+    // 5. TaskID 回放异常无穿模 3D 高亮套件（顶部外扩光环 + 垂直引导光柱 + 醒目浮标，绝不穿插主体）
+    const initExcPos = cadToCartesian3(SITE_LAYOUT_V4.rebar.gantries[1].cadX, SITE_LAYOUT_V4.rebar.gantries[1].cadY, 27.0)
+    this.replayExcHaloEntity = this.dataSource.entities.add({
+      id: 'REPLAY-EXC-HALO',
+      show: false,
+      position: new Cesium.ConstantPositionProperty(initExcPos),
+      cylinder: {
+        length: 1.6,
+        topRadius: 5.5,
+        bottomRadius: 5.5,
+        material: new Cesium.ColorMaterialProperty(Cesium.Color.fromCssColorString('#EF4444').withAlpha(0.28)),
+        outline: true,
+        outlineColor: Cesium.Color.fromCssColorString('#FCA5A5'),
+        numberOfVerticalLines: 12,
+      },
+    })
+    this.replayExcBeamEntity = this.dataSource.entities.add({
+      id: 'REPLAY-EXC-BEAM',
+      show: false,
+      polyline: {
+        positions: new Cesium.ConstantProperty([initExcPos, initExcPos]),
+        width: 4,
+        material: new Cesium.PolylineGlowMaterialProperty({
+          glowPower: 0.65,
+          color: Cesium.Color.fromCssColorString('#EF4444'),
+        }),
+      },
+    })
+    this.replayExcLabelEntity = this.dataSource.entities.add({
+      id: 'REPLAY-EXC-LABEL',
+      show: false,
+      position: new Cesium.ConstantPositionProperty(initExcPos),
+      point: {
+        pixelSize: 13,
+        color: Cesium.Color.fromCssColorString('#EF4444'),
+        outlineColor: Cesium.Color.fromCssColorString('#FEE2E2'),
+        outlineWidth: 2.5,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+      label: {
+        text: '🚨 回放异常节点',
+        font: '700 13px Microsoft YaHei',
+        fillColor: Cesium.Color.fromCssColorString('#FEE2E2'),
+        outlineColor: Cesium.Color.fromCssColorString('#450A0A'),
+        outlineWidth: 2.5,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        backgroundColor: Cesium.Color.fromCssColorString('#991B1B').withAlpha(0.94),
+        showBackground: true,
+        backgroundPadding: new Cesium.Cartesian2(10, 5),
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+        pixelOffset: new Cesium.Cartesian2(0, -18),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    })
   }
 
   private setupPickHandler() {
+    this.pickHandler?.destroy()
     const handler = new Cesium.ScreenSpaceEventHandler(this.viewer.scene.canvas)
+    this.pickHandler = handler
     handler.setInputAction((click: { position: Cesium.Cartesian2 }) => {
       const picked = this.viewer.scene.pick(click.position)
       const position = this.viewer.scene.pickPosition(click.position) ?? this.viewer.camera.pickEllipsoid(click.position)
@@ -1098,7 +1108,12 @@ export class Twin3dController {
     const silo = SITE_LAYOUT_V4.ash.silos.find((s) => s.id === siloId)
     if (!silo) return null
     this.selectedSiloPos = { cadX: silo.cadX, cadY: silo.cadY }
-    if (this.siloHighlightEntity) this.siloHighlightEntity.show = true
+    if (this.siloHighlightEntity) {
+      ;(this.siloHighlightEntity.position as Cesium.ConstantPositionProperty).setValue(
+        cadToCartesian3(silo.cadX, silo.cadY, 17.5),
+      )
+      this.siloHighlightEntity.show = true
+    }
     const idx = SITE_LAYOUT_V4.ash.silos.indexOf(silo)
     const isCement = silo.material === 'cement'
     const live = this.latestStorageMap.get(silo.id)
@@ -1160,7 +1175,7 @@ export class Twin3dController {
     return info
   }
 
-  focusEquipment(id: string): SelectedInfo | null {
+  focusEquipment(id: string, select = true): SelectedInfo | null {
     let targetX: number | null = null
     let targetY: number | null = null
     let targetZ = 10
@@ -1227,6 +1242,10 @@ export class Twin3dController {
           duration: 1.05,
         })
       }
+    }
+    if (!select) {
+      this.viewer.scene.requestRender()
+      return null
     }
     return this.selectEquipment(id)
   }
@@ -1322,6 +1341,14 @@ export class Twin3dController {
   }
 
   private lastEquipmentLabels = new Map<string, string>()
+  private lastSpoutKey = ''
+  private lastLaserKey = ''
+  private lastLaserColor = ''
+  private lastFenceWarn: boolean | null = null
+  private lastLoadingFencePosKey = ''
+  private lastUnderFencePosKey = ''
+  private lastBayWarnPosKey = ''
+  private lastGapPosKey = ''
 
   setEquipmentLabel(id: string, text: string) {
     if (this.lastEquipmentLabels.get(id) === text) return
@@ -1331,17 +1358,101 @@ export class Twin3dController {
   }
 
   setCranePose(id: string, pose: CranePose) {
-    this.equipmentMap.get(id)?.updatePose?.(pose)
+    const safePose = clampGantryPose(id, pose, this.gantryPositionsX)
+    this.gantryPositionsX[id] = safePose.gantryX
+    this.equipmentMap.get(id)?.updatePose?.(safePose)
     this.viewer.scene.requestRender()
   }
 
   setBridgeCranePose(id: string, pose: BridgeCranePose) {
-    this.equipmentMap.get(id)?.updateBridgePose?.(pose)
+    const safePose = clampBridgeCranePose(id, pose)
+    this.equipmentMap.get(id)?.updateBridgePose?.(safePose)
     this.viewer.scene.requestRender()
   }
 
   setTipperPose(id: string, pose: TipperPose) {
-    this.equipmentMap.get(id)?.updateTipperPose?.(pose)
+    const safePose = clampTipperPose(id, pose)
+    this.equipmentMap.get(id)?.updateTipperPose?.(safePose)
+    this.viewer.scene.requestRender()
+  }
+
+  /**
+   * 设置或清除 TaskID 回放异常节点的无穿模三维高亮（顶部安全净空光环 + 垂直引导线 + 悬浮告警牌）
+   */
+  setReplayExceptionHighlight(
+    exc: {
+      deviceCode?: string | null
+      cadX?: number | null
+      cadY?: number | null
+      actionCode?: string | null
+      message?: string | null
+      fenceCode?: string | null
+    } | null,
+  ) {
+    if (!this.replayExcHaloEntity || !this.replayExcBeamEntity || !this.replayExcLabelEntity) return
+    if (!exc) {
+      this.replayExcHaloEntity.show = false
+      this.replayExcBeamEntity.show = false
+      this.replayExcLabelEntity.show = false
+      this.viewer.scene.requestRender()
+      return
+    }
+
+    let x = typeof exc.cadX === 'number' && Number.isFinite(exc.cadX) ? exc.cadX : NaN
+    let y = typeof exc.cadY === 'number' && Number.isFinite(exc.cadY) ? exc.cadY : NaN
+    let topClearZ = 27.5
+    let ringRadius = 5.5
+
+    if (exc.deviceCode) {
+      const eq = this.equipmentMap.get(exc.deviceCode)
+      if (eq) {
+        if (!Number.isFinite(x)) x = this.gantryPositionsX[exc.deviceCode] ?? eq.def.cadX
+        if (!Number.isFinite(y)) y = eq.def.cadY
+        if (eq.def.type === 'gantry_crane') {
+          topClearZ = (eq.def.height ?? 22) + 5.8
+          ringRadius = 6.2
+        } else if (eq.def.type === 'bridge_crane') {
+          topClearZ = (eq.def.height ?? 13) + 5.4
+          ringRadius = 4.6
+        } else if (eq.def.type === 'mobile_tipper') {
+          topClearZ = 10.5
+          ringRadius = 4.2
+        } else if (eq.def.type === 'elevator') {
+          topClearZ = (eq.def.height ?? 40) + 3.5
+          ringRadius = 3.8
+        } else {
+          topClearZ = (eq.def.height ?? 8) + 4.5
+          ringRadius = 4.2
+        }
+      }
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      x = SITE_LAYOUT_V4.rebar.gantries[1].cadX
+      y = SITE_LAYOUT_V4.rebar.gantries[1].cadY
+    }
+
+    const haloPos = cadToCartesian3(x, y, topClearZ)
+    const labelPos = cadToCartesian3(x, y, topClearZ + 3.2)
+    const beamBotPos = cadToCartesian3(x, y, Math.max(SCENE_Z_LAYERS.REPLAY_ALERT_RING_BASE, topClearZ - 4.8))
+
+    ;(this.replayExcHaloEntity.position as Cesium.ConstantPositionProperty).setValue(haloPos)
+    if (this.replayExcHaloEntity.cylinder) {
+      this.replayExcHaloEntity.cylinder.topRadius = new Cesium.ConstantProperty(ringRadius)
+      this.replayExcHaloEntity.cylinder.bottomRadius = new Cesium.ConstantProperty(ringRadius)
+    }
+    if (this.replayExcBeamEntity.polyline) {
+      this.replayExcBeamEntity.polyline.positions = new Cesium.ConstantProperty([beamBotPos, labelPos])
+    }
+    ;(this.replayExcLabelEntity.position as Cesium.ConstantPositionProperty).setValue(labelPos)
+    const title = [exc.deviceCode || '异常节点', exc.actionCode || 'EXCEPTION'].filter(Boolean).join(' · ')
+    const desc = (exc.message || '').slice(0, 34)
+    if (this.replayExcLabelEntity.label) {
+      this.replayExcLabelEntity.label.text = new Cesium.ConstantProperty(`🚨 ${title}${desc ? `\n${desc}` : ''}`)
+    }
+
+    this.replayExcHaloEntity.show = true
+    this.replayExcBeamEntity.show = true
+    this.replayExcLabelEntity.show = true
     this.viewer.scene.requestRender()
   }
 
@@ -1376,9 +1487,7 @@ export class Twin3dController {
   }
 
   private startStartupDracoPump() {
-    // Under requestRenderMode=true, CesiumJS advances async Draco WASM + WebP texture uploads during render ticks.
-    // Use a self-paced post-frame loop (requestRender -> wait for frame + 55ms worker breathing room) so Draco workers
-    // never starve on CPU software WebGL while still converging in ~1.5-3s on hardware GPUs, then stops automatically.
+    // 无 55ms 死睡，用轻量 rAF 推进异步 Draco/WebP 解码队列，全部 ready 后即刻停泵实现静态 0 空转
     this.finishStartupDracoPump()
     if (this.viewer.isDestroyed()) return
     this.startupPumpActive = true
@@ -1415,7 +1524,7 @@ export class Twin3dController {
       ticks += 1
       this.viewer.scene.requestRender()
 
-      if (ticks >= 6) {
+      if (ticks >= 4 && ticks % 2 === 0) {
         const { total, pending } = inspectVisibleModels(this.viewer.scene.primitives)
         if (total >= 15 && pending === 0) {
           readySettleTicks += 1
@@ -1424,19 +1533,18 @@ export class Twin3dController {
         }
       }
 
-      if (readySettleTicks >= 3 || ticks >= 220) {
+      if (readySettleTicks >= 2 || ticks >= 240) {
         this.finishStartupDracoPump()
         return
       }
 
-      // Wait for next animation frame (ensuring the requested render completes) + 55ms worker breathing slice
-      requestAnimationFrame(() => {
+      this.startupPumpTimer = setTimeout(() => {
         if (!this.startupPumpActive) return
-        this.startupPumpTimer = setTimeout(step, 55)
-      })
+        requestAnimationFrame(step)
+      }, 16)
     }
 
-    this.startupPumpTimer = setTimeout(step, 40)
+    requestAnimationFrame(step)
   }
 
   private scheduleRenderPump() {
@@ -1455,39 +1563,76 @@ export class Twin3dController {
     )
   }
 
+  private samplePolyline3D(pts: Array<[number, number, number]>, phase01: number, zOffset = 0, minZ = -999): Cesium.Cartesian3 {
+    const phase = phase01 * (pts.length - 1)
+    const seg = Math.min(pts.length - 2, Math.floor(phase))
+    const frac = phase - seg
+    const a = pts[seg]
+    const b = pts[seg + 1]
+    const z = Math.max(minZ, a[2] + (b[2] - a[2]) * frac + zOffset)
+    return cadToCartesian3(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, z)
+  }
+
   setProcessHighlight(patch: Partial<ProcessHighlightState>) {
     Object.assign(this.processHighlight, patch)
     let labelUpdated = false
+    const nowMs = performance.now()
 
     if (this.suctionFlowEntity) this.suctionFlowEntity.show = this.processHighlight.suctionPipeActive
     if (this.suctionPulseEntity) {
       const nextSuction = this.processHighlight.suctionPipeActive
       if (this.suctionPulseEntity.show !== nextSuction) labelUpdated = true
       this.suctionPulseEntity.show = nextSuction
+      if (nextSuction && this.suctionPoints.length >= 2) {
+        ;(this.suctionPulseEntity.position as Cesium.ConstantPositionProperty).setValue(
+          this.samplePolyline3D(this.suctionPoints, (nowMs * 0.00085) % 1, 0.25),
+        )
+      }
     }
     const nextDustReturn = Boolean(this.processHighlight.dustReturnActive)
     if (this.dustReturnFlowEntity) this.dustReturnFlowEntity.show = nextDustReturn
     if (this.dustReturnPulseEntity) {
       if (this.dustReturnPulseEntity.show !== nextDustReturn) labelUpdated = true
       this.dustReturnPulseEntity.show = nextDustReturn
+      if (nextDustReturn && this.dustLoopPoints.length >= 2) {
+        ;(this.dustReturnPulseEntity.position as Cesium.ConstantPositionProperty).setValue(
+          this.samplePolyline3D(this.dustLoopPoints, (nowMs * 0.00052) % 1),
+        )
+      }
     }
     if (this.beltFlowEntity) this.beltFlowEntity.show = this.processHighlight.beltConveyorActive
     if (this.beltPulseEntity) {
       const nextBelt = this.processHighlight.beltConveyorActive
       if (this.beltPulseEntity.show !== nextBelt) labelUpdated = true
       this.beltPulseEntity.show = nextBelt
+      if (nextBelt && this.beltPoints.length >= 2) {
+        ;(this.beltPulseEntity.position as Cesium.ConstantPositionProperty).setValue(
+          this.samplePolyline3D(this.beltPoints, (nowMs * 0.00068) % 1, 0.35, 0.45),
+        )
+      }
     }
     if (this.elevFlowEntity) this.elevFlowEntity.show = this.processHighlight.elevatorActive
     if (this.elevPulseEntity) {
       const nextElev = this.processHighlight.elevatorActive
       if (this.elevPulseEntity.show !== nextElev) labelUpdated = true
       this.elevPulseEntity.show = nextElev
+      if (nextElev) {
+        const u = (nowMs * 0.00058) % 1
+        ;(this.elevPulseEntity.position as Cesium.ConstantPositionProperty).setValue(
+          cadToCartesian3(this.elevBasePos.cadX, this.elevBasePos.southFaceY - 0.15, 0.8 + u * 39.7),
+        )
+      }
     }
     if (this.slideFlowEntity) this.slideFlowEntity.show = this.processHighlight.airSlideActive
     if (this.slidePulseEntity) {
       const nextSlide = this.processHighlight.airSlideActive
       if (this.slidePulseEntity.show !== nextSlide) labelUpdated = true
       this.slidePulseEntity.show = nextSlide
+      if (nextSlide && this.airSlidePoints.length >= 2) {
+        ;(this.slidePulseEntity.position as Cesium.ConstantPositionProperty).setValue(
+          this.samplePolyline3D(this.airSlidePoints, (nowMs * 0.00062) % 1, 0.15),
+        )
+      }
     }
     if ('activeSiloId' in patch && this.siloHighlightEntity) {
       const sid = this.processHighlight.activeSiloId
@@ -1495,20 +1640,61 @@ export class Twin3dController {
         const sObj = SITE_LAYOUT_V4.ash.silos.find((s) => s.id === sid)
         if (sObj) {
           this.selectedSiloPos = { cadX: sObj.cadX, cadY: sObj.cadY }
+          ;(this.siloHighlightEntity.position as Cesium.ConstantPositionProperty).setValue(
+            cadToCartesian3(sObj.cadX, sObj.cadY, 17.5),
+          )
           this.siloHighlightEntity.show = true
         }
       } else {
         this.siloHighlightEntity.show = false
       }
     }
-    if (this.spoutStreamEntity) this.spoutStreamEntity.show = this.processHighlight.spoutActive
+    if (this.spoutBeamLine) {
+      this.spoutBeamLine.show = this.processHighlight.spoutActive
+      if (this.processHighlight.spoutActive) {
+        const spoutKey = `${this.processHighlight.spoutX.toFixed(2)},${this.processHighlight.spoutY.toFixed(2)}`
+        if (spoutKey !== this.lastSpoutKey) {
+          this.lastSpoutKey = spoutKey
+          this.spoutBeamLine.positions = [
+            cadToCartesian3(this.processHighlight.spoutX, this.processHighlight.spoutY, 5.1),
+            cadToCartesian3(this.processHighlight.spoutX, this.processHighlight.spoutY, 3.65),
+          ]
+        }
+      }
+    }
     const dustActive = this.processHighlight.suctionPipeActive || this.processHighlight.spoutActive
-    for (const puff of this.dustPuffEntities) puff.show = dustActive
+    for (let idx = 0; idx < this.dustPuffEntities.length; idx++) {
+      const puff = this.dustPuffEntities[idx]
+      puff.show = dustActive
+      if (dustActive) {
+        const t = (nowMs * 0.0012 + idx * 0.25) % 1
+        const isSpout = this.processHighlight.spoutActive
+        const bx = isSpout ? this.processHighlight.spoutX : this.hopperRefPos.cadX + 0.4
+        const by = isSpout ? this.processHighlight.spoutY : this.hopperRefPos.southY
+        const bz = isSpout ? 4.8 - t * 1.15 : 1.1 + t * 2.2
+        const spread = Math.sin(t * Math.PI) * 0.55
+        const ang = idx * 1.57 + t * 2.4
+        ;(puff.position as Cesium.ConstantPositionProperty).setValue(
+          cadToCartesian3(bx + Math.cos(ang) * spread, by + Math.sin(ang) * spread, bz),
+        )
+      }
+    }
     if (this.gapIndicatorEntity) {
       const nextShow = this.processHighlight.antiCollisionActive
-      if (this.gapIndicatorEntity.show !== nextShow) labelUpdated = true
       this.gapIndicatorEntity.show = nextShow
-      const gapText = `防碰撞测距 ${this.processHighlight.gapDistanceM.toFixed(1)} m (${
+      if (nextShow) {
+        const gx = this.processHighlight.gapLabelPos.cadX
+        const gy = this.processHighlight.gapLabelPos.cadY
+        const gapPosKey = `${gx.toFixed(1)},${gy.toFixed(1)}`
+        if (gapPosKey !== this.lastGapPosKey) {
+          this.lastGapPosKey = gapPosKey
+          ;(this.gapIndicatorEntity.position as Cesium.ConstantPositionProperty).setValue(
+            cadToCartesian3(gx, gy, 21.0),
+          )
+        }
+      }
+      const quantGap = (Math.round(this.processHighlight.gapDistanceM * 2) / 2).toFixed(1)
+      const gapText = `防碰撞测距 ${quantGap} m (${
         this.processHighlight.gapDistanceM <= 6 ? '联锁停机' : this.processHighlight.gapDistanceM <= 15 ? '预警减速' : '安全'
       })`
       const gapColorCss =
@@ -1516,89 +1702,144 @@ export class Twin3dController {
       if (gapText !== this.lastLabelTexts.gap && this.gapIndicatorEntity.label) {
         this.lastLabelTexts.gap = gapText
         this.gapIndicatorEntity.label.text = new Cesium.ConstantProperty(gapText)
-        labelUpdated = true
       }
       if (gapColorCss !== this.lastLabelTexts.gapColor && this.gapIndicatorEntity.label) {
         this.lastLabelTexts.gapColor = gapColorCss
         this.gapIndicatorEntity.label.fillColor = new Cesium.ConstantProperty(Cesium.Color.fromCssColorString(gapColorCss))
-        labelUpdated = true
       }
     }
-    if (this.laserBeamEntity) {
-      this.laserBeamEntity.show =
+    if (this.laserBeamLine) {
+      const laserShow =
         this.processHighlight.antiCollisionActive &&
         Boolean(this.processHighlight.laserFromPos) &&
         Boolean(this.processHighlight.laserTargetPos)
+      this.laserBeamLine.show = laserShow
+      if (laserShow && this.processHighlight.laserFromPos && this.processHighlight.laserTargetPos) {
+        const from = this.processHighlight.laserFromPos
+        const to = this.processHighlight.laserTargetPos
+        const laserKey = `${from.cadX.toFixed(1)},${from.cadY.toFixed(1)},${(from.cadZ ?? 12.0).toFixed(1)}->${to.cadX.toFixed(1)},${to.cadY.toFixed(1)},${(to.cadZ ?? 3.5).toFixed(1)}`
+        if (laserKey !== this.lastLaserKey) {
+          this.lastLaserKey = laserKey
+          this.laserBeamLine.positions = [
+            cadToCartesian3(from.cadX, from.cadY, from.cadZ ?? 12.0),
+            cadToCartesian3(to.cadX, to.cadY, to.cadZ ?? 3.5),
+          ]
+        }
+        const beamColorCss =
+          this.processHighlight.gapDistanceM <= 6 ? '#EF4444' : this.processHighlight.gapDistanceM <= 15 ? '#F5B84C' : '#34D399'
+        if (beamColorCss !== this.lastLaserColor && this.laserBeamLine.material?.uniforms) {
+          this.lastLaserColor = beamColorCss
+          this.laserBeamLine.material.uniforms.color = Cesium.Color.fromCssColorString(beamColorCss)
+        }
+      }
     }
     if (this.loadingFenceEntity) {
       const nextShow = Boolean(this.processHighlight.fenceActive)
-      if (this.loadingFenceEntity.show !== nextShow) labelUpdated = true
       this.loadingFenceEntity.show = nextShow
+      if (nextShow) {
+        const fx = this.processHighlight.fencePos.cadX
+        const fy = this.processHighlight.fencePos.cadY
+        const fKey = `${fx.toFixed(2)},${fy.toFixed(2)}`
+        if (fKey !== this.lastLoadingFencePosKey) {
+          this.lastLoadingFencePosKey = fKey
+          ;(this.loadingFenceEntity.position as Cesium.ConstantPositionProperty).setValue(
+            cadToCartesian3(fx, fy, 1.85),
+          )
+        }
+        if (this.loadingFenceEntity.box) {
+          const warn = this.processHighlight.gapDistanceM <= 15
+          if (warn !== this.lastFenceWarn) {
+            this.lastFenceWarn = warn
+            this.loadingFenceEntity.box.material = new Cesium.ColorMaterialProperty(
+              Cesium.Color.fromCssColorString(warn ? '#F5B84C' : '#00E5FF').withAlpha(0.14),
+            )
+            this.loadingFenceEntity.box.outlineColor = new Cesium.ConstantProperty(
+              Cesium.Color.fromCssColorString(warn ? '#FBBF24' : '#38BDF8'),
+            )
+          }
+        }
+      }
       const fenceText = this.processHighlight.fenceLabel || '装车电子围栏闭锁 · 司机离车确认'
       if (fenceText !== this.lastLabelTexts.fence && this.loadingFenceEntity.label) {
         this.lastLabelTexts.fence = fenceText
         this.loadingFenceEntity.label.text = new Cesium.ConstantProperty(fenceText)
-        labelUpdated = true
       }
     }
     if (this.underSiloFenceEntity) {
       const nextShow = Boolean(this.processHighlight.underSiloFenceActive)
-      if (this.underSiloFenceEntity.show !== nextShow) labelUpdated = true
       this.underSiloFenceEntity.show = nextShow
+      if (nextShow) {
+        const ux = this.processHighlight.underSiloFencePos.cadX
+        const uy = this.processHighlight.underSiloFencePos.cadY
+        const uKey = `${ux.toFixed(2)},${uy.toFixed(2)}`
+        if (uKey !== this.lastUnderFencePosKey) {
+          this.lastUnderFencePosKey = uKey
+          ;(this.underSiloFenceEntity.position as Cesium.ConstantPositionProperty).setValue(
+            cadToCartesian3(ux, uy, 1.9),
+          )
+        }
+      }
       const underText = this.processHighlight.underSiloFenceText || '库底电子围栏闭锁 · 静电接地 < 4Ω'
       if (underText !== this.lastLabelTexts.underFence && this.underSiloFenceEntity.label) {
         this.lastLabelTexts.underFence = underText
         this.underSiloFenceEntity.label.text = new Cesium.ConstantProperty(underText)
-        labelUpdated = true
       }
     }
     if (this.wbInHighlightEntity) {
       const nextShow = Boolean(this.processHighlight.wbInText)
-      if (this.wbInHighlightEntity.show !== nextShow) labelUpdated = true
       this.wbInHighlightEntity.show = nextShow
       const wbInText = this.processHighlight.wbInText || 'WB-TRUCK-02 初磅过磅中'
       if (wbInText !== this.lastLabelTexts.wbIn && this.wbInHighlightEntity.label) {
         this.lastLabelTexts.wbIn = wbInText
         this.wbInHighlightEntity.label.text = new Cesium.ConstantProperty(wbInText)
-        labelUpdated = true
       }
     }
     if (this.wbOutHighlightEntity) {
       const nextShow = Boolean(this.processHighlight.wbOutText)
-      if (this.wbOutHighlightEntity.show !== nextShow) labelUpdated = true
       this.wbOutHighlightEntity.show = nextShow
       const wbOutText = this.processHighlight.wbOutText || 'WB-TRUCK-01 复磅计量中'
       if (wbOutText !== this.lastLabelTexts.wbOut && this.wbOutHighlightEntity.label) {
         this.lastLabelTexts.wbOut = wbOutText
         this.wbOutHighlightEntity.label.text = new Cesium.ConstantProperty(wbOutText)
-        labelUpdated = true
       }
     }
     if (this.bayWarningEntity) {
       const nextShow = Boolean(this.processHighlight.bayWarningPos)
-      if (this.bayWarningEntity.show !== nextShow) labelUpdated = true
       this.bayWarningEntity.show = nextShow
+      if (nextShow && this.processHighlight.bayWarningPos) {
+        const bx = this.processHighlight.bayWarningPos.cadX
+        const by = this.processHighlight.bayWarningPos.cadY
+        const bKey = `${bx.toFixed(2)},${by.toFixed(2)}`
+        if (bKey !== this.lastBayWarnPosKey) {
+          this.lastBayWarnPosKey = bKey
+          ;(this.bayWarningEntity.position as Cesium.ConstantPositionProperty).setValue(
+            cadToCartesian3(bx, by, 5.1),
+          )
+        }
+      }
       const bayWarnText = this.processHighlight.bayWarningText || '库位高库存预警 (≥80%)'
       if (bayWarnText !== this.lastLabelTexts.bayWarn && this.bayWarningEntity.label) {
         this.lastLabelTexts.bayWarn = bayWarnText
         this.bayWarningEntity.label.text = new Cesium.ConstantProperty(bayWarnText)
-        labelUpdated = true
       }
     }
     if (this.activeVehicleBadgeEntity) {
       const badge = this.processHighlight.activeVehicleBadge
       const nextShow = this.routeGuidesVisible && Boolean(badge && badge.text)
-      if (this.activeVehicleBadgeEntity.show !== nextShow) labelUpdated = true
       this.activeVehicleBadgeEntity.show = nextShow
+      if (nextShow && badge) {
+        ;(this.activeVehicleBadgeEntity.position as Cesium.ConstantPositionProperty).setValue(
+          cadToCartesian3(badge.cadX, badge.cadY, (badge.cadZ ?? 0) + 5.6),
+        )
+      }
       const badgeText = badge?.text || ''
       if (badgeText && badgeText !== this.lastLabelTexts.vehicleBadge && this.activeVehicleBadgeEntity.label) {
         this.lastLabelTexts.vehicleBadge = badgeText
         this.activeVehicleBadgeEntity.label.text = new Cesium.ConstantProperty(badgeText)
-        labelUpdated = true
       }
     }
     if (labelUpdated) {
-      this.scheduleRenderPump()
+      this.viewer.scene.requestRender()
     } else {
       this.viewer.scene.requestRender()
     }
@@ -1644,6 +1885,15 @@ export class Twin3dController {
     for (const timer of this.renderPumpTimers) clearTimeout(timer)
     this.renderPumpTimers = []
     this.vehicleAnimator?.stop()
+    this.pickHandler?.destroy()
+    this.pickHandler = null
+    if (this.dynamicBeamCollection && !this.viewer.isDestroyed()) {
+      this.viewer.scene.primitives.remove(this.dynamicBeamCollection)
+    }
+    this.dynamicBeamCollection = null
+    this.spoutBeamLine = null
+    this.laserBeamLine = null
+    this.gltfProvider?.destroy()
     this.overlayController.destroy()
     this.viewer.dataSources.remove(this.dataSource)
   }

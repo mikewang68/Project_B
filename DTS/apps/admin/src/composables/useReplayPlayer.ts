@@ -1,7 +1,14 @@
 /**
- * DTS 三维纯动画回放 Vue Composable（桥接 ReplayPlayerEngine、纯 GET API 与 HomeView 三维舞台）。
+ * DTS 三维纯动画回放 Vue Composable（60fps rAF 3D 驱动 × ~10Hz Vue UI 节流解耦）。
+ *
+ * 性能优化要点：
+ * 1. 使用 requestAnimationFrame 驱动 Cesium 3D 位姿更新，帧步进与显示器刷新同步、避免 setInterval 抢帧；
+ * 2. 通过 shouldCommitReplayUi 将 Vue 响应式 state/currentFrame 更新节流至 ~10Hz（或在步序/播放态/异常改变时即时同步），
+ *    避免每 16ms 触发整页 Vue DOM 树 diff 重渲染；
+ * 3. 拖动进度条 seek 零卡顿：3D 与 UI 立即响应，埋点 GET 请求 400ms 防抖发送；
+ * 4. 暂停、播完、退出或卸载时彻底释放 rAF 与防抖定时器，零泄漏。
  */
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import {
   fetchReplayTasks,
   fetchReplayTimeline,
@@ -10,6 +17,7 @@ import {
 import {
   ReplayPlayerEngine,
   VALID_REPLAY_RATES,
+  shouldCommitReplayUi,
   type ReplayEngineState,
   type ReplayRate,
   type ReplayTickOutput,
@@ -29,8 +37,10 @@ export interface UseReplayPlayerOptions {
   onEnterReplay: () => void
   onExitReplay: () => void
   onRenderFrame: (plan: ReplayPlan, frame: ReplayFrame) => void
-  onExceptionTriggered: (plan: ReplayPlan, exc: ReplayExceptionPoint) => void
+  onExceptionTriggered: (plan: ReplayPlan, exc: ReplayExceptionPoint, userLocated?: boolean) => void
 }
+
+const UI_THROTTLE_MS = 150
 
 export function useReplayPlayer(opts: UseReplayPlayerOptions) {
   const engine = new ReplayPlayerEngine()
@@ -45,14 +55,14 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
 
   const tasks = ref<ReplayTaskIndexItem[]>([])
   const searchKeyword = ref('')
-  // 默认留空（全部项目），避免 SYS 平台级审计任务（project_id=NULL，如 SYS-CFG-20261225）被项目过滤漏掉
+  // 默认留空（全部项目），避免 SYS 平台级审计任务被项目过滤漏掉
   const projectFilter = ref('')
   const activeTaskId = ref('')
-  const currentPlan = ref<ReplayPlan | null>(null)
+  const currentPlan = shallowRef<ReplayPlan | null>(null)
   const activeExceptionBanner = ref<ReplayExceptionPoint | null>(null)
 
   const state = reactive<ReplayEngineState>(engine.getState())
-  const currentFrame = ref<ReplayFrame>({
+  const currentFrame = shallowRef<ReplayFrame>({
     cursorMs: 0,
     progressPct: 0,
     stepIndex: 0,
@@ -62,44 +72,106 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
     approxRawTimeMs: 0,
   })
 
-  let tickTimer: ReturnType<typeof setInterval> | null = null
+  let rafId: number | null = null
+  let fallbackTimer: ReturnType<typeof setInterval> | null = null
+  let seekTelemetryTimer: ReturnType<typeof setTimeout> | null = null
   let lastTickWallMs = 0
+  let lastUiCommitWallMs = 0
+  let lastCommittedState: Pick<ReplayEngineState, 'playing' | 'completed' | 'stepIndex' | 'rate' | 'cursorMs'> = {
+    playing: false,
+    completed: false,
+    stepIndex: 0,
+    rate: 1,
+    cursorMs: 0,
+  }
 
-  function stopTickTimer() {
-    if (tickTimer !== null) {
-      clearInterval(tickTimer)
-      tickTimer = null
+  function stopPlaybackLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    if (fallbackTimer !== null) {
+      clearInterval(fallbackTimer)
+      fallbackTimer = null
     }
   }
 
-  function applyTickOutput(out: ReplayTickOutput) {
-    Object.assign(state, out.state)
-    currentFrame.value = out.frame
+  function clearSeekTelemetryTimer() {
+    if (seekTelemetryTimer !== null) {
+      clearTimeout(seekTelemetryTimer)
+      seekTelemetryTimer = null
+    }
+  }
+
+  function applyTickOutput(out: ReplayTickOutput, options?: { forceUi?: boolean; userLocated?: boolean }) {
     const plan = currentPlan.value
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+
+    // 1. 高频 3D 场景直驱（不经 Vue 响应式代理）
     if (plan && plan.steps.length > 0) {
       opts.onRenderFrame(plan, out.frame)
     }
-    if (out.triggeredException && plan) {
+
+    // 2. 异常触发即时同步
+    const hasExc = Boolean(out.triggeredException && plan)
+    if (hasExc && plan && out.triggeredException) {
       activeExceptionBanner.value = out.triggeredException
-      opts.onExceptionTriggered(plan, out.triggeredException)
-    } else if (out.frame.step && !out.frame.step.isException) {
+      opts.onExceptionTriggered(plan, out.triggeredException, options?.userLocated)
+    } else if (out.frame.step && !out.frame.step.isException && activeExceptionBanner.value !== null) {
       activeExceptionBanner.value = null
     }
+
+    // 3. Vue UI 响应式状态按需节流提交（~10Hz 或关键状态跳变时立即提交）
+    if (
+      shouldCommitReplayUi(lastCommittedState, out.state, now - lastUiCommitWallMs, {
+        force: options?.forceUi,
+        hasTriggeredException: hasExc,
+        uiMinIntervalMs: UI_THROTTLE_MS,
+      })
+    ) {
+      Object.assign(state, out.state)
+      currentFrame.value = out.frame
+      lastUiCommitWallMs = now
+      lastCommittedState = {
+        playing: out.state.playing,
+        completed: out.state.completed,
+        stepIndex: out.state.stepIndex,
+        rate: out.state.rate,
+        cursorMs: out.state.cursorMs,
+      }
+    }
+
     if (!out.state.playing) {
-      stopTickTimer()
+      stopPlaybackLoop()
     }
   }
 
-  function startTickTimer() {
-    stopTickTimer()
-    lastTickWallMs = performance.now()
-    tickTimer = setInterval(() => {
-      const now = performance.now()
-      const dt = Math.min(250, Math.max(0, now - lastTickWallMs))
-      lastTickWallMs = now
-      const out = engine.tick(dt)
-      applyTickOutput(out)
-    }, 50)
+  function stepFrame(now: number) {
+    const dt = Math.min(250, Math.max(0, now - lastTickWallMs))
+    lastTickWallMs = now
+    const out = engine.tick(dt)
+    applyTickOutput(out)
+    if (out.state.playing) {
+      rafId = requestAnimationFrame(stepFrame)
+    } else {
+      rafId = null
+    }
+  }
+
+  function startPlaybackLoop() {
+    stopPlaybackLoop()
+    lastTickWallMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(stepFrame)
+    } else {
+      fallbackTimer = setInterval(() => {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        const dt = Math.min(250, Math.max(0, now - lastTickWallMs))
+        lastTickWallMs = now
+        const out = engine.tick(dt)
+        applyTickOutput(out)
+      }, 33)
+    }
   }
 
   async function refreshTaskList() {
@@ -120,7 +192,7 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
   async function loadTask(taskId: string, overrideProjectId?: string, focusTime?: string) {
     const tid = (taskId || '').trim()
     if (!tid) return
-    stopTickTimer()
+    stopPlaybackLoop()
     activeTaskId.value = tid
     timelineError.value = ''
     activeExceptionBanner.value = null
@@ -160,7 +232,7 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
         out = engine.jumpToStep(bestIdx)
       }
     }
-    applyTickOutput(out)
+    applyTickOutput(out, { forceUi: true })
   }
 
   async function enterReplay(initialTaskId?: string, initialProjectId?: string, initialFocusTime?: string) {
@@ -186,9 +258,17 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
   }
 
   function exitReplay() {
-    stopTickTimer()
+    stopPlaybackLoop()
+    clearSeekTelemetryTimer()
     engine.pause()
     Object.assign(state, engine.getState())
+    lastCommittedState = {
+      playing: state.playing,
+      completed: state.completed,
+      stepIndex: state.stepIndex,
+      rate: state.rate,
+      cursorMs: state.cursorMs,
+    }
     const tid = activeTaskId.value
     active.value = false
     activeExceptionBanner.value = null
@@ -205,9 +285,9 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
   function togglePlay() {
     if (!currentPlan.value || currentPlan.value.steps.length === 0) return
     if (state.playing) {
-      stopTickTimer()
+      stopPlaybackLoop()
       const out = engine.pause()
-      applyTickOutput(out)
+      applyTickOutput(out, { forceUi: true })
       sendDtsClickTelemetry({
         action: 'pause',
         taskId: activeTaskId.value,
@@ -217,8 +297,8 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
       })
     } else {
       const out = engine.play()
-      applyTickOutput(out)
-      startTickTimer()
+      applyTickOutput(out, { forceUi: true })
+      startPlaybackLoop()
       sendDtsClickTelemetry({
         action: 'play',
         taskId: activeTaskId.value,
@@ -231,6 +311,7 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
 
   function setRate(rate: ReplayRate) {
     Object.assign(state, engine.setRate(rate))
+    lastCommittedState.rate = state.rate
     sendDtsClickTelemetry({
       action: 'rate_change',
       taskId: activeTaskId.value,
@@ -242,19 +323,26 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
 
   function seekTo(ms: number) {
     const out = engine.seekTo(ms)
-    applyTickOutput(out)
-    sendDtsClickTelemetry({
-      action: 'seek',
-      taskId: activeTaskId.value,
-      projectId: projectFilter.value,
-      regionId: opts.getRegionId(),
-      detail: `拖动至 ${Math.round(ms / 1000)}s (步 ${out.frame.stepIndex + 1})`,
-    })
+    applyTickOutput(out, { forceUi: true })
+    // 拖拽滑块时防抖 400ms 再上报只读埋点，杜绝连续拖动触发数十次 HTTP 请求卡顿主线程
+    clearSeekTelemetryTimer()
+    const targetSec = Math.round(ms / 1000)
+    const stepNo = out.frame.stepIndex + 1
+    seekTelemetryTimer = setTimeout(() => {
+      seekTelemetryTimer = null
+      sendDtsClickTelemetry({
+        action: 'seek',
+        taskId: activeTaskId.value,
+        projectId: projectFilter.value,
+        regionId: opts.getRegionId(),
+        detail: `拖动至 ${targetSec}s (步 ${stepNo})`,
+      })
+    }, 400)
   }
 
   function stepPrev() {
     const out = engine.stepPrev()
-    applyTickOutput(out)
+    applyTickOutput(out, { forceUi: true })
     sendDtsClickTelemetry({
       action: 'prev_step',
       taskId: activeTaskId.value,
@@ -266,7 +354,7 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
 
   function stepNext() {
     const out = engine.stepNext()
-    applyTickOutput(out)
+    applyTickOutput(out, { forceUi: true })
     sendDtsClickTelemetry({
       action: 'next_step',
       taskId: activeTaskId.value,
@@ -278,7 +366,7 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
 
   function jumpToStep(stepIndex: number) {
     const out = engine.jumpToStep(stepIndex)
-    applyTickOutput(out)
+    applyTickOutput(out, { forceUi: true })
     sendDtsClickTelemetry({
       action: 'jump_step',
       taskId: activeTaskId.value,
@@ -289,9 +377,9 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
   }
 
   function locateException(excIdx: number) {
-    stopTickTimer()
+    stopPlaybackLoop()
     const out = engine.jumpToException(excIdx)
-    applyTickOutput(out)
+    applyTickOutput(out, { forceUi: true, userLocated: true })
     const exc = currentPlan.value?.exceptionPoints[excIdx]
     sendDtsClickTelemetry({
       action: 'exception_locate',
@@ -321,7 +409,8 @@ export function useReplayPlayer(opts: UseReplayPlayerOptions) {
   const activeProcessKind = computed<ReplayProcessKind>(() => currentPlan.value?.processKind ?? 'steel')
 
   onBeforeUnmount(() => {
-    stopTickTimer()
+    stopPlaybackLoop()
+    clearSeekTelemetryTimer()
   })
 
   return {

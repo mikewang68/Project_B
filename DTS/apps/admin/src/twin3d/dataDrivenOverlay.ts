@@ -1,20 +1,22 @@
 /**
- * DTS V6 数据驱动三维覆盖层控制器（零业务耦合，纯消费 S2 / S3 / S4 标准只读契约）
+ * DTS V6.3 数据驱动三维覆盖层控制器（防穿模分层 + 增量脏检查差量更新）
  *
  * 三大独立图层（可在左侧 F-D01 面板按需勾选）：
  * 1. S2 仓储料位与库容层 (`storageVisible`)：
- *    - 40 座 3000T 筒仓外部半透明料位指示筒 + 顶部液面环（正常青绿 / 偏高琥珀 / ≥85% 高料位预警红）
- *    - 13 跨钢筋仓库动态库容包络体块（高度与颜色随实测 fillRatio 实时联动）
- * 2. S3 设备健康态势光环层 (`healthVisible`)：
- *    - 36 台主动特种设备底座/顶冠健康光环与故障红脉冲标（随 EHMS 健康分/状态实时切换）
+ *    - 40 座 3000T 筒仓贴壁料位指示筒（R=6.16m/6.26m，相邻仓保留 ≥1.48m 净空防擦碰）
+ *    - 13 跨钢筋仓库动态库容包络（底面 Z=0.24m 防地坪 Z-fighting）
+ * 2. S3 设备健康态势层 (`healthVisible`)：
+ *    - 彻底消除旧版切穿铁轨/桥吊主梁/机电库屋顶/筒仓 12 柱的实心大圆盘；
+ *    - 正常/待机态采用紧凑顶部净空状态指示点（零穿模、低 DrawCall）；仅故障/风险/关注态显示高可见外扩光环/灯塔。
  * 3. S4 立体电子围栏与监控视场锥层 (`safetyVisible`)：
- *    - 4 处 CAD 实测轮廓 3D 半透明激光围栏墙（Cesium WallGraphics，ARMED 青绿 / WARN 琥珀 / BREACHED 红闪）
- *    - 6 台关键工位摄像机标牌与地面扇形视场投影锥（FOV Cone），支持点击弹窗查看流状态或播放实时流
+ *    - 4 处 CAD 实测轮廓 3D 半透明激光围栏墙（底沿 Z=0.43m 高于轨顶防共面闪烁）
+ *    - 监控点位与地面 FOV 投影锥（Z=0.33m 独立分层）
  */
 import * as Cesium from 'cesium'
 import { cadToCartesian3 } from './geo'
 import { SITE_LAYOUT_V4 } from './siteLayoutV4'
 import { MOCK_EQUIPMENT } from './mock/mockData'
+import { SCENE_Z_LAYERS, SILO_OVERLAY_RADII } from './sceneGeometryGuard'
 import {
   formatProvenanceBadge,
   type DeviceHealthOverlayItemV6,
@@ -58,6 +60,27 @@ function fenceColor(status: string): Cesium.Color {
   return Cesium.Color.fromCssColorString('#10B981')
 }
 
+/** 计算设备无穿模健康指示高度（严格位于主体顶部安全净空处，机电库桥吊绝不顶穿 14.5m 屋顶） */
+function computeSafeHealthBeaconZ(def: (typeof MOCK_EQUIPMENT)[number]): number {
+  if (def.id.startsWith('BC-MECH-')) return 12.1
+  switch (def.type) {
+    case 'gantry_crane':
+      return (def.height ?? 22) + 3.4
+    case 'bridge_crane':
+      return (def.height ?? 13) + 2.9
+    case 'mobile_tipper':
+      return 6.2
+    case 'silo_loader':
+      return 6.8
+    case 'elevator':
+      return (def.height ?? 40) + 1.4
+    case 'weighbridge':
+      return 2.6
+    default:
+      return (def.height ?? 6) + 1.6
+  }
+}
+
 export class DataDrivenOverlayController {
   private readonly viewer: Cesium.Viewer
   private readonly dataSource = new Cesium.CustomDataSource('dt-v6-data-overlay')
@@ -66,6 +89,10 @@ export class DataDrivenOverlayController {
   private readonly healthEntities = new Map<string, Cesium.Entity>()
   private readonly safetyEntities = new Map<string, Cesium.Entity[]>()
   private readonly cameraDataById = new Map<string, SurveillanceCameraStateV6>()
+
+  private readonly storageSignature = new Map<string, string>()
+  private readonly healthSignature = new Map<string, string>()
+  private readonly safetySignature = new Map<string, string>()
 
   private storageVisible = false
   private healthVisible = true
@@ -85,6 +112,7 @@ export class DataDrivenOverlayController {
   }
 
   setStorageVisible(visible: boolean) {
+    if (this.storageVisible === visible) return
     this.storageVisible = visible
     for (const list of this.storageEntities.values()) {
       for (const e of list) e.show = visible
@@ -93,12 +121,14 @@ export class DataDrivenOverlayController {
   }
 
   setHealthVisible(visible: boolean) {
+    if (this.healthVisible === visible) return
     this.healthVisible = visible
     for (const e of this.healthEntities.values()) e.show = visible
     this.viewer.scene.requestRender()
   }
 
   setSafetyVisible(visible: boolean) {
+    if (this.safetyVisible === visible) return
     this.safetyVisible = visible
     for (const list of this.safetyEntities.values()) {
       for (const e of list) e.show = visible
@@ -106,18 +136,24 @@ export class DataDrivenOverlayController {
     this.viewer.scene.requestRender()
   }
 
-  /** S2 (WMS): Sync all 40 silos + 13 rebar bays live 3D fill columns & stock envelopes. */
+  /** S2 (WMS): 增量同步 40 座筒仓 + 13 跨钢筋库料位覆盖层（防擦碰、防 Z-fighting） */
   syncStorage(items: StorageLocationStateV6[]) {
+    let dirty = false
     for (const item of items) {
-      const col = storageColor(item)
       const pct = Math.round(item.fillRatio * 100)
+      const sig = `${pct}|${Math.round(item.availableTon)}|${item.highLevelWarning ? 1 : 0}|${item.dataSource}`
+      if (this.storageSignature.get(item.locationId) === sig) continue
+      this.storageSignature.set(item.locationId, sig)
+      dirty = true
+
+      const col = storageColor(item)
       const badge = formatProvenanceBadge(item.dataSource).label
 
       if (item.locationId.startsWith('SILO-')) {
         const silo = SILO_POS_MAP.get(item.locationId)
         if (!silo) continue
-        const fillH = Math.max(1.2, item.fillRatio * 23.2)
-        const baseZ = 7.6
+        const fillH = Math.max(1.2, item.fillRatio * 23.0)
+        const baseZ = 7.7
         const centerZ = baseZ + fillH / 2
         const topZ = baseZ + fillH
         let pair = this.storageEntities.get(item.locationId)
@@ -125,14 +161,14 @@ export class DataDrivenOverlayController {
           const shell = this.dataSource.entities.add({
             id: `S2-LEVEL-${item.locationId}`,
             show: this.storageVisible,
-            position: cadToCartesian3(silo.cadX, silo.cadY, centerZ),
+            position: new Cesium.ConstantPositionProperty(cadToCartesian3(silo.cadX, silo.cadY, centerZ)),
             cylinder: {
               length: fillH,
-              topRadius: 6.45,
-              bottomRadius: 6.45,
-              material: col.withAlpha(0.30),
+              topRadius: SILO_OVERLAY_RADII.SHELL_RADIUS_M,
+              bottomRadius: SILO_OVERLAY_RADII.SHELL_RADIUS_M,
+              material: col.withAlpha(0.28),
               outline: true,
-              outlineColor: col.withAlpha(0.92),
+              outlineColor: col.withAlpha(0.9),
               numberOfVerticalLines: 8,
             },
             properties: { parent: item.locationId, type: 'silo_level_overlay' },
@@ -140,12 +176,12 @@ export class DataDrivenOverlayController {
           const cap = this.dataSource.entities.add({
             id: `S2-CAP-${item.locationId}`,
             show: this.storageVisible,
-            position: cadToCartesian3(silo.cadX, silo.cadY, topZ + 0.35),
+            position: new Cesium.ConstantPositionProperty(cadToCartesian3(silo.cadX, silo.cadY, topZ + 0.32)),
             cylinder: {
-              length: 0.48,
-              topRadius: 6.62,
-              bottomRadius: 6.62,
-              material: col.withAlpha(0.85),
+              length: 0.42,
+              topRadius: SILO_OVERLAY_RADII.CAP_RADIUS_M,
+              bottomRadius: SILO_OVERLAY_RADII.CAP_RADIUS_M,
+              material: col.withAlpha(0.84),
             },
             label: {
               text: `${item.locationCode} ${pct}%`,
@@ -159,7 +195,7 @@ export class DataDrivenOverlayController {
               backgroundPadding: new Cesium.Cartesian2(5, 2),
               pixelOffset: new Cesium.Cartesian2(0, -10),
               distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 320),
-              disableDepthTestDistance: 120,
+              disableDepthTestDistance: 95,
             },
             properties: { parent: item.locationId, type: 'silo_level_overlay' },
           })
@@ -167,15 +203,15 @@ export class DataDrivenOverlayController {
           this.storageEntities.set(item.locationId, pair)
         } else {
           const [shell, cap] = pair
-          shell.position = new Cesium.ConstantPositionProperty(cadToCartesian3(silo.cadX, silo.cadY, centerZ))
+          ;(shell.position as Cesium.ConstantPositionProperty).setValue(cadToCartesian3(silo.cadX, silo.cadY, centerZ))
           if (shell.cylinder) {
             shell.cylinder.length = new Cesium.ConstantProperty(fillH)
-            shell.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(item.highLevelWarning ? 0.42 : 0.28))
-            shell.cylinder.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.95))
+            shell.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(item.highLevelWarning ? 0.4 : 0.26))
+            shell.cylinder.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.92))
           }
-          cap.position = new Cesium.ConstantPositionProperty(cadToCartesian3(silo.cadX, silo.cadY, topZ + 0.35))
+          ;(cap.position as Cesium.ConstantPositionProperty).setValue(cadToCartesian3(silo.cadX, silo.cadY, topZ + 0.32))
           if (cap.cylinder) {
-            cap.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(0.88))
+            cap.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(0.86))
           }
           if (cap.label) {
             cap.label.text = new Cesium.ConstantProperty(
@@ -186,21 +222,22 @@ export class DataDrivenOverlayController {
       } else if (item.locationId.startsWith('REBAR-BAY-')) {
         const bay = BAY_POS_MAP.get(item.locationId)
         if (!bay) continue
-        const boxH = Math.max(0.9, item.fillRatio * 6.4)
-        const bayW = Math.max(18, bay.maxX - bay.minX - 5.2)
-        const bayD = 36.0
+        const boxH = Math.max(0.9, item.fillRatio * 6.2)
+        const bayW = Math.max(18, bay.maxX - bay.minX - 5.6)
+        const bayD = 35.0
         const bayCy = 1696.0
+        const baseZ = SCENE_Z_LAYERS.STOCK_ENVELOPE_BASE
         let list = this.storageEntities.get(item.locationId)
         if (!list) {
           const vol = this.dataSource.entities.add({
             id: `S2-BAY-${item.locationId}`,
             show: this.storageVisible,
-            position: cadToCartesian3(bay.cadX, bayCy, boxH / 2 + 0.12),
+            position: new Cesium.ConstantPositionProperty(cadToCartesian3(bay.cadX, bayCy, baseZ + boxH / 2)),
             box: {
               dimensions: new Cesium.Cartesian3(bayW, bayD, boxH),
-              material: col.withAlpha(0.24),
+              material: col.withAlpha(0.2),
               outline: true,
-              outlineColor: col.withAlpha(0.92),
+              outlineColor: col.withAlpha(0.9),
             },
             label: {
               text: `${String(bay.bayIndex).padStart(2, '0')}跨 ${pct}% (${Math.round(item.availableTon)}t · ${badge})`,
@@ -214,7 +251,7 @@ export class DataDrivenOverlayController {
               backgroundPadding: new Cesium.Cartesian2(5, 2),
               pixelOffset: new Cesium.Cartesian2(0, -14),
               distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 380),
-              disableDepthTestDistance: 120,
+              disableDepthTestDistance: 95,
             },
             properties: { parent: item.locationId, type: 'rebar_stock_overlay' },
           })
@@ -222,11 +259,11 @@ export class DataDrivenOverlayController {
           this.storageEntities.set(item.locationId, list)
         } else {
           const [vol] = list
-          vol.position = new Cesium.ConstantPositionProperty(cadToCartesian3(bay.cadX, bayCy, boxH / 2 + 0.12))
+          ;(vol.position as Cesium.ConstantPositionProperty).setValue(cadToCartesian3(bay.cadX, bayCy, baseZ + boxH / 2))
           if (vol.box) {
             vol.box.dimensions = new Cesium.ConstantProperty(new Cesium.Cartesian3(bayW, bayD, boxH))
-            vol.box.material = new Cesium.ColorMaterialProperty(col.withAlpha(item.highLevelWarning ? 0.36 : 0.22))
-            vol.box.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.95))
+            vol.box.material = new Cesium.ColorMaterialProperty(col.withAlpha(item.highLevelWarning ? 0.34 : 0.2))
+            vol.box.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.92))
           }
           if (vol.label) {
             vol.label.text = new Cesium.ConstantProperty(
@@ -236,62 +273,115 @@ export class DataDrivenOverlayController {
         }
       }
     }
-    this.viewer.scene.requestRender()
+    if (dirty && this.storageVisible) {
+      this.viewer.scene.requestRender()
+    }
   }
 
-  /** S3 (EHMS): Sync 36-device 3D health halos (subtle green/cyan base rings, bold red beacon beams on fault/risk). */
+  /**
+   * S3 (EHMS): 无穿模紧凑设备健康态势指示层
+   * - 彻底移除旧版切穿铁轨/桥吊主梁/机电库屋顶/筒仓支腿的巨大地面/空中实心圆盘；
+   * - 正常/待机态仅在设备安全净空顶部显示紧凑清晰的状态灯点；
+   * - 故障/风险/预警态自动升级为高醒目外扩脉冲指示光柱（绝不穿模遮挡主体）。
+   */
   syncDeviceHealth(items: DeviceHealthOverlayItemV6[]) {
+    let dirty = false
     for (const item of items) {
       const def = EQUIP_POS_MAP.get(item.deviceId)
       if (!def) continue
-      const col = healthColor(item)
       const isRisk = item.status === 'fault' || item.healthLevel === 'critical' || item.healthLevel === 'risk'
-      const radius = def.type === 'gantry_crane' ? 8.5 : def.type === 'bridge_crane' ? 5.2 : 4.2
-      const ringZ = def.type === 'bridge_crane' ? 13.8 : 0.36
-      const ringH = isRisk ? 10.5 : 0.32
-      const posZ = isRisk ? ringZ + ringH / 2 : ringZ
+      const isWarn = !isRisk && (item.status === 'maintenance' || item.healthLevel === 'attention')
+      const sig = `${item.status}|${item.healthLevel}|${item.summaryStatus ?? ''}|${item.healthScore ?? ''}`
+      if (this.healthSignature.get(item.deviceId) === sig) continue
+      this.healthSignature.set(item.deviceId, sig)
+      dirty = true
+
+      const col = healthColor(item)
+      const beaconZ = computeSafeHealthBeaconZ(def)
+      const riskBeaconH = def.id.startsWith('BC-MECH-') ? 1.8 : 4.2
+      const riskRadius = def.type === 'gantry_crane' ? 2.6 : 1.8
 
       let entity = this.healthEntities.get(item.deviceId)
       if (!entity) {
         entity = this.dataSource.entities.add({
           id: `S3-HALO-${item.deviceId}`,
           show: this.healthVisible,
-          position: cadToCartesian3(def.cadX, def.cadY, posZ),
-          cylinder: {
-            length: ringH,
-            topRadius: isRisk ? radius * 0.62 : radius,
-            bottomRadius: radius,
-            material: col.withAlpha(isRisk ? 0.28 : 0.14),
-            outline: true,
-            outlineColor: col.withAlpha(isRisk ? 0.96 : 0.55),
-            numberOfVerticalLines: isRisk ? 12 : 0,
+          position: new Cesium.ConstantPositionProperty(cadToCartesian3(def.cadX, def.cadY, isRisk ? beaconZ + riskBeaconH / 2 : beaconZ)),
+          point: {
+            show: !isRisk,
+            pixelSize: isWarn ? 10 : 7,
+            color: col.withAlpha(isWarn ? 0.96 : 0.85),
+            outlineColor: Cesium.Color.fromCssColorString('#030B18'),
+            outlineWidth: 1.5,
+            distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, isWarn ? 780 : 480),
           },
+          cylinder: isRisk
+            ? {
+                show: true,
+                length: riskBeaconH,
+                topRadius: riskRadius * 0.45,
+                bottomRadius: riskRadius,
+                material: col.withAlpha(0.32),
+                outline: true,
+                outlineColor: col.withAlpha(0.95),
+                numberOfVerticalLines: 8,
+              }
+            : undefined,
           properties: { parent: item.deviceId, type: 'ehms_health_halo' },
         })
         this.healthEntities.set(item.deviceId, entity)
       } else {
-        entity.position = new Cesium.ConstantPositionProperty(cadToCartesian3(def.cadX, def.cadY, posZ))
-        if (entity.cylinder) {
-          entity.cylinder.length = new Cesium.ConstantProperty(ringH)
-          entity.cylinder.topRadius = new Cesium.ConstantProperty(isRisk ? radius * 0.62 : radius)
-          entity.cylinder.bottomRadius = new Cesium.ConstantProperty(radius)
-          entity.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(isRisk ? 0.30 : 0.14))
-          entity.cylinder.outlineColor = new Cesium.ConstantProperty(col.withAlpha(isRisk ? 0.96 : 0.55))
+        ;(entity.position as Cesium.ConstantPositionProperty).setValue(
+          cadToCartesian3(def.cadX, def.cadY, isRisk ? beaconZ + riskBeaconH / 2 : beaconZ),
+        )
+        if (entity.point) {
+          entity.point.show = new Cesium.ConstantProperty(!isRisk)
+          entity.point.pixelSize = new Cesium.ConstantProperty(isWarn ? 10 : 7)
+          entity.point.color = new Cesium.ConstantProperty(col.withAlpha(isWarn ? 0.96 : 0.85))
+        }
+        if (isRisk) {
+          if (!entity.cylinder) {
+            entity.cylinder = new Cesium.CylinderGraphics({
+              show: true,
+              length: riskBeaconH,
+              topRadius: riskRadius * 0.45,
+              bottomRadius: riskRadius,
+              material: col.withAlpha(0.32),
+              outline: true,
+              outlineColor: col.withAlpha(0.95),
+              numberOfVerticalLines: 8,
+            })
+          } else {
+            entity.cylinder.show = new Cesium.ConstantProperty(true)
+            entity.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(0.32))
+            entity.cylinder.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.95))
+          }
+        } else if (entity.cylinder) {
+          entity.cylinder.show = new Cesium.ConstantProperty(false)
         }
       }
     }
-    this.viewer.scene.requestRender()
+    if (dirty && this.healthVisible) {
+      this.viewer.scene.requestRender()
+    }
   }
 
-  /** S4 (SCS): Sync 3D volumetric electronic fence walls & 6 surveillance camera FOV cones. */
+  /** S4 (SCS): 同步 3D 电子围栏墙（底沿 Z=0.43m 高于轨顶防闪烁）与监控视场锥（Z=0.33m） */
   syncSafety(snapshot: SafetyTwinSnapshotV6) {
-    // 1. Electronic Fences (3D translucent laser walls)
+    let dirty = false
     for (const fence of snapshot.fences) {
+      const sig = `F|${fence.status}|${fence.breachTarget ?? ''}|${fence.bufferDistanceM}|${fence.dataSource}`
+      if (this.safetySignature.get(fence.fenceId) === sig) continue
+      this.safetySignature.set(fence.fenceId, sig)
+      dirty = true
+
       const col = fenceColor(fence.status)
       const ring = [...fence.polygonCad, fence.polygonCad[0]]
-      const positions = ring.map(([x, y]) => cadToCartesian3(x, y, 0.08))
-      const topHeights = ring.map(() => fence.heightM || 3.6)
-      const botHeights = ring.map(() => 0.08)
+      const baseZ = SCENE_Z_LAYERS.FENCE_BASE
+      const topZ = baseZ + (fence.heightM || 3.6)
+      const positions = ring.map(([x, y]) => cadToCartesian3(x, y, baseZ))
+      const topHeights = ring.map(() => topZ)
+      const botHeights = ring.map(() => baseZ)
       const cx = fence.polygonCad.reduce((s, p) => s + p[0], 0) / fence.polygonCad.length
       const cy = fence.polygonCad.reduce((s, p) => s + p[1], 0) / fence.polygonCad.length
       const statusTxt =
@@ -313,12 +403,12 @@ export class DataDrivenOverlayController {
             positions,
             maximumHeights: topHeights,
             minimumHeights: botHeights,
-            material: col.withAlpha(fence.status === 'BREACHED' ? 0.44 : 0.28),
+            material: col.withAlpha(fence.status === 'BREACHED' ? 0.42 : 0.24),
             outline: true,
-            outlineColor: col.withAlpha(0.98),
+            outlineColor: col.withAlpha(0.95),
           },
           polyline: {
-            positions: ring.map(([x, y]) => cadToCartesian3(x, y, (fence.heightM || 3.6) + 0.05)),
+            positions: ring.map(([x, y]) => cadToCartesian3(x, y, topZ + 0.05)),
             width: 3,
             material: new Cesium.PolylineGlowMaterialProperty({ glowPower: 0.45, color: col }),
           },
@@ -327,7 +417,7 @@ export class DataDrivenOverlayController {
         const tag = this.dataSource.entities.add({
           id: `S4-FENCE-TAG-${fence.fenceId}`,
           show: this.safetyVisible,
-          position: cadToCartesian3(cx, cy, (fence.heightM || 3.6) + 1.6),
+          position: new Cesium.ConstantPositionProperty(cadToCartesian3(cx, cy, topZ + 1.4)),
           label: {
             text: `${fence.name}\n${statusTxt} · 缓冲 ${fence.bufferDistanceM}m (${badge})`,
             font: '700 11px Microsoft YaHei',
@@ -339,7 +429,7 @@ export class DataDrivenOverlayController {
             showBackground: true,
             backgroundPadding: new Cesium.Cartesian2(6, 3),
             distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 620),
-            disableDepthTestDistance: 140,
+            disableDepthTestDistance: 120,
           },
           properties: { parent: fence.fenceId, type: 'scs_fence_wall', name: fence.name },
         })
@@ -348,7 +438,7 @@ export class DataDrivenOverlayController {
       } else {
         const [wall, tag] = pair
         if (wall.wall) {
-          wall.wall.material = new Cesium.ColorMaterialProperty(col.withAlpha(fence.status === 'BREACHED' ? 0.42 : 0.20))
+          wall.wall.material = new Cesium.ColorMaterialProperty(col.withAlpha(fence.status === 'BREACHED' ? 0.42 : 0.2))
           wall.wall.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.95))
         }
         if (tag.label) {
@@ -357,9 +447,13 @@ export class DataDrivenOverlayController {
       }
     }
 
-    // 2. Surveillance Cameras + Ground FOV Frustum Cones (`CAM-01..06`)
     for (const cam of snapshot.cameras) {
       this.cameraDataById.set(cam.cameraId, cam)
+      const sig = `C|${cam.status}|${cam.streamUrl ?? ''}|${cam.streamProtocol ?? ''}`
+      if (this.safetySignature.get(cam.cameraId) === sig) continue
+      this.safetySignature.set(cam.cameraId, sig)
+      dirty = true
+
       const isAlert = cam.status === 'ALERT'
       const col = isAlert
         ? Cesium.Color.fromCssColorString('#EF4444')
@@ -374,11 +468,12 @@ export class DataDrivenOverlayController {
       const pMid: [number, number] = [cam.cadX + Math.cos(hRad) * (r * 1.04), cam.cadY + Math.sin(hRad) * (r * 1.04)]
       const pRight: [number, number] = [cam.cadX + Math.cos(hRad + halfFov) * r, cam.cadY + Math.sin(hRad + halfFov) * r]
 
+      const fovZ = SCENE_Z_LAYERS.FOV_CONE
       const fovPts = [
-        cadToCartesian3(cam.cadX, cam.cadY, 0.35),
-        cadToCartesian3(pLeft[0], pLeft[1], 0.35),
-        cadToCartesian3(pMid[0], pMid[1], 0.35),
-        cadToCartesian3(pRight[0], pRight[1], 0.35),
+        cadToCartesian3(cam.cadX, cam.cadY, fovZ),
+        cadToCartesian3(pLeft[0], pLeft[1], fovZ),
+        cadToCartesian3(pMid[0], pMid[1], fovZ),
+        cadToCartesian3(pRight[0], pRight[1], fovZ),
       ]
       const statusTag = cam.streamUrl ? `${cam.streamProtocol} 实流` : isAlert ? 'AI告警' : '待接流'
 
@@ -387,7 +482,7 @@ export class DataDrivenOverlayController {
         const marker = this.dataSource.entities.add({
           id: `S4-CAM-${cam.cameraId}`,
           show: this.safetyVisible,
-          position: cadToCartesian3(cam.cadX, cam.cadY, cam.cadZ || 10),
+          position: new Cesium.ConstantPositionProperty(cadToCartesian3(cam.cadX, cam.cadY, cam.cadZ || 10)),
           point: {
             pixelSize: 11,
             color: col,
@@ -406,7 +501,7 @@ export class DataDrivenOverlayController {
             backgroundPadding: new Cesium.Cartesian2(6, 3),
             pixelOffset: new Cesium.Cartesian2(0, -16),
             distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 680),
-            disableDepthTestDistance: 160,
+            disableDepthTestDistance: 120,
           },
           properties: { parent: cam.cameraId, type: 'scs_camera', name: cam.name },
         })
@@ -415,10 +510,10 @@ export class DataDrivenOverlayController {
           show: this.safetyVisible,
           polygon: {
             hierarchy: new Cesium.PolygonHierarchy(fovPts),
-            height: 0.35,
-            material: col.withAlpha(isAlert ? 0.36 : 0.24),
+            height: fovZ,
+            material: col.withAlpha(isAlert ? 0.34 : 0.2),
             outline: true,
-            outlineColor: col.withAlpha(0.92),
+            outlineColor: col.withAlpha(0.88),
           },
           properties: { parent: cam.cameraId, type: 'scs_camera', name: cam.name },
         })
@@ -429,13 +524,15 @@ export class DataDrivenOverlayController {
         if (marker.point) marker.point.color = new Cesium.ConstantProperty(col)
         if (marker.label) marker.label.text = new Cesium.ConstantProperty(`${cam.cameraId} · ${statusTag}`)
         if (cone.polygon) {
-          cone.polygon.material = new Cesium.ColorMaterialProperty(col.withAlpha(isAlert ? 0.30 : 0.16))
+          cone.polygon.material = new Cesium.ColorMaterialProperty(col.withAlpha(isAlert ? 0.3 : 0.16))
           cone.polygon.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.75))
         }
       }
     }
 
-    this.viewer.scene.requestRender()
+    if (dirty && this.safetyVisible) {
+      this.viewer.scene.requestRender()
+    }
   }
 
   destroy() {

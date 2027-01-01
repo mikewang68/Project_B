@@ -87,7 +87,7 @@ export interface ProcessControllerHandle {
   pause: () => void
   reset: () => void
   jumpToStep: (stepIndex: number, autoPlay?: boolean) => void
-  renderAt?: (stepIndex: number, fraction: number) => void
+  renderAt?: (stepIndex: number, fraction: number, options?: { replayMode?: boolean }) => void
   prevStep: (autoPlay?: boolean) => void
   nextStep: (autoPlay?: boolean) => void
   setSingleStep: (enabled: boolean) => void

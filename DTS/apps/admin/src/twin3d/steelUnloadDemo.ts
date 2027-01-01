@@ -1,6 +1,7 @@
 import type { AlertItem } from '@/stores/alert'
 import type { EquipmentDef } from './constants'
 import { SITE_LAYOUT_V4 } from './siteLayoutV4'
+import { computeSiteVehicleElevation } from './sceneGeometryGuard'
 import {
   lerp,
   type InterlockChecklistItem,
@@ -64,29 +65,8 @@ function followPolyline(points: Array<[number, number]>, u: number, fallbackHead
   return { cadX: last[0], cadY: last[1], headingDeg: fallbackHeading }
 }
 
-/** Smooth vertical elevation matching V5.3 Blender assets: CAD asphalt (-0.14m) -> ramps -> weighbridge (-0.04m) / indoor warehouse road (+0.06m) */
 function computeFlatbedElevation(x: number, y: number): number {
-  const wh = SITE_LAYOUT_V4.rebar.warehouse
-  // Inside rebar warehouse north drive-through road (Z = +0.06m) + West/East 9m ramps bridging -0.14m CAD asphalt
-  if (y >= wh.minY && y <= wh.maxY + 4 && x >= wh.minX - 11 && x <= wh.maxX + 11) {
-    if (x >= wh.minX && x <= wh.maxX) return 0.06
-    const distOut = x < wh.minX ? wh.minX - x : x - wh.maxX
-    return lerp(0.06, -0.14, clamp01(distOut / 9.0))
-  }
-  // Angled CAD truck weighbridges (WB-TRUCK-01 / WB-TRUCK-02, deck at -0.04m + 7.5m ramps)
-  for (const wb of [SITE_LAYOUT_V4.weighbridges[0], SITE_LAYOUT_V4.weighbridges[1]]) {
-    const rad = ((wb.angleDeg ?? 0) * Math.PI) / 180
-    const dx = x - wb.cadX
-    const dy = y - wb.cadY
-    const along = dx * Math.cos(rad) + dy * Math.sin(rad)
-    const across = -dx * Math.sin(rad) + dy * Math.cos(rad)
-    const halfLen = (wb.lengthM ?? 20.0) / 2
-    if (Math.abs(across) <= 4.5 && Math.abs(along) <= halfLen + 8.0) {
-      if (Math.abs(along) <= halfLen + 0.2) return -0.04
-      return lerp(-0.04, -0.14, clamp01((Math.abs(along) - halfLen - 0.2) / 7.5))
-    }
-  }
-  return -0.14
+  return computeSiteVehicleElevation(x, y, 'flatbed')
 }
 
 interface SteelStep {
@@ -480,24 +460,28 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
   }
 
   /**
-   * 供 TaskID 历史回放播放器调用的无副作用纯渲染方法：
-   * 按目标骨架阶段与归一化进度直接渲染机构与吊物姿态，不启动 rAF，不重复触发默认 demo 告警。
+   * 供 TaskID 历史回放播放器调用的高性能无副作用渲染方法：
+   * 按目标骨架阶段与归一化进度直接渲染机构与吊物姿态，不启动 rAF，不重复触发默认 demo 告警，
+   * replayMode=true 时跳过每帧 Vue emitState 与相机强接管（保留用户总图自由缩放）。
    */
-  renderAt(stepIndex: number, fraction: number) {
+  renderAt(stepIndex: number, fraction: number, options?: { replayMode?: boolean }) {
     this.cancelScheduledFrame()
     this.running = false
     const target = Math.max(0, Math.min(STEEL_UNLOAD_STEPS.length - 1, Math.floor(stepIndex)))
     const t = clamp01(fraction)
+    const replayMode = Boolean(options?.replayMode)
     const stepChanged = this.stepIndex !== target || this.elapsedMs === 0
     this.stepIndex = target
     const step = STEEL_UNLOAD_STEPS[target]
     this.elapsedMs = Math.round(step.durationMs * t)
     this.completed = target === STEEL_UNLOAD_STEPS.length - 1 && t >= 1
-    if (stepChanged) {
+    if (stepChanged && !replayMode) {
       this.resetSceneBaseline()
     }
-    this.apply(step, t)
-    this.emitState(t)
+    this.apply(step, t, replayMode)
+    if (!replayMode) {
+      this.emitState(t)
+    }
     this.runtime.requestRender()
   }
 
@@ -538,14 +522,14 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         this.runtime.resetUserCameraHold?.()
         this.emitState(0)
       }
-    } else if (now - this.lastEmitAt >= 90) {
+    } else if (now - this.lastEmitAt >= 120) {
       this.lastEmitAt = now
       this.emitState(t)
     }
     this.scheduleNextFrame()
   }
 
-  private apply(step: SteelStep, t: number) {
+  private apply(step: SteelStep, t: number, replayMode = false) {
     const activeBay = this.subMode === 'coil_chook' ? BAY03 : BAY07
     const activeBcId = this.subMode === 'coil_chook' ? 'BC-03' : 'BC-07'
     const inactiveBcId = this.subMode === 'coil_chook' ? 'BC-07' : 'BC-03'
@@ -626,18 +610,20 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       cargoPose = { cadX: trainCenterX, cadY: TRACK_H4_Y, headingDeg: 0 }
       cargoZ = CARGO_ON_WAGON_Z
 
-      this.runtime.trackPoint?.(null)
-      this.runtime.focusPoint?.({
-        tag: t < 0.64 ? 'steel-1a-open-train-in' : 'steel-1b-gantry-direct-grab',
-        cadX: t < 0.64 ? activeBay.cadX - 20 : activeBay.cadX,
-        cadY: 1650,
-        cadZ: 4.5,
-        radius: 34,
-        headingDeg: t < 0.64 ? -28 : -36,
-        pitchDeg: -24,
-        range: t < 0.64 ? 115 : 74,
-        durationSec: 0.95,
-      })
+      if (!replayMode) {
+        this.runtime.trackPoint?.(null)
+        this.runtime.focusPoint?.({
+          tag: t < 0.64 ? 'steel-1a-open-train-in' : 'steel-1b-gantry-direct-grab',
+          cadX: t < 0.64 ? activeBay.cadX - 20 : activeBay.cadX,
+          cadY: 1650,
+          cadZ: 4.5,
+          radius: 34,
+          headingDeg: t < 0.64 ? -28 : -36,
+          pitchDeg: -24,
+          range: t < 0.64 ? 115 : 74,
+          durationSec: 0.95,
+        })
+      }
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: false,
@@ -742,18 +728,20 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       }
 
       // Side-oblique CAD-section angle clearly revealing the 19.4m high-lift crossing OVER the 13.0m extended warehouse bridge-crane beam!
-      this.runtime.trackPoint?.(null)
-      this.runtime.focusPoint?.({
-        tag: 'steel-2-cad-highlift-section',
-        cadX: activeBay.cadX,
-        cadY: 1656.5,
-        cadZ: 10.5,
-        radius: 28,
-        headingDeg: -56,
-        pitchDeg: -15,
-        range: 112,
-        durationSec: 0.9,
-      })
+      if (!replayMode) {
+        this.runtime.trackPoint?.(null)
+        this.runtime.focusPoint?.({
+          tag: 'steel-2-cad-highlift-section',
+          cadX: activeBay.cadX,
+          cadY: 1656.5,
+          cadZ: 10.5,
+          radius: 28,
+          headingDeg: -56,
+          pitchDeg: -15,
+          range: 112,
+          durationSec: 0.9,
+        })
+      }
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: false,
@@ -916,17 +904,19 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       }
 
       // First clearly frame BC-07 gliding out on the outdoor extended platform runway beams, then smoothly track inside Bay 07!
-      const inBayCam = t >= 0.45
-      this.runtime.trackPoint?.({
-        tag: 'steel-3-bridge-closeup',
-        cadX: activeBay.cadX + bcPose.trolleyOffsetX,
-        cadY: bcPose.bridgeY,
-        cadZ: inBayCam ? Math.max(2.6, bcPose.hoistHeight * 0.65) : 5.5,
-        headingDeg: inBayCam ? -26 : -44,
-        pitchDeg: inBayCam ? -28 : -22,
-        range: inBayCam ? 34 : 52,
-        smoothing: 0.18,
-      })
+      if (!replayMode) {
+        const inBayCam = t >= 0.45
+        this.runtime.trackPoint?.({
+          tag: 'steel-3-bridge-closeup',
+          cadX: activeBay.cadX + bcPose.trolleyOffsetX,
+          cadY: bcPose.bridgeY,
+          cadZ: inBayCam ? Math.max(2.6, bcPose.hoistHeight * 0.65) : 5.5,
+          headingDeg: inBayCam ? -26 : -44,
+          pitchDeg: inBayCam ? -28 : -22,
+          range: inBayCam ? 34 : 52,
+          smoothing: 0.18,
+        })
+      }
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: false,
@@ -1053,16 +1043,18 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         followRange = lerp(175, 32, p)
       }
 
-      this.runtime.trackPoint?.({
-        tag: 'steel-truck-cinematic-follow',
-        cadX: truckPose.cadX,
-        cadY: truckPose.cadY,
-        cadZ: truckElev + 2.4,
-        headingDeg: followHeading,
-        pitchDeg: followPitch,
-        range: followRange,
-        smoothing: 0.22,
-      })
+      if (!replayMode) {
+        this.runtime.trackPoint?.({
+          tag: 'steel-truck-cinematic-follow',
+          cadX: truckPose.cadX,
+          cadY: truckPose.cadY,
+          cadZ: truckElev + 2.4,
+          headingDeg: followHeading,
+          pitchDeg: followPitch,
+          range: followRange,
+          smoothing: 0.22,
+        })
+      }
 
       const enterBadge =
         t < 0.12
@@ -1275,45 +1267,47 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
       }
 
       const truckElev = computeFlatbedElevation(truckPose.cadX, truckPose.cadY)
-      if (t < 0.40) {
-        this.runtime.trackPoint?.({
-          tag: 'steel-truck-cinematic-follow',
-          cadX: stackCadX - 1.2,
-          cadY: lerp(BC_STACK_Y + 3, TRUCK_LOAD_Y - 1, clamp01((t - 0.10) / 0.22)),
-          cadZ: 3.0,
-          headingDeg: 22,
-          pitchDeg: -22,
-          range: 28,
-          smoothing: 0.2,
-        })
-      } else {
-        let exitHeading = -132
-        let exitPitch = -44
-        let exitRange = 245
-        if (t < 0.48) {
-          const p = easeInOut((t - 0.40) / 0.08)
-          exitHeading = lerp(22, -24, p)
-          exitPitch = lerp(-22, -46, p)
-          exitRange = lerp(28, 250, p)
-        } else if (t < 0.68) {
-          exitHeading = -24
-          exitPitch = -45
-          exitRange = 250
+      if (!replayMode) {
+        if (t < 0.40) {
+          this.runtime.trackPoint?.({
+            tag: 'steel-truck-cinematic-follow',
+            cadX: stackCadX - 1.2,
+            cadY: lerp(BC_STACK_Y + 3, TRUCK_LOAD_Y - 1, clamp01((t - 0.10) / 0.22)),
+            cadZ: 3.0,
+            headingDeg: 22,
+            pitchDeg: -22,
+            range: 28,
+            smoothing: 0.2,
+          })
         } else {
-          exitHeading = -132
-          exitPitch = -43
-          exitRange = 238
+          let exitHeading = -132
+          let exitPitch = -44
+          let exitRange = 245
+          if (t < 0.48) {
+            const p = easeInOut((t - 0.40) / 0.08)
+            exitHeading = lerp(22, -24, p)
+            exitPitch = lerp(-22, -46, p)
+            exitRange = lerp(28, 250, p)
+          } else if (t < 0.68) {
+            exitHeading = -24
+            exitPitch = -45
+            exitRange = 250
+          } else {
+            exitHeading = -132
+            exitPitch = -43
+            exitRange = 238
+          }
+          this.runtime.trackPoint?.({
+            tag: 'steel-truck-cinematic-follow',
+            cadX: truckPose.cadX,
+            cadY: truckPose.cadY,
+            cadZ: truckElev + 2.4,
+            headingDeg: exitHeading,
+            pitchDeg: exitPitch,
+            range: exitRange,
+            smoothing: 0.18,
+          })
         }
-        this.runtime.trackPoint?.({
-          tag: 'steel-truck-cinematic-follow',
-          cadX: truckPose.cadX,
-          cadY: truckPose.cadY,
-          cadZ: truckElev + 2.4,
-          headingDeg: exitHeading,
-          pitchDeg: exitPitch,
-          range: exitRange,
-          smoothing: 0.18,
-        })
       }
 
       const exitBadge =

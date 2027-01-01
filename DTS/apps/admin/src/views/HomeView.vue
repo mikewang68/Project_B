@@ -79,6 +79,7 @@ import {
   type UnifiedProcessRuntime,
 } from '@/twin3d/processTypes'
 import { SITE_LAYOUT_V4 } from '@/twin3d/siteLayoutV4'
+import { SCENE_Z_LAYERS } from '@/twin3d/sceneGeometryGuard'
 import { SteelUnloadDemoController, type SteelSubMode } from '@/twin3d/steelUnloadDemo'
 import { useAnimation } from '@/twin3d/useAnimation'
 
@@ -104,7 +105,7 @@ let smoothedTrackState: (Required<Pick<CameraTrackTarget, 'cadX' | 'cadY' | 'cad
 }) | null = null
 let removeCanvasInteractionListeners: (() => void) | null = null
 
-const layers = ref({ track: true, area: true, cargo: false, health: true, personnel: false, planned: true, reservedSilos: false, routeGuides: false })
+const layers = ref({ track: false, area: false, cargo: false, health: true, personnel: false, planned: true, reservedSilos: false, routeGuides: false })
 const detailVisible = ref(false)
 const vendorDrawerOpen = ref(false)
 const reqMatrixOpen = ref(false)
@@ -160,7 +161,7 @@ const selectedInfo = reactive<SelectedInfo>({
 })
 
 const animRunning = ref(false)
-const simRunning = ref(true)
+const simRunning = ref(false)
 const activeProcess = ref<ProcessKind>('bulk')
 const singleStepMode = ref(false)
 const panelOpen = reactive({
@@ -296,9 +297,11 @@ const selectedStorageSummary = computed(() =>
 
 const resolvedPsmsPageBaseUrl = computed(() => psmsProgressState.psmsPageBaseUrl || s1DispatchUrl)
 
+let lastReplayUiStepKey = ''
 const replayPlayer = useReplayPlayer({
   getRegionId: () => activeRegion.value,
   onEnterReplay: () => {
+    lastReplayUiStepKey = ''
     stopCinemaTour()
     dataService?.stop()
     stopPsmsPoller()
@@ -308,19 +311,18 @@ const replayPlayer = useReplayPlayer({
     simRunning.value = false
     demoController?.pause()
     twin3d?.setVehicleRouteAnimation(false)
+    twin3d?.setReplayExceptionHighlight(null)
     panelOpen.left = false
     panelOpen.device = false
     panelOpen.stock = false
   },
   onExitReplay: () => {
+    lastReplayUiStepKey = ''
+    twin3d?.setReplayExceptionHighlight(null)
     if (dataMode.value === 'realtime_readonly') {
-      simRunning.value = true
-      twin3d?.setVehicleRouteAnimation(true)
       dataService?.start('realtime_readonly', 5000)
       ensurePsmsPollerStarted()
     } else {
-      simRunning.value = true
-      twin3d?.setVehicleRouteAnimation(true)
       dataService?.start(dataMode.value, 5000)
     }
   },
@@ -329,19 +331,51 @@ const replayPlayer = useReplayPlayer({
       activeProcess.value = plan.processKind
       rebuildDemoController(plan.processKind)
     }
-    demoController?.renderAt?.(frame.stageIndex, frame.stageFraction)
+    demoController?.renderAt?.(frame.stageIndex, frame.stageFraction, { replayMode: true })
     if (frame.step) {
-      demoState.title = `[历史回放 ${plan.taskId}] ${frame.step.stageTitle}`
-      demoState.narration = frame.step.outcomeSummary || frame.step.actionCode
-      if (frame.step.isException && frame.step.deviceCode && deviceStore.devices[frame.step.deviceCode]) {
-        deviceStore.updateDevice(frame.step.deviceCode, 'fault')
+      const stepKey = `${plan.taskId}|${frame.step.stepIndex}|${frame.step.isException ? 1 : 0}`
+      if (stepKey !== lastReplayUiStepKey) {
+        lastReplayUiStepKey = stepKey
+        demoState.title = `[历史回放 ${plan.taskId}] ${frame.step.stageTitle}`
+        demoState.narration = frame.step.outcomeSummary || frame.step.actionCode
+        if (frame.step.isException) {
+          const devId = frame.step.deviceCode || (plan.processKind === 'bulk' ? 'TIPPER-02' : 'CR-02')
+          if (deviceStore.devices[devId] && deviceStore.devices[devId].status !== 'fault') {
+            deviceStore.updateDevice(devId, 'fault')
+          }
+          const matchedExc = plan.exceptionPoints.find((e) => e.stepIndex === frame.step?.stepIndex)
+          twin3d?.setReplayExceptionHighlight({
+            deviceCode: devId,
+            cadX: matchedExc?.cadX ?? null,
+            cadY: matchedExc?.cadY ?? null,
+            actionCode: frame.step.actionCode,
+            message: frame.step.outcomeSummary || frame.step.actionCode,
+            fenceCode: matchedExc?.fenceCode ?? null,
+          })
+        } else {
+          twin3d?.setReplayExceptionHighlight(null)
+        }
       }
     }
   },
-  onExceptionTriggered: (plan, exc) => {
+  onExceptionTriggered: (plan, exc, userLocated) => {
     const devId = exc.deviceCode || (plan.processKind === 'bulk' ? 'TIPPER-02' : 'CR-02')
-    if (deviceStore.devices[devId]) {
+    if (deviceStore.devices[devId] && deviceStore.devices[devId].status !== 'fault') {
       deviceStore.updateDevice(devId, 'fault')
+    }
+    twin3d?.setReplayExceptionHighlight({
+      deviceCode: devId,
+      cadX: exc.cadX ?? null,
+      cadY: exc.cadY ?? null,
+      actionCode: exc.actionCode,
+      message: exc.message || exc.actionCode,
+      fenceCode: exc.fenceCode ?? null,
+    })
+    if (userLocated) {
+      userCameraHold = false
+      lastFocusTag = ''
+      smoothedTrackState = null
+      twin3d?.focusEquipment(devId, false)
     }
     alertStore.addAlert({
       id: `REPLAY-${plan.taskId}-${exc.eventId}`,
@@ -686,10 +720,10 @@ function onViewerReady(v: Cesium.Viewer) {
       return response.json()
     })
     .then((cadGeoJson) =>
-      Cesium.GeoJsonDataSource.load(cadGeoJsonToWgs84(cadGeoJson), {
-        stroke: Cesium.Color.fromCssColorString('#2A88A8').withAlpha(0.12),
+      Cesium.GeoJsonDataSource.load(cadGeoJsonToWgs84(cadGeoJson, undefined, SCENE_Z_LAYERS.CAD_VECTOR_OVERLAY), {
+        stroke: Cesium.Color.fromCssColorString('#2A88A8').withAlpha(0.18),
         strokeWidth: 1,
-        fill: Cesium.Color.fromCssColorString('#1D5D9B').withAlpha(0.006),
+        fill: Cesium.Color.fromCssColorString('#1D5D9B').withAlpha(0.01),
         clampToGround: false,
         markerSize: 0,
       }),
@@ -759,7 +793,8 @@ function onViewerReady(v: Cesium.Viewer) {
     activeRegion.value = dataService.getRegionId()
     const isReplayDeepLink = sp.get('replay') === '1' || sp.get('replay') === 'true'
     if (!isReplayDeepLink) {
-      twin3d?.setVehicleRouteAnimation(true)
+      // 静态总览默认按需渲染 0 空转（车流巡游可通过工具栏开关或演示流程按需启动），实时只读数据轮询保持在线
+      twin3d?.setVehicleRouteAnimation(false)
       dataService.start(dataMode.value, 5000)
     }
   }
@@ -789,6 +824,8 @@ function seedDemoDevices() {
 }
 
 function createRuntime(): UnifiedProcessRuntime {
+  let lastCargoSyncMs = 0
+  let lastSiloSyncMs = 0
   return {
     setCamera: (id) => {
       lastFocusTag = ''
@@ -853,19 +890,27 @@ function createRuntime(): UnifiedProcessRuntime {
     },
     setEquipmentLabel: (id, text) => twin3d?.setEquipmentLabel(id, text),
     setStockyardQuantity: (cargoId, quantity) => {
+      if (replayPlayer.active.value) return
+      const nowMs = performance.now()
+      if (nowMs - lastCargoSyncMs < 300) return
       const cargo = cargoItems.value.find((item) => item.id === cargoId)
       if (cargo && cargo.quantity !== quantity) {
+        lastCargoSyncMs = nowMs
         cargo.quantity = quantity
         cargo.warning = quantity / cargo.capacity >= 0.8
         phase6Layers?.syncCargo(cargoItems.value)
       }
     },
     setSiloInventory: (siloId, tons) => {
+      if (replayPlayer.active.value) return
+      const nowMs = performance.now()
+      if (nowMs - lastSiloSyncMs < 300) return
       const list = feedStatus.storageLocations ?? []
       const hit = list.find((s) => s.locationId === siloId)
       if (hit) {
         const prev = Math.round(hit.availableTon)
         if (prev !== tons) {
+          lastSiloSyncMs = nowMs
           hit.availableTon = tons
           hit.fillRatio = Math.max(0, Math.min(1, tons / (hit.capacityTon || 3000)))
           hit.highLevelWarning = hit.fillRatio >= 0.85
@@ -877,6 +922,7 @@ function createRuntime(): UnifiedProcessRuntime {
       }
     },
     setOperationState: (taskId, progress, status) => {
+      if (replayPlayer.active.value) return
       const task = operationTasks.value.find((item) => item.id === taskId)
       if (task && (task.progress !== progress || task.status !== status)) {
         task.progress = progress
@@ -1461,6 +1507,7 @@ onBeforeUnmount(() => {
         <div class="proc-step-nav">
           <button
             type="button"
+            data-testid="demo-primary-btn"
             class="nav-mini-btn play-btn"
             :title="demoPrimaryLabel"
             @click="onDemoPrimary"
@@ -2090,7 +2137,7 @@ onBeforeUnmount(() => {
     .top-process-pill {
       position: absolute; top: 10px; left: 12px; right: 12px; z-index: 9;
       display: flex; align-items: center; gap: 4px; padding: 5px 8px;
-      background: rgba(7, 20, 40, 0.88); backdrop-filter: blur(8px);
+      background: rgba(7, 20, 40, 0.94);
       border: 1px solid rgba(0, 229, 255, 0.36); border-radius: 6px;
       overflow: hidden;
       transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), right 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -2132,7 +2179,7 @@ onBeforeUnmount(() => {
     .dock-pill {
       position: absolute; z-index: 10; display: inline-flex; align-items: center; gap: 6px;
       padding: 6px 11px; border-radius: 999px;
-      background: rgba(7, 22, 42, 0.82); backdrop-filter: blur(8px);
+      background: rgba(7, 22, 42, 0.92);
       border: 1px solid rgba(0, 229, 255, 0.42); color: #d8f3ff;
       font-size: 11px; font-weight: 600; cursor: pointer;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);

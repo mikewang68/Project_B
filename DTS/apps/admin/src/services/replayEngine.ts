@@ -34,6 +34,31 @@ export interface ReplayTickOutput {
   triggeredException: ReplayExceptionPoint | null
 }
 
+/**
+ * Vue UI 响应状态节流判断（纯函数可单测）：
+ * 将 60fps 三维场景推进与 Vue UI 重渲染解耦——仅在播放态/步序/异常/强制同步变化，
+ * 或距上次提交超过 uiMinIntervalMs（默认 100ms，即 ~10Hz）时才提交 Vue 响应式状态。
+ */
+export function shouldCommitReplayUi(
+  prev: Pick<ReplayEngineState, 'playing' | 'completed' | 'stepIndex' | 'rate' | 'cursorMs'>,
+  next: Pick<ReplayEngineState, 'playing' | 'completed' | 'stepIndex' | 'rate' | 'cursorMs'>,
+  elapsedSinceLastCommitMs: number,
+  options?: { force?: boolean; hasTriggeredException?: boolean; uiMinIntervalMs?: number },
+): boolean {
+  if (options?.force || options?.hasTriggeredException) return true
+  if (
+    prev.playing !== next.playing ||
+    prev.completed !== next.completed ||
+    prev.stepIndex !== next.stepIndex ||
+    prev.rate !== next.rate
+  ) {
+    return true
+  }
+  const minInterval = options?.uiMinIntervalMs ?? 100
+  if (elapsedSinceLastCommitMs < minInterval) return false
+  return Math.abs(next.cursorMs - prev.cursorMs) >= 80
+}
+
 const EMPTY_PLAN: ReplayPlan = {
   taskId: '',
   processKind: 'steel',

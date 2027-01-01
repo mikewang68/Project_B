@@ -428,8 +428,7 @@ function onSliderInput(evt: Event) {
   right: 14px;
   bottom: 10px;
   z-index: 16;
-  background: rgba(7, 18, 40, 0.95);
-  backdrop-filter: blur(10px);
+  background: rgba(7, 18, 40, 0.97);
   border: 1px solid rgba(0, 229, 255, 0.58);
   border-radius: 10px;
   color: #e0f2fe;

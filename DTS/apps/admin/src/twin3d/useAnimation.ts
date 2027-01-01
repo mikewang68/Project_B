@@ -25,10 +25,10 @@ export function useAnimation(steps: AnimStep[], options: UseAnimationOptions = {
 
   let stepIndex = 0
   let stepElapsed = 0
+  let rafId: number | null = null
   let timerId: ReturnType<typeof setInterval> | null = null
   let lastTime: number | null = null
   const running = ref(false)
-  // 帧间隔（ms）；headless 下 rAF 会被暂停，改用 setInterval 保证可靠
   const FRAME_MS = 16
 
   /** 应用一步：根据动作类型更新 actor */
@@ -100,15 +100,31 @@ export function useAnimation(steps: AnimStep[], options: UseAnimationOptions = {
     options.onUpdate?.(actorState.value)
   }
 
+  function frameLoop() {
+    if (!running.value) return
+    tick()
+    if (running.value) {
+      rafId = requestAnimationFrame(frameLoop)
+    }
+  }
+
   function start() {
     if (running.value) return
     running.value = true
     lastTime = null
-    timerId = setInterval(tick, FRAME_MS)
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(frameLoop)
+    } else {
+      timerId = setInterval(tick, FRAME_MS)
+    }
   }
 
   function stop() {
     running.value = false
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId)
+      rafId = null
+    }
     if (timerId !== null) {
       clearInterval(timerId)
       timerId = null

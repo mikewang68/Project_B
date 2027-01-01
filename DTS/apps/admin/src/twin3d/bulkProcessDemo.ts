@@ -1,6 +1,7 @@
 import type { AlertItem } from '@/stores/alert'
 import type { EquipmentDef } from './constants'
 import { SITE_LAYOUT_V4 } from './siteLayoutV4'
+import { computeSiteVehicleElevation } from './sceneGeometryGuard'
 import {
   lerp,
   type InterlockChecklistItem,
@@ -118,25 +119,8 @@ function samplePrecomputedRouteAtDist(route: PrecomputedRoute, distM: number, fi
   }
 }
 
-/** Smooth vertical elevation matching V6.2 Blender assets: CAD asphalt (-0.14m) -> weighbridge (-0.04m) / silo north lane (-0.02m) / under-silo (0.0m) */
 function computeTankerElevation(x: number, y: number): number {
-  for (const wb of [SITE_LAYOUT_V4.weighbridges[0], SITE_LAYOUT_V4.weighbridges[1]]) {
-    const rad = ((wb.angleDeg ?? 0) * Math.PI) / 180
-    const dx = x - wb.cadX
-    const dy = y - wb.cadY
-    const along = dx * Math.cos(rad) + dy * Math.sin(rad)
-    const across = -dx * Math.sin(rad) + dy * Math.cos(rad)
-    const halfLen = (wb.lengthM ?? 20.0) / 2
-    if (Math.abs(across) <= 4.5 && Math.abs(along) <= halfLen + 8.0) {
-      if (Math.abs(along) <= halfLen + 0.2) return -0.04
-      return lerp(-0.04, -0.14, clamp01((Math.abs(along) - halfLen - 0.2) / 7.5))
-    }
-  }
-  if (x >= 3752 && x <= 4035 && y >= 1550 && y <= 1576) return 0.0
-  if (x >= 3740 && x <= 4045 && y > 1576 && y <= 1592) {
-    return lerp(0.0, -0.14, clamp01((y - 1576) / 14.0))
-  }
-  return -0.14
+  return computeSiteVehicleElevation(x, y, 'tanker')
 }
 
 interface BulkStep {
@@ -676,24 +660,28 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
   }
 
   /**
-   * 供 TaskID 历史回放播放器调用的无副作用纯渲染方法：
-   * 按目标骨架阶段与归一化进度直接渲染翻箱机/门吊/筒仓与车辆姿态，不启动 rAF，不触发默认 demo 告警。
+   * 供 TaskID 历史回放播放器调用的高性能无副作用渲染方法：
+   * 按目标骨架阶段与归一化进度直接渲染翻箱机/门吊/筒仓与车辆姿态，不启动 rAF，不触发默认 demo 告警，
+   * replayMode=true 时跳过每帧 Vue emitState 与相机强接管（保留用户总图自由缩放）。
    */
-  renderAt(stepIndex: number, fraction: number) {
+  renderAt(stepIndex: number, fraction: number, options?: { replayMode?: boolean }) {
     this.cancelScheduledFrame()
     this.running = false
     const target = Math.max(0, Math.min(BULK_PROCESS_STEPS.length - 1, Math.floor(stepIndex)))
     const t = clamp01(fraction)
+    const replayMode = Boolean(options?.replayMode)
     const stepChanged = this.stepIndex !== target || this.elapsedMs === 0
     this.stepIndex = target
     const step = BULK_PROCESS_STEPS[target]
     this.elapsedMs = Math.round(step.durationMs * t)
     this.completed = target === BULK_PROCESS_STEPS.length - 1 && t >= 1
-    if (stepChanged) {
+    if (stepChanged && !replayMode) {
       this.resetSceneBaseline()
     }
-    this.apply(step, t)
-    this.emitState(t)
+    this.apply(step, t, replayMode)
+    if (!replayMode) {
+      this.emitState(t)
+    }
     this.runtime.requestRender()
   }
 
@@ -734,14 +722,14 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         this.runtime.resetUserCameraHold?.()
         this.emitState(0)
       }
-    } else if (now - this.lastEmitAt >= 90) {
+    } else if (now - this.lastEmitAt >= 120) {
       this.lastEmitAt = now
       this.emitState(t)
     }
     this.scheduleNextFrame()
   }
 
-  private apply(step: BulkStep, t: number) {
+  private apply(step: BulkStep, t: number, replayMode = false) {
     this.runtime.setDeviceStatus('CR-BULK-02', step.craneStatus)
     this.runtime.setDeviceStatus('TIPPER-02', step.tipperStatus)
     this.runtime.setDeviceStatus('TIPPER-06', 'standby')
@@ -864,18 +852,20 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         tpPose = { ...TIPPER_WAIT, clampLocked: false, stageLabel: '落箱就位 · 吊具升离避让' }
       }
 
-      this.runtime.trackPoint?.(null)
-      this.runtime.focusPoint?.({
-        tag: t < 0.34 ? 'bulk-1a-df4d-train-arrive' : 'bulk-1b-crane-drop-mod2',
-        cadX: t < 0.34 ? TIPPER_WAIT_X + 6 : TIPPER_WAIT_X - 2.0,
-        cadY: t < 0.34 ? 1519.0 : 1523.5,
-        cadZ: 5.2,
-        radius: 24,
-        headingDeg: t < 0.34 ? -28 : 20,
-        pitchDeg: t < 0.34 ? -28 : -31,
-        range: t < 0.34 ? 92 : 56,
-        durationSec: 0.95,
-      })
+      if (!replayMode) {
+        this.runtime.trackPoint?.(null)
+        this.runtime.focusPoint?.({
+          tag: t < 0.34 ? 'bulk-1a-df4d-train-arrive' : 'bulk-1b-crane-drop-mod2',
+          cadX: t < 0.34 ? TIPPER_WAIT_X + 6 : TIPPER_WAIT_X - 2.0,
+          cadY: t < 0.34 ? 1519.0 : 1523.5,
+          cadZ: 5.2,
+          radius: 24,
+          headingDeg: t < 0.34 ? -28 : 20,
+          pitchDeg: t < 0.34 ? -28 : -31,
+          range: t < 0.34 ? 92 : 56,
+          durationSec: 0.95,
+        })
+      }
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: false,
@@ -940,18 +930,20 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       }
       containerMode = 'tipper'
 
-      this.runtime.trackPoint?.(null)
-      this.runtime.focusPoint?.({
-        tag: 'bulk-mod2-door-open-closeup',
-        cadX: HOPPER_X + 1.6,
-        cadY: 1525.6,
-        cadZ: 4.8,
-        radius: 16,
-        headingDeg: 26,
-        pitchDeg: -29,
-        range: 36,
-        durationSec: 0.9,
-      })
+      if (!replayMode) {
+        this.runtime.trackPoint?.(null)
+        this.runtime.focusPoint?.({
+          tag: 'bulk-mod2-door-open-closeup',
+          cadX: HOPPER_X + 1.6,
+          cadY: 1525.6,
+          cadZ: 4.8,
+          radius: 16,
+          headingDeg: 26,
+          pitchDeg: -29,
+          range: 36,
+          durationSec: 0.9,
+        })
+      }
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: false,
@@ -1045,16 +1037,18 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         camPitch = lerp(-28, -28, p2)
         camRange = lerp(76, 86, p2)
       }
-      this.runtime.trackPoint?.({
-        tag: 'bulk-3-workstation-relay',
-        cadX: camX,
-        cadY: camY,
-        cadZ: camZ,
-        headingDeg: camHeading,
-        pitchDeg: camPitch,
-        range: camRange,
-        smoothing: 0.16,
-      })
+      if (!replayMode) {
+        this.runtime.trackPoint?.({
+          tag: 'bulk-3-workstation-relay',
+          cadX: camX,
+          cadY: camY,
+          cadZ: camZ,
+          headingDeg: camHeading,
+          pitchDeg: camPitch,
+          range: camRange,
+          smoothing: 0.16,
+        })
+      }
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: t >= 0.18,
@@ -1160,18 +1154,20 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         containerMode = p >= 0.96 ? 'wagon' : 'crane'
       }
 
-      this.runtime.trackPoint?.(null)
-      this.runtime.focusPoint?.({
-        tag: t < 0.62 ? 'bulk-mod2-aa-section-view' : 'bulk-4b-crane-return-mod2',
-        cadX: t < 0.62 ? HOPPER_X + 2.2 : TIPPER_WAIT_X - 2.0,
-        cadY: t < 0.62 ? 1526.0 : 1523.0,
-        cadZ: 5.2,
-        radius: 18,
-        headingDeg: 18,
-        pitchDeg: -31,
-        range: t < 0.62 ? 42 : 56,
-        durationSec: 0.85,
-      })
+      if (!replayMode) {
+        this.runtime.trackPoint?.(null)
+        this.runtime.focusPoint?.({
+          tag: t < 0.62 ? 'bulk-mod2-aa-section-view' : 'bulk-4b-crane-return-mod2',
+          cadX: t < 0.62 ? HOPPER_X + 2.2 : TIPPER_WAIT_X - 2.0,
+          cadY: t < 0.62 ? 1526.0 : 1523.0,
+          cadZ: 5.2,
+          radius: 18,
+          headingDeg: 18,
+          pitchDeg: -31,
+          range: t < 0.62 ? 42 : 56,
+          durationSec: 0.85,
+        })
+      }
 
       this.runtime.setProcessHighlight({
         suctionPipeActive: false,
@@ -1247,32 +1243,32 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       }
 
       const tankerElev = computeTankerElevation(tankerPose.cadX, tankerPose.cadY)
-      if (t < 0.41) {
-        this.runtime.trackPoint?.({
-          tag: 'bulk-5a-blue-loop-follow',
-          cadX: tankerPose.cadX,
-          cadY: tankerPose.cadY,
-          cadZ: tankerElev + 2.6,
-          headingDeg: -22,
-          pitchDeg: -44,
-          range: t < 0.14 ? 195 : 225,
-          smoothing: 0.36,
-        })
-      } else {
-        // Snappy 0.65s pre-arrival flight directly to SILO-09's North 12-column bay BEFORE tanker enters the close-up!
-        // Stationary camera during 0.44..1.00 eliminates 100% of 40-silo frustum re-culling jitter and frames 100% of the reverse-in!
-        this.runtime.trackPoint?.(null)
-        this.runtime.focusPoint?.({
-          tag: 'bulk-5b-silo09-reverse-bay',
-          cadX: SILO09.cadX - 1.0,
-          cadY: SILO09.cadY + 5.0,
-          cadZ: 3.3,
-          radius: 16,
-          headingDeg: 156,
-          pitchDeg: -17,
-          range: 44,
-          durationSec: 0.65,
-        })
+      if (!replayMode) {
+        if (t < 0.41) {
+          this.runtime.trackPoint?.({
+            tag: 'bulk-5a-blue-loop-follow',
+            cadX: tankerPose.cadX,
+            cadY: tankerPose.cadY,
+            cadZ: tankerElev + 2.6,
+            headingDeg: -22,
+            pitchDeg: -44,
+            range: t < 0.14 ? 195 : 225,
+            smoothing: 0.36,
+          })
+        } else {
+          this.runtime.trackPoint?.(null)
+          this.runtime.focusPoint?.({
+            tag: 'bulk-5b-silo09-reverse-bay',
+            cadX: SILO09.cadX - 1.0,
+            cadY: SILO09.cadY + 5.0,
+            cadZ: 3.3,
+            radius: 16,
+            headingDeg: 156,
+            pitchDeg: -17,
+            range: 44,
+            durationSec: 0.65,
+          })
+        }
       }
 
       const badgeText =
@@ -1382,32 +1378,34 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       }
 
       const tankerElev = computeTankerElevation(tankerPose.cadX, tankerPose.cadY)
-      if (t < 0.42) {
-        this.runtime.trackPoint?.(null)
-        this.runtime.focusPoint?.({
-          tag: 'bulk-6a-silo09-load-closeup',
-          cadX: SILO09.cadX,
-          cadY: SILO09.cadY + 1.2,
-          cadZ: 3.5,
-          radius: 14,
-          headingDeg: 156,
-          pitchDeg: -16,
-          range: 38,
-          durationSec: 0.65,
-        })
-      } else {
-        const pullP = easeInOut(clamp01((t - 0.42) / 0.12))
-        // Shortest-arc North-side pullback (156° -> 228° [-132°] = +72° smooth rotation without crossing silos!)
-        this.runtime.trackPoint?.({
-          tag: 'bulk-6b-tanker-exit-follow',
-          cadX: tankerPose.cadX,
-          cadY: tankerPose.cadY,
-          cadZ: tankerElev + 2.6,
-          headingDeg: lerp(156, 228, pullP),
-          pitchDeg: lerp(-16, -43, pullP),
-          range: lerp(38, 240, pullP),
-          smoothing: 0.36,
-        })
+      if (!replayMode) {
+        if (t < 0.42) {
+          this.runtime.trackPoint?.(null)
+          this.runtime.focusPoint?.({
+            tag: 'bulk-6a-silo09-load-closeup',
+            cadX: SILO09.cadX,
+            cadY: SILO09.cadY + 1.2,
+            cadZ: 3.5,
+            radius: 14,
+            headingDeg: 156,
+            pitchDeg: -16,
+            range: 38,
+            durationSec: 0.65,
+          })
+        } else {
+          const pullP = easeInOut(clamp01((t - 0.42) / 0.12))
+          // Shortest-arc North-side pullback (156° -> 228° [-132°] = +72° smooth rotation without crossing silos!)
+          this.runtime.trackPoint?.({
+            tag: 'bulk-6b-tanker-exit-follow',
+            cadX: tankerPose.cadX,
+            cadY: tankerPose.cadY,
+            cadZ: tankerElev + 2.6,
+            headingDeg: lerp(156, 228, pullP),
+            pitchDeg: lerp(-16, -43, pullP),
+            range: lerp(38, 240, pullP),
+            smoothing: 0.36,
+          })
+        }
       }
 
       const exitBadge =

@@ -1,4 +1,4 @@
-import definition from './siteLayoutV4.json'
+import definition from './siteLayoutV4.json' with { type: 'json' }
 
 export type Pair = [number, number]
 

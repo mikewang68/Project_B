@@ -357,9 +357,8 @@ defineExpose({
   gap: 6px;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(8, 20, 38, 0.86);
+  background: rgba(8, 20, 38, 0.94);
   border: 1px solid rgba(56, 189, 248, 0.38);
-  backdrop-filter: blur(10px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   pointer-events: auto;
 }
@@ -413,8 +412,7 @@ defineExpose({
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: rgba(3, 10, 24, 0.84);
-  backdrop-filter: blur(8px);
+  background: rgba(3, 10, 24, 0.90);
   display: flex;
   align-items: center;
   justify-content: center;

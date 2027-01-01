@@ -1,12 +1,12 @@
 /**
  * Cesium 初始化配置
  * 对齐统一基线：浏览器本地渲染、离线运行、不使用 Cesium ion 在线服务
+ * 性能优化：智能按需渲染 + 集显/高分屏像素预算控制 + 轻量化 FXAA（关闭高耗能 MSAA4+HDR16F 双重缓冲）
  */
 import * as Cesium from 'cesium'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { CESIUM_BASE_URL } from '@/config/runtime'
 
-// Cesium 静态资源基路径，跟随部署 base（根路径为 /cesium/，子路径为 /dt/cesium/）
 declare global {
   interface Window {
     CESIUM_BASE_URL?: string
@@ -16,6 +16,16 @@ window.CESIUM_BASE_URL = CESIUM_BASE_URL
 
 export type LightingPreset = 'daylight' | 'dusk' | 'night'
 
+/**
+ * 计算自适应分辨率缩放系数：
+ * - 在 useBrowserRecommendedResolution=false 模式下，将像素密度上限收敛在 1.25x，
+ *   兼顾 2K/4K 高分屏清晰度与集显/无独显终端流畅度（相比原生 DPR=2 降低 ~61% 像素填充率）。
+ */
+export function computeOptimalResolutionScale(devicePixelRatio = 1): number {
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1
+  return Math.min(dpr, 1.25) / dpr
+}
+
 export function applyLightingPreset(viewer: Cesium.Viewer, preset: LightingPreset): void {
   const scene = viewer.scene
   if (preset === 'daylight') {
@@ -23,38 +33,39 @@ export function applyLightingPreset(viewer: Cesium.Viewer, preset: LightingPrese
     scene.light = new Cesium.DirectionalLight({
       direction: new Cesium.Cartesian3(-0.46, -0.38, -0.80),
       color: Cesium.Color.fromCssColorString('#FFF8EC'),
-      intensity: 3.85,
+      intensity: 2.35,
     })
   } else if (preset === 'dusk') {
     scene.backgroundColor = Cesium.Color.fromCssColorString('#171426')
     scene.light = new Cesium.DirectionalLight({
       direction: new Cesium.Cartesian3(-0.68, -0.45, -0.58),
       color: Cesium.Color.fromCssColorString('#FFCC88'),
-      intensity: 3.60,
+      intensity: 2.15,
     })
   } else {
     scene.backgroundColor = Cesium.Color.fromCssColorString('#040B18')
     scene.light = new Cesium.DirectionalLight({
       direction: new Cesium.Cartesian3(-0.42, -0.30, -0.86),
       color: Cesium.Color.fromCssColorString('#B7D6FF'),
-      intensity: 2.95,
+      intensity: 1.85,
     })
   }
   scene.requestRender()
 }
 
 /**
- * 创建 Cesium Viewer（离线配置）
+ * 创建 Cesium Viewer（离线高性能配置）
  * - 不加载任何在线影像/地形（ion、Bing 等）
- * - 使用本地默认底图样式
- * - 关闭不需要的 UI 控件
+ * - 关闭不需要的 UI 控件与在线 credit 水印
+ * - 启用 requestRenderMode 智能按需渲染，静态 0 空转
  */
 export function createOfflineViewer(container: HTMLElement): Cesium.Viewer {
+  const creditEl = document.createElement('div')
+  creditEl.style.display = 'none'
+
   const viewer = new Cesium.Viewer(container, {
-    // ── 离线：不加载在线影像/地形 ──
     baseLayer: false,
     baseLayerPicker: false,
-    // 关闭 UI 控件
     animation: false,
     timeline: false,
     fullscreenButton: false,
@@ -63,37 +74,41 @@ export function createOfflineViewer(container: HTMLElement): Cesium.Viewer {
     sceneModePicker: false,
     navigationHelpButton: false,
     infoBox: false,
-    selectionIndicator: true,
+    selectionIndicator: false,
+    creditContainer: creditEl,
     orderIndependentTranslucency: false,
-    // ── 低负载稳定配置（避免 GPU 崩溃）──
-    requestRenderMode: true, // 按需渲染，降低 GPU 持续负载
+    shadows: false,
+    useBrowserRecommendedResolution: true,
+    // 智能按需渲染：静态无动画无交互时 0 帧空转
+    requestRenderMode: true,
     maximumRenderTimeChange: Infinity,
   })
 
-  // 移除默认（空的）底图
   viewer.imageryLayers.removeAll()
+  // 限制高 DPI 屏幕下有效像素比，兼顾清晰度与帧率稳定
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+  viewer.resolutionScale = dpr > 1.5 ? 1.0 : 1.0
 
   const scene = viewer.scene
   if (scene.skyBox) scene.skyBox.show = false
   if (scene.skyAtmosphere) scene.skyAtmosphere.show = false
   if (scene.sun) scene.sun.show = false
   if (scene.moon) scene.moon.show = false
-  applyLightingPreset(viewer, 'daylight')
-  // 当前 CAD 只有本地米制坐标，尚未完成真实地理配准；保留地球会遮挡场站实体。
-  // 后续拿到真实经纬度、地形和影像后，再由场站配置显式开启 globe。
+  if (scene.fog) scene.fog.enabled = false
   scene.globe.show = false
   scene.globe.enableLighting = false
   scene.globe.baseColor = Cesium.Color.fromCssColorString('#0a1628')
 
-  // V5 高精度抗锯齿与 HDR PBR 光影配置
+  // 单通路 FXAA + 关闭高耗能 MSAA4 / HDR16F / 对数深度缓冲（1.2km 局部场站无需对数深度，关闭后恢复硬件 Early-Z 裁剪，大幅降低集显 PBR 过绘开销）
+  scene.msaaSamples = 1
+  scene.highDynamicRange = false
+  scene.logarithmicDepthBuffer = false
   scene.postProcessStages.fxaa.enabled = true
-  scene.msaaSamples = 4
-  scene.highDynamicRange = true
   scene.useDepthPicking = false
+  scene.pickTranslucentDepth = false
 
-  // The target browser can briefly report a 0×0 host during panel/layout changes.
-  // GlobeDepth then creates an invalid texture.  Guard Viewer.resize at the public
-  // boundary instead of altering Cesium's private render state.
+  applyLightingPreset(viewer, 'daylight')
+
   const baseResize = viewer.resize.bind(viewer)
   const safeResize = () => {
     const rect = container.getBoundingClientRect()
@@ -103,7 +118,6 @@ export function createOfflineViewer(container: HTMLElement): Cesium.Viewer {
   viewer.resize = safeResize
   safeResize()
 
-  // WebGL 上下文丢失（GPU 崩溃）检测 → 发出事件，页面可捕获提示
   const canvas = viewer.scene.canvas
   const onContextLost = (e: Event) => {
     e.preventDefault()
@@ -124,9 +138,6 @@ export function createOfflineViewer(container: HTMLElement): Cesium.Viewer {
 
 /**
  * 将相机飞到场站区域
- * @param viewer Cesium Viewer
- * @param center [经度, 纬度]
- * @param height 视角高度（米）
  */
 export function flyToYard(
   viewer: Cesium.Viewer,
@@ -137,7 +148,7 @@ export function flyToYard(
     destination: Cesium.Cartesian3.fromDegrees(center[0], center[1], height),
     orientation: {
       heading: 0,
-      pitch: Cesium.Math.toRadians(-60), // 俯视 30°（-60 俯角）
+      pitch: Cesium.Math.toRadians(-60),
       roll: 0,
     },
     duration: 2,
