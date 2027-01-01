@@ -102,6 +102,8 @@ export interface AlertMapSource {
 
 export interface AlertEvent extends AlertMapSource {
   id: string
+  /** 关联工单号（TaskID，后端派生只读字段，供跨系统三维复现与视频提取） */
+  taskId?: string | null | undefined
   title: string
   risk: AlertRisk
   eventType: string

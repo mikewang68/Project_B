@@ -71,6 +71,15 @@ app:
     review-window-before-seconds: ${APP_VIDEO_REVIEW_WINDOW_BEFORE_SECONDS:15}
     review-window-after-seconds: ${APP_VIDEO_REVIEW_WINDOW_AFTER_SECONDS:30}
     media-gateway-base-url: ${APP_VIDEO_MEDIA_GATEWAY_BASE_URL:}
+    service-token: ${APP_VIDEO_MEDIA_GATEWAY_SERVICE_TOKEN:}
+    media-gateway-project-id: ${APP_VIDEO_MEDIA_GATEWAY_PROJECT_ID:PROJECT_B}
+    media-gateway-region-id: ${APP_VIDEO_MEDIA_GATEWAY_REGION_ID:SHEN_TIE}
+    media-public-base-url: ${APP_VIDEO_MEDIA_PUBLIC_BASE_URL:}
+    allowed-internal-hosts: ${APP_VIDEO_ALLOWED_INTERNAL_HOSTS:dts-api,dts-api.bpoc-cloud.svc.cluster.local}
+    allow-loopback-http: ${APP_VIDEO_ALLOW_LOOPBACK_HTTP:false}
+    connect-timeout-ms: ${APP_VIDEO_GATEWAY_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${APP_VIDEO_GATEWAY_READ_TIMEOUT_MS:3000}
+    max-response-bytes: ${APP_VIDEO_GATEWAY_MAX_RESPONSE_BYTES:524288}
     stream-url-ttl-seconds: ${APP_VIDEO_STREAM_URL_TTL_SECONDS:300}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS}

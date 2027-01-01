@@ -34,7 +34,10 @@ import org.springframework.test.web.servlet.MockMvc;
 class AnalyticsModuleIntegrationTest {
 
     private static final String FROM = "2026-09-01T00:00:00+08:00";
-    private static final String TO = "2026-12-31T23:59:59+08:00";
+
+    private String queryTo() {
+        return java.time.OffsetDateTime.now(clock).plusDays(1).toString();
+    }
 
     @Autowired
     private MockMvc mvc;
@@ -60,7 +63,7 @@ class AnalyticsModuleIntegrationTest {
     @Test
     @DisplayName("聚合数据集：12 条种子，KPI 总数真实为 12，风险类型 / 区域 / 等级均非空")
     void dataset() throws Exception {
-        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", queryTo()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.kpi[0].value", is("12")))
                 .andExpect(jsonPath("$.riskTypes[0].count", greaterThanOrEqualTo(1)))
@@ -92,7 +95,7 @@ class AnalyticsModuleIntegrationTest {
     @Test
     @DisplayName("事件明细分页：total=12，pageSize=5 返回 5 条")
     void eventsPaging() throws Exception {
-        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", queryTo())
                         .param("page", "1").param("pageSize", "5"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total", is(12)))
@@ -102,7 +105,7 @@ class AnalyticsModuleIntegrationTest {
     @Test
     @DisplayName("区域下钻：装卸区 A 3 条")
     void drillByArea() throws Exception {
-        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", queryTo())
                         .param("area", "装卸区 A"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total", is(3)));
@@ -116,7 +119,7 @@ class AnalyticsModuleIntegrationTest {
                 .andExpect(jsonPath("$.detail.deviceId", is("CRANE-01")))
                 .andExpect(jsonPath("$.detail.count", is(2)))
                 .andExpect(jsonPath("$.detail.ledgerMatched", is(true)));
-        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", queryTo())
                         .param("deviceId", "CRANE-01"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total", is(2)))
@@ -132,7 +135,7 @@ class AnalyticsModuleIntegrationTest {
                 .andExpect(jsonPath("$.detail.personId", is("P-ZHAO")))
                 .andExpect(jsonPath("$.detail.count", is(1)))
                 .andExpect(jsonPath("$.detail.ledgerMatched", is(true)));
-        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", queryTo())
                         .param("person", "P-ZHAO"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total", is(1)))
@@ -154,7 +157,7 @@ class AnalyticsModuleIntegrationTest {
     }
 
     private int assertSameTotal(String path, String param, String id) throws Exception {
-        String drill = mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO).param(param, id))
+        String drill = mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", queryTo()).param(param, id))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         int total = com.jayway.jsonpath.JsonPath.read(drill, "$.total");
         mvc.perform(get("/api/v1/analytics/" + path + "/" + id))
@@ -193,13 +196,13 @@ class AnalyticsModuleIntegrationTest {
         alert.occurredAt = java.time.OffsetDateTime.parse("2026-09-04T12:00:00+08:00");
         alertRepository.save(alert);
 
-        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", TO)
+        mvc.perform(get("/api/v1/analytics/events").param("from", FROM).param("to", queryTo())
                         .param("deviceId", "VEH-07"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total", is(1)))
                 .andExpect(jsonPath("$.list[0].deviceId", is("VEH-07")))
                 .andExpect(jsonPath("$.list[0].deviceLinked", is(true)));
-        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", queryTo()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.devices[?(@.deviceId=='VEH-07')].ledgerMatched")
                         .value(org.hamcrest.Matchers.contains(true)));
@@ -212,13 +215,13 @@ class AnalyticsModuleIntegrationTest {
                         .content("{\"area\":\"装卸区 A\",\"active\":true}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.active", is(true)));
-        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", queryTo()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.kpi[0].value", is("18")));
         mvc.perform(post("/api/v1/analytics/simulate-surge").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"active\":false}"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", queryTo()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.kpi[0].value", is("12")));
     }
@@ -230,7 +233,7 @@ class AnalyticsModuleIntegrationTest {
             mvc.perform(post("/api/v1/analytics/simulate-surge").contentType(MediaType.APPLICATION_JSON)
                     .content("{\"active\":true}")).andExpect(status().isOk());
         }
-        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", queryTo()))
                 .andExpect(jsonPath("$.kpi[0].value", is("18")));
     }
 
@@ -243,13 +246,13 @@ class AnalyticsModuleIntegrationTest {
         mvc.perform(post("/api/v1/analytics/simulate-surge").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"active\":false}"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", queryTo()))
                 .andExpect(jsonPath("$.kpi[0].value", is("12")));
         // 再开：守卫不得被残留 CANCELLED 行误判为已注入
         mvc.perform(post("/api/v1/analytics/simulate-surge").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"area\":\"装卸区 A\",\"active\":true}"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", TO))
+        mvc.perform(get("/api/v1/analytics/dataset").param("from", FROM).param("to", queryTo()))
                 .andExpect(jsonPath("$.kpi[0].value", is("18")));
     }
 }

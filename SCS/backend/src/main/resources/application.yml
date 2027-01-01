@@ -157,11 +157,23 @@ app:
       max-tokens-cap: ${APP_AI_PROXY_MAX_TOKENS_CAP:2048}
       default-temperature: ${APP_AI_PROXY_DEFAULT_TEMPERATURE:0.2}
   video:
-    # 第 26 次组会契约三：只读视频接口与复盘时段窗口（SYS video.record.pre/postEventSec 优先，不可用时回退本地值）
+    # 第 26/27 次组会契约三：只读视频接口、动态点位与方案 A 只读 MP4 切片网关（SYS video.* 优先，不可用时回退本地值）
     review-window-before-seconds: ${APP_VIDEO_REVIEW_WINDOW_BEFORE_SECONDS:15}
     review-window-after-seconds: ${APP_VIDEO_REVIEW_WINDOW_AFTER_SECONDS:30}
-    # 可选外部流媒体网关根地址（仅允许 http/https 且严禁包含账密；留空时诚实返回 playUrl=null, protocol=UNBOUND）
+    # 集群内只读流媒体/DTS MP4 切片网关根地址（如 http://dts-api.bpoc-cloud.svc.cluster.local:20989；留空时诚实降级为 UNBOUND / RECORDING_GAP）
     media-gateway-base-url: ${APP_VIDEO_MEDIA_GATEWAY_BASE_URL:}
+    # DTS 只读视频网关专属服务令牌（优先于 app.sys.service-token 与 app.security.iam-service-token；留空平滑回退）
+    service-token: ${APP_VIDEO_MEDIA_GATEWAY_SERVICE_TOKEN:}
+    # 物理录像网关绑定场站归属（多租户防穿透红线：仅当有效作用域与命中机位均归属该场站时才外呼 DTS 切片网关）
+    media-gateway-project-id: ${APP_VIDEO_MEDIA_GATEWAY_PROJECT_ID:PROJECT_B}
+    media-gateway-region-id: ${APP_VIDEO_MEDIA_GATEWAY_REGION_ID:SHEN_TIE}
+    # 可选浏览器可直连的公网/内网 DTS 媒体回放基址（如 https://dts.bproject.de5.net；绝不暴露 *.svc.cluster.local）
+    media-public-base-url: ${APP_VIDEO_MEDIA_PUBLIC_BASE_URL:}
+    allowed-internal-hosts: ${APP_VIDEO_ALLOWED_INTERNAL_HOSTS:dts-api,dts-api.bpoc-cloud.svc.cluster.local}
+    allow-loopback-http: ${APP_VIDEO_ALLOW_LOOPBACK_HTTP:false}
+    connect-timeout-ms: ${APP_VIDEO_GATEWAY_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${APP_VIDEO_GATEWAY_READ_TIMEOUT_MS:3000}
+    max-response-bytes: ${APP_VIDEO_GATEWAY_MAX_RESPONSE_BYTES:524288}
     stream-url-ttl-seconds: ${APP_VIDEO_STREAM_URL_TTL_SECONDS:300}
   cors:
     # 环境变量 CORS_ALLOWED_ORIGINS，逗号分隔；生产同源时可只填实际域名

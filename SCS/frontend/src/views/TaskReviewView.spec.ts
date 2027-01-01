@@ -4,9 +4,16 @@ import { createPinia, setActivePinia } from 'pinia'
 import TaskReviewView from './TaskReviewView.vue'
 import { taskReviewApi } from '@/api/taskReview'
 import { useAuthStore } from '@/stores/auth'
+import { closeBpocModal, openTaskReplay, openVideoClipByTime } from '@/utils/bpocReplayVideoSdk'
 
 vi.mock('@/api/taskReview', () => ({
   taskReviewApi: { timeline: vi.fn(), reviewPack: vi.fn() },
+}))
+
+vi.mock('@/utils/bpocReplayVideoSdk', () => ({
+  openTaskReplay: vi.fn(() => 'https://dts.bproject.de5.net/sso/start?page=DTS%3Ahome'),
+  openVideoClipByTime: vi.fn(async () => 'https://dts.bproject.de5.net/sso/start?page=DTS%3Ahome'),
+  closeBpocModal: vi.fn(),
 }))
 
 vi.mock('element-plus/es', () => ({
@@ -139,5 +146,61 @@ describe('TaskReviewView', () => {
     })
     expect(wrapper.text()).toContain('返回告警中心 ↗')
     expect(wrapper.text()).not.toContain('返回运维监控 ↗')
+  })
+
+  it('查询出任务后渲染三维纯动画复现与提取视频按钮，只读角色可点击、入参准确且零 _blank', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setCurrentUser({
+      id: 'u-ro', name: '只读审计员', role: '审计员', team: '', shift: '', online: true,
+      permissions: ['safety:module:alert:view'], readOnly: true, csrfToken: '', authorizationVersion: '',
+      menuOperations: { 'SCS:alarms': ['VIEW'] }, centralAdminLevel: null, scopedRealtime: false,
+      activeProjectId: 'PROJECT_B', activeRegionId: 'SHEN_TIE',
+    })
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const wrapper = mount(TaskReviewView, {
+      global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    })
+    await searchTask(wrapper)
+
+    // 拖动游标至第 2 条告警事件，验证携带当前游标时刻与设备
+    await wrapper.find('input.tr-slider').setValue('2')
+    await flushPromises()
+
+    const replayBtn = wrapper.findAll('button').find((b) => b.text() === '三维纯动画复现（DTS）')
+    const videoBtn = wrapper.findAll('button').find((b) => b.text() === '提取视频')
+    expect(replayBtn).toBeDefined()
+    expect(videoBtn).toBeDefined()
+    expect(wrapper.findAll('a[target="_blank"]')).toHaveLength(0)
+
+    await replayBtn!.trigger('click')
+    expect(vi.mocked(openTaskReplay)).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: 'TL-GY000101',
+      systemCode: 'SCS',
+      projectId: 'PROJECT_B',
+      regionId: 'SHEN_TIE',
+      focusTime: '2026-12-22T08:36:00+08:00',
+      mode: 'same-tab',
+    }))
+
+    await videoBtn!.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(openVideoClipByTime)).toHaveBeenCalledWith(expect.objectContaining({
+      systemCode: 'SCS',
+      taskId: 'TL-GY000101',
+      targetTime: '2026-12-22T08:36:00+08:00',
+      deviceCode: 'CRANE-01',
+      areaCode: '龙门吊作业区',
+      projectId: 'PROJECT_B',
+      regionId: 'SHEN_TIE',
+      mode: 'modal-iframe',
+    }))
+    expect(openSpy).not.toHaveBeenCalled()
+    openSpy.mockRestore()
+
+    // 卸载视图时主动清理页内模态框（防止路由切换残留 iframe）
+    wrapper.unmount()
+    expect(vi.mocked(closeBpocModal)).toHaveBeenCalled()
   })
 })

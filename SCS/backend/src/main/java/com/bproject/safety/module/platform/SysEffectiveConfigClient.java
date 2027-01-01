@@ -12,11 +12,16 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -65,11 +70,15 @@ public class SysEffectiveConfigClient {
     public static final String KEY_COLLISION_SEVERE_ALERT_M = "collision.distance.severeAlertThresholdM";
     public static final String KEY_PERSONNEL_POSITION_TTL_S = "personnel.position.ttlSeconds";
 
-    /** 视频监控公共参数键（契约一 & 契约三）。 */
+    /** 视频监控公共参数键（契约一 & 契约三 & 第 27 次组会动态扩展）。 */
     public static final String KEY_VIDEO_PRE_EVENT_SEC = "video.record.preEventSec";
     public static final String KEY_VIDEO_POST_EVENT_SEC = "video.record.postEventSec";
     public static final String KEY_VIDEO_LIVE_PROFILE = "video.live.profile";
     public static final String KEY_VIDEO_PREFER_PROTOCOL = "video.stream.preferProtocol";
+    public static final String KEY_VIDEO_CAMERA_TOTAL_COUNT = "video.camera.totalCount";
+    public static final String KEY_VIDEO_CAMERA_MAPPINGS_JSON = "video.camera.mappingsJson";
+    public static final String KEY_VIDEO_RECORD_SEGMENT_DURATION_SEC = "video.record.segmentDurationSec";
+    public static final String KEY_VIDEO_RECORD_NAMING_PATTERN = "video.record.namingPattern";
 
     public static final double DEFAULT_COLLISION_WARNING_M = 10.0;
     public static final double DEFAULT_COLLISION_SEVERE_M = 6.0;
@@ -82,6 +91,27 @@ public class SysEffectiveConfigClient {
     public static final long DEFAULT_VIDEO_POST_EVENT_SEC = 30L;
     public static final String DEFAULT_VIDEO_LIVE_PROFILE = "SUB";
     public static final String DEFAULT_VIDEO_PREFER_PROTOCOL = "WEBRTC";
+    public static final int DEFAULT_VIDEO_CAMERA_TOTAL_COUNT = 8;
+    public static final int MIN_VIDEO_CAMERA_TOTAL_COUNT = 1;
+    public static final int MAX_VIDEO_CAMERA_TOTAL_COUNT = 64;
+    public static final int MAX_VIDEO_CAMERA_MAPPINGS_JSON_LENGTH = 32_000;
+    public static final int DEFAULT_VIDEO_RECORD_SEGMENT_DURATION_SEC = 180;
+    public static final int MIN_VIDEO_RECORD_SEGMENT_DURATION_SEC = 60;
+    public static final int MAX_VIDEO_RECORD_SEGMENT_DURATION_SEC = 600;
+    public static final String DEFAULT_VIDEO_RECORD_NAMING_PATTERN = "{cameraCode}_{startCST}_{endCST}.mp4";
+
+    private static final Pattern VIDEO_CAM_CODE_PATTERN = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
+    private static final Pattern VIDEO_DEV_CODE_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{1,64}$");
+    private static final Pattern RAW_RTSP_OR_CRED_URL_PATTERN =
+            Pattern.compile("(?i)(rtsps?://|[a-z][a-z0-9+.-]*://[^\\s/@\"']+:[^\\s/@\"']*@)");
+    private static final Pattern EMBEDDED_SECRET_KEY_PATTERN = Pattern.compile(
+            "(?i:password|passwd|secret|token|credential|private[_-]?key|api[_-]?key|access[_-]?key|auth[_-]?(?:key|token|secret))"
+                    + "|(?:^|[_.-]|(?<=[a-z0-9]))(?i:pwd|jwt|ticket|signature)(?:$|[_.-]|(?=[A-Z0-9]))");
+    private static final Pattern SK_TOKEN_PATTERN = Pattern.compile("(?i)(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{4,}");
+    private static final Pattern VIDEO_SENSITIVE_QUERY_PATTERN = Pattern.compile(
+            "(?i)(?:[?&;#])(?:[^=&;#]*(?:password|passwd|pwd|token|secret|signature|credential|ticket|jwt|api[_-]?key|access[_-]?key|auth)[^=&;#]*"
+                    + "|key|sig|sign|ak|sk)(?:=|[&;#]|$)");
+    private static final Pattern VIDEO_NAMING_ALLOWED_PATTERN = Pattern.compile("^[A-Za-z0-9_{}.+-]{5,128}$");
 
     private static final Map<String, String> LEGACY_KEY_PAIRS = Map.of(
             KEY_SCS_COLLISION_WARNING_M, KEY_COLLISION_WARNING_M,
@@ -114,6 +144,10 @@ public class SysEffectiveConfigClient {
         defaults.put(KEY_VIDEO_POST_EVENT_SEC, "30");
         defaults.put(KEY_VIDEO_LIVE_PROFILE, DEFAULT_VIDEO_LIVE_PROFILE);
         defaults.put(KEY_VIDEO_PREFER_PROTOCOL, DEFAULT_VIDEO_PREFER_PROTOCOL);
+        defaults.put(KEY_VIDEO_CAMERA_TOTAL_COUNT, String.valueOf(DEFAULT_VIDEO_CAMERA_TOTAL_COUNT));
+        defaults.put(KEY_VIDEO_CAMERA_MAPPINGS_JSON, "");
+        defaults.put(KEY_VIDEO_RECORD_SEGMENT_DURATION_SEC, String.valueOf(DEFAULT_VIDEO_RECORD_SEGMENT_DURATION_SEC));
+        defaults.put(KEY_VIDEO_RECORD_NAMING_PATTERN, DEFAULT_VIDEO_RECORD_NAMING_PATTERN);
         LOCAL_DEFAULTS = Collections.unmodifiableMap(defaults);
     }
 
@@ -136,13 +170,61 @@ public class SysEffectiveConfigClient {
         }
     }
 
+    /** SYS video.camera.mappingsJson 单条摄像头动态映射定义（第 27 次组会契约）。 */
+    public record VideoCameraMapping(
+            String cameraCode,
+            String nameZh,
+            String nameEn,
+            String areaCode,
+            List<String> deviceCodes,
+            boolean enabled,
+            Double cadX,
+            Double cadY,
+            Double cadZ) {
+    }
+
+    /** SYS 动态视频监控参数综合视图（拆分 totalCount / mappingsJson 作用域覆盖判定与 DEGRADED_LAST_KNOWN_GOOD 保底）。 */
+    public record VideoDynamicConfig(
+            int totalCount,
+            List<VideoCameraMapping> mappings,
+            int segmentDurationSec,
+            String namingPattern,
+            boolean totalCountFromRemote,
+            boolean mappingsFromRemote,
+            boolean totalCountScopedOverride,
+            boolean mappingsScopedOverride,
+            String totalCountScopeKind,
+            String mappingsScopeKind,
+            String source) {
+        /** 兼容既有 8 参构造。 */
+        public VideoDynamicConfig(
+                int totalCount,
+                List<VideoCameraMapping> mappings,
+                int segmentDurationSec,
+                String namingPattern,
+                boolean totalCountFromRemote,
+                boolean mappingsFromRemote,
+                boolean scopedOverride,
+                String source) {
+            this(totalCount, mappings, segmentDurationSec, namingPattern,
+                    totalCountFromRemote, mappingsFromRemote,
+                    scopedOverride, scopedOverride, null, null, source);
+        }
+
+        /** 兼容聚合判定：任一键存在项目/区域级覆盖。 */
+        public boolean scopedOverride() {
+            return totalCountScopedOverride || mappingsScopedOverride;
+        }
+    }
+
     private record CacheEntry(EffectiveConfigSnapshot snapshot, long expiresAtMillis, boolean negative) {
     }
 
     private record ScopeCacheState(
             CacheEntry cacheEntry,
             EffectiveConfigSnapshot lastKnownGood,
-            Set<String> remoteKeys) {
+            Set<String> remoteKeys,
+            Map<String, String> remoteScopeKinds) {
     }
 
     public record HealthSnapshot(
@@ -478,9 +560,10 @@ public class SysEffectiveConfigClient {
                     ? payload.get("configVersion").asLong() : null;
 
             Map<String, String> merged = new LinkedHashMap<>(LOCAL_DEFAULTS);
-            Set<String> remoteKeys = new java.util.HashSet<>();
+            Set<String> remoteKeys = new HashSet<>();
+            Map<String, String> remoteScopeKinds = new LinkedHashMap<>();
 
-            // 先兼容解析 items 数组（[{key, value, ...}]），再覆盖 values 映射（同名以 values 为准）
+            // 先兼容解析 items 数组（[{key, value, scopeKind, ...}]），再覆盖 values 映射（同名以 values 为准）
             JsonNode itemsNode = payload.path("items");
             if (itemsNode.isArray()) {
                 for (JsonNode item : itemsNode) {
@@ -490,6 +573,10 @@ public class SysEffectiveConfigClient {
                         merged.put(itemKey, val);
                         if (!val.isBlank()) {
                             remoteKeys.add(itemKey);
+                        }
+                        String scopeKind = item.path("scopeKind").asText("").trim().toUpperCase(Locale.ROOT);
+                        if (!scopeKind.isEmpty()) {
+                            remoteScopeKinds.put(itemKey, scopeKind);
                         }
                     }
                 }
@@ -524,11 +611,12 @@ public class SysEffectiveConfigClient {
                     projectId, regionId, subsystemCode, "SYS",
                     Collections.unmodifiableMap(merged), Instant.now().toString(), configVersion);
             Set<String> immutableRemoteKeys = Collections.unmodifiableSet(remoteKeys);
+            Map<String, String> immutableRemoteScopeKinds = Collections.unmodifiableMap(remoteScopeKinds);
             CacheEntry positiveEntry = cacheTtlMillis > 0
                     ? new CacheEntry(snapshot, now + cacheTtlMillis, false)
                     : null;
             synchronized (cacheLock) {
-                scopeCache.put(key, new ScopeCacheState(positiveEntry, snapshot, immutableRemoteKeys));
+                scopeCache.put(key, new ScopeCacheState(positiveEntry, snapshot, immutableRemoteKeys, immutableRemoteScopeKinds));
             }
             return snapshot;
         } catch (Exception ex) {
@@ -547,11 +635,12 @@ public class SysEffectiveConfigClient {
             ScopeCacheState prev = scopeCache.get(key);
             good = prev == null ? null : prev.lastKnownGood();
             Set<String> prevRemoteKeys = prev == null ? null : prev.remoteKeys();
+            Map<String, String> prevScopeKinds = prev == null ? null : prev.remoteScopeKinds();
             CacheEntry negEntry = negativeCacheTtlMillis > 0
                     ? new CacheEntry(fb, nowMillis + negativeCacheTtlMillis, true)
                     : (prev == null ? null : prev.cacheEntry());
             if (negEntry != null || good != null || prevRemoteKeys != null) {
-                scopeCache.put(key, new ScopeCacheState(negEntry, good, prevRemoteKeys));
+                scopeCache.put(key, new ScopeCacheState(negEntry, good, prevRemoteKeys, prevScopeKinds));
             }
         }
         return good != null ? degradedFromGood(good) : fb;
@@ -719,6 +808,366 @@ public class SysEffectiveConfigClient {
         String upper = raw.trim().toUpperCase(Locale.ROOT);
         return Set.of("WEBRTC", "HTTP_FLV", "HLS", "MP4", "MJPEG").contains(upper)
                 ? upper : DEFAULT_VIDEO_PREFER_PROTOCOL;
+    }
+
+    /** 读取监控摄像头动态总数上限（{@code video.camera.totalCount}，范围 1~64，默认 8）。 */
+    public int videoCameraTotalCount(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        return parseBoundedInt(v.get(KEY_VIDEO_CAMERA_TOTAL_COUNT),
+                DEFAULT_VIDEO_CAMERA_TOTAL_COUNT, MIN_VIDEO_CAMERA_TOTAL_COUNT, MAX_VIDEO_CAMERA_TOTAL_COUNT);
+    }
+
+    /**
+     * 读取并安全校验摄像头点位中英文映射清单（{@code video.camera.mappingsJson}，上限 32,000 字）：
+     * 严格拦截非 JSON 数组、重复 {@code cameraCode}、裸 {@code rtsp://} 账密或明文凭据；非法或不可达时安全返回空列表。
+     */
+    public List<VideoCameraMapping> videoCameraMappings(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        if (!isSysBackedSource(snap.source())) {
+            return List.of();
+        }
+        Map<String, String> v = snap.values();
+        if (v == null) {
+            return List.of();
+        }
+        return parseVideoCameraMappingsJson(v.get(KEY_VIDEO_CAMERA_MAPPINGS_JSON), mapper);
+    }
+
+    /** 读取硬盘 MP4 录像切片周期（{@code video.record.segmentDurationSec}，范围 60~600 秒，默认 180）。 */
+    public int videoRecordSegmentDurationSec(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        return parseBoundedInt(v.get(KEY_VIDEO_RECORD_SEGMENT_DURATION_SEC),
+                DEFAULT_VIDEO_RECORD_SEGMENT_DURATION_SEC,
+                MIN_VIDEO_RECORD_SEGMENT_DURATION_SEC,
+                MAX_VIDEO_RECORD_SEGMENT_DURATION_SEC);
+    }
+
+    /** 读取硬盘 MP4 切片命名规范（{@code video.record.namingPattern}，默认 {@code {cameraCode}_{startCST}_{endCST}.mp4}，严防路径穿越）。 */
+    public String videoRecordNamingPattern(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        return sanitizeVideoNamingPattern(v.get(KEY_VIDEO_RECORD_NAMING_PATTERN));
+    }
+
+    /** 读取动态视频监控参数综合视图（单次作用域解析，完整保留 DEGRADED_LAST_KNOWN_GOOD 与作用域覆盖元信息）。 */
+    public VideoDynamicConfig videoDynamicConfig(String projectId, String regionId) {
+        EffectiveConfigSnapshot snap = resolveForScope(projectId, regionId);
+        boolean sysBacked = isSysBackedSource(snap.source());
+        Map<String, String> v = snap.values() == null ? LOCAL_DEFAULTS : snap.values();
+        Set<String> remote = remoteKeysFor(projectId, regionId);
+        Map<String, String> scopeKinds = remoteScopeKindsFor(projectId, regionId);
+
+        int totalCount = parseBoundedInt(v.get(KEY_VIDEO_CAMERA_TOTAL_COUNT),
+                DEFAULT_VIDEO_CAMERA_TOTAL_COUNT, MIN_VIDEO_CAMERA_TOTAL_COUNT, MAX_VIDEO_CAMERA_TOTAL_COUNT);
+        int segmentDurationSec = parseBoundedInt(v.get(KEY_VIDEO_RECORD_SEGMENT_DURATION_SEC),
+                DEFAULT_VIDEO_RECORD_SEGMENT_DURATION_SEC,
+                MIN_VIDEO_RECORD_SEGMENT_DURATION_SEC,
+                MAX_VIDEO_RECORD_SEGMENT_DURATION_SEC);
+        String namingPattern = sanitizeVideoNamingPattern(v.get(KEY_VIDEO_RECORD_NAMING_PATTERN));
+        List<VideoCameraMapping> mappings = sysBacked
+                ? parseVideoCameraMappingsJson(v.get(KEY_VIDEO_CAMERA_MAPPINGS_JSON), mapper)
+                : List.of();
+
+        boolean totalCountFromRemote = sysBacked && remote != null && remote.contains(KEY_VIDEO_CAMERA_TOTAL_COUNT);
+        boolean mappingsFromRemote = sysBacked && remote != null && remote.contains(KEY_VIDEO_CAMERA_MAPPINGS_JSON);
+        String totalCountScopeKind = scopeKinds == null ? null : scopeKinds.get(KEY_VIDEO_CAMERA_TOTAL_COUNT);
+        String mappingsScopeKind = scopeKinds == null ? null : scopeKinds.get(KEY_VIDEO_CAMERA_MAPPINGS_JSON);
+        boolean totalCountScopedOverride = isScopedOverrideKind(scopeKinds, KEY_VIDEO_CAMERA_TOTAL_COUNT);
+        boolean mappingsScopedOverride = isScopedOverrideKind(scopeKinds, KEY_VIDEO_CAMERA_MAPPINGS_JSON);
+
+        return new VideoDynamicConfig(
+                totalCount,
+                mappings,
+                segmentDurationSec,
+                namingPattern,
+                totalCountFromRemote,
+                mappingsFromRemote,
+                totalCountScopedOverride,
+                mappingsScopedOverride,
+                totalCountScopeKind,
+                mappingsScopeKind,
+                snap.source());
+    }
+
+    /**
+     * 解析并校验 {@code video.camera.mappingsJson}（静态纯函数，便于单测直接覆盖所有边界）：
+     * <ul>
+     *   <li>上限 32,000 字符，超限安全拒收返回空列表；</li>
+     *   <li>在 {@code readTree} 反序列化后递归扫描全部 JSON 键名与文本值，彻底堵死 {@code rtsp:\/\/} / {@code \u0072tsp://} 转义绕过、
+     *       复合明文凭据键（如 {@code rtspPassword}/{@code streamToken}）、大小写 {@code sk-} 密钥及 URL 敏感查询参数；</li>
+     *   <li>必须为 JSON 数组，元素须为对象，{@code cameraCode} 须满足安全白名单且绝不重复（大小写不敏感）；</li>
+     *   <li>最多收敛前 64 路，文本字段超长安全截断至 128 字符。</li>
+     * </ul>
+     */
+    public static List<VideoCameraMapping> parseVideoCameraMappingsJson(String rawJson, ObjectMapper objectMapper) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return List.of();
+        }
+        String trimmed = rawJson.trim();
+        if (trimmed.length() > MAX_VIDEO_CAMERA_MAPPINGS_JSON_LENGTH) {
+            log.warn("SYS video.camera.mappingsJson 超出 {} 字符上限（实际 {}），已安全拒收",
+                    MAX_VIDEO_CAMERA_MAPPINGS_JSON_LENGTH, trimmed.length());
+            return List.of();
+        }
+        ObjectMapper effectiveMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        JsonNode root;
+        try {
+            root = effectiveMapper.readTree(trimmed);
+        } catch (Exception ex) {
+            log.warn("SYS video.camera.mappingsJson JSON 解析失败，已回退为空清单: {}", ex.getMessage());
+            return List.of();
+        }
+        if (root == null || !root.isArray()) {
+            log.warn("SYS video.camera.mappingsJson 必须为 JSON 数组，已安全拒收");
+            return List.of();
+        }
+        if (containsEmbeddedVideoSecrets(root, 0)) {
+            log.warn("SYS video.camera.mappingsJson 包含裸 rtsp://、敏感凭据键或明文凭据特征，已安全拒收");
+            return List.of();
+        }
+        if (root.isEmpty()) {
+            return List.of();
+        }
+
+        List<VideoCameraMapping> parsed = new ArrayList<>();
+        Set<String> seenCodes = new HashSet<>();
+        for (JsonNode item : root) {
+            if (item == null || !item.isObject()) {
+                log.warn("SYS video.camera.mappingsJson 包含非对象元素，已安全拒收整份清单");
+                return List.of();
+            }
+            String rawCode = textField(item, "cameraCode");
+            if (rawCode == null) {
+                rawCode = textField(item, "cameraId");
+            }
+            if (rawCode == null || !VIDEO_CAM_CODE_PATTERN.matcher(rawCode).matches()) {
+                log.warn("SYS video.camera.mappingsJson 包含非法 cameraCode，已安全拒收整份清单");
+                return List.of();
+            }
+            String upperCode = rawCode.toUpperCase(Locale.ROOT);
+            if (!seenCodes.add(upperCode)) {
+                log.warn("SYS video.camera.mappingsJson 存在重复 cameraCode={}，已安全拒收整份清单", upperCode);
+                return List.of();
+            }
+            if (parsed.size() >= MAX_VIDEO_CAMERA_TOTAL_COUNT) {
+                continue;
+            }
+            String nameZh = clipText(firstNonBlank(textField(item, "nameZh"), textField(item, "name"), upperCode), 128);
+            String nameEn = clipText(textField(item, "nameEn"), 128);
+            String areaCode = clipText(firstNonBlank(textField(item, "areaCode"), textField(item, "zoneCode"), null), 64);
+
+            List<String> deviceCodes = List.of();
+            JsonNode devsNode = item.get("deviceCodes");
+            if (devsNode != null && !devsNode.isNull()) {
+                if (!devsNode.isArray()) {
+                    log.warn("SYS video.camera.mappingsJson 点位 {} 的 deviceCodes 非数组，已安全拒收整份清单", upperCode);
+                    return List.of();
+                }
+                Set<String> devSet = new LinkedHashSet<>();
+                for (JsonNode d : devsNode) {
+                    if (d != null && d.isTextual()) {
+                        String dev = d.asText("").trim().toUpperCase(Locale.ROOT);
+                        if (!dev.isEmpty() && VIDEO_DEV_CODE_PATTERN.matcher(dev).matches()) {
+                            devSet.add(dev);
+                            if (devSet.size() >= 32) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                deviceCodes = List.copyOf(devSet);
+            }
+
+            boolean enabled = true;
+            JsonNode enabledNode = item.get("enabled");
+            if (enabledNode != null && !enabledNode.isNull()) {
+                if (!enabledNode.isBoolean()) {
+                    log.warn("SYS video.camera.mappingsJson 点位 {} 的 enabled 非布尔值，已安全拒收整份清单", upperCode);
+                    return List.of();
+                }
+                enabled = enabledNode.asBoolean(true);
+            }
+
+            Double cadX = optionalFiniteDouble(item.get("cadX"));
+            Double cadY = optionalFiniteDouble(item.get("cadY"));
+            Double cadZ = optionalFiniteDouble(item.get("cadZ"));
+            if ((item.hasNonNull("cadX") && cadX == null)
+                    || (item.hasNonNull("cadY") && cadY == null)
+                    || (item.hasNonNull("cadZ") && cadZ == null)) {
+                log.warn("SYS video.camera.mappingsJson 点位 {} 存在非数值坐标，已安全拒收整份清单", upperCode);
+                return List.of();
+            }
+
+            parsed.add(new VideoCameraMapping(
+                    upperCode, nameZh, nameEn, areaCode, deviceCodes, enabled, cadX, cadY, cadZ));
+        }
+        return List.copyOf(parsed);
+    }
+
+    /** 校验 MP4 切片命名规范：拦截 {@code ..}、路径分隔符与非法路径字符，须含 {@code {cameraCode}} 并以 {@code .mp4} 结尾。 */
+    public static String sanitizeVideoNamingPattern(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_VIDEO_RECORD_NAMING_PATTERN;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > 128
+                || trimmed.contains("..")
+                || trimmed.contains("/")
+                || trimmed.contains("\\")
+                || !VIDEO_NAMING_ALLOWED_PATTERN.matcher(trimmed).matches()
+                || !trimmed.contains("{cameraCode}")
+                || !trimmed.toLowerCase(Locale.ROOT).endsWith(".mp4")) {
+            return DEFAULT_VIDEO_RECORD_NAMING_PATTERN;
+        }
+        return trimmed;
+    }
+
+    private static boolean containsEmbeddedVideoSecrets(JsonNode node, int depth) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return false;
+        }
+        if (depth > 32) {
+            return true;
+        }
+        if (node.isObject()) {
+            var fields = node.fields();
+            while (fields.hasNext()) {
+                var entry = fields.next();
+                String key = entry.getKey();
+                if (key != null && (EMBEDDED_SECRET_KEY_PATTERN.matcher(key).find()
+                        || containsEmbeddedVideoSecretsText(key))) {
+                    return true;
+                }
+                if (containsEmbeddedVideoSecrets(entry.getValue(), depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node.isArray()) {
+            for (JsonNode child : node) {
+                if (containsEmbeddedVideoSecrets(child, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node.isTextual()) {
+            return containsEmbeddedVideoSecretsText(node.asText());
+        }
+        return false;
+    }
+
+    private static boolean containsEmbeddedVideoSecretsText(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        if (RAW_RTSP_OR_CRED_URL_PATTERN.matcher(text).find()
+                || SK_TOKEN_PATTERN.matcher(text).find()
+                || VIDEO_SENSITIVE_QUERY_PATTERN.matcher(text).find()) {
+            return true;
+        }
+        // 对含百分号编码的文本执行有限循环解码后再核查（防 %74oken= / %72tsp%3A%2F%2F 等编码绕过）
+        if (text.indexOf('%') >= 0) {
+            String current = text;
+            for (int round = 0; round < 3; round++) {
+                String decoded = percentDecodeLenient(current);
+                if (decoded.equals(current)) {
+                    break;
+                }
+                if (RAW_RTSP_OR_CRED_URL_PATTERN.matcher(decoded).find()
+                        || SK_TOKEN_PATTERN.matcher(decoded).find()
+                        || VIDEO_SENSITIVE_QUERY_PATTERN.matcher(decoded).find()) {
+                    return true;
+                }
+                current = decoded;
+            }
+        }
+        return false;
+    }
+
+    private static String percentDecodeLenient(String raw) {
+        int len = raw.length();
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream(len);
+        boolean changed = false;
+        for (int i = 0; i < len; ) {
+            char c = raw.charAt(i);
+            if (c == '%' && i + 2 < len) {
+                int hi = Character.digit(raw.charAt(i + 1), 16);
+                int lo = Character.digit(raw.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    buf.write((hi << 4) | lo);
+                    i += 3;
+                    changed = true;
+                    continue;
+                }
+            }
+            byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            buf.write(utf8, 0, utf8.length);
+            i++;
+        }
+        return changed ? buf.toString(StandardCharsets.UTF_8) : raw;
+    }
+
+    private static int parseBoundedInt(String raw, int defaultVal, int min, int max) {
+        if (raw == null || raw.isBlank()) {
+            return defaultVal;
+        }
+        try {
+            double parsed = Double.parseDouble(raw.trim());
+            if (Double.isNaN(parsed) || Double.isInfinite(parsed)
+                    || parsed != Math.floor(parsed)
+                    || parsed < min || parsed > max) {
+                return defaultVal;
+            }
+            return (int) parsed;
+        } catch (NumberFormatException ignored) {
+            return defaultVal;
+        }
+    }
+
+    private static Double optionalFiniteDouble(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (!node.isNumber()) {
+            return null;
+        }
+        double val = node.asDouble();
+        return Double.isFinite(val) ? val : null;
+    }
+
+    private static String textField(JsonNode node, String field) {
+        JsonNode child = node == null ? null : node.get(field);
+        if (child == null || child.isNull() || child.isMissingNode() || !child.isTextual()) {
+            return null;
+        }
+        String trimmed = child.asText("").trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String firstNonBlank(String a, String b, String c) {
+        if (a != null && !a.isBlank()) return a;
+        if (b != null && !b.isBlank()) return b;
+        return c;
+    }
+
+    private static String clipText(String text, int maxLen) {
+        if (text == null) return null;
+        return text.length() <= maxLen ? text : text.substring(0, maxLen);
+    }
+
+    private static boolean isScopedOverrideKind(Map<String, String> scopeKinds, String key) {
+        if (scopeKinds == null || key == null) return false;
+        String kind = scopeKinds.get(key);
+        return "PROJECT".equals(kind) || "REGION_SYSTEM".equals(kind);
+    }
+
+    private Map<String, String> remoteScopeKindsFor(String projectId, String regionId) {
+        ScopeCacheState state = getScopeState(cacheKey(cleanId(projectId), cleanId(regionId)));
+        return state == null ? null : state.remoteScopeKinds();
     }
 
     private Set<String> remoteKeysFor(String projectId, String regionId) {

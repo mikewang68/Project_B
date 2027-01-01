@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Close, WarningFilled } from '@element-plus/icons-vue'
 import { ElDrawer } from 'element-plus/es'
 import RiskBadge from '@/components/shared/RiskBadge.vue'
@@ -19,6 +19,7 @@ import { aiEventApi } from '@/api/aiEvents'
 import { canonicalModelIdForRuntime } from '@/adapters/aiModelLink'
 import { useAuthStore } from '@/stores/auth'
 import { formatDuration, formatEventTime } from '@/utils/eventTime'
+import { closeBpocModal, openTaskReplay, openVideoClipByTime } from '@/utils/bpocReplayVideoSdk'
 
 const props = withDefaults(
   defineProps<{
@@ -103,6 +104,8 @@ watch(
   { immediate: true },
 )
 
+const CAMERA_CODE_RE = /^[A-Z0-9][A-Z0-9_.-]{1,63}$/
+
 /** 告警 → 业务模块深链：与地图定位互补，直接把用户带到人员定位 / 设备防碰撞 / 电子围栏 / AI 原始事件与摄像头诊断。 */
 const relatedLinks = computed(() => {
   const alert = props.alert
@@ -128,11 +131,106 @@ const relatedLinks = computed(() => {
   const rawCamera = linkedAiEvent.value?.camera
     ?? (alert.evidence?.kind === 'ai' ? alert.evidence.camera : '')
   const cameraId = (rawCamera ?? '').trim().toUpperCase()
-  if (/^CAM-\d{2}$/.test(cameraId)) {
+  if (CAMERA_CODE_RE.test(cameraId)) {
     links.push({ label: `摄像头诊断 · ${cameraId}`, to: { path: '/operations', query: { device: cameraId } } })
   }
   return links.filter(link => auth.canPage(link.to.path))
 })
+
+const videoOpening = shallowRef(false)
+
+const alertTaskId = computed(() => props.alert?.taskId?.trim() || '')
+
+const alertCameraCode = computed<string | undefined>(() => {
+  const rawCamera = linkedAiEvent.value?.camera
+    ?? (props.alert?.evidence?.kind === 'ai' ? props.alert.evidence.camera : '')
+  const code = (rawCamera ?? '').trim().toUpperCase()
+  return CAMERA_CODE_RE.test(code) ? code : undefined
+})
+
+const alertDeviceCode = computed<string | undefined>(() => {
+  const alert = props.alert
+  if (!alert) return undefined
+  const key = (alert.dedupKey ?? '').trim()
+  const collision = /^COLLISION:([^:]+):([^:]+)$/.exec(key)
+  if (collision?.[1]) return collision[1].trim().toUpperCase()
+  const sourceType = (alert.decisionSourceType ?? '').trim().toUpperCase()
+  const sourceCode = (alert.decisionSourceCode ?? '').trim()
+  if (
+    sourceCode
+    && sourceType !== 'FENCE'
+    && sourceType !== 'PERSON'
+    && /^[A-Za-z][A-Za-z0-9_.-]{1,63}$/.test(sourceCode)
+    && !/^P-\d+/i.test(sourceCode)
+  ) {
+    return sourceCode.toUpperCase()
+  }
+  const targetText = (alert.target ?? '').trim()
+  const matched = /\b((?:CRANE|CR|BC|TIPPER|TIP|VEH|SILO|LOADER|WB|ELV|RTG|EQ|LOCO|DEV)[A-Za-z0-9_-]*)\b/i.exec(targetText)
+  if (matched?.[1]) return matched[1].toUpperCase()
+  if (/^[A-Za-z][A-Za-z0-9_.-]{1,63}$/.test(targetText) && !/^P-\d+/i.test(targetText)) {
+    return targetText.toUpperCase()
+  }
+  return undefined
+})
+
+const alertTargetTime = computed<string>(() => {
+  const alert = props.alert
+  if (!alert) return ''
+  if (alert.occurredAt?.trim()) return alert.occurredAt.trim()
+  const timelineAt = alert.timeline.find((node) => node.at?.trim())?.at?.trim()
+  if (timelineAt) return timelineAt
+  const rawTime = alert.time?.trim() || ''
+  if (/^\d{4}-\d{2}-\d{2}T/.test(rawTime)) return rawTime
+  if (/^\d{2}:\d{2}(?::\d{2})?$/.test(rawTime)) {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
+    const hms = rawTime.length === 5 ? `${rawTime}:00` : rawTime
+    return `${today}T${hms}+08:00`
+  }
+  return new Date().toISOString()
+})
+
+function handleOpenAlertReplay(): void {
+  const tid = alertTaskId.value
+  if (!tid) return
+  openTaskReplay({
+    taskId: tid,
+    systemCode: 'SCS',
+    projectId: auth?.activeProjectId ?? undefined,
+    regionId: auth?.activeRegionId ?? undefined,
+    focusTime: alertTargetTime.value || undefined,
+    mode: 'same-tab',
+  })
+}
+
+async function handleOpenAlertVideo(): Promise<void> {
+  const alert = props.alert
+  const targetTime = alertTargetTime.value
+  if (!alert || !targetTime || videoOpening.value) return
+  videoOpening.value = true
+  try {
+    await openVideoClipByTime({
+      systemCode: 'SCS',
+      targetTime,
+      cameraCode: alertCameraCode.value,
+      deviceCode: alertDeviceCode.value,
+      areaCode: alert.area?.trim() || undefined,
+      taskId: alertTaskId.value || undefined,
+      projectId: auth?.activeProjectId ?? undefined,
+      regionId: auth?.activeRegionId ?? undefined,
+      scsOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+      mode: 'modal-iframe',
+    })
+  } finally {
+    videoOpening.value = false
+  }
+}
+
+watch(() => props.modelValue, (open) => {
+  if (!open) closeBpocModal()
+})
+
+onBeforeUnmount(() => closeBpocModal())
 </script>
 
 <template>
@@ -163,6 +261,25 @@ const relatedLinks = computed(() => {
           </div>
           <div><dt>处置进度</dt><dd>{{ progress }}</dd></div>
         </dl>
+
+        <div class="alert-dts-actions" role="group" aria-label="三维复现与视频取证">
+          <button
+            v-if="alertTaskId"
+            type="button"
+            class="alert-dts-btn alert-dts-btn--primary"
+            @click="handleOpenAlertReplay"
+          >
+            三维复现
+          </button>
+          <button
+            type="button"
+            class="alert-dts-btn"
+            :disabled="!alertTargetTime || videoOpening"
+            @click="handleOpenAlertVideo"
+          >
+            {{ videoOpening ? '加载视频中…' : '提取视频' }}
+          </button>
+        </div>
 
         <AlertReviewPack :key="alert.id" :event-id="alert.id" />
 

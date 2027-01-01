@@ -61,8 +61,16 @@ public class VideoSegmentController {
             @RequestParam(required = false) String systemCode,
             @RequestParam(required = false) String cameraCode,
             @RequestParam(required = false) String profile,
-            @RequestParam(required = false) String protocol) {
-        return service.issueLiveUrl(systemCode, cameraCode, profile, protocol);
+            @RequestParam(required = false) String protocol,
+            @RequestParam(required = false) String projectId,
+            @RequestParam(required = false) String regionId) {
+        return service.issueLiveUrl(systemCode, cameraCode, profile, protocol, projectId, regionId);
+    }
+
+    /** 向后兼容既有 4 参直接调用。 */
+    public VideoSegmentService.LiveStreamResult liveUrl(
+            String systemCode, String cameraCode, String profile, String protocol) {
+        return liveUrl(systemCode, cameraCode, profile, protocol, null, null);
     }
 
     @GetMapping("/recordings")
@@ -72,19 +80,38 @@ public class VideoSegmentController {
             @RequestParam(required = false) String cameraCode,
             @RequestParam(required = false) String startTime,
             @RequestParam(required = false) String endTime,
-            @RequestParam(required = false) String streamType) {
-        return service.searchRecordings(systemCode, cameraCode, startTime, endTime, streamType);
+            @RequestParam(required = false) String streamType,
+            @RequestParam(required = false) String projectId,
+            @RequestParam(required = false) String regionId) {
+        return service.searchRecordings(systemCode, cameraCode, startTime, endTime, streamType, projectId, regionId);
+    }
+
+    /** 向后兼容既有 5 参直接调用。 */
+    public VideoSegmentService.VideoRecordingListResult recordings(
+            String systemCode, String cameraCode, String startTime, String endTime, String streamType) {
+        return recordings(systemCode, cameraCode, startTime, endTime, streamType, null, null);
     }
 
     @GetMapping("/playback-url")
-    @Operation(summary = "SYS-E-12 VIDEO_CLIP：签发历史录像回放流地址（未接流时诚实返回 status=RECORDING_GAP）")
+    @Operation(summary = "SYS-E-12 VIDEO_CLIP：签发历史录像回放流地址（支持 startTime/endTime/clipId 与 targetTime；未接流时诚实返回 status=RECORDING_GAP）")
     public VideoSegmentService.PlaybackUrlResult playbackUrl(
             @RequestParam(required = false) String systemCode,
             @RequestParam(required = false) String cameraCode,
             @RequestParam(required = false) String startTime,
             @RequestParam(required = false) String endTime,
             @RequestParam(required = false) String format,
-            @RequestParam(required = false) String clipId) {
-        return service.issuePlaybackUrl(systemCode, cameraCode, startTime, endTime, format, clipId);
+            @RequestParam(required = false) String clipId,
+            @RequestParam(required = false) String targetTime,
+            @RequestParam(required = false) String projectId,
+            @RequestParam(required = false) String regionId) {
+        return service.issuePlaybackUrl(
+                systemCode, cameraCode, startTime, endTime, format, clipId, targetTime, projectId, regionId);
+    }
+
+    /** 向后兼容既有 7 参直接调用。 */
+    public VideoSegmentService.PlaybackUrlResult playbackUrl(
+            String systemCode, String cameraCode, String startTime, String endTime,
+            String format, String clipId, String targetTime) {
+        return playbackUrl(systemCode, cameraCode, startTime, endTime, format, clipId, targetTime, null, null);
     }
 }

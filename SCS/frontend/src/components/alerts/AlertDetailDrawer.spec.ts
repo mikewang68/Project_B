@@ -5,12 +5,21 @@ import AlertLinkageStatus from './AlertLinkageStatus.vue'
 import { aiEventApi } from '@/api/aiEvents'
 import type { AlertEvent } from '@/types/alert'
 import type { AiEvent } from '@/types/ai'
+import { closeBpocModal, openTaskReplay, openVideoClipByTime } from '@/utils/bpocReplayVideoSdk'
 
 const canPage = vi.hoisted(() => vi.fn<(path: string) => boolean>())
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ canPage }) }))
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ canPage, activeProjectId: 'PROJECT_B', activeRegionId: 'SHEN_TIE' }),
+}))
 
 vi.mock('@/api/aiEvents', () => ({
   aiEventApi: { getAiEventByAlert: vi.fn() },
+}))
+
+vi.mock('@/utils/bpocReplayVideoSdk', () => ({
+  openTaskReplay: vi.fn(() => 'https://dts.bproject.de5.net/sso/start?page=DTS%3Ahome'),
+  openVideoClipByTime: vi.fn(async () => 'https://dts.bproject.de5.net/sso/start?page=DTS%3Ahome'),
+  closeBpocModal: vi.fn(),
 }))
 
 const aiAlert = {
@@ -121,5 +130,141 @@ describe('告警详情的联动状态', () => {
     expect(shown({ ...waiting, linkageFailed: true }, false)).toBe(true)
     expect(shown({ ...waiting, takeover: true }, false)).toBe(true)
     expect(shown({ ...waiting, linkage: [{ ...waiting.linkage[0]!, state: 'success' }] }, false)).toBe(true)
+  })
+})
+
+describe('AlertDetailDrawer 三维复现与视频提取只读入口', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    canPage.mockReturnValue(false)
+  })
+
+  it('无 taskId 时仅展示提取视频按钮，只读角色点击以 modal-iframe 带入告警时刻、摄像头与区域且零 _blank', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const alertWithIso = {
+      ...aiAlert,
+      occurredAt: '2026-12-25T09:05:30+08:00',
+    } as AlertEvent
+    const wrapper = mountDrawer(alertWithIso, false)
+    await flushPromises()
+
+    expect(wrapper.findAll('button').find((b) => b.text() === '三维复现')).toBeUndefined()
+    const videoBtn = wrapper.findAll('button').find((b) => b.text() === '提取视频')
+    expect(videoBtn).toBeDefined()
+
+    await videoBtn!.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(openVideoClipByTime)).toHaveBeenCalledWith(expect.objectContaining({
+      systemCode: 'SCS',
+      targetTime: '2026-12-25T09:05:30+08:00',
+      cameraCode: 'CAM-03',
+      areaCode: '装卸区 A',
+      projectId: 'PROJECT_B',
+      regionId: 'SHEN_TIE',
+      mode: 'modal-iframe',
+    }))
+    expect(openSpy).not.toHaveBeenCalled()
+    openSpy.mockRestore()
+  })
+
+  it('有 taskId 时同时展示三维复现与提取视频，传入 taskId/设备/区域/时刻，关闭抽屉清理模态框', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const taskAlert = {
+      ...aiAlert,
+      id: 'ALM-STEEL-1',
+      taskId: 'SAMPLE-STEEL-TL-GY000001',
+      target: '装车设备 BC-07',
+      area: 'REBAR_HANDOVER',
+      source: '设备防碰撞',
+      occurredAt: '2026-12-25T09:05:30+08:00',
+      evidence: { kind: 'collision', distance: 2.1, relSpeed: 1.2, trend: [4, 3, 2.1], radar: 'RADAR-01', brakeDistance: '1.5m' },
+    } as unknown as AlertEvent
+    const wrapper = mountDrawer(taskAlert, false)
+    await flushPromises()
+
+    const replayBtn = wrapper.findAll('button').find((b) => b.text() === '三维复现')
+    const videoBtn = wrapper.findAll('button').find((b) => b.text() === '提取视频')
+    expect(replayBtn).toBeDefined()
+    expect(videoBtn).toBeDefined()
+
+    await replayBtn!.trigger('click')
+    expect(vi.mocked(openTaskReplay)).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: 'SAMPLE-STEEL-TL-GY000001',
+      systemCode: 'SCS',
+      projectId: 'PROJECT_B',
+      regionId: 'SHEN_TIE',
+      focusTime: '2026-12-25T09:05:30+08:00',
+      mode: 'same-tab',
+    }))
+
+    await videoBtn!.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(openVideoClipByTime)).toHaveBeenCalledWith(expect.objectContaining({
+      systemCode: 'SCS',
+      taskId: 'SAMPLE-STEEL-TL-GY000001',
+      targetTime: '2026-12-25T09:05:30+08:00',
+      deviceCode: 'BC-07',
+      areaCode: 'REBAR_HANDOVER',
+      mode: 'modal-iframe',
+    }))
+
+    await wrapper.setProps({ modelValue: false })
+    expect(vi.mocked(closeBpocModal)).toHaveBeenCalled()
+    expect(openSpy).not.toHaveBeenCalled()
+    openSpy.mockRestore()
+  })
+
+  it('P2-3：放宽自定义机位编码（CAM-REBAR-04 / CAM-101）透传，同时排除含空白与中文占位符', async () => {
+    canPage.mockReturnValue(true)
+    vi.mocked(aiEventApi.getAiEventByAlert).mockResolvedValueOnce({
+      id: 'AI-E-CUSTOM',
+      camera: 'CAM-REBAR-04',
+      model: 'PPE-Detection-v2.4.1',
+    } as unknown as AiEvent)
+    const customCamAlert = {
+      ...aiAlert,
+      id: 'ALM-CUSTOM-CAM',
+      occurredAt: '2026-12-25T09:05:30+08:00',
+      evidence: {
+        kind: 'ai', scene: 'helmet', boxes: [], confidence: 93.1,
+        model: 'PPE-Detection-v2.4.1', camera: 'CAM-REBAR-04', time: '09:05:30',
+      },
+    } as unknown as AlertEvent
+    const wrapper = mountDrawer(customCamAlert, false)
+    await flushPromises()
+
+    const targets = wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'))
+    expect(targets).toContainEqual({ path: '/operations', query: { device: 'CAM-REBAR-04' } })
+
+    const videoBtn = wrapper.findAll('button').find((b) => b.text() === '提取视频')
+    await videoBtn!.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(openVideoClipByTime)).toHaveBeenCalledWith(expect.objectContaining({
+      cameraCode: 'CAM-REBAR-04',
+      mode: 'modal-iframe',
+    }))
+
+    // 中文占位符与含空白机位号被安全过滤为 undefined
+    vi.clearAllMocks()
+    canPage.mockReturnValue(false)
+    for (const invalidCam of ['未绑定机位', 'CAM 04', '—']) {
+      const badCamAlert = {
+        ...aiAlert,
+        id: `ALM-BAD-${invalidCam}`,
+        occurredAt: '2026-12-25T09:05:30+08:00',
+        evidence: {
+          kind: 'ai', scene: 'helmet', boxes: [], confidence: 90,
+          model: 'PPE-Detection-v2.4.1', camera: invalidCam, time: '09:05:30',
+        },
+      } as unknown as AlertEvent
+      const badWrapper = mountDrawer(badCamAlert, false)
+      await flushPromises()
+      await badWrapper.findAll('button').find((b) => b.text() === '提取视频')!.trigger('click')
+      await flushPromises()
+      expect(vi.mocked(openVideoClipByTime)).toHaveBeenLastCalledWith(expect.objectContaining({
+        cameraCode: undefined,
+      }))
+      badWrapper.unmount()
+    }
   })
 })

@@ -5,6 +5,7 @@ import { taskReviewApi, type TaskTimelineItem, type TaskTimelineResult } from '@
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AiAdvisoryPanel from '@/components/shared/AiAdvisoryPanel.vue'
+import { closeBpocModal, openTaskReplay, openVideoClipByTime } from '@/utils/bpocReplayVideoSdk'
 
 const auth = getActivePinia() ? useAuthStore() : null
 const canVisit = (path: string): boolean => !auth || !auth.user || auth.canPage(path)
@@ -31,6 +32,73 @@ const maxIndex = computed(() => timeline.value.length)
 const progressPct = computed(() => maxIndex.value === 0 ? 0 : Math.round((cursor.value / maxIndex.value) * 100))
 /** 查询过但没有任何事件：与「尚未输入工单号」的初始空态区分。 */
 const hasQueried = computed(() => result.value !== undefined)
+const videoOpening = shallowRef(false)
+
+/** 联动 DTS 复现/视频提取所需上下文（优先取当前游标节点，其次首条告警，最后回落任务起止时间）。 */
+const activeCursorAlert = computed(() => {
+  const alerts = result.value?.alerts ?? []
+  if (cursorEvent.value?.refId) {
+    const matched = alerts.find((a) => a.alertId === cursorEvent.value?.refId)
+    if (matched) return matched
+  }
+  return alerts[0]
+})
+
+const activeFocusTime = computed<string>(() =>
+  cursorEvent.value?.at
+  || activeCursorAlert.value?.occurredAt
+  || result.value?.summary.startAt
+  || result.value?.summary.endAt
+  || result.value?.generatedAt
+  || '',
+)
+
+const activeDeviceCode = computed<string | undefined>(() => {
+  const fromAlert = activeCursorAlert.value?.deviceCode?.trim()
+  if (fromAlert) return fromAlert
+  const detail = cursorEvent.value?.detail ?? ''
+  const matched = /\b((?:CRANE|CR|BC|TIPPER|TIP|VEH|SILO|LOADER|WB|ELV|RTG|EQ|LOCO)[A-Za-z0-9_-]*)\b/i.exec(detail)
+  return matched?.[1]?.toUpperCase()
+})
+
+const activeAreaCode = computed<string | undefined>(() =>
+  activeCursorAlert.value?.area?.trim() || undefined,
+)
+
+function handleOpenDtsReplay(): void {
+  const currentTaskId = result.value?.taskId?.trim()
+  if (!currentTaskId) return
+  openTaskReplay({
+    taskId: currentTaskId,
+    systemCode: 'SCS',
+    projectId: auth?.activeProjectId ?? undefined,
+    regionId: auth?.activeRegionId ?? undefined,
+    focusTime: activeFocusTime.value || undefined,
+    mode: 'same-tab',
+  })
+}
+
+async function handleOpenVideoClip(): Promise<void> {
+  const currentTaskId = result.value?.taskId?.trim()
+  const targetTime = activeFocusTime.value
+  if (!currentTaskId || !targetTime || videoOpening.value) return
+  videoOpening.value = true
+  try {
+    await openVideoClipByTime({
+      systemCode: 'SCS',
+      taskId: currentTaskId,
+      targetTime,
+      deviceCode: activeDeviceCode.value,
+      areaCode: activeAreaCode.value,
+      projectId: auth?.activeProjectId ?? undefined,
+      regionId: auth?.activeRegionId ?? undefined,
+      scsOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+      mode: 'modal-iframe',
+    })
+  } finally {
+    videoOpening.value = false
+  }
+}
 
 function stopTimer(): void {
   if (timer !== undefined) {
@@ -123,7 +191,10 @@ function formatClock(iso: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-onBeforeUnmount(() => stopTimer())
+onBeforeUnmount(() => {
+  stopTimer()
+  closeBpocModal()
+})
 </script>
 
 <template>
@@ -173,6 +244,27 @@ onBeforeUnmount(() => stopTimer())
         <div class="tr-stat tr-stat--wide"><span>起始时间</span><strong>{{ formatTime(result.summary.startAt) }}</strong></div>
         <div class="tr-stat tr-stat--wide"><span>结束时间</span><strong>{{ formatTime(result.summary.endAt) }}</strong></div>
         <div class="tr-stat tr-stat--readonly"><span>边界</span><strong>只读回放</strong></div>
+      </div>
+
+      <!-- 跨系统只读联动（零 _blank 新开窗，只读角色可用） -->
+      <div class="dashboard-card tr-cross-actions">
+        <div class="tr-cross-actions__info">
+          <strong>DTS 三维复现与视频取证</strong>
+          <span>仅只读展示，不动业务库、不控真实设备</span>
+        </div>
+        <div class="tr-cross-actions__buttons">
+          <button type="button" class="tr-btn tr-btn--primary" @click="handleOpenDtsReplay">
+            三维纯动画复现（DTS）
+          </button>
+          <button
+            type="button"
+            class="tr-btn"
+            :disabled="!activeFocusTime || videoOpening"
+            @click="handleOpenVideoClip"
+          >
+            {{ videoOpening ? '加载视频中…' : '提取视频' }}
+          </button>
+        </div>
       </div>
 
       <AiAdvisoryPanel
@@ -325,6 +417,13 @@ onBeforeUnmount(() => stopTimer())
 .tr-stat strong { font-size: 16px; color: var(--color-text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .tr-stat--wide strong { font-size: 13px; }
 .tr-stat--readonly strong { color: var(--color-primary); font-size: 14px; }
+
+/* ---- 跨系统只读联动栏 ---- */
+.tr-cross-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; }
+.tr-cross-actions__info { display: flex; flex-direction: column; gap: 3px; }
+.tr-cross-actions__info strong { font-size: 13px; color: var(--color-text); }
+.tr-cross-actions__info span { font-size: 12px; color: var(--color-text-secondary); }
+.tr-cross-actions__buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .tr-warnings { margin: 0; padding: 12px 18px 12px 32px; font-size: 12.5px; color: var(--app-color-warning); background: var(--app-color-warning-light); border-radius: var(--radius-card); }
 

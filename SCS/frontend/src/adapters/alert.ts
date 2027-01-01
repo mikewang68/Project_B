@@ -87,6 +87,7 @@ export function mapAlertEvent(input: unknown): AlertEvent {
   const rawRemaining = typeof dto.slaRemainingSec === 'number' ? dto.slaRemainingSec : undefined
   const mapped: AlertEvent = {
     id: String(dto.id ?? ''),
+    taskId: typeof dto.taskId === 'string' && dto.taskId.trim() ? dto.taskId.trim() : undefined,
     title: String(dto.title ?? ''),
     risk: mapAlertLevel(dto.risk),
     eventType: String(dto.eventType ?? ''),

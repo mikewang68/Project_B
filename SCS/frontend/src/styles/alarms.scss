@@ -253,6 +253,12 @@
 /* 规则编号跳转链接（关联规则配置中心） */
 .rule-link { border: 0; padding: 2px 8px; border-radius: 7px; background: var(--color-primary-soft); color: var(--color-primary); font-family: ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 700; cursor: pointer; }
 .rule-link:hover { background: #ecf5ff; }
+.alert-dts-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.alert-dts-btn { height: 32px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: var(--radius-button); background: #fff; color: var(--color-text); cursor: pointer; font-size: 12.5px; font-weight: 600; white-space: nowrap; transition: border-color var(--app-transition), color var(--app-transition), background var(--app-transition); }
+.alert-dts-btn:hover:not(:disabled) { border-color: var(--app-clickable-hover-border); color: var(--color-primary); background: var(--color-primary-faint); }
+.alert-dts-btn--primary { border-color: var(--color-primary); background: var(--color-primary); color: #fff; }
+.alert-dts-btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); border-color: var(--color-primary-hover); color: #fff; }
+.alert-dts-btn:disabled { opacity: .45; cursor: not-allowed; }
 .alert-related-links { display: flex; flex-wrap: wrap; gap: 7px; }
 .alert-related-links a { padding: 3px 9px; border-radius: 7px; background: var(--color-primary-soft); color: var(--color-primary); font-size: 13px; font-weight: 650; }
 .alert-related-links a:hover { background: #e8f3ff; }
