@@ -27,7 +27,7 @@ const rate = computed(() => {
   <article class="dashboard-card device-health-card">
     <header class="dashboard-card__header">
       <div><span>DEVICE HEALTH</span><h2>设备健康</h2>
-        <p>{{ demo ? '设备台账为 Demo 数据' : '关键感知设备在线状态' }}</p>
+        <p>{{ demo ? '设备台账为演示基线数据' : '关键感知设备在线状态' }}</p>
       </div>
       <div class="device-health-head-actions">
         <RouterLink class="chart-more-link" to="/operations">运维监控 →</RouterLink>

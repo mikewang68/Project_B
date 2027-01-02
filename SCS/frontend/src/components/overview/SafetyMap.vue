@@ -86,8 +86,14 @@ const selectedPairMotionText = computed(() => {
   const parts: string[] = []
   if (pair.direction) parts.push(pair.direction)
   if (pair.relSpeed != null) parts.push(`${Math.abs(pair.relSpeed).toFixed(1)} m/s`)
-  if (pair.ttcSeconds != null && pair.state !== 'mitigated') parts.push(`TTC ${pair.ttcSeconds.toFixed(1)}s`)
+  if (pair.ttcSeconds != null && pair.state !== 'mitigated') parts.push(`预计碰撞 ${pair.ttcSeconds.toFixed(1)}s (TTC)`)
   return parts.length ? parts.join(' · ') : '实时监测中'
+})
+
+const selectedPairTtcTitle = computed(() => {
+  const pair = selectedEquipmentPair.value
+  if (!pair || pair.radarDown || pair.ttcSeconds == null || pair.state === 'mitigated') return undefined
+  return 'TTC（预计碰撞时间）：按当前相对速度持续接近时预计接触的剩余秒数，越小越危险'
 })
 
 const selectedPairTrackText = computed(() => {
@@ -273,7 +279,7 @@ function isEquipmentIdle(status?: string): boolean {
                   <div><dt>实时间距</dt><dd :data-risk="selectedEquipmentPair.state === 'uncertain' ? 'warning' : selectedEquipmentPair.state === 'mitigated' ? 'normal' : selectedEquipmentPair.state">{{ selectedPairDistanceText }}</dd></div>
                   <div v-if="selectedPairTrackText"><dt>轨迹关系</dt><dd>{{ selectedPairTrackText }}</dd></div>
                   <div v-if="selectedPairHeightText"><dt>高度净空</dt><dd>{{ selectedPairHeightText }}</dd></div>
-                  <div><dt>运动态势</dt><dd>{{ selectedPairMotionText }}</dd></div>
+                  <div><dt>运动态势</dt><dd :title="selectedPairTtcTitle">{{ selectedPairMotionText }}</dd></div>
                 </template>
                 <div v-else><dt>风险来源</dt><dd>{{ selectedEquipment.liveOverlay ? '实时告警联动' : '当前无未关闭告警' }}</dd></div>
               </dl>

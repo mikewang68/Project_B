@@ -9,6 +9,7 @@ import { Delete, RefreshRight } from '@element-plus/icons-vue'
 import SafetyMapCanvas from '@/components/shared/SafetyMapCanvas.vue'
 import FenceList, { type FenceFilterKey } from '@/components/fence/FenceList.vue'
 import FenceDetailPanel from '@/components/fence/FenceDetailPanel.vue'
+import FenceEditStepper from '@/components/fence/FenceEditStepper.vue'
 import FencePublishDialog from '@/components/fence/FencePublishDialog.vue'
 import type { FenceDraft, FencePoint, FenceRecord } from '@/types/fence'
 import type { CadRisk, PlanPoint } from '@/types/sitePlan'
@@ -92,6 +93,11 @@ const cadRiskReferences = computed<CadRisk[]>(() => {
 const metrics = computed(() => fenceMetrics(editing.value
   ? preview.value ?? editPoints.value
   : selectedFence.value?.polygon ?? []))
+const editAreaText = computed(() => {
+  const area = metrics.value?.area
+  if (area == null) return '待闭合'
+  return area >= 10000 ? `${(area / 10000).toFixed(2)} 万㎡` : `${area.toFixed(1)} ㎡`
+})
 
 function resetPoints(points: FencePoint[] = []): void {
   selectedVertex.value = null
@@ -407,7 +413,16 @@ onBeforeUnmount(() => disposeLive?.())
 <template>
   <section class="page-content fence-page">
     <header class="module-intro header-actions-only"><div class="fence-summary"><span><i></i><b>4 / 4</b>边缘节点在线</span><span>规则版本已受控</span></div></header>
-    <div class="fence-workspace">
+    <FenceEditStepper
+      v-if="editing"
+      :is-editing-existing="isEditingExisting"
+      :cad-risk-selected="cadRiskSelected"
+      :point-count="(preview ?? editPoints).length"
+      :boundary-valid="Boolean(metrics)"
+      :area-text="editAreaText"
+      :draft="draft"
+    />
+    <div class="fence-workspace" :class="{ 'is-editing': editing }">
       <FenceList
         :fences="filteredFences"
         :selected-id="selectedId"

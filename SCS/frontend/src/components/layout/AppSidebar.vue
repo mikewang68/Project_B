@@ -12,11 +12,15 @@ type NavGroup={label:string;groupPermission?:string;items:{path:string;label:str
 const visibleGroup=(group:NavGroup):boolean =>
   group.items.some(i=>visible(i.path)) && (!group.groupPermission || auth.can(group.groupPermission))
 import {
+  Aim,
   Bell,
   Camera,
   Cellphone,
+  Clock,
+  Connection,
   Cpu,
   DataAnalysis,
+  Document,
   Location,
   Monitor,
   Operation,
@@ -28,7 +32,7 @@ defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 // 分组权限码与 docs/scs_module_menu.csv 一致：分组下所有菜单都不可见时整组不渲染，
-// 避免出现"只有标题没有条目"的空分组。分组码需在 IAM 目录登记（见 037 迁移）。
+// 避免出现"只有标题没有条目"的空分组。高频业务子页严格按对应页面权限 auth.canPage(path) 门控显性露出。
 const navigation = [
   {
     label: '',
@@ -37,11 +41,10 @@ const navigation = [
   {
     label: '作业安全',
     groupPermission: 'safety:work:view',
-    // 设备防碰撞已并入首页「安全态势」地图联动展示（第26次组会要求精简侧栏）；
-    // /devices 路由与权限保留，供首页连线、告警详情、统计与 AI 事件深链下钻使用。
     items: [
       { path: '/people', label: '人员定位', icon: markRaw(User) },
       { path: '/fences', label: '电子围栏', icon: markRaw(Location) },
+      { path: '/devices', label: '设备防碰撞', icon: markRaw(Aim) },
       { path: '/ai', label: 'AI违规识别', icon: markRaw(Camera) },
       { path: '/ai/models', label: 'AI模型管理', icon: markRaw(Cpu) },
     ],
@@ -51,6 +54,7 @@ const navigation = [
     groupPermission: 'safety:event:view',
     items: [
       { path: '/alarms', label: '告警中心', icon: markRaw(Bell) },
+      { path: '/operations/task-review', label: '任务主线复盘', icon: markRaw(Clock) },
       { path: '/analytics', label: '统计分析', icon: markRaw(DataAnalysis) },
     ],
   },
@@ -60,6 +64,8 @@ const navigation = [
     items: [
       { path: '/rules', label: '规则配置', icon: markRaw(Setting) },
       { path: '/operations', label: '运维监控', icon: markRaw(Operation) },
+      { path: '/operations/interlock-nodes', label: '六层联锁监视', icon: markRaw(Connection) },
+      { path: '/operations/audit-logs', label: '审计日志台账', icon: markRaw(Document) },
     ],
   },
 ]

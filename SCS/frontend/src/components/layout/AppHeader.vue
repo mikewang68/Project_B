@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ArrowDown, Expand } from '@element-plus/icons-vue'
+import { computed, shallowRef } from 'vue'
+import { ArrowDown, Expand, QuestionFilled } from '@element-plus/icons-vue'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus/es'
 import type { LiveConnection } from '@/api/live'
 import { useOperationsStore } from '@/stores/operations'
 import { useAuthStore } from '@/stores/auth'
 import { usePlatformConfigStore } from '@/stores/platformConfig'
+import QuickGuideDrawer from './QuickGuideDrawer.vue'
 
 const auth = useAuthStore()
 const platformConfig = usePlatformConfigStore()
+const guideOpen = shallowRef(false)
 
 async function logout() {
   const response = await fetch('/api/v1/auth/sso/logout', {
@@ -107,6 +109,19 @@ const chipState = computed(() => {
         <i></i><span>{{ connectionText }}</span>
       </RouterLink>
 
+      <button
+        type="button"
+        class="header-guide-button"
+        data-testid="quick-guide-btn"
+        aria-label="打开使用指引"
+        :aria-expanded="guideOpen"
+        title="查看值班闭环动线、模块分工与术语速查"
+        @click="guideOpen = true"
+      >
+        <el-icon><QuestionFilled /></el-icon>
+        <span>使用指引</span>
+      </button>
+
       <ElDropdown trigger="click" @command="onUserCommand">
         <button class="header-user" type="button" aria-label="当前用户菜单">
           <span class="header-avatar">{{ auth.displayName.slice(0, 1) }}</span>
@@ -120,5 +135,7 @@ const chipState = computed(() => {
         </template>
       </ElDropdown>
     </div>
+
+    <QuickGuideDrawer v-model="guideOpen" />
   </header>
 </template>

@@ -1,26 +1,56 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { getActivePinia } from 'pinia'
+import { alertApi } from '@/api/alerts'
+import { mapAlertPage } from '@/adapters/alert'
 import { taskReviewApi, type TaskTimelineItem, type TaskTimelineResult } from '@/api/taskReview'
 import { ApiError } from '@/api/http'
+import { createLatestGuard } from '@/composables/useLatestGuard'
 import { useAuthStore } from '@/stores/auth'
 import AiAdvisoryPanel from '@/components/shared/AiAdvisoryPanel.vue'
 import { closeBpocModal, openTaskReplay, openVideoClipByTime } from '@/utils/bpocReplayVideoSdk'
 
+interface RecentTaskItem {
+  taskId: string
+  area: string
+  title: string
+  risk: string
+}
+
 const auth = getActivePinia() ? useAuthStore() : null
 const canVisit = (path: string): boolean => !auth || !auth.user || auth.canPage(path)
+const hasRouter = Boolean(getCurrentInstance()?.appContext.config.globalProperties.$router)
+const route = hasRouter ? useRoute() : null
 
 const taskId = shallowRef('')
 const loading = shallowRef(false)
 const error = shallowRef('')
 const result = shallowRef<TaskTimelineResult>()
+const recentTasks = shallowRef<RecentTaskItem[]>([])
+const recentLoading = shallowRef(false)
 /** 回放游标：当前展示到第几个事件（纯前端状态，绝不触发任何控制写请求）。 */
 const cursor = shallowRef(0)
 const playing = shallowRef(false)
 const speed = shallowRef(1)
 const SPEEDS = [0.5, 1, 2, 4]
 const TICK_MS = 1000
+const TASK_ID_MAX_LEN = 128
+const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
+const searchGuard = createLatestGuard()
+const recentGuard = createLatestGuard()
 let timer: number | undefined
+
+function validateTaskId(id: string): string {
+  if (!id) return '请输入工单号（TaskID）'
+  if (id.length > TASK_ID_MAX_LEN) {
+    return `工单号长度不能超过 ${TASK_ID_MAX_LEN} 个字符`
+  }
+  if (!TASK_ID_PATTERN.test(id)) {
+    return '工单号格式不正确，仅支持以字母或数字开头，包含字母、数字及 _ . : -'
+  }
+  return ''
+}
 
 const timeline = computed<TaskTimelineItem[]>(() => result.value?.timeline ?? [])
 const visibleEvents = computed<TaskTimelineItem[]>(() => timeline.value.slice(0, cursor.value))
@@ -124,22 +154,30 @@ function startTimer(): void {
 
 async function search(): Promise<void> {
   const id = taskId.value.trim()
-  if (!id) {
-    error.value = '请输入工单号（TaskID）'
+  const validationError = validateTaskId(id)
+  if (validationError) {
+    searchGuard.next()
+    stopTimer()
+    loading.value = false
+    error.value = validationError
+    result.value = undefined
     return
   }
+  const token = searchGuard.next()
   loading.value = true
   error.value = ''
   stopTimer()
   try {
     const data = await taskReviewApi.timeline(id)
+    if (!searchGuard.isLatest(token)) return
     result.value = data
     cursor.value = data.timeline.length
   } catch (cause) {
+    if (!searchGuard.isLatest(token)) return
     error.value = cause instanceof ApiError ? cause.message : '任务复盘加载失败'
     result.value = undefined
   } finally {
-    loading.value = false
+    if (searchGuard.isLatest(token)) loading.value = false
   }
 }
 
@@ -191,7 +229,80 @@ function formatClock(iso: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
+async function loadRecentTasks(): Promise<void> {
+  const token = recentGuard.next()
+  if (!auth?.user || !auth.canPage('/alarms')) {
+    recentTasks.value = []
+    recentLoading.value = false
+    return
+  }
+  recentLoading.value = true
+  try {
+    const page = mapAlertPage(await alertApi.getAlerts({ page: 1, pageSize: 20 }))
+    if (!recentGuard.isLatest(token)) return
+    const seen = new Set<string>()
+    const list: RecentTaskItem[] = []
+    for (const item of page.list) {
+      const tid = item.taskId?.trim()
+      if (!tid || !TASK_ID_PATTERN.test(tid) || seen.has(tid)) continue
+      seen.add(tid)
+      list.push({
+        taskId: tid,
+        area: item.area?.trim() || '',
+        title: item.title?.trim() || '',
+        risk: item.risk || '',
+      })
+      if (list.length >= 8) break
+    }
+    recentTasks.value = list
+  } catch {
+    if (!recentGuard.isLatest(token)) return
+    // 静默降级：无权限或接口不可用时不弹错，保留手动输入
+    recentTasks.value = []
+  } finally {
+    if (recentGuard.isLatest(token)) recentLoading.value = false
+  }
+}
+
+function selectRecentTask(id: string): void {
+  const normalized = id.trim()
+  if (!normalized || loading.value) return
+  taskId.value = normalized
+  void search()
+}
+
+function applyRouteTaskId(raw: unknown): void {
+  const q = typeof raw === 'string' ? raw.trim() : ''
+  if (!q) return
+  const validationError = validateTaskId(q)
+  if (validationError) {
+    searchGuard.next()
+    stopTimer()
+    loading.value = false
+    taskId.value = q
+    error.value = validationError
+    result.value = undefined
+    return
+  }
+  if (q === result.value?.taskId && !loading.value && !error.value) return
+  taskId.value = q
+  void search()
+}
+
+onMounted(() => {
+  void loadRecentTasks()
+  if (route) applyRouteTaskId(route.query.taskId)
+})
+
+if (route) {
+  watch(() => route.query.taskId, (next) => {
+    applyRouteTaskId(next)
+  })
+}
+
 onBeforeUnmount(() => {
+  searchGuard.next()
+  recentGuard.next()
   stopTimer()
   closeBpocModal()
 })
@@ -202,7 +313,7 @@ onBeforeUnmount(() => {
     <!-- 页头：一眼看出这是只读回放 -->
     <div class="dashboard-card tr-header">
       <div class="tr-header__main">
-        <strong>任务主线复盘（TaskID）</strong>
+        <strong>任务主线复盘（工单号 / TaskID）</strong>
         <p>串起任务下发、工序执行、状态变化、告警与操作日志</p>
       </div>
       <div class="tr-header__side">
@@ -212,12 +323,42 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <form class="dashboard-card tr-search" @submit.prevent="search">
-      <label>工单号（TaskID）
-        <input v-model="taskId" placeholder="如 TL-GY000101" :disabled="loading" />
-      </label>
-      <button type="submit" :disabled="loading">{{ loading ? '查询中…' : '查询复盘' }}</button>
-    </form>
+    <div class="dashboard-card tr-search-card">
+      <form class="tr-search" @submit.prevent="search">
+        <label>工单号（TaskID）
+          <input v-model="taskId" maxlength="128" placeholder="如 TL-GY000101" :disabled="loading" />
+        </label>
+        <button type="submit" :disabled="loading">{{ loading ? '查询中…' : '查询复盘' }}</button>
+      </form>
+
+      <div class="tr-recent" data-testid="recent-tasks-section">
+        <div class="tr-recent__head">
+          <span class="tr-recent__label">最近关联工单（点击即查）</span>
+          <small v-if="recentTasks.length" class="tr-recent__count">已从近期告警提取 {{ recentTasks.length }} 笔真实工单</small>
+        </div>
+        <div v-if="recentTasks.length" class="tr-recent__chips" role="group" aria-label="最近关联工单快捷选择">
+          <button
+            v-for="item in recentTasks"
+            :key="item.taskId"
+            type="button"
+            class="tr-task-chip"
+            :class="{ 'is-active': taskId.trim() === item.taskId }"
+            :disabled="loading"
+            :title="`${item.taskId}${item.area ? ` · ${item.area}` : ''}${item.title ? ` · ${item.title}` : ''}`"
+            data-testid="recent-task-chip"
+            @click="selectRecentTask(item.taskId)"
+          >
+            <span class="tr-task-chip__id">{{ item.taskId }}</span>
+            <small v-if="item.area || item.title" class="tr-task-chip__meta">
+              {{ item.area || item.title }}
+            </small>
+          </button>
+        </div>
+        <p v-else-if="!recentLoading" class="tr-recent__hint" data-testid="recent-tasks-hint">
+          当前暂无可自动提取的近期关联工单；请在上方输入工单号查询（常见格式如 <code>TASK-SCS-JOINT-20261229A</code>、<code>TL-GY000101</code>）。
+        </p>
+      </div>
+    </div>
 
     <!-- 状态一：接口失败（带重试） -->
     <div v-if="error" class="dashboard-card tr-state tr-state--error" role="alert">
@@ -392,8 +533,9 @@ onBeforeUnmount(() => {
 .tr-header__side a:hover { color: var(--color-primary-hover); }
 .tr-readonly-badge { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--color-primary-soft); color: var(--color-primary); white-space: nowrap; }
 
-/* ---- 查询栏 ---- */
-.tr-search { display: flex; align-items: flex-end; gap: 12px; padding: 14px 16px; font-size: 12.5px; flex-wrap: wrap; }
+/* ---- 查询栏与最近工单快捷胶囊 ---- */
+.tr-search-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.tr-search { display: flex; align-items: flex-end; gap: 12px; font-size: 12.5px; flex-wrap: wrap; }
 .tr-search label { display: flex; flex-direction: column; gap: 5px; color: var(--color-text-secondary); min-width: 260px; flex: 1 1 260px; }
 .tr-search input { height: 34px; border: 1px solid var(--color-border); border-radius: var(--radius-button); padding: 0 9px; font-size: 12.5px; background: #fff; color: var(--color-text); transition: border-color var(--app-transition); }
 .tr-search input:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--app-focus-shadow); }
@@ -401,6 +543,23 @@ onBeforeUnmount(() => {
 .tr-search button { height: 34px; padding: 0 16px; border-radius: var(--radius-button); border: 1px solid var(--color-primary); background: var(--color-primary); color: #fff; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background var(--app-transition); }
 .tr-search button:hover:not(:disabled) { background: var(--color-primary-hover); }
 .tr-search button:disabled { opacity: .45; cursor: not-allowed; }
+
+.tr-recent { padding-top: 10px; border-top: 1px solid var(--color-divider); display: flex; flex-direction: column; gap: 8px; }
+.tr-recent__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.tr-recent__label { font-size: 12px; font-weight: 650; color: var(--color-text-secondary); }
+.tr-recent__count { font-size: 11.5px; color: var(--color-text-tertiary); }
+.tr-recent__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.tr-task-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 30px; padding: 4px 11px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--app-surface-secondary); color: var(--color-text); font-size: 12px; cursor: pointer; transition: border-color var(--app-transition), background-color var(--app-transition), color var(--app-transition), transform var(--app-transition); }
+.tr-task-chip:hover:not(:disabled) { border-color: var(--app-clickable-hover-border); background: var(--color-primary-soft); color: var(--color-primary); transform: translateY(-1px); }
+.tr-task-chip:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.tr-task-chip.is-active { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-primary); }
+.tr-task-chip:disabled { opacity: .5; cursor: not-allowed; }
+.tr-task-chip__id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 650; font-size: 12px; }
+.tr-task-chip__meta { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-tertiary); font-size: 11.5px; }
+.tr-task-chip.is-active .tr-task-chip__meta,
+.tr-task-chip:hover:not(:disabled) .tr-task-chip__meta { color: var(--color-primary); opacity: .85; }
+.tr-recent__hint { margin: 0; font-size: 12px; color: var(--color-text-tertiary); line-height: 1.5; }
+.tr-recent__hint code { padding: 1px 5px; border-radius: 4px; background: var(--app-surface-secondary); border: 1px solid var(--color-border); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--color-text-secondary); }
 
 /* ---- 四种状态 ---- */
 .tr-state { padding: 26px 18px; text-align: center; color: var(--color-text-secondary); font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 10px; }

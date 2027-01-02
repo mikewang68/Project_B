@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, ElPagination } from 'element-plus/es'
 import 'element-plus/es/components/pagination/style/css'
@@ -17,7 +17,15 @@ import { isAlertEvent } from '@/api/live'
 import { createLatestGuard } from '@/composables/useLatestGuard'
 import { mapAlertMetricsDto, mapAlertPage, mapAlertEvent, nextRiskLevel } from '@/adapters/alert'
 import { useLiveStore } from '@/stores/live'
-import type { AlertEvent, AlertMetricKey, AlertMetrics } from '@/types/alert'
+import {
+  ALERT_RISKS,
+  ALERT_SOURCES,
+  ALERT_STATUSES,
+  ALERT_STATUS_GROUPS,
+  type AlertEvent,
+  type AlertMetricKey,
+  type AlertMetrics,
+} from '@/types/alert'
 
 const router = useRouter()
 const route = useRoute()
@@ -42,10 +50,203 @@ const METRIC_FILTERS: Record<AlertMetricKey, Partial<AlertFilterState>> = {
   closed: { status: '已关闭' },
 }
 const filters = reactive<AlertFilterState>({ ...DEFAULT_FILTERS })
-const selectedMetric = computed(() => (Object.keys(METRIC_FILTERS) as AlertMetricKey[]).find((key) => {
-  const expected = { ...DEFAULT_FILTERS, ...METRIC_FILTERS[key] }
-  return (Object.keys(expected) as Array<keyof AlertFilterState>).every((field) => filters[field] === expected[field])
-}))
+const highRiskPreset = shallowRef(false)
+const presetLabel = computed(() => {
+  if (!highRiskPreset.value) return ''
+  return filters.status === '全部'
+    ? '高风险事件（紧急 + 严重）'
+    : `高风险事件（紧急 + 严重 · ${filters.status}）`
+})
+
+const VALID_STATUS_VALUES = new Set<string>([...ALERT_STATUS_GROUPS, ...ALERT_STATUSES])
+const VALID_RISK_VALUES = new Set<string>(ALERT_RISKS)
+const VALID_SOURCE_VALUES = new Set<string>(ALERT_SOURCES)
+const VALID_TIME_RANGES = new Set<string>(['近2小时', '近4小时'])
+const FILTER_QUERY_KEYS = [
+  'preset', 'keyword', 'risk', 'status', 'area', 'eventType',
+  'assignee', 'source', 'timeRange', 'deviceCode', 'from', 'to',
+] as const
+
+function queryParam(name: string): string {
+  const raw = route.query[name]
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function isValidDateInput(value: string): boolean {
+  return Boolean(value) && !Number.isNaN(Date.parse(value))
+}
+
+function toIsoOrUndefined(value: string): string | undefined {
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  const ms = Date.parse(trimmed)
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString()
+}
+
+function compareTimeDesc(aTime: string, bTime: string): number {
+  const aMs = Date.parse(aTime)
+  const bMs = Date.parse(bTime)
+  if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
+    return bMs - aMs
+  }
+  return bTime.localeCompare(aTime)
+}
+
+interface CsvRecord {
+  raw: string
+  cells: string[]
+}
+
+/** 按 RFC 4180 解析 CSV 记录，正确保留含逗号、双引号转义或换行的引号字段。 */
+function parseCsvRecords(csvText: string): CsvRecord[] {
+  const text = csvText.replace(/^\uFEFF/, '')
+  const records: CsvRecord[] = []
+  let inQuotes = false
+  let recordStart = 0
+  let cellStart = 0
+  let cells: string[] = []
+  let currentCell = ''
+  let hasCell = false
+
+  const flushRecord = (endIdx: number) => {
+    const raw = text.slice(recordStart, endIdx)
+    if (!raw && !hasCell) return
+    cells.push(currentCell)
+    records.push({ raw, cells })
+    cells = []
+    currentCell = ''
+    hasCell = false
+  }
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          currentCell += '"'
+          i++
+        } else {
+          inQuotes = false
+        }
+      } else {
+        currentCell += ch
+      }
+      continue
+    }
+
+    if (ch === '"' && i === cellStart) {
+      inQuotes = true
+      hasCell = true
+    } else if (ch === ',') {
+      cells.push(currentCell)
+      currentCell = ''
+      hasCell = true
+      cellStart = i + 1
+    } else if (ch === '\r' || ch === '\n') {
+      flushRecord(i)
+      if (ch === '\r' && text[i + 1] === '\n') i++
+      recordStart = i + 1
+      cellStart = i + 1
+    } else {
+      currentCell += ch
+      hasCell = true
+    }
+  }
+
+  if (recordStart < text.length || hasCell) {
+    flushRecord(text.length)
+  }
+
+  return records
+}
+
+async function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') return blob.text()
+  if (typeof blob.arrayBuffer === 'function') {
+    return new TextDecoder('utf-8').decode(await blob.arrayBuffer())
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error ?? new Error('读取台账文件失败'))
+    reader.readAsText(blob, 'utf-8')
+  })
+}
+
+function mergeHighRiskCsv(urgentCsv: string, severeCsv: string): string {
+  const urgentRecords = parseCsvRecords(urgentCsv)
+  const severeRecords = parseCsvRecords(severeCsv)
+  const header = urgentRecords[0] ?? severeRecords[0]
+  if (!header) return '\uFEFF'
+
+  const detectedTimeIdx = header.cells.findIndex((col) => col.trim() === '发生时间')
+  const timeColIndex = detectedTimeIdx >= 0 ? detectedTimeIdx : 7
+
+  const seen = new Set<string>()
+  const deduped = [...urgentRecords.slice(1), ...severeRecords.slice(1)]
+    .filter((rec) => {
+      const id = (rec.cells[0] ?? '').trim()
+      const key = id || rec.raw
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .sort((a, b) => compareTimeDesc((a.cells[timeColIndex] ?? '').trim(), (b.cells[timeColIndex] ?? '').trim()))
+
+  const lines = [header.raw, ...deduped.map((rec) => rec.raw)]
+  return `\uFEFF${lines.join('\r\n')}\r\n`
+}
+
+function routeFilterSignature(): string {
+  return FILTER_QUERY_KEYS.map((key) => `${key}=${queryParam(key)}`).join('&')
+}
+
+/** 将首页 KPI / 跨模块跳转带入的路由查询参数解析到筛选器，保证落地即生效并回显。 */
+function applyRouteFilters(): void {
+  Object.assign(filters, DEFAULT_FILTERS)
+  highRiskPreset.value = false
+
+  const preset = queryParam('preset')
+  const keyword = queryParam('keyword')
+  const risk = queryParam('risk')
+  const status = queryParam('status')
+  const area = queryParam('area')
+  const eventType = queryParam('eventType')
+  const assignee = queryParam('assignee')
+  const source = queryParam('source')
+  const timeRange = queryParam('timeRange')
+  const deviceCode = queryParam('deviceCode')
+  const from = queryParam('from')
+  const to = queryParam('to')
+
+  if (keyword) filters.keyword = keyword
+  if (risk && VALID_RISK_VALUES.has(risk)) filters.risk = risk
+  if (status && VALID_STATUS_VALUES.has(status)) filters.status = status
+  if (area) filters.area = area
+  if (eventType) filters.eventType = eventType
+  if (assignee) filters.assignee = assignee
+  if (source && VALID_SOURCE_VALUES.has(source)) filters.source = source
+  if (timeRange && VALID_TIME_RANGES.has(timeRange)) filters.timeRange = timeRange
+  if (deviceCode) filters.deviceCode = deviceCode
+  if (isValidDateInput(from)) filters.from = from
+  if (isValidDateInput(to)) filters.to = to
+
+  if (preset === 'high-risk' && filters.risk === '全部') {
+    highRiskPreset.value = true
+    if (filters.status === '全部') filters.status = '未关闭'
+  }
+}
+
+applyRouteFilters()
+let lastFilterQuerySignature = routeFilterSignature()
+
+const selectedMetric = computed(() => {
+  if (highRiskPreset.value) return undefined
+  return (Object.keys(METRIC_FILTERS) as AlertMetricKey[]).find((key) => {
+    const expected = { ...DEFAULT_FILTERS, ...METRIC_FILTERS[key] }
+    return (Object.keys(expected) as Array<keyof AlertFilterState>).every((field) => filters[field] === expected[field])
+  })
+})
 
 // ---- 服务端状态 ----
 const metrics = ref<AlertMetrics>({ ...EMPTY_METRICS })
@@ -90,8 +291,8 @@ function buildListParams() {
     source: filters.source !== '全部' ? filters.source : undefined,
     timeRange: filters.timeRange !== '全部' ? filters.timeRange : undefined,
     deviceCode: filters.deviceCode.trim() || undefined,
-    from: filters.from ? new Date(filters.from).toISOString() : undefined,
-    to: filters.to ? new Date(filters.to).toISOString() : undefined,
+    from: toIsoOrUndefined(filters.from),
+    to: toIsoOrUndefined(filters.to),
     page: page.value,
     pageSize: pageSize.value,
   }
@@ -101,7 +302,22 @@ async function exportLedger(): Promise<void> {
   if (exporting.value) return
   exporting.value = true
   try {
-    const csv = await alertApi.exportLedger(buildListParams())
+    const base = buildListParams()
+    let csv: Blob
+    if (highRiskPreset.value && filters.risk === '全部') {
+      const [urgentBlob, severeBlob] = await Promise.all([
+        alertApi.exportLedger({ ...base, risk: '紧急' }),
+        alertApi.exportLedger({ ...base, risk: '严重' }),
+      ])
+      const [urgentText, severeText] = await Promise.all([
+        readBlobText(urgentBlob),
+        readBlobText(severeBlob),
+      ])
+      const mergedCsv = mergeHighRiskCsv(urgentText, severeText)
+      csv = new Blob([mergedCsv], { type: 'text/csv;charset=utf-8' })
+    } else {
+      csv = await alertApi.exportLedger(base)
+    }
     downloadFile(csv, '安全事件台账.csv')
   } catch (cause) {
     ElMessage.error(errorMessage(cause, '台账导出失败'))
@@ -138,6 +354,29 @@ async function loadList(silent = false): Promise<void> {
     listError.value = ''
   }
   try {
+    if (highRiskPreset.value && filters.risk === '全部') {
+      const base = buildListParams()
+      const [urgentRes, severeRes] = await Promise.all([
+        alertApi.getAlerts({ ...base, risk: '紧急', page: 1, pageSize: 200 }),
+        alertApi.getAlerts({ ...base, risk: '严重', page: 1, pageSize: 200 }),
+      ])
+      if (!listGuard.isLatest(token)) return
+      const seen = new Set<string>()
+      const merged = [...mapAlertPage(urgentRes).list, ...mapAlertPage(severeRes).list]
+        .filter((item) => {
+          if (seen.has(item.id)) return false
+          seen.add(item.id)
+          return true
+        })
+        .sort((a, b) => compareTimeDesc(a.occurredAt || a.time || '', b.occurredAt || b.time || ''))
+      const maxPage = Math.max(1, Math.ceil(merged.length / pageSize.value))
+      if (page.value > maxPage) page.value = maxPage
+      const start = (page.value - 1) * pageSize.value
+      alerts.value = merged.slice(start, start + pageSize.value)
+      total.value = merged.length
+      listError.value = ''
+      return
+    }
     const result = mapAlertPage(await alertApi.getAlerts(buildListParams()))
     if (!listGuard.isLatest(token)) return
     alerts.value = result.list
@@ -372,7 +611,23 @@ async function onEscalate(): Promise<void> {
 
 // ---------- 筛选 / 分页 ----------
 watch(
-  filters,
+  () => routeFilterSignature(),
+  (nextSig) => {
+    if (nextSig === lastFilterQuerySignature) return
+    lastFilterQuerySignature = nextSig
+    applyRouteFilters()
+  },
+)
+
+watch(
+  () => filters.risk,
+  (next) => {
+    if (next !== '全部' && highRiskPreset.value) highRiskPreset.value = false
+  },
+)
+
+watch(
+  [filters, highRiskPreset],
   () => {
     window.clearTimeout(filterTimer)
     filterTimer = window.setTimeout(() => {
@@ -393,10 +648,16 @@ function onSizeChange(size: number): void {
   void loadList()
 }
 function resetFilters(): void {
+  highRiskPreset.value = false
   Object.assign(filters, DEFAULT_FILTERS)
+}
+function clearHighRiskPreset(): void {
+  highRiskPreset.value = false
+  if (filters.status === '未关闭') filters.status = '全部'
 }
 /** 点击指标卡片只看该类；再点一次恢复全部 */
 function selectMetric(key: AlertMetricKey): void {
+  highRiskPreset.value = false
   Object.assign(filters, DEFAULT_FILTERS, selectedMetric.value === key ? {} : METRIC_FILTERS[key])
 }
 function retryList(): void {
@@ -415,11 +676,6 @@ function locateOnMap(): void {
 }
 
 onMounted(() => {
-  // 支持按设备/人员跳转预填关键字（如碰撞页「查看历史风险」、人员抽屉「查看相关告警」）
-  const prefill = route.query.keyword
-  if (typeof prefill === 'string' && prefill.trim()) {
-    filters.keyword = prefill.trim()
-  }
   void loadMetrics()
   void loadList()
   void loadOptions()
@@ -443,6 +699,9 @@ let unsubscribeReconnect: (() => void) | undefined
 let liveTimer: number | undefined
 
 onBeforeUnmount(() => {
+  listGuard.next()
+  metricsGuard.next()
+  detailGuard.next()
   unsubscribeLive?.()
   unsubscribeReconnect?.()
   window.clearTimeout(liveTimer)
@@ -455,7 +714,7 @@ onBeforeUnmount(() => {
     <div class="alert-page-toolbar">
       <el-button v-permission="{permission:'safety:module:alert:export',menu:'SCS:alarms',action:'EXPORT'}"
         :loading="exporting" @click="exportLedger">导出台账</el-button>
-      <RouterLink class="alert-review-link" to="/operations/task-review">任务主线复盘（TaskID）↗</RouterLink>
+      <RouterLink class="alert-review-link" to="/operations/task-review">任务主线复盘（工单号）↗</RouterLink>
     </div>
 
     <div v-if="deepLinkError" class="dashboard-card alert-list-error" role="alert">
@@ -466,7 +725,13 @@ onBeforeUnmount(() => {
       <AlertOverview :metrics="metrics" :selected="selectedMetric" @select="selectMetric" />
     </div>
 
-    <AlertFilters :filters="filters" :alerts="optionAlerts" @reset="resetFilters" />
+    <AlertFilters
+      :filters="filters"
+      :alerts="optionAlerts"
+      :preset-label="presetLabel"
+      @reset="resetFilters"
+      @clear-preset="clearHighRiskPreset"
+    />
 
     <AlertTable :alerts="alerts" :loading="listLoading" @open="openDetail" />
 

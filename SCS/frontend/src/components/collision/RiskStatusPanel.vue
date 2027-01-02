@@ -63,6 +63,7 @@ interface FactorBadge {
   label: string
   value: string
   tone: 'safe' | 'info' | 'warn'
+  title?: string
 }
 
 const multiFactors = computed<FactorBadge[]>(() => {
@@ -94,14 +95,16 @@ const multiFactors = computed<FactorBadge[]>(() => {
   }
   if (p.direction || p.ttcSeconds !== undefined) {
     const receding = p.mitigationCode === 'RECEDING' || p.direction === '远离'
+    const hasTtc = !receding && p.ttcSeconds !== undefined && !p.mitigationCode && !spatialClear
     items.push({
       label: '运动趋势',
       value: receding
         ? '远离安全'
-        : p.ttcSeconds !== undefined && !p.mitigationCode && !spatialClear
-          ? `${p.direction ?? '接近'} · TTC ${p.ttcSeconds.toFixed(1)}s`
+        : hasTtc && p.ttcSeconds !== undefined
+          ? `${p.direction ?? '接近'} · 预计碰撞 ${p.ttcSeconds.toFixed(1)}s (TTC)`
           : p.direction ?? '实时监测',
       tone: receding ? 'safe' : (p.mitigationCode || spatialClear) ? 'info' : 'warn',
+      ...(hasTtc ? { title: 'TTC（预计碰撞时间）：按当前相对速度持续接近时预计接触的剩余秒数，越小越危险' } : {}),
     })
   }
   return items
@@ -124,7 +127,7 @@ const multiFactors = computed<FactorBadge[]>(() => {
       <h3>{{ message[0] }}</h3><p>{{ message[1] }}</p>
     </section>
     <div v-if="multiFactors.length" class="risk-factors" aria-label="多维联合判定因子">
-      <div v-for="item in multiFactors" :key="item.label" class="risk-factor-chip" :data-tone="item.tone">
+      <div v-for="item in multiFactors" :key="item.label" class="risk-factor-chip" :data-tone="item.tone" :title="item.title">
         <small>{{ item.label }}</small>
         <b>{{ item.value }}</b>
       </div>

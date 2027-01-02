@@ -697,19 +697,118 @@ function buildTipperRooms(palette: SiteThemePalette, rectShadowTex: THREE.Textur
   return group
 }
 
-function buildGantries(palette: SiteThemePalette): THREE.Group {
+function buildGantries(palette: SiteThemePalette, theme: Map3DTheme): THREE.Group {
   const group = new THREE.Group()
   const gantryH = 15 * METRE_TO_WORLD_Y
+  const dark = theme === 'dark'
+
   const steelMat = new THREE.MeshStandardMaterial({
     color: palette.gantrySteel,
-    roughness: 0.45,
-    metalness: 0.35,
+    roughness: 0.44,
+    metalness: 0.36,
+  })
+  const trussMat = new THREE.MeshStandardMaterial({
+    color: dark ? 0xd97706 : 0xc96b1c,
+    roughness: 0.48,
+    metalness: 0.38,
+  })
+  const bogieMat = new THREE.MeshStandardMaterial({
+    color: dark ? 0x263b56 : 0x475569,
+    roughness: 0.58,
+    metalness: 0.48,
+  })
+  const wheelMat = new THREE.MeshStandardMaterial({
+    color: dark ? 0x64748b : 0x334155,
+    roughness: 0.42,
+    metalness: 0.72,
+  })
+  const bumperYellowMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    roughness: 0.4,
+    metalness: 0.18,
+  })
+  const bumperPadMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.85,
+    metalness: 0.12,
+  })
+  const railWalkwayMat = new THREE.MeshStandardMaterial({
+    color: dark ? 0x94a3b8 : 0x64748b,
+    roughness: 0.5,
+    metalness: 0.55,
   })
   const trolleyMat = new THREE.MeshStandardMaterial({
     color: palette.gantryTrolley,
-    roughness: 0.5,
-    metalness: 0.2,
+    roughness: 0.48,
+    metalness: 0.22,
   })
+  const cabinGlassMat = new THREE.MeshStandardMaterial({
+    color: dark ? 0x0f2544 : 0x1e293b,
+    roughness: 0.16,
+    metalness: 0.72,
+    emissive: dark ? 0x1e3a5f : 0x000000,
+    emissiveIntensity: dark ? 0.35 : 0,
+  })
+
+  // A 字腿精确几何参数：底端落于端梁两侧 x=±0.34，顶端汇入主梁底部 x=±0.15
+  const legBottomY = 0.22
+  const legTopY = gantryH
+  const legDy = legTopY - legBottomY
+  const legBotHalfX = 0.34
+  const legTopHalfX = 0.15
+  const legDx = legBotHalfX - legTopHalfX
+  const legLen = Math.hypot(legDx, legDy)
+  const legTilt = Math.atan2(legDx, legDy)
+  const legMidX = (legBotHalfX + legTopHalfX) / 2
+  const legMidY = (legBottomY + legTopY) / 2
+
+  const halfXAt = (frac: number) => legBotHalfX + (legTopHalfX - legBotHalfX) * frac
+  const yAt = (frac: number) => legBottomY + legDy * frac
+
+  // 共享局地几何体（随 siteGroup 统一被 disposeObject3D 清理，不标记 userData.shared）
+  const sillGeom = new THREE.BoxGeometry(0.98, 0.14, 0.22)
+  const wheelGeom = new THREE.CylinderGeometry(0.068, 0.068, 0.14, 12)
+  wheelGeom.rotateX(Math.PI / 2)
+  const bumperBaseGeom = new THREE.BoxGeometry(0.09, 0.12, 0.16)
+  const bumperPadGeom = new THREE.BoxGeometry(0.04, 0.1, 0.13)
+  const legGeom = new THREE.BoxGeometry(0.105, legLen, 0.115)
+  const saddleGeom = new THREE.BoxGeometry(0.46, 0.14, 0.2)
+  const stanchionGeom = new THREE.BoxGeometry(0.025, 0.26, 0.025)
+  const trolleyGeom = new THREE.BoxGeometry(0.56, 0.26, 0.56)
+  const trolleyVentGeom = new THREE.BoxGeometry(0.28, 0.08, 0.24)
+  const cabinBodyGeom = new THREE.BoxGeometry(0.32, 0.34, 0.42)
+  const cabinGlassGeom = new THREE.BoxGeometry(0.335, 0.17, 0.36)
+  const cabinFrontGlassGeom = new THREE.BoxGeometry(0.26, 0.17, 0.435)
+  const cabinVisorGeom = new THREE.BoxGeometry(0.38, 0.035, 0.48)
+  const cabinHangerGeom = new THREE.BoxGeometry(0.05, 0.22, 0.05)
+
+  // A 字腿双层横向联系梁 + X 型交叉斜撑桁架尺寸（所有龙门吊同高可复用）
+  const tieFrac1 = 0.36
+  const tieFrac2 = 0.72
+  const tieWidth1 = halfXAt(tieFrac1) * 2
+  const tieWidth2 = halfXAt(tieFrac2) * 2
+  const tie1Geom = new THREE.BoxGeometry(tieWidth1, 0.085, 0.095)
+  const tie2Geom = new THREE.BoxGeometry(tieWidth2, 0.085, 0.095)
+
+  // 计算两层桁架格间交叉斜撑精确长度与倾角
+  const buildBraceSpec = (f0: number, f1: number) => {
+    const x0 = halfXAt(f0) - 0.03
+    const x1 = halfXAt(f1) - 0.03
+    const y0 = yAt(f0)
+    const y1 = yAt(f1)
+    const dx = x0 + x1
+    const dy = y1 - y0
+    return {
+      len: Math.hypot(dx, dy),
+      angle: Math.atan2(dx, dy),
+      midY: (y0 + y1) / 2,
+      midX: (x0 - x1) / 2,
+    }
+  }
+  const braceLow = buildBraceSpec(0.05, tieFrac1)
+  const braceMid = buildBraceSpec(tieFrac1, tieFrac2)
+  const braceLowGeom = new THREE.BoxGeometry(0.048, braceLow.len, 0.055)
+  const braceMidGeom = new THREE.BoxGeometry(0.045, braceMid.len, 0.052)
 
   for (const g of sitePlan.gantries) {
     const p1 = g.points[0]
@@ -724,42 +823,145 @@ function buildGantries(palette: SiteThemePalette): THREE.Group {
 
     const crane = new THREE.Group()
 
-    // 南北端梁底座（跨门吊轨道）
-    const bogieGeom = new THREE.BoxGeometry(0.68, 0.16, 0.22)
     for (const zLeg of [zNorth, zSouth]) {
-      const bogie = new THREE.Mesh(bogieGeom, steelMat)
-      bogie.position.set(wx, 0.1, zLeg)
-      bogie.castShadow = true
-      crane.add(bogie)
+      // 1. 端梁行走台车 + 四组钢轨行走轮 + 两端黄色防撞缓冲器
+      const sill = new THREE.Mesh(sillGeom, bogieMat)
+      sill.position.set(wx, 0.16, zLeg)
+      sill.castShadow = true
+      sill.receiveShadow = true
+      crane.add(sill)
 
-      // A 字型双支腿
-      const legGeom = new THREE.BoxGeometry(0.11, gantryH, 0.12)
-      for (const xOff of [-0.22, 0.22]) {
+      for (const xWheel of [-0.36, -0.18, 0.18, 0.36]) {
+        const wheel = new THREE.Mesh(wheelGeom, wheelMat)
+        wheel.position.set(wx + xWheel, 0.088, zLeg)
+        crane.add(wheel)
+      }
+
+      for (const dir of [-1, 1]) {
+        const bumperBase = new THREE.Mesh(bumperBaseGeom, bumperYellowMat)
+        bumperBase.position.set(wx + dir * 0.53, 0.16, zLeg)
+        crane.add(bumperBase)
+
+        const bumperPad = new THREE.Mesh(bumperPadGeom, bumperPadMat)
+        bumperPad.position.set(wx + dir * 0.59, 0.16, zLeg)
+        crane.add(bumperPad)
+      }
+
+      // 2. A 字型双支腿（严丝合缝连接端梁与主梁鞍座）
+      for (const dir of [-1, 1]) {
         const leg = new THREE.Mesh(legGeom, steelMat)
-        leg.position.set(wx + xOff * 0.5, gantryH / 2 + 0.08, zLeg)
-        leg.rotation.z = xOff > 0 ? 0.075 : -0.075
+        leg.position.set(wx + dir * legMidX, legMidY, zLeg)
+        leg.rotation.z = dir * legTilt
         leg.castShadow = true
         crane.add(leg)
       }
+
+      // 3. A 字腿双道横向联系梁 + 上部鞍座
+      const tie1 = new THREE.Mesh(tie1Geom, trussMat)
+      tie1.position.set(wx, yAt(tieFrac1), zLeg)
+      tie1.castShadow = true
+      crane.add(tie1)
+
+      const tie2 = new THREE.Mesh(tie2Geom, trussMat)
+      tie2.position.set(wx, yAt(tieFrac2), zLeg)
+      tie2.castShadow = true
+      crane.add(tie2)
+
+      const saddle = new THREE.Mesh(saddleGeom, trussMat)
+      saddle.position.set(wx, gantryH - 0.02, zLeg)
+      crane.add(saddle)
+
+      // 4. 下层与中层 X 型交叉斜撑桁架
+      for (const dir of [-1, 1]) {
+        const b1 = new THREE.Mesh(braceLowGeom, trussMat)
+        b1.position.set(wx + dir * braceLow.midX, braceLow.midY, zLeg)
+        b1.rotation.z = dir * braceLow.angle
+        crane.add(b1)
+
+        const b2 = new THREE.Mesh(braceMidGeom, trussMat)
+        b2.position.set(wx + dir * braceMid.midX, braceMid.midY, zLeg)
+        b2.rotation.z = dir * braceMid.angle
+        crane.add(b2)
+      }
     }
 
-    // 顶部双主梁 + 两侧悬臂
-    const beamLen = span + 0.9
+    // 5. 顶部双箱型主梁 + 悬臂端封隔板
+    const beamLen = span + 1.02
     const beamGeom = new THREE.BoxGeometry(0.14, 0.24, beamLen)
-    for (const xOff of [-0.14, 0.14]) {
+    for (const xOff of [-0.15, 0.15]) {
       const beam = new THREE.Mesh(beamGeom, steelMat)
       beam.position.set(wx + xOff, gantryH + 0.12, zMid)
       beam.castShadow = true
+      addCrispEdges(beam, beamGeom, dark ? 0xfde68a : 0x9a3412, 0.55)
       crane.add(beam)
     }
 
-    // 起重小车 + 驾驶室
-    const trolleyGeom = new THREE.BoxGeometry(0.56, 0.26, 0.56)
+    const endCapGeom = new THREE.BoxGeometry(0.44, 0.22, 0.09)
+    for (const zEnd of [zMid - beamLen / 2 + 0.05, zMid + beamLen / 2 - 0.05]) {
+      const endCap = new THREE.Mesh(endCapGeom, trussMat)
+      endCap.position.set(wx, gantryH + 0.12, zEnd)
+      crane.add(endCap)
+    }
+
+    // 6. 主梁顶部检修走道平台 + 护栏立柱与双道扶手
+    const walkwayX = wx + 0.27
+    const walkwayDeckGeom = new THREE.BoxGeometry(0.13, 0.035, beamLen - 0.16)
+    const walkwayDeck = new THREE.Mesh(walkwayDeckGeom, railWalkwayMat)
+    walkwayDeck.position.set(walkwayX, gantryH + 0.24, zMid)
+    crane.add(walkwayDeck)
+
+    const handrailGeom = new THREE.BoxGeometry(0.022, 0.022, beamLen - 0.18)
+    for (const yBar of [gantryH + 0.37, gantryH + 0.48]) {
+      const bar = new THREE.Mesh(handrailGeom, railWalkwayMat)
+      bar.position.set(walkwayX + 0.055, yBar, zMid)
+      crane.add(bar)
+    }
+    const postCount = Math.max(4, Math.round(beamLen / 0.58))
+    for (let i = 0; i <= postCount; i++) {
+      const zPost = zMid - (beamLen - 0.22) / 2 + ((beamLen - 0.22) * i) / postCount
+      const post = new THREE.Mesh(stanchionGeom, railWalkwayMat)
+      post.position.set(walkwayX + 0.055, gantryH + 0.37, zPost)
+      crane.add(post)
+    }
+
+    // 7. 主梁侧下方悬吊司机室（带深色全景观察窗与防雨檐）
+    const cabinX = wx - 0.31
+    const cabinY = gantryH - 0.34
+    const cabinZ = zSouth - span * 0.24
+    for (const zH of [-0.14, 0.14]) {
+      const hanger = new THREE.Mesh(cabinHangerGeom, bogieMat)
+      hanger.position.set(wx - 0.23, gantryH - 0.09, cabinZ + zH)
+      hanger.rotation.z = -0.32
+      crane.add(hanger)
+    }
+    const cabinBody = new THREE.Mesh(cabinBodyGeom, trolleyMat)
+    cabinBody.position.set(cabinX, cabinY, cabinZ)
+    cabinBody.castShadow = true
+    addCrispEdges(cabinBody, cabinBodyGeom, palette.gantrySteel, 0.72)
+    crane.add(cabinBody)
+
+    const cabinGlass = new THREE.Mesh(cabinGlassGeom, cabinGlassMat)
+    cabinGlass.position.set(cabinX, cabinY + 0.02, cabinZ)
+    crane.add(cabinGlass)
+
+    const cabinFrontGlass = new THREE.Mesh(cabinFrontGlassGeom, cabinGlassMat)
+    cabinFrontGlass.position.set(cabinX, cabinY + 0.02, cabinZ)
+    crane.add(cabinFrontGlass)
+
+    const cabinVisor = new THREE.Mesh(cabinVisorGeom, bogieMat)
+    cabinVisor.position.set(cabinX, cabinY + 0.185, cabinZ)
+    crane.add(cabinVisor)
+
+    // 8. 顶部起重小车机房 + 检修盖
     const trolley = new THREE.Mesh(trolleyGeom, trolleyMat)
     trolley.position.set(wx, gantryH + 0.28, zMid)
     trolley.castShadow = true
     addCrispEdges(trolley, trolleyGeom, palette.gantrySteel, 0.85)
     crane.add(trolley)
+
+    const trolleyVent = new THREE.Mesh(trolleyVentGeom, bogieMat)
+    trolleyVent.position.set(wx, gantryH + 0.44, zMid)
+    crane.add(trolleyVent)
 
     group.add(crane)
   }
@@ -893,8 +1095,8 @@ export function buildSitePlan3DGroup(theme: Map3DTheme): THREE.Group {
   // 10. 4 组 9m 翻箱卸料室 + 接触底影 + 室外翻箱轨道
   root.add(buildTipperRooms(palette, rectShadowTex))
 
-  // 11. 6 台 15m 铁路龙门吊立体龙门架
-  root.add(buildGantries(palette))
+  // 11. 6 台 15m 铁路龙门吊立体龙门架（含桁架斜撑、行走轮组/防撞器、检修护栏与悬吊司机室）
+  root.add(buildGantries(palette, theme))
 
   // 12. 露天堆场低饱和钢材堆垛点缀
   root.add(buildYardSteelStacks(theme, rectShadowTex))
@@ -919,7 +1121,7 @@ const TEXTURE_SLOTS = [
   'roughnessMap',
 ] as const
 
-/** 递归释放 Three.js 对象树中的所有几何体、材质及非共享纹理（去重防止重复 dispose）。 */
+/** 递归释放 Three.js 对象树中的非共享几何体、材质及纹理（跳过 userData.shared === true 缓存资源，去重防重复 dispose）。 */
 export function disposeObject3D(obj: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>()
   const materials = new Set<THREE.Material>()
@@ -927,11 +1129,15 @@ export function disposeObject3D(obj: THREE.Object3D) {
 
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh
-    if (mesh.geometry) geometries.add(mesh.geometry)
+    if (mesh.geometry && !mesh.geometry.userData?.shared) {
+      geometries.add(mesh.geometry)
+    }
     const mat = mesh.material
     const list = Array.isArray(mat) ? mat : mat ? [mat] : []
     for (const m of list) {
-      materials.add(m)
+      if (!m.userData?.shared) {
+        materials.add(m)
+      }
       const rec = m as unknown as Record<string, unknown>
       for (const slot of TEXTURE_SLOTS) {
         const tex = rec[slot]

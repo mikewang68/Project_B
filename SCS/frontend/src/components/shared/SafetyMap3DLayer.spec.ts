@@ -57,8 +57,10 @@ vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
   return { OrbitControls: MockOrbitControls }
 })
 
+import * as THREE from 'three'
 import SafetyMap3DLayer from './SafetyMap3DLayer.vue'
-import { disposeSharedDynamicTextures } from './map3d/textures3d'
+import { disposeSharedDynamicResources } from './map3d/fence3dBuilder'
+import type { FenceRecord } from '@/types/fence'
 
 const people: PersonnelPoint[] = [
   { id: 'P-1001', name: '张明远', team: '装卸一班', status: '在线', battery: 92, area: '钢筋库', risk: '正常', state: 'normal', x: 35.2, y: 54.5 },
@@ -133,7 +135,7 @@ describe('SafetyMap3DLayer', () => {
   })
 
   afterEach(() => {
-    disposeSharedDynamicTextures()
+    disposeSharedDynamicResources()
     ctxSpy?.mockRestore()
     vi.restoreAllMocks()
   })
@@ -272,6 +274,204 @@ describe('SafetyMap3DLayer', () => {
       expect(person.attributes('translate')).toBe('no')
       expect(person.classes()).toContain('notranslate')
     }
+
+    wrapper.unmount()
+  })
+
+  it('picks 3D person and equipment meshes directly via raycaster before falling back to fences or clearSelection', async () => {
+    const testFence: FenceRecord = {
+      id: 'FENCE-TIP-02',
+      name: '2# 翻箱协同电子围栏',
+      kind: '设备区域',
+      tone: 'danger',
+      dynamicActive: true,
+      area: '翻箱区',
+      version: 'v1',
+      status: '已生效',
+      effectiveAt: '',
+      expiresAt: '',
+      teams: '',
+      approver: '',
+      edgeSynced: 1,
+      edgeTotal: 1,
+      polygon: [{ x: 40, y: 63 }, { x: 43, y: 63 }, { x: 43, y: 66 }, { x: 40, y: 66 }],
+      nodes: [],
+    }
+    const wrapper = mount(SafetyMap3DLayer, {
+      props: {
+        people,
+        equipment: [
+          ...equipment,
+          { id: 'CAM-01', name: '云台摄像头 01', type: 'camera', state: 'normal', x: 45, y: 62 },
+          { id: 'DEV-01', name: '工业控制柜 01', type: 'device', state: 'warning', x: 46, y: 64 },
+        ],
+        collisionPairs,
+        fences: [testFence],
+        track: [],
+        trackIndex: 0,
+      },
+      global: { stubs: { ElIcon: true } },
+    })
+
+    await flushRaf()
+
+    const canvas = wrapper.get('.map3d-canvas')
+    vi.spyOn(canvas.element, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 960, height: 540, right: 960, bottom: 540, x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect)
+
+    const clickCanvas = async () => {
+      await canvas.trigger('pointerdown', { clientX: 480, clientY: 270, button: 0 })
+      await canvas.trigger('pointerup', { clientX: 480, clientY: 270, button: 0 })
+    }
+
+    // 1. 命中 3D 人员子网格（需向上递归到 personGroup.userData.personId，跳过 noPick 装饰网格）-> 优先触发 selectPerson
+    const intersectSpy = vi.spyOn(THREE.Raycaster.prototype, 'intersectObjects').mockImplementation((objects, recursive) => {
+      if (recursive) {
+        const personGroup = objects.find((o) => o.userData?.personId === 'P-1002')
+        const childMesh = personGroup?.children.find((c) => (c as THREE.Mesh).isMesh && !c.userData?.noPick)
+        return childMesh ? [{ distance: 5, point: new THREE.Vector3(), object: childMesh }] : []
+      }
+      return []
+    })
+    await clickCanvas()
+    expect(wrapper.emitted('selectPerson')?.[0]?.[0]).toMatchObject({ id: 'P-1002', name: '李建华' })
+
+    // 2. 命中 3D 设备子网格（camera / device / vehicle 向上递归到 userData.equipmentId）-> 触发 selectEquipment
+    intersectSpy.mockImplementation((objects, recursive) => {
+      if (recursive) {
+        const eqGroup = objects.find((o) => o.userData?.equipmentId === 'DEV-01')
+        const childMesh = eqGroup?.children.find((c) => (c as THREE.Mesh).isMesh && !c.userData?.noPick)
+        return childMesh ? [{ distance: 6, point: new THREE.Vector3(), object: childMesh }] : []
+      }
+      return []
+    })
+    await clickCanvas()
+    expect(wrapper.emitted('selectEquipment')?.[0]?.[0]).toMatchObject({ id: 'DEV-01', type: 'device' })
+
+    // 2b. 命中列表中线条与 noPick 装饰网格排在前面时，必须跳过它们继续命中后方真实实体（P2-01）
+    intersectSpy.mockImplementation((objects, recursive) => {
+      if (recursive) {
+        const camGroup = objects.find((o) => o.userData?.equipmentId === 'CAM-01')
+        const camLine = camGroup?.children.find((c) => (c as THREE.Line).isLine)
+        const camNoPick = camGroup?.children.find((c) => (c as THREE.Mesh).isMesh && c.userData?.noPick)
+        const personGroup = objects.find((o) => o.userData?.personId === 'P-1001')
+        const personMesh = personGroup?.children.find((c) => (c as THREE.Mesh).isMesh && !c.userData?.noPick)
+        const hits: THREE.Intersection[] = []
+        if (camLine) hits.push({ distance: 2, point: new THREE.Vector3(), object: camLine })
+        if (camNoPick) hits.push({ distance: 3, point: new THREE.Vector3(), object: camNoPick })
+        if (personMesh) hits.push({ distance: 6, point: new THREE.Vector3(), object: personMesh })
+        return hits
+      }
+      return []
+    })
+    await clickCanvas()
+    expect(wrapper.emitted('selectPerson')?.[1]?.[0]).toMatchObject({ id: 'P-1001', name: '张明远' })
+
+    // 3. 未命中动态实体时回退拾取电子围栏 -> 触发 selectFence
+    intersectSpy.mockImplementation((objects, recursive) => {
+      if (recursive) return []
+      const fenceMesh = objects.find((o) => o.userData?.fenceId === 'FENCE-TIP-02')
+      return fenceMesh ? [{ distance: 12, point: new THREE.Vector3(), object: fenceMesh }] : []
+    })
+    await clickCanvas()
+    expect(wrapper.emitted('selectFence')?.[0]?.[0]).toMatchObject({ id: 'FENCE-TIP-02' })
+
+    // 4. 空白地面单击 -> 触发 clearSelection
+    intersectSpy.mockReturnValue([])
+    await clickCanvas()
+    expect(wrapper.emitted('clearSelection')).toHaveLength(1)
+
+    wrapper.unmount()
+  })
+
+  it('ignores camera fovSector, crane ground spot, Contact AO, and Line hits via real THREE.Raycaster so people and fences behind them remain pickable (P2-01)', async () => {
+    const coverFence: FenceRecord = {
+      id: 'FENCE-COVER-FOV',
+      name: '摄像头视场下覆盖围栏',
+      kind: '危险区域',
+      tone: 'danger',
+      dynamicActive: false,
+      area: '装卸区',
+      version: 'v1',
+      status: '已生效',
+      effectiveAt: '',
+      expiresAt: '',
+      teams: '',
+      approver: '',
+      edgeSynced: 4,
+      edgeTotal: 4,
+      polygon: [{ x: 38, y: 50 }, { x: 52, y: 50 }, { x: 52, y: 66 }, { x: 38, y: 66 }],
+      nodes: [],
+    }
+    const camEq: EquipmentPoint = { id: 'CAM-FOV', name: '视场摄像头', type: 'camera', state: 'normal', x: 42.0, y: 56.0 }
+    const craneEq: EquipmentPoint = { id: 'CRANE-SPOT', name: '光斑门吊', type: 'crane', state: 'normal', x: 48.0, y: 58.0, hookHeight: 11.5 }
+    const personInFov: PersonnelPoint = {
+      id: 'P-FOV', name: '视场内人员', team: '巡检班', status: '在线', battery: 88, area: '装卸区', risk: '正常', state: 'normal',
+      // 站在 CAM-FOV 的扇形视场内部（camera 向 +X/+Z 展开 2.15 世界单位）
+      x: 43.3, y: 56.6,
+    }
+
+    const wrapper = mount(SafetyMap3DLayer, {
+      props: {
+        people: [personInFov],
+        equipment: [camEq, craneEq],
+        collisionPairs: [],
+        fences: [coverFence],
+        track: [],
+        trackIndex: 0,
+      },
+      global: { stubs: { ElIcon: true } },
+    })
+
+    await flushRaf()
+    const [realScene, realCamera] = renderSpy.mock.calls.at(-1) as [THREE.Scene, THREE.PerspectiveCamera]
+    realScene.updateMatrixWorld(true)
+    realCamera.updateMatrixWorld(true)
+
+    const canvas = wrapper.get('.map3d-canvas')
+    vi.spyOn(canvas.element, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 960, height: 540, right: 960, bottom: 540, x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect)
+
+    const clickWorldPoint = async (worldPos: THREE.Vector3) => {
+      const projected = worldPos.clone().project(realCamera)
+      const clientX = (projected.x * 0.5 + 0.5) * 960
+      const clientY = (-projected.y * 0.5 + 0.5) * 540
+      await canvas.trigger('pointerdown', { clientX, clientY, button: 0 })
+      await canvas.trigger('pointerup', { clientX, clientY, button: 0 })
+    }
+
+    // 1. 点击站在摄像头 fovSector 内的 3D 安全员躯干 -> 真实 Raycaster 跳过 fovSector，准确命中人员
+    const personGroup = realScene.getObjectByName('person-3d-P-FOV')!
+    const personWorld = new THREE.Vector3()
+    personGroup.getWorldPosition(personWorld)
+    await clickWorldPoint(new THREE.Vector3(personWorld.x, 0.36, personWorld.z))
+    expect(wrapper.emitted('selectPerson')?.[0]?.[0]).toMatchObject({ id: 'P-FOV' })
+    expect(wrapper.emitted('selectEquipment')).toBeUndefined()
+
+    // 2. 点击摄像头 fovSector 扇区远端空地（其下为电子围栏）-> 真实 Raycaster 忽略 fovSector 与视野线，准确回落拾取围栏
+    const camGroup = realScene.getObjectByName('camera-3d-CAM-FOV')!
+    const camWorld = new THREE.Vector3()
+    camGroup.getWorldPosition(camWorld)
+    // fovSector 中心位于 headX=+0.43，沿 yaw=+0.35 展开半径 2.15；取半径 1.85 处远离立杆与人员
+    const fovSample = new THREE.Vector3(
+      camWorld.x + 0.43 + Math.cos(0.35) * 1.85,
+      0.072,
+      camWorld.z + Math.sin(0.35) * 1.85,
+    )
+    await clickWorldPoint(fovSample)
+    expect(wrapper.emitted('selectFence')?.[0]?.[0]).toMatchObject({ id: 'FENCE-COVER-FOV' })
+    expect(wrapper.emitted('selectEquipment')).toBeUndefined()
+
+    // 3. 点击龙门吊地面光斑 spotGeom（其下为围栏，吊具在高空）-> 真实 Raycaster 忽略光斑与垂准虚线，准确拾取围栏
+    const craneGroup = realScene.getObjectByName('crane-3d-CRANE-SPOT')!
+    const spotMesh = craneGroup.children.find((c) => (c as THREE.Mesh).isMesh && c.userData?.noPick)!
+    const spotWorld = new THREE.Vector3()
+    spotMesh.getWorldPosition(spotWorld)
+    await clickWorldPoint(new THREE.Vector3(spotWorld.x + 0.42, 0.088, spotWorld.z))
+    expect(wrapper.emitted('selectFence')).toHaveLength(2)
+    expect(wrapper.emitted('selectEquipment')).toBeUndefined()
 
     wrapper.unmount()
   })

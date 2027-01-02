@@ -21,13 +21,20 @@ describe('overview adapter', () => {
     const map = mapOverviewMap({
       baseDemo: true, liveOverlay: true,
       people: [{ id: 'P-ZHAO', name: '赵磊', team: '装卸一班', status: '在线', battery: 78, area: '装卸区 A', risk: '高风险', state: 'danger', x: 57, y: 26, liveOverlay: true }],
-      equipment: [{ id: 'E-CRANE', name: '1#龙门吊', type: 'crane', state: 'normal', x: 60, y: 22 }],
+      equipment: [
+        { id: 'E-CRANE', name: '1#龙门吊', type: 'crane', state: 'normal', x: 60, y: 22, hookHeight: 9.4 },
+        { id: 'E-CAM', name: '监控相机', type: 'camera', state: 'normal', x: 45, y: 84 },
+        { id: 'E-DEV', name: '联锁控制柜', type: 'device', state: 'warning', x: 46, y: 86 },
+      ],
       fences: [{ id: 'F-1', name: '龙门吊动态禁区', tone: 'danger', area: '龙门吊作业区',
         kind: '危险区域', status: '已生效', polygon: [{ x: 38, y: 5 }, { x: 42, y: 5 }, { x: 38, y: 9 }] }],
     })
     expect(map.people[0]!.liveOverlay).toBe(true)
     expect(map.people[0]!.state).toBe('danger')
     expect(map.equipment[0]!.type).toBe('crane')
+    expect(map.equipment[0]!.hookHeight).toBe(9.4)
+    expect(map.equipment[1]!.type).toBe('camera')
+    expect(map.equipment[2]!.type).toBe('device')
     expect(map.collisionPairs).toEqual([])
     const withPairs = mapOverviewMap({
       collisionPairs: [

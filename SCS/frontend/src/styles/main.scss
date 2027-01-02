@@ -76,19 +76,19 @@
 .sidebar-nav::-webkit-scrollbar-track { background: transparent; }
 .sidebar-nav::-webkit-scrollbar-thumb { border-radius: 999px; background: rgb(255 255 255 / 18%); }
 .sidebar-nav::-webkit-scrollbar-thumb:hover { background: rgb(255 255 255 / 32%); }
-.nav-group { margin-bottom: 14px; }
-.nav-group p { margin: 0 12px 6px; color: var(--app-nav-text-secondary); font-size: 11.5px; font-weight: 600; letter-spacing: .08em; opacity: .76; }
+.nav-group { margin-bottom: 10px; }
+.nav-group p { margin: 0 12px 4px; color: var(--app-nav-text-secondary); font-size: 11px; font-weight: 600; letter-spacing: .08em; opacity: .76; }
 .nav-link {
-  height: 41px;
+  height: 36px;
   display: flex;
   align-items: center;
-  gap: 11px;
-  margin: 2px 0;
-  padding: 0 12px;
+  gap: 10px;
+  margin: 1px 0;
+  padding: 0 11px;
   position: relative;
   border-radius: 8px;
   color: var(--app-nav-text);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 550;
   cursor: pointer;
   transition: color var(--app-transition), background-color var(--app-transition);
@@ -168,6 +168,28 @@
 .connection-chip[data-state="offline"] i { background: var(--app-color-danger); box-shadow: 0 0 0 4px rgb(245 108 108 / 12%); }
 .connection-chip[data-state="autonomy"] i { animation: chip-blink 1.2s infinite; }
 @keyframes chip-blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+
+.header-guide-button {
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--app-border-color);
+  border-radius: 8px;
+  color: var(--app-text-regular);
+  background: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--app-transition), color var(--app-transition), background-color var(--app-transition);
+}
+.header-guide-button .el-icon { color: var(--app-color-primary); font-size: 15px; }
+.header-guide-button:hover { border-color: var(--app-clickable-hover-border); color: var(--app-color-primary); background: var(--app-color-primary-light); }
+.header-guide-button:active { transform: scale(.98); }
+.header-guide-button:focus-visible { outline: 2px solid var(--app-color-primary); outline-offset: 2px; }
+.quick-guide-drawer .el-drawer__body { padding: 0; overflow: hidden; }
 
 .header-user { height: 42px; display: flex; align-items: center; gap: 9px; padding: 3px 7px 3px 5px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
 .header-user:hover { background: var(--app-hover-bg); }
@@ -335,8 +357,8 @@
   :root { --header-height: 78px; }
   .app-header { gap: 10px; padding: 12px 14px; }
   .header-heading h1 { font-size: 18px; }
-  .header-heading p, .connection-chip span, .header-user__copy, .header-user > .el-icon { display: none; }
-  .connection-chip { width: 38px; height: 38px; justify-content: center; padding: 0; }
+  .header-heading p, .connection-chip span, .header-guide-button span, .header-user__copy, .header-user > .el-icon { display: none; }
+  .connection-chip, .header-guide-button { width: 38px; height: 38px; justify-content: center; padding: 0; }
   .header-user { height: 38px; padding: 0; }
   .header-avatar { width: 38px; height: 38px; }
   .page-content { padding: 16px 12px 24px; }

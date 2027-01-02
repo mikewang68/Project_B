@@ -13,14 +13,18 @@ import { buildSitePlan3DGroup, disposeObject3D } from './sitePlan3dGeometry'
 import {
   buildDynamicEntities3DGroup,
   buildFences3DGroup,
+  classifyVehicleSubtype,
   clampCraneHookWorldY,
   CRANE_TROLLEY_TOP_Y,
+  disposeSharedDynamicResources,
   MAX_CRANE_HOOK_WORLD_Y,
   resolveEquipmentElevationMaps,
+  resolveVehicleDimensions,
+  resolveVehicleHeadingRad,
   TRACK_CURSOR_NAME,
   updateTrackCursor3D,
 } from './fence3dBuilder'
-import { disposeSharedDynamicTextures } from './textures3d'
+import { pctToWorld } from './sitePlan3dGeometry'
 
 function boxesOverlap(
   a: { x: number; y: number; halfW: number; halfH: number; offsetY?: number },
@@ -333,10 +337,10 @@ describe('2.5D Three.js models, elevation gauge, and resource disposal', () => {
       disposeObject3D(fencesGroup)
       expect(sharedDispose).not.toHaveBeenCalled()
       sharedTex.dispose()
-      disposeSharedDynamicTextures()
+      disposeSharedDynamicResources()
       for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(1)
     } finally {
-      disposeSharedDynamicTextures()
+      disposeSharedDynamicResources()
       ctxSpy.mockRestore()
     }
   })
@@ -413,21 +417,226 @@ describe('2.5D Three.js models, elevation gauge, and resource disposal', () => {
         theme: 'dark',
       })
 
-      // 校验四根钢丝绳起点 Y > 终点 Y（始终向下垂降，零倒挂）
-      let ropeLinesChecked = 0
+      // 校验四根立体圆柱钢缆起点 Y > 终点 Y（始终向下垂降，零倒挂）
+      let ropeMeshesChecked = 0
       extremeGroup.traverse((obj) => {
-        const line = obj as THREE.Line
-        if (line.isLine && !(line.material as THREE.LineDashedMaterial).isLineDashedMaterial) {
-          const pos = line.geometry.getAttribute('position')
-          if (pos && pos.count === 2) {
-            expect(pos.getY(0)).toBeGreaterThan(pos.getY(1))
-            ropeLinesChecked++
+        const mesh = obj as THREE.Mesh
+        if (mesh.isMesh && mesh.userData?.isCraneRope) {
+          expect(Number(mesh.userData.ropeTopY)).toBeGreaterThan(Number(mesh.userData.ropeBottomY))
+          expect(Number(mesh.userData.ropeTopY)).toBeLessThanOrEqual(CRANE_TROLLEY_TOP_Y)
+          ropeMeshesChecked++
+        }
+      })
+      expect(ropeMeshesChecked).toBe(4)
+      disposeObject3D(extremeGroup)
+    } finally {
+      disposeSharedDynamicResources()
+      ctxSpy.mockRestore()
+    }
+  })
+
+  it('builds 3D safety workers, 3 classified vehicle subtypes with road-aligned headings, and 4 distinct equipment branches (crane/tipper/camera/device)', () => {
+    const ctxSpy = mockCanvas2D()
+    try {
+      // 1. 车型自动分类与安全尺寸上下界校验
+      expect(classifyVehicleSubtype({ id: 'VEH-01', name: '厢式转运货车 01' })).toBe('box')
+      expect(classifyVehicleSubtype({ id: 'VEH-02', name: '钢筋平板半挂车 02' })).toBe('flatbed')
+      expect(classifyVehicleSubtype({ id: 'VEH-03', name: '粉煤灰散装罐车 03' })).toBe('tanker')
+
+      const clampedHuge = resolveVehicleDimensions({ id: 'V-X', name: '超长平板半挂', lengthM: 60, widthM: 12 }, 20)
+      expect(clampedHuge.length).toBeLessThanOrEqual(2.12)
+      expect(clampedHuge.width).toBeLessThanOrEqual(0.62)
+      expect(clampedHuge.height).toBeLessThanOrEqual(0.94)
+
+      const clampedTiny = resolveVehicleDimensions({ id: 'V-S', name: '微型货车', lengthM: 1, widthM: 0.5 }, 0.5)
+      expect(clampedTiny.length).toBeGreaterThanOrEqual(1.38)
+      expect(clampedTiny.width).toBeGreaterThanOrEqual(0.50)
+      expect(clampedTiny.height).toBeGreaterThanOrEqual(0.68)
+
+      // 2. 道路走向自动对齐校验（东西干道 ~0，南北筒仓通道 ~ -PI/2，斜向连接道非零倾角）
+      const [ewX, ewZ] = pctToWorld(26.8, 65.11)
+      expect(Math.abs(resolveVehicleHeadingRad(ewX, ewZ))).toBeLessThan(0.08)
+
+      const [nsX, nsZ] = pctToWorld(32.78, 74.2)
+      expect(Math.abs(Math.abs(resolveVehicleHeadingRad(nsX, nsZ)) - Math.PI / 2)).toBeLessThan(0.08)
+
+      const [diagX, diagZ] = pctToWorld(54.5, 42.9)
+      const diagAngle = resolveVehicleHeadingRad(diagX, diagZ)
+      expect(Math.abs(diagAngle)).toBeGreaterThan(0.25)
+      expect(Math.abs(diagAngle)).toBeLessThan(1.25)
+
+      // 3. 完整动态场景：4 状态安全员小人 + 3 类分型货车 + 4 类独立设备分支
+      const people: PersonnelPoint[] = [
+        { id: 'P-N', name: '正常员', team: '一班', status: '在线', battery: 95, area: 'A', risk: '正常', state: 'normal', x: 28, y: 68 },
+        { id: 'P-W', name: '关注员', team: '一班', status: '在线', battery: 75, area: 'A', risk: '关注', state: 'warning', x: 29, y: 68 },
+        { id: 'P-D', name: '危险员', team: '一班', status: '在线', battery: 65, area: 'A', risk: '高风险', state: 'danger', x: 30, y: 68 },
+        { id: 'P-O', name: '离线员', team: '一班', status: '离线', battery: 12, area: 'A', risk: '正常', state: 'offline', x: 31, y: 68 },
+      ]
+      const equipment: EquipmentPoint[] = [
+        { id: 'VEH-BOX', name: '厢式货车 01', type: 'vehicle', state: 'normal', x: 26.8, y: 65.11, lengthM: 9.6, widthM: 2.5 },
+        { id: 'VEH-FLAT', name: '钢筋平板半挂车 02', type: 'vehicle', state: 'warning', x: 32.4, y: 65.11, lengthM: 13.5, widthM: 2.55 },
+        { id: 'VEH-TANK', name: '粉煤灰散装罐车 03', type: 'vehicle', state: 'danger', x: 32.78, y: 74.2, lengthM: 11.2, widthM: 2.55 },
+        { id: 'CRANE-02', name: '散料门吊', type: 'crane', state: 'warning', x: 39.06, y: 87.8, hookHeight: 7.4 },
+        { id: 'TIP-02', name: '2# 翻箱机', type: 'tipper', state: 'normal', x: 42.8, y: 86.5 },
+        { id: 'CAM-01', name: '高清云台相机', type: 'camera', state: 'normal', x: 45.1, y: 84.6 },
+        { id: 'DEV-01', name: '联锁控制柜', type: 'device', state: 'warning', x: 46.4, y: 86.8 },
+      ]
+
+      const dynamicGroup = buildDynamicEntities3DGroup({
+        people,
+        showPeople: true,
+        equipment,
+        showEquipment: true,
+        collisionPairs: [],
+        showCollision: false,
+        track: [],
+        trackIndex: 0,
+        showTrack: false,
+        theme: 'dark',
+      })
+
+      // 校验每个实体都挂载正确的 personId / equipmentId 及专属 modelKind/vehicleSubtype
+      for (const p of people) {
+        const node = dynamicGroup.getObjectByName(`person-3d-${p.id}`)
+        expect(node).toBeTruthy()
+        expect(node!.userData.personId).toBe(p.id)
+        expect(node!.userData.modelKind).toBe('person')
+        let meshes = 0
+        node!.traverse((c) => { if ((c as THREE.Mesh).isMesh) meshes++ })
+        expect(meshes).toBeGreaterThanOrEqual(14)
+      }
+
+      const boxNode = dynamicGroup.getObjectByName('vehicle-3d-VEH-BOX')!
+      const flatNode = dynamicGroup.getObjectByName('vehicle-3d-VEH-FLAT')!
+      const tankNode = dynamicGroup.getObjectByName('vehicle-3d-VEH-TANK')!
+      expect(boxNode.userData).toMatchObject({ equipmentId: 'VEH-BOX', modelKind: 'vehicle', vehicleSubtype: 'box' })
+      expect(flatNode.userData).toMatchObject({ equipmentId: 'VEH-FLAT', modelKind: 'vehicle', vehicleSubtype: 'flatbed' })
+      expect(tankNode.userData).toMatchObject({ equipmentId: 'VEH-TANK', modelKind: 'vehicle', vehicleSubtype: 'tanker' })
+      // 罐车位于南北道路，旋转角明显区别于东西向主干道货车
+      expect(Math.abs(tankNode.rotation.y - boxNode.rotation.y)).toBeGreaterThan(1.0)
+
+      const craneNode = dynamicGroup.getObjectByName('crane-3d-CRANE-02')!
+      const tipperNode = dynamicGroup.getObjectByName('tipper-3d-TIP-02')!
+      const cameraNode = dynamicGroup.getObjectByName('camera-3d-CAM-01')!
+      const deviceNode = dynamicGroup.getObjectByName('device-3d-DEV-01')!
+      expect(craneNode.userData).toMatchObject({ equipmentId: 'CRANE-02', modelKind: 'crane' })
+      expect(tipperNode.userData).toMatchObject({ equipmentId: 'TIP-02', modelKind: 'tipper' })
+      expect(cameraNode.userData).toMatchObject({ equipmentId: 'CAM-01', modelKind: 'camera' })
+      expect(deviceNode.userData).toMatchObject({ equipmentId: 'DEV-01', modelKind: 'device' })
+
+      // 4. 共享 Geometry / Material / Texture 在 disposeObject3D 中零误删，并在 disposeSharedDynamicResources 中集中释放
+      const sharedGeomSpies: Array<ReturnType<typeof vi.spyOn>> = []
+      const sharedMatSpies: Array<ReturnType<typeof vi.spyOn>> = []
+      const sharedTexSpies: Array<ReturnType<typeof vi.spyOn>> = []
+      const seenG = new Set<THREE.BufferGeometry>()
+      const seenM = new Set<THREE.Material>()
+      const seenT = new Set<THREE.Texture>()
+
+      dynamicGroup.traverse((child) => {
+        const mesh = child as THREE.Mesh
+        if (mesh.geometry?.userData?.shared && !seenG.has(mesh.geometry)) {
+          seenG.add(mesh.geometry)
+          sharedGeomSpies.push(vi.spyOn(mesh.geometry, 'dispose'))
+        }
+        const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+        for (const m of mats) {
+          if (m.userData?.shared && !seenM.has(m)) {
+            seenM.add(m)
+            sharedMatSpies.push(vi.spyOn(m, 'dispose'))
+          }
+          const map = (m as THREE.MeshStandardMaterial).map
+          if (map?.userData?.shared && !seenT.has(map)) {
+            seenT.add(map)
+            sharedTexSpies.push(vi.spyOn(map, 'dispose'))
           }
         }
       })
-      expect(ropeLinesChecked).toBe(4)
-      disposeObject3D(extremeGroup)
+
+      expect(seenG.size).toBeGreaterThanOrEqual(8)
+      expect(seenM.size).toBeGreaterThanOrEqual(15)
+      expect(seenT.size).toBeGreaterThanOrEqual(4)
+
+      disposeObject3D(dynamicGroup)
+      for (const spy of sharedGeomSpies) expect(spy).not.toHaveBeenCalled()
+      for (const spy of sharedMatSpies) expect(spy).not.toHaveBeenCalled()
+      for (const spy of sharedTexSpies) expect(spy).not.toHaveBeenCalled()
+
+      disposeSharedDynamicResources()
+      for (const spy of sharedGeomSpies) expect(spy).toHaveBeenCalledTimes(1)
+      for (const spy of sharedMatSpies) expect(spy).toHaveBeenCalledTimes(1)
+      for (const spy of sharedTexSpies) expect(spy).toHaveBeenCalledTimes(1)
     } finally {
+      disposeSharedDynamicResources()
+      ctxSpy.mockRestore()
+    }
+  })
+
+  it('marks decorative meshes (Contact AO, fovSector, crane spot, rings) and lines as noPick while keeping 3D entities and person-hit-vol pickable (P2-01)', () => {
+    const ctxSpy = mockCanvas2D()
+    try {
+      const dynamicGroup = buildDynamicEntities3DGroup({
+        people: [
+          { id: 'P-1', name: '安全员', team: '一班', status: '在线', battery: 90, area: 'A', risk: '正常', state: 'normal', x: 30, y: 60 },
+        ],
+        showPeople: true,
+        equipment: [
+          { id: 'CAM-1', name: '摄像头', type: 'camera', state: 'normal', x: 40, y: 60 },
+          { id: 'CRANE-1', name: '门吊', type: 'crane', state: 'normal', x: 50, y: 60, hookHeight: 11.0 },
+          { id: 'VEH-1', name: '厢式货车', type: 'vehicle', state: 'danger', x: 60, y: 60 },
+        ],
+        showEquipment: true,
+        collisionPairs: [],
+        showCollision: false,
+        track: [],
+        trackIndex: 0,
+        showTrack: false,
+        theme: 'light',
+      })
+      dynamicGroup.updateMatrixWorld(true)
+
+      const raycaster = new THREE.Raycaster()
+      const down = new THREE.Vector3(0, -1, 0)
+
+      // 1. Camera fovSector and lines must be marked noPick and return 0 raycaster hits
+      const cam = dynamicGroup.getObjectByName('camera-3d-CAM-1')!
+      let camNoPickCount = 0
+      cam.traverse((obj) => {
+        if ((obj as THREE.Line).isLine) expect(obj.userData?.noPick).toBe(true)
+        if ((obj as THREE.Mesh).isMesh && obj.userData?.noPick) camNoPickCount++
+      })
+      expect(camNoPickCount).toBeGreaterThanOrEqual(2) // Contact AO + fovSector
+      const camPos = new THREE.Vector3()
+      cam.getWorldPosition(camPos)
+      raycaster.set(new THREE.Vector3(camPos.x + 0.43 + 1.5, 5, camPos.z + 0.5), down)
+      expect(raycaster.intersectObject(cam, true)).toHaveLength(0)
+
+      // 2. Crane ground spot ring and plumb line must be marked noPick and return 0 raycaster hits when aiming at ring edge
+      const crane = dynamicGroup.getObjectByName('crane-3d-CRANE-1')!
+      const spotMesh = crane.children.find((c) => (c as THREE.Mesh).isMesh && c.userData?.noPick)!
+      expect(spotMesh).toBeTruthy()
+      const spotPos = new THREE.Vector3()
+      spotMesh.getWorldPosition(spotPos)
+      raycaster.set(new THREE.Vector3(spotPos.x + 0.43, 0.5, spotPos.z), down)
+      expect(raycaster.intersectObject(crane, true)).toHaveLength(0)
+
+      // 3. Person Contact AO + rings are noPick, while person-hit-vol and body meshes remain pickable
+      const person = dynamicGroup.getObjectByName('person-3d-P-1')!
+      const personPos = new THREE.Vector3()
+      person.getWorldPosition(personPos)
+      raycaster.set(new THREE.Vector3(personPos.x, 2, personPos.z), down)
+      const personHits = raycaster.intersectObject(person, true)
+      expect(personHits.length).toBeGreaterThan(0)
+      expect(personHits.every((h) => !h.object.userData?.noPick)).toBe(true)
+
+      // 4. Vehicle halo line and Contact AO are noPick
+      const veh = dynamicGroup.getObjectByName('vehicle-3d-VEH-1')!
+      veh.traverse((obj) => {
+        if ((obj as THREE.Line).isLine) expect(obj.userData?.noPick).toBe(true)
+      })
+
+      disposeObject3D(dynamicGroup)
+    } finally {
+      disposeSharedDynamicResources()
       ctxSpy.mockRestore()
     }
   })

@@ -44,7 +44,7 @@ onMounted(async () => {
     else if (lines.value[0]?.recordedTaskId) selectLine(lines.value[0])
   } catch (cause) {
     error.value = cause instanceof ApiError && cause.status === 404
-      ? '当前后端未启用工单联锁工作台（需使用 psms-simulation 仿真配置启动后端）；其余 SCS 模块不受影响。'
+      ? '当前环境未开启工单联锁仿真工作台（正常生产态默认关闭，不影响其余安全监控功能）。'
       : cause instanceof Error ? cause.message : '本机联锁工作台不可用'
   }
 })

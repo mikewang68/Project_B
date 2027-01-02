@@ -8,6 +8,7 @@ import { sharedLiveSocket } from '@/api/live'
 import { sitePlan } from '@/generated/sitePlan'
 import type { CadRisk } from '@/types/sitePlan'
 import FenceDetailPanel from '@/components/fence/FenceDetailPanel.vue'
+import FenceEditStepper from '@/components/fence/FenceEditStepper.vue'
 import FenceList from '@/components/fence/FenceList.vue'
 import SafetyMapCanvas from '@/components/shared/SafetyMapCanvas.vue'
 import FenceManagementView from './FenceManagementView.vue'
@@ -150,6 +151,162 @@ describe('FenceManagementView draft', () => {
       panel.vm.$emit('save')
       await flushPromises()
       expect(create).not.toHaveBeenCalled()
+      wrapper.unmount()
+    } finally {
+      generated.risks = previous
+    }
+  })
+
+  it('shows dynamic 3-step edit wizard while creating a fence and advances steps as boundary and fields complete', async () => {
+    const { wrapper, map, panel, menu } = await render()
+    expect(wrapper.findComponent(FenceEditStepper).exists()).toBe(false)
+
+    menu.vm.$emit('create')
+    await nextTick()
+    const stepper = wrapper.findComponent(FenceEditStepper)
+    expect(stepper.exists()).toBe(true)
+    expect(stepper.props('pointCount')).toBe(0)
+    expect(stepper.props('boundaryValid')).toBe(false)
+
+    // 验证向导组件本身的 3 步状态联动（① 选点闭合 → ② 填写参数 → ③ 校验发布）
+    const wizard = shallowMount(FenceEditStepper, {
+      props: {
+        pointCount: 0,
+        boundaryValid: false,
+        areaText: '待闭合',
+        draft: { name: '', kind: '临时围栏', riskLevel: '一般', teams: '装卸一班', startsAt: '', endsAt: '', bufferDistance: 5 },
+      },
+      global: { stubs: { ElIcon: true } },
+    })
+    expect(wizard.get('[data-step="1"]').attributes('data-state')).toBe('active')
+    expect(wizard.get('[data-step="2"]').attributes('data-state')).toBe('pending')
+    expect(wizard.get('[data-step="3"]').attributes('data-state')).toBe('pending')
+
+    await wizard.setProps({ pointCount: 4, boundaryValid: true, areaText: '225.0 ㎡' })
+    expect(wizard.get('[data-step="1"]').attributes('data-state')).toBe('done')
+    expect(wizard.get('[data-step="2"]').attributes('data-state')).toBe('active')
+
+    await wizard.setProps({
+      draft: { name: '东侧吊装红线', kind: '临时围栏', riskLevel: '一般', teams: '装卸一班', startsAt: '', endsAt: '', bufferDistance: 5 },
+    })
+    expect(wizard.get('[data-step="1"]').attributes('data-state')).toBe('done')
+    expect(wizard.get('[data-step="2"]').attributes('data-state')).toBe('done')
+    expect(wizard.get('[data-step="3"]').attributes('data-state')).toBe('active')
+
+    map.vm.$emit('movePoint', square)
+    panel.vm.$emit('cancel')
+    await nextTick()
+    expect(wrapper.findComponent(FenceEditStepper).exists()).toBe(false)
+    wizard.unmount()
+    wrapper.unmount()
+  })
+
+  it('aligns FenceEditStepper step 2 with cadRiskSelected required fields and keeps preview pointCount in sync with metrics (P2-03)', async () => {
+    const generated = sitePlan as SitePlanRisks
+    const previous = generated.risks
+    generated.risks = [
+      { id: 'CAD-STEP', name: 'CAD 吊装红线', category: '吊装', note: '核定后使用', aliases: [], partsPct: [[[10, 10], [20, 10], [20, 20], [10, 20]]], holesPct: [] },
+    ]
+    try {
+      const { wrapper, map, panel, menu } = await render()
+      menu.vm.$emit('create')
+      await nextTick()
+      panel.vm.$emit('use-cad-risk', 'CAD-STEP')
+      await nextTick()
+
+      const stepper = wrapper.getComponent(FenceEditStepper)
+      expect(stepper.props('cadRiskSelected')).toBe(true)
+      expect(stepper.props('pointCount')).toBe(4)
+      expect(stepper.props('boundaryValid')).toBe(true)
+
+      // 拖动预览变化时，pointCount 与 boundaryValid（metrics）保持同源
+      map.vm.$emit('previewPoints', [{ x: 10, y: 10 }, { x: 20, y: 10 }])
+      await nextTick()
+      expect(stepper.props('pointCount')).toBe(2)
+      expect(stepper.props('boundaryValid')).toBe(false)
+      map.vm.$emit('previewPoints', null)
+      await nextTick()
+      expect(stepper.props('pointCount')).toBe(4)
+      expect(stepper.props('boundaryValid')).toBe(true)
+
+      // 验证向导组件在 cadRiskSelected=true 时对齐 ensureDraft() 全部必填校验
+      const wizard = shallowMount(FenceEditStepper, {
+        props: {
+          cadRiskSelected: true,
+          pointCount: 4,
+          boundaryValid: true,
+          areaText: '180.0 ㎡',
+          draft: {
+            name: 'CAD 吊装红线',
+            kind: '设备区域',
+            riskLevel: '严重',
+            teams: '',
+            startsAt: '',
+            endsAt: '',
+            bufferDistance: undefined,
+            linkedDeviceIds: ['CRANE-01'],
+          },
+        },
+        global: { stubs: { ElIcon: true } },
+      })
+
+      // 即使关联了设备，缺少班组/生效失效时间/缓冲距离时第 2 步不得亮绿
+      expect(wizard.get('[data-step="1"]').attributes('data-state')).toBe('done')
+      expect(wizard.get('[data-step="2"]').attributes('data-state')).toBe('active')
+      expect(wizard.get('[data-step="3"]').attributes('data-state')).toBe('pending')
+      expect(wizard.get('[data-step="2"]').text()).toContain('适用班组')
+      expect(wizard.get('[data-step="2"]').text()).toContain('生效/失效时间')
+      expect(wizard.get('[data-step="2"]').text()).toContain('缓冲距离')
+
+      // 补齐班组和缓冲距离但仍缺时间 -> 仍保持 active 且明确提示时间
+      await wizard.setProps({
+        draft: {
+          name: 'CAD 吊装红线',
+          kind: '设备区域',
+          riskLevel: '严重',
+          teams: '装卸一班',
+          startsAt: '2027-01-02 08:00',
+          endsAt: '',
+          bufferDistance: 5,
+          linkedDeviceIds: ['CRANE-01'],
+        },
+      })
+      expect(wizard.get('[data-step="2"]').attributes('data-state')).toBe('active')
+      expect(wizard.get('[data-step="2"]').text()).toContain('生效/失效时间')
+
+      // 缓冲距离超出 1~30 区间 -> 仍拦截
+      await wizard.setProps({
+        draft: {
+          name: 'CAD 吊装红线',
+          kind: '设备区域',
+          riskLevel: '严重',
+          teams: '装卸一班',
+          startsAt: '2027-01-02 08:00',
+          endsAt: '2027-01-02 18:00',
+          bufferDistance: 35,
+          linkedDeviceIds: ['CRANE-01'],
+        },
+      })
+      expect(wizard.get('[data-step="2"]').attributes('data-state')).toBe('active')
+      expect(wizard.get('[data-step="2"]').text()).toContain('缓冲距离')
+
+      // 全部 5 项人工核定字段补齐后 -> 第 2 步亮绿并推进至第 3 步
+      await wizard.setProps({
+        draft: {
+          name: 'CAD 吊装红线',
+          kind: '设备区域',
+          riskLevel: '严重',
+          teams: '装卸一班',
+          startsAt: '2027-01-02 08:00',
+          endsAt: '2027-01-02 18:00',
+          bufferDistance: 5,
+          linkedDeviceIds: ['CRANE-01'],
+        },
+      })
+      expect(wizard.get('[data-step="2"]').attributes('data-state')).toBe('done')
+      expect(wizard.get('[data-step="3"]').attributes('data-state')).toBe('active')
+
+      wizard.unmount()
       wrapper.unmount()
     } finally {
       generated.risks = previous

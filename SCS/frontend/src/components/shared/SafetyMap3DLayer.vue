@@ -316,7 +316,7 @@ function updateProjections() {
   if (props.showPeople) {
     for (const person of props.people) {
       const [wx, wz] = pctToWorld(person.x, person.y)
-      const p = projectWorld(wx, 0.72, wz)
+      const p = projectWorld(wx, 1.04, wz)
       if (!p.visible) continue
       const selected = person.id === props.selectedPersonId
       const showName = shouldShowPersonName({
@@ -351,7 +351,15 @@ function updateProjections() {
   if (props.showEquipment) {
     for (const eq of props.equipment) {
       const [wx, wz] = pctToWorld(eq.x, eq.y)
-      const elev = eq.type === 'crane' ? 15 * METRE_TO_WORLD_Y + 0.65 : 1.35
+      const elev = eq.type === 'crane'
+        ? 15 * METRE_TO_WORLD_Y + 0.72
+        : eq.type === 'camera'
+          ? 1.78
+          : eq.type === 'tipper'
+            ? 1.68
+            : eq.type === 'device'
+              ? 1.38
+              : 1.24
       const p = projectWorld(wx, elev, wz)
       if (!p.visible) continue
       const hook = eq.type === 'crane' ? hookMap.get(eq.id) : undefined
@@ -752,8 +760,25 @@ function handleCanvasPointerDown(event: PointerEvent) {
   animTarget = null
 }
 
+function resolvePickedEntity(
+  hitObject: THREE.Object3D,
+  stopAt: THREE.Object3D | null,
+): { personId?: string; equipmentId?: string } | null {
+  if ((hitObject as THREE.Line).isLine || hitObject.userData?.noPick) return null
+  let cur: THREE.Object3D | null = hitObject
+  while (cur && cur !== stopAt) {
+    if (cur.userData?.noPick) return null
+    const personId = cur.userData?.personId as string | undefined
+    if (personId) return { personId }
+    const equipmentId = cur.userData?.equipmentId as string | undefined
+    if (equipmentId) return { equipmentId }
+    cur = cur.parent
+  }
+  return null
+}
+
 function handleCanvasPointerUp(event: PointerEvent) {
-  if (!pointerDownXY || event.button !== 0 || !camera || !fencesGroup || !canvasEl.value) {
+  if (!pointerDownXY || event.button !== 0 || !camera || !canvasEl.value) {
     pointerDownXY = null
     return
   }
@@ -766,15 +791,44 @@ function handleCanvasPointerUp(event: PointerEvent) {
   ndcPointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
   ndcPointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
   raycaster.setFromCamera(ndcPointer, camera)
-  const hits = raycaster.intersectObjects(fencesGroup.children, false)
-  for (const hit of hits) {
-    const fenceId = hit.object.userData?.fenceId as string | undefined
-    if (fenceId) {
-      const fence = props.fences.find(f => f.id === fenceId)
-      if (fence) emit('selectFence', fence)
-      return
+
+  // 1. 优先射线拾取 3D 动态业务实体本体（向上递归匹配 personId / equipmentId）
+  if (dynamicGroup && dynamicGroup.children.length > 0) {
+    const dynamicHits = raycaster.intersectObjects(dynamicGroup.children, true)
+    for (const hit of dynamicHits) {
+      const picked = resolvePickedEntity(hit.object, dynamicGroup)
+      if (picked?.personId) {
+        const person = props.people.find(p => p.id === picked.personId)
+        if (person) {
+          emit('selectPerson', person)
+          return
+        }
+      }
+      if (picked?.equipmentId) {
+        const eq = props.equipment.find(e => e.id === picked.equipmentId)
+        if (eq) {
+          emit('selectEquipment', eq)
+          return
+        }
+      }
     }
   }
+
+  // 2. 未命中业务实体时回退拾取电子围栏
+  if (fencesGroup && fencesGroup.children.length > 0) {
+    const hits = raycaster.intersectObjects(fencesGroup.children, false)
+    for (const hit of hits) {
+      const fenceId = hit.object.userData?.fenceId as string | undefined
+      if (fenceId) {
+        const fence = props.fences.find(f => f.id === fenceId)
+        if (fence) {
+          emit('selectFence', fence)
+          return
+        }
+      }
+    }
+  }
+
   emit('clearSelection')
 }
 

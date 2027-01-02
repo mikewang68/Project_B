@@ -1,10 +1,22 @@
 import { mount, flushPromises } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import TaskReviewView from './TaskReviewView.vue'
+import { alertApi } from '@/api/alerts'
 import { taskReviewApi } from '@/api/taskReview'
 import { useAuthStore } from '@/stores/auth'
 import { closeBpocModal, openTaskReplay, openVideoClipByTime } from '@/utils/bpocReplayVideoSdk'
+
+const routeState = vi.hoisted(() => ({ current: null as null | { query: Record<string, string> } }))
+
+vi.mock('vue-router', () => ({
+  useRoute: () => routeState.current!,
+}))
+
+vi.mock('@/api/alerts', () => ({
+  alertApi: { getAlerts: vi.fn() },
+}))
 
 vi.mock('@/api/taskReview', () => ({
   taskReviewApi: { timeline: vi.fn(), reviewPack: vi.fn() },
@@ -46,8 +58,10 @@ function timelineFixture() {
 describe('TaskReviewView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    routeState.current = reactive({ query: {} as Record<string, string> })
     vi.useFakeTimers()
     mocked.timeline.mockResolvedValue(timelineFixture() as never)
+    vi.mocked(alertApi.getAlerts).mockResolvedValue({ list: [], total: 0, page: 1, pageSize: 20 } as never)
   })
 
   afterEach(() => {
@@ -202,5 +216,191 @@ describe('TaskReviewView', () => {
     // 卸载视图时主动清理页内模态框（防止路由切换残留 iframe）
     wrapper.unmount()
     expect(vi.mocked(closeBpocModal)).toHaveBeenCalled()
+  })
+
+  it('有 /alarms 查看权限时提取去重后的最近真实工单胶囊，点击立即查询复盘', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setCurrentUser({
+      id: 'u-alarm', name: '告警值班员', role: '安全员', team: '', shift: '', online: true,
+      permissions: ['safety:module:alert:view'], readOnly: false, csrfToken: '', authorizationVersion: '',
+      menuOperations: { 'SCS:alarms': ['VIEW'] }, centralAdminLevel: null, scopedRealtime: false,
+    })
+    vi.mocked(alertApi.getAlerts).mockResolvedValue({
+      page: 1,
+      pageSize: 20,
+      total: 4,
+      list: [
+        { id: 'ALM-1', taskId: 'TASK-SCS-JOINT-20261229A', title: '设备防碰撞', area: '钢材装卸区 A', risk: '紧急' },
+        { id: 'ALM-2', taskId: 'TASK-SCS-JOINT-20261229A', title: '重复工单应去重', area: '钢材装卸区 A', risk: '一般' },
+        { id: 'ALM-3', taskId: 'TASK-SCS-JOINT-20261229B', title: '人员越界', area: '铁路装卸线', risk: '严重' },
+        { id: 'ALM-4', taskId: '', title: '无工单号忽略', area: '翻箱区', risk: '一般' },
+      ],
+    } as never)
+
+    const wrapper = mount(TaskReviewView, {
+      global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    })
+    await flushPromises()
+
+    expect(alertApi.getAlerts).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
+    const chips = wrapper.findAll('[data-testid="recent-task-chip"]')
+    expect(chips).toHaveLength(2)
+    expect(chips[0]!.text()).toContain('TASK-SCS-JOINT-20261229A')
+    expect(chips[1]!.text()).toContain('TASK-SCS-JOINT-20261229B')
+
+    await chips[1]!.trigger('click')
+    await flushPromises()
+    expect(mocked.timeline).toHaveBeenCalledWith('TASK-SCS-JOINT-20261229B')
+  })
+
+  it('无 /alarms 权限或拉取失败时静默降级，不弹错且不伪造假工单', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setCurrentUser({
+      id: 'u-no-alarm', name: '运维只读员', role: '运维', team: '', shift: '', online: true,
+      permissions: ['safety:module:ops:view'], readOnly: true, csrfToken: '', authorizationVersion: '',
+      menuOperations: { 'SCS:operations': ['VIEW'] }, centralAdminLevel: 'L4_OPERATOR', scopedRealtime: false,
+    })
+
+    const wrapper = mount(TaskReviewView, {
+      global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    })
+    await flushPromises()
+    expect(alertApi.getAlerts).not.toHaveBeenCalled()
+    expect(wrapper.findAll('[data-testid="recent-task-chip"]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="recent-tasks-hint"]').text()).toContain('暂无可自动提取的近期关联工单')
+  })
+
+  it('支持 URL Query ?taskId=... 挂载后自动填入并触发查询', async () => {
+    routeState.current!.query = { taskId: 'TASK-SCS-JOINT-20261229A' }
+    const wrapper = mount(TaskReviewView, {
+      global: {
+        config: { globalProperties: { $router: {} } as never },
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+    expect(mocked.timeline).toHaveBeenCalledWith('TASK-SCS-JOINT-20261229A')
+    expect((wrapper.find('input[placeholder="如 TL-GY000101"]').element as HTMLInputElement).value).toBe('TASK-SCS-JOINT-20261229A')
+  })
+
+  it('防止乱序异步响应覆盖新工单，并在卸载时作废在途请求回调（P2-02）', async () => {
+    let resolveSlow!: (v: ReturnType<typeof timelineFixture>) => void
+    let resolveFast!: (v: ReturnType<typeof timelineFixture>) => void
+    const slowPromise = new Promise<ReturnType<typeof timelineFixture>>((r) => { resolveSlow = r })
+    const fastPromise = new Promise<ReturnType<typeof timelineFixture>>((r) => { resolveFast = r })
+
+    mocked.timeline.mockImplementation((id: string) => {
+      if (id === 'TL-OLD') return slowPromise as never
+      if (id === 'TL-NEW') return fastPromise as never
+      return Promise.resolve({ ...timelineFixture(), taskId: id }) as never
+    })
+
+    routeState.current!.query = { taskId: 'TL-OLD' }
+    const wrapper = mount(TaskReviewView, {
+      global: {
+        config: { globalProperties: { $router: {} } as never },
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+    expect(mocked.timeline).toHaveBeenCalledWith('TL-OLD')
+
+    // 新工单在旧工单尚未返回时发起并先返回
+    routeState.current!.query = { taskId: 'TL-NEW' }
+    await flushPromises()
+    expect(mocked.timeline).toHaveBeenCalledWith('TL-NEW')
+
+    resolveFast({
+      ...timelineFixture(),
+      taskId: 'TL-NEW',
+      alerts: [{ ...timelineFixture().alerts[0]!, alertId: 'ALM-NEW' }],
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('ALM-NEW')
+
+    // 旧工单延迟返回，不得覆盖当前 TL-NEW 结果
+    resolveSlow({
+      ...timelineFixture(),
+      taskId: 'TL-OLD',
+      alerts: [{ ...timelineFixture().alerts[0]!, alertId: 'ALM-OLD-STALE' }],
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('ALM-NEW')
+    expect(wrapper.text()).not.toContain('ALM-OLD-STALE')
+
+    // 卸载时作废仍在途的 timeline 与 recentTasks 回调
+    let resolveAfterUnmount!: (v: unknown) => void
+    let resolveRecentAfterUnmount!: (v: unknown) => void
+    mocked.timeline.mockReturnValueOnce(new Promise((r) => { resolveAfterUnmount = r }) as never)
+    vi.mocked(alertApi.getAlerts).mockReturnValueOnce(new Promise((r) => { resolveRecentAfterUnmount = r }) as never)
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setCurrentUser({
+      id: 'u-alarm', name: '告警值班员', role: '安全员', team: '', shift: '', online: true,
+      permissions: ['safety:module:alert:view'], readOnly: false, csrfToken: '', authorizationVersion: '',
+      menuOperations: { 'SCS:alarms': ['VIEW'] }, centralAdminLevel: null, scopedRealtime: false,
+    })
+    routeState.current!.query = { taskId: 'TL-PENDING' }
+    const wrapper2 = mount(TaskReviewView, {
+      global: {
+        plugins: [pinia],
+        config: { globalProperties: { $router: {} } as never },
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+    wrapper2.unmount()
+    resolveAfterUnmount(timelineFixture())
+    resolveRecentAfterUnmount({ list: [{ id: 'ALM-1', taskId: 'TL-LATE' }], total: 1, page: 1, pageSize: 20 })
+    await flushPromises()
+  })
+
+  it('校验工单号 maxlength=128 及格式正则，非法或超长输入与 URL Query 均给出友好提示且不请求后端（P2-02）', async () => {
+    const wrapper = mountView()
+    const input = wrapper.find('input[placeholder="如 TL-GY000101"]')
+    expect(input.attributes('maxlength')).toBe('128')
+
+    // 非法字符 / 非字母数字开头
+    await input.setValue('-INVALID/TASK!')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('工单号格式不正确')
+    expect(mocked.timeline).not.toHaveBeenCalled()
+
+    // 超出 128 字符
+    await input.setValue('A'.repeat(129))
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('128')
+    expect(mocked.timeline).not.toHaveBeenCalled()
+
+    // 边界 128 字符合法工单号应放行
+    const valid128 = `T${'a_.:-0'.repeat(21)}1`
+    expect(valid128.length).toBe(128)
+    await input.setValue(valid128)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocked.timeline).toHaveBeenCalledWith(valid128)
+    wrapper.unmount()
+
+    // URL Query 非法工单号亦拦截且不发起后端请求
+    mocked.timeline.mockClear()
+    routeState.current!.query = { taskId: '非法工单!@#' }
+    const wrapper2 = mount(TaskReviewView, {
+      global: {
+        config: { globalProperties: { $router: {} } as never },
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+    expect(wrapper2.text()).toContain('工单号格式不正确')
+    expect(mocked.timeline).not.toHaveBeenCalled()
+    wrapper2.unmount()
   })
 })

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, markRaw, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, getCurrentInstance, markRaw, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { alertApi } from '@/api/alerts'
 import { useAuthStore } from '@/stores/auth'
 import { missingAlertLocation, resolveAlertLocation, type AlertLocationInput } from '@/adapters/alertLocation'
 import { createLatestGuard } from '@/composables/useLatestGuard'
-import { Bell, Clock, Connection, User, WarningFilled } from '@element-plus/icons-vue'
+import { Bell, CircleCheckFilled, Clock, Connection, User, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es'
 import AlertDrawer from './AlertDrawer.vue'
 import DeviceHealth from './DeviceHealth.vue'
@@ -215,28 +215,80 @@ function showOnMap() {
   locateRequest.value++
 }
 
+const hasRouter = Boolean(getCurrentInstance()?.appContext.config.globalProperties.$router)
+const router = hasRouter ? useRouter() : null
+const dutyGuideCollapsed = shallowRef(false)
+
+const highRiskCount = computed(() => summary.value.urgentAlerts + summary.value.severeAlerts)
+const hasDutyTodos = computed(() =>
+  summary.value.activeAlerts > 0 || summary.value.pendingAi > 0 || highRiskCount.value > 0,
+)
+const canGoAlarms = computed(() => auth.canPage('/alarms'))
+const canGoAi = computed(() => auth.canPage('/ai'))
+
+const dutySummarySegments = computed(() => {
+  const s = summary.value
+  const parts: string[] = []
+  if (s.activeAlerts > 0) {
+    parts.push(
+      highRiskCount.value > 0
+        ? `活动告警 ${s.activeAlerts} 条（含高风险 ${highRiskCount.value} 起）`
+        : `活动告警 ${s.activeAlerts} 条`,
+    )
+  } else if (highRiskCount.value > 0) {
+    parts.push(`高风险事件 ${highRiskCount.value} 起`)
+  }
+  if (s.pendingAi > 0) parts.push(`AI 待复核 ${s.pendingAi} 条`)
+  return parts
+})
+
+function navigateTo(target?: RouteLocationRaw): void {
+  if (!target || !router) return
+  void router.push(target)
+}
+
 const stats = computed(() => {
   const s = summary.value
   const deviceRate = s.deviceTotal ? ((s.deviceOnline / s.deviceTotal) * 100).toFixed(1) : '0'
-  const highRiskCount = s.urgentAlerts + s.severeAlerts
+  const highRisk = highRiskCount.value
   const processingRatio = s.activeAlerts > 0 ? Math.min(100, Math.round((s.processingAlerts / s.activeAlerts) * 100)) : 16
-  const highRiskRatio = s.activeAlerts > 0 ? Math.min(100, Math.round((highRiskCount / s.activeAlerts) * 100)) : (highRiskCount > 0 ? 45 : 10)
+  const highRiskRatio = s.activeAlerts > 0 ? Math.min(100, Math.round((highRisk / s.activeAlerts) * 100)) : (highRisk > 0 ? 45 : 10)
+  const peopleTarget: RouteLocationRaw | undefined = auth.canPage('/people') ? { path: '/people' } : undefined
+  const deviceTarget: RouteLocationRaw | undefined = auth.canPage('/devices')
+    ? { path: '/devices' }
+    : auth.canPage('/operations')
+      ? { path: '/operations' }
+      : undefined
+  const activeAlarmsTarget: RouteLocationRaw | undefined = auth.canPage('/alarms')
+    ? { path: '/alarms', query: { status: '未关闭' } }
+    : undefined
+  const processingTarget: RouteLocationRaw | undefined = auth.canPage('/alarms')
+    ? { path: '/alarms', query: { status: '已确认未关闭' } }
+    : undefined
+  const highRiskTarget: RouteLocationRaw | undefined = auth.canPage('/alarms')
+    ? s.urgentAlerts > 0 && s.severeAlerts === 0
+      ? { path: '/alarms', query: { risk: '紧急', status: '未关闭' } }
+      : s.severeAlerts > 0 && s.urgentAlerts === 0
+        ? { path: '/alarms', query: { risk: '严重', status: '未关闭' } }
+        : { path: '/alarms', query: { preset: 'high-risk', status: '未关闭' } }
+    : undefined
+
   return [
-    { label: '在岗人员', value: s.onDuty, suffix: '人', note: s.onDutyDemo ? 'Demo 台账数据' : '实时在岗', icon: markRaw(User), tone: 'blue' as const, variant: 'default' as const, progress: s.onDuty > 0 ? Math.min(100, Math.max(32, s.onDuty * 12)) : 12 },
-    { label: '在线设备', value: `${s.deviceOnline} / ${s.deviceTotal}`, suffix: '台', note: `在线率 ${deviceRate}%`, icon: markRaw(Connection), tone: 'green' as const, variant: 'progress' as const, progress: Number(deviceRate) },
-    { label: '活动告警', value: s.activeAlerts, suffix: '条', note: `AI 待复核 ${s.pendingAi} 条`, icon: markRaw(Bell), tone: 'blue' as const, variant: 'signal' as const },
-    { label: '处置中', value: s.processingAlerts, suffix: '条', note: '含待复核', icon: markRaw(Clock), tone: 'amber' as const, variant: 'default' as const, progress: processingRatio },
+    { label: '在岗人员', value: s.onDuty, suffix: '人', note: s.onDutyDemo ? '演示基线数据' : '实时在岗', icon: markRaw(User), tone: 'blue' as const, variant: 'default' as const, progress: s.onDuty > 0 ? Math.min(100, Math.max(32, s.onDuty * 12)) : 12, to: peopleTarget },
+    { label: '在线设备', value: `${s.deviceOnline} / ${s.deviceTotal}`, suffix: '台', note: `在线率 ${deviceRate}%`, icon: markRaw(Connection), tone: 'green' as const, variant: 'progress' as const, progress: Number(deviceRate), to: deviceTarget },
+    { label: '活动告警', value: s.activeAlerts, suffix: '条', note: `AI 待复核 ${s.pendingAi} 条`, icon: markRaw(Bell), tone: 'blue' as const, variant: 'signal' as const, to: activeAlarmsTarget },
+    { label: '处置中', value: s.processingAlerts, suffix: '条', note: '含待复核', icon: markRaw(Clock), tone: 'amber' as const, variant: 'default' as const, progress: processingRatio, to: processingTarget },
     {
-      label: '高风险事件', value: highRiskCount, suffix: '起',
-      note: highRiskCount > 0 ? '需要立即关注' : '当前状态平稳',
-      icon: markRaw(WarningFilled), tone: 'red' as const, variant: 'risk' as const, progress: highRiskRatio,
+      label: '高风险事件', value: highRisk, suffix: '起',
+      note: highRisk > 0 ? '需要立即关注' : '当前状态平稳',
+      icon: markRaw(WarningFilled), tone: 'red' as const, variant: 'risk' as const, progress: highRiskRatio, to: highRiskTarget,
     },
   ]
 })
 
 // ---------- WebSocket：告警/AI 变化后按需刷新；重连后全量同步 ----------
 const liveStore = useLiveStore()
-const route = useRoute()
+const route = hasRouter ? useRoute() : null
 const focusEquipmentId = computed(() => typeof route?.query?.device === 'string' ? route.query.device.trim() : '')
 let disposeLive: (() => void) | undefined
 let disposeReconnect: (() => void) | undefined
@@ -281,7 +333,82 @@ onUnmounted(() => {
 <template>
   <section class="page-content safety-overview">
     <div class="safety-stat-grid">
-      <SafetyStatCard v-for="stat in stats" :key="stat.label" v-bind="stat" />
+      <SafetyStatCard
+        v-for="stat in stats"
+        :key="stat.label"
+        :label="stat.label"
+        :value="stat.value"
+        :suffix="stat.suffix"
+        :note="stat.note"
+        :icon="stat.icon"
+        :tone="stat.tone"
+        :variant="stat.variant"
+        :progress="stat.progress ?? 0"
+        :clickable="Boolean(stat.to)"
+        @select="navigateTo(stat.to)"
+      />
+    </div>
+
+    <div
+      v-if="!dutyGuideCollapsed"
+      class="duty-guide-bar"
+      :data-tone="hasDutyTodos ? (highRiskCount > 0 ? 'urgent' : 'attention') : 'calm'"
+      data-testid="duty-guide-bar"
+      role="region"
+      aria-label="值班待办引导"
+    >
+      <div class="duty-guide-bar__main">
+        <span class="duty-guide-bar__icon" aria-hidden="true">
+          <el-icon><WarningFilled v-if="hasDutyTodos" /><CircleCheckFilled v-else /></el-icon>
+        </span>
+        <div class="duty-guide-bar__copy">
+          <strong>{{ hasDutyTodos ? '值班待办提醒' : '当前现场运行平稳' }}</strong>
+          <span v-if="hasDutyTodos">
+            需优先关注：{{ dutySummarySegments.join(' · ') }}
+          </span>
+          <span v-else>当前无未关闭告警与待复核 AI 事件，请按常规巡检节奏值守。</span>
+        </div>
+      </div>
+      <div class="duty-guide-bar__actions">
+        <button
+          v-if="hasDutyTodos && canGoAlarms && (summary.activeAlerts > 0 || highRiskCount > 0)"
+          type="button"
+          class="duty-guide-btn duty-guide-btn--primary"
+          data-testid="duty-go-alarms"
+          @click="navigateTo({ path: '/alarms', query: { status: '未关闭' } })"
+        >
+          去处理告警
+        </button>
+        <button
+          v-if="hasDutyTodos && canGoAi && summary.pendingAi > 0"
+          type="button"
+          class="duty-guide-btn"
+          data-testid="duty-go-ai"
+          @click="navigateTo({ path: '/ai' })"
+        >
+          去 AI 复核
+        </button>
+        <button
+          type="button"
+          class="duty-guide-collapse"
+          data-testid="duty-guide-collapse"
+          aria-label="收起值班待办引导条"
+          @click="dutyGuideCollapsed = true"
+        >
+          收起
+        </button>
+      </div>
+    </div>
+    <div v-else class="duty-guide-collapsed" data-testid="duty-guide-collapsed">
+      <button
+        type="button"
+        class="duty-guide-expand"
+        data-testid="duty-guide-expand"
+        @click="dutyGuideCollapsed = false"
+      >
+        <i :data-tone="hasDutyTodos ? 'attention' : 'calm'"></i>
+        <span>{{ hasDutyTodos ? `展开值班待办（告警 ${summary.activeAlerts} · AI 待复核 ${summary.pendingAi}）` : '展开值班状态提示' }}</span>
+      </button>
     </div>
 
     <div class="safety-core-grid">

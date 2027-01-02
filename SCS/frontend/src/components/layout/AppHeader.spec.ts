@@ -26,6 +26,7 @@ describe('AppHeader dynamic project scope', () => {
           ElDropdown: { template: '<div><slot /><slot name="dropdown" /></div>' },
           ElDropdownMenu: { template: '<div><slot /></div>' },
           ElDropdownItem: { template: '<div><slot /></div>' },
+          QuickGuideDrawer: { props: ['modelValue'], template: '<div data-testid="guide-drawer-stub" :data-open="String(modelValue)" />' },
           'el-icon': { template: '<i><slot /></i>' },
         },
       },
@@ -102,5 +103,14 @@ describe('AppHeader dynamic project scope', () => {
   it('hides the shift chip when no shift source exists', () => {
     expect(mountHeader({ shift: '' }).find('[data-testid="shift-chip"]').exists()).toBe(false)
     expect(mountHeader({ shift: '夜班' }).find('[data-testid="shift-chip"]').text()).toContain('夜班')
+  })
+
+  it('opens the quick guide drawer when clicking 使用指引 button', async () => {
+    const wrapper = mountHeader()
+    const btn = wrapper.get('[data-testid="quick-guide-btn"]')
+    expect(btn.text()).toContain('使用指引')
+    expect(wrapper.get('[data-testid="guide-drawer-stub"]').attributes('data-open')).toBe('false')
+    await btn.trigger('click')
+    expect(wrapper.get('[data-testid="guide-drawer-stub"]').attributes('data-open')).toBe('true')
   })
 })

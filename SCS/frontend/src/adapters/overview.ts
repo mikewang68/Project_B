@@ -24,7 +24,7 @@ const MARKER_STATES = ['normal', 'warning', 'danger', 'offline'] as const
 const PAIR_STATES: readonly CollisionPairState[] = ['normal', 'warning', 'danger', 'uncertain', 'mitigated']
 const PERSON_RISKS = ['正常', '关注', '高风险'] as const
 const ZONE_STATUSES: readonly ZoneRiskStatus[] = ['NORMAL', 'IN_DANGER', 'IN_BUFFER', 'PENDING_REVIEW', 'BUFFER_RECOVERING']
-const EQUIP_TYPES = ['crane', 'tipper', 'vehicle', 'camera'] as const
+const EQUIP_TYPES = ['crane', 'tipper', 'vehicle', 'camera', 'device'] as const
 
 export function mapSummary(dto: unknown): OverviewSummaryDto {
   const d = (dto ?? {}) as Record<string, number | boolean>
@@ -116,6 +116,8 @@ export function mapEquipment(input: unknown): EquipmentPoint {
     liveOverlay: Boolean(d.liveOverlay),
     ...(typeof d.lengthM === 'number' && Number.isFinite(d.lengthM) && d.lengthM > 0 ? { lengthM: d.lengthM } : {}),
     ...(typeof d.widthM === 'number' && Number.isFinite(d.widthM) && d.widthM > 0 ? { widthM: d.widthM } : {}),
+    ...(typeof d.hookHeight === 'number' && Number.isFinite(d.hookHeight) ? { hookHeight: d.hookHeight } : {}),
+    ...(typeof d.vehicleHeight === 'number' && Number.isFinite(d.vehicleHeight) ? { vehicleHeight: d.vehicleHeight } : {}),
     ...(text(d.status) ? { status: text(d.status) } : {}),
   }
 }
