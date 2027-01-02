@@ -34,6 +34,11 @@ public class ConfigService {
     );
     /** 对所有业务子系统开放的公共参数命名空间。 */
     private static final List<String> COMMON_BUSINESS_PREFIXES = List.of("monitor.", "video.", "ai.llm.", "public.");
+    /** 仅单向向 DTS 只读数字孪生观察者开放的业务拓扑与阈值白名单前缀（WMS/SCS/PSMS/EHMS 之间继续严格互盲）。 */
+    private static final List<String> DTS_OBSERVER_PREFIXES = List.of(
+            "wms.steel.", "wms.silo.", "ehms.health.", "scs.gantry.", "scs.collision."
+    );
+    private static final String SHARED_SUBSYSTEM_CODE = "SHARED";
 
     private final ConfigMapper mapper;
     @Autowired(required = false)
@@ -54,7 +59,7 @@ public class ConfigService {
     }
 
     /**
-     * 按分层继承规则合并返回有效配置：REGION_SYSTEM > PROJECT > GLOBAL（兼容 LEGACY）。
+     * 按分层继承规则合并返回有效配置：REGION_SYSTEM > PROJECT_REGION_SHARED > PROJECT > GLOBAL（兼容 LEGACY）。
      */
     public List<SysConfigItem> listEffective(String projectId, String regionId, String subsystemCode) {
         String p = cleanId(projectId);
@@ -75,11 +80,11 @@ public class ConfigService {
             // 当未指定 subsystemCode 时不合入任意子系统专属行，避免同 key 下不同子系统互相覆盖。
             for (SysConfigItem ov : projRows) {
                 if (ov.getSubsystemCode() == null || ov.getSubsystemCode().isBlank()) {
-                    ov.setInherited(r != null && s != null);
+                    ov.setInherited(r != null);
                     merged.put(ov.getKey(), ov);
                 }
             }
-            if (s != null) {
+            if (s != null && !SHARED_SUBSYSTEM_CODE.equalsIgnoreCase(s)) {
                 for (SysConfigItem ov : projRows) {
                     String os = ov.getSubsystemCode();
                     if (os != null && !os.isBlank() && s.equalsIgnoreCase(os)) {
@@ -89,7 +94,18 @@ public class ConfigService {
                 }
             }
         }
-        if (p != null && r != null && s != null) {
+        // 区域共享层（PROJECT_REGION_SHARED，subsystem_code='SHARED'）：位于 PROJECT 之上、REGION_SYSTEM 之下，用于 public.* 跨系统共享覆盖
+        if (p != null && r != null) {
+            List<SysConfigItem> sharedRows = queryByScope("PROJECT_REGION_SHARED", p, r, SHARED_SUBSYSTEM_CODE);
+            if (sharedRows != null) {
+                boolean editingShared = SHARED_SUBSYSTEM_CODE.equalsIgnoreCase(s);
+                for (SysConfigItem ov : sharedRows) {
+                    ov.setInherited(!editingShared && s != null);
+                    merged.put(ov.getKey(), ov);
+                }
+            }
+        }
+        if (p != null && r != null && s != null && !SHARED_SUBSYSTEM_CODE.equalsIgnoreCase(s)) {
             for (SysConfigItem ov : queryByScope("REGION_SYSTEM", p, r, s)) {
                 ov.setInherited(false);
                 merged.put(ov.getKey(), ov);
@@ -98,8 +114,15 @@ public class ConfigService {
         return new ArrayList<>(merged.values());
     }
 
-    /** 面向业务子系统的参数拉取视图（按归属前缀裁剪并剔除平台安全策略）。 */
+    /** 面向业务子系统的参数拉取视图（100% 向后兼容 3 参签名）。 */
     public Map<String, Object> subsystemEffectiveBundle(String projectId, String regionId, String subsystemCode) {
+        return subsystemEffectiveBundle(projectId, regionId, subsystemCode, null);
+    }
+
+    /**
+     * 面向业务子系统的参数拉取视图（按归属前缀裁剪并剔除平台安全策略；支持可选 sinceVersion 轻量无变更响应）。
+     */
+    public Map<String, Object> subsystemEffectiveBundle(String projectId, String regionId, String subsystemCode, Long sinceVersion) {
         String s = cleanId(subsystemCode);
         if (s == null || !SUBSYSTEM_KEY_PREFIXES.containsKey(s.toUpperCase(Locale.ROOT))) {
             throw BizException.badRequest("业务参数拉取必须指定有效的 subsystemCode（支持 WMS/SCS/PSMS/EHMS/DTS）");
@@ -125,6 +148,15 @@ public class ConfigService {
         out.put("projectId", cleanId(projectId));
         out.put("regionId", cleanId(regionId));
         out.put("subsystemCode", upper);
+        if (sinceVersion != null && sinceVersion > 0L && maxVersion > 0L && maxVersion <= sinceVersion) {
+            out.put("changed", false);
+            out.put("configVersion", maxVersion);
+            out.put("count", 0);
+            out.put("values", Map.of());
+            out.put("items", List.of());
+            return out;
+        }
+        out.put("changed", true);
         out.put("count", filtered.size());
         out.put("values", values);
         out.put("items", filtered);
@@ -141,6 +173,12 @@ public class ConfigService {
         }
         for (String common : COMMON_BUSINESS_PREFIXES) {
             if (lower.startsWith(common)) return true;
+        }
+        // 仅单向向只读数字孪生观察者 DTS 开放业务拓扑规模与可视化联动阈值白名单
+        if ("DTS".equals(upperSubsystem)) {
+            for (String obs : DTS_OBSERVER_PREFIXES) {
+                if (lower.startsWith(obs)) return true;
+            }
         }
         // 业务前缀键（wms. / scs. / psms. / ehms. / dts.）：只允许自身子系统前缀，拒绝其他子系统前缀（大小写不敏感）
         List<String> ownPrefixes = SUBSYSTEM_KEY_PREFIXES.get(upperSubsystem);
@@ -217,7 +255,11 @@ public class ConfigService {
         String p = cleanId(req.projectId());
         String r = cleanId(req.regionId());
         String s = cleanId(req.subsystemCode());
+        if ("PROJECT_REGION_SHARED".equals(scopeKind) && (s == null || s.isBlank())) {
+            s = SHARED_SUBSYSTEM_CODE;
+        }
         validateScopeShape(scopeKind, p, r, s);
+        rejectSplitPublicKeyScope(key, scopeKind, s);
 
         String optionsJson = null;
         if ("select".equals(type) && req.options() != null && !req.options().isEmpty()) {
@@ -247,10 +289,10 @@ public class ConfigService {
         db.update(
             "INSERT INTO sys_config(id,config_key,config_name,config_value,config_type,config_group,"
                 + "options_json,unit,remark,sort_order,editable,owner_app_code,project_id,region_id,subsystem_code,scope_kind,created_at,updated_at)"
-                + " VALUES(?,?,?,?,?,?,?,?,?,?,1,'SYS',?,?,?,?,?,?)",
+                + " VALUES(?,?,?,?,?,?,?,?,?,?,1,'SYS',?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
             id, key, label, val, type, group, optionsJson,
             emptyToNull(req.unit()), emptyToNull(req.remark()), nextSort,
-            p, r, s, scopeKind, Timestamp.valueOf(now), Timestamp.valueOf(now));
+            p, r, s, scopeKind);
 
         tmp.setId(id);
         tmp.setGroup(group);
@@ -278,7 +320,11 @@ public class ConfigService {
         String p = cleanId(req.projectId());
         String r = cleanId(req.regionId());
         String s = cleanId(req.subsystemCode());
+        if ("PROJECT_REGION_SHARED".equals(scopeKind) && (s == null || s.isBlank())) {
+            s = SHARED_SUBSYSTEM_CODE;
+        }
         validateScopeShape(scopeKind, p, r, s);
+        rejectSplitPublicKeyScope(key, scopeKind, s);
 
         SysConfigItem base = mapper.selectByKey(key);
         if (base == null || !key.equals(base.getKey()) || base.getType() == null) {
@@ -316,15 +362,15 @@ public class ConfigService {
             db.update(
                 "INSERT INTO sys_config(id,config_key,config_name,config_value,config_type,config_group,"
                     + "options_json,unit,remark,sort_order,editable,owner_app_code,project_id,region_id,subsystem_code,scope_kind,created_at,updated_at)"
-                    + " VALUES(?,?,?,?,?,?,?,?,?,?,1,'SYS',?,?,?,?,?,?)",
+                    + " VALUES(?,?,?,?,?,?,?,?,?,?,1,'SYS',?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                 id, base.getKey(), base.getLabel(), val, base.getType(), base.getGroup(),
                 base.getOptionsJson(), base.getUnit(), base.getRemark(),
                 base.getSortOrder() == null ? 100 : base.getSortOrder(),
-                p, r, s, scopeKind, Timestamp.valueOf(now), Timestamp.valueOf(now));
+                p, r, s, scopeKind);
         } else {
             id = String.valueOf(existing.get(0).get("id"));
-            db.update("UPDATE sys_config SET config_value=?, updated_at=? WHERE id=?",
-                val, Timestamp.valueOf(now), id);
+            db.update("UPDATE sys_config SET config_value=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                val, id);
         }
         SysConfigItem result = new SysConfigItem();
         result.setId(id);
@@ -397,7 +443,7 @@ public class ConfigService {
         validateConfigValue(item, value);
         validateScsCollisionOrdering(item.getScopeKind(), item.getProjectId(), item.getRegionId(), item.getSubsystemCode(), Map.of(item.getKey(), value));
         LocalDateTime now = LocalDateTime.now();
-        db.update("UPDATE sys_config SET config_value=?, updated_at=? WHERE id=?", value, Timestamp.valueOf(now), cleanIdVal);
+        db.update("UPDATE sys_config SET config_value=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", value, cleanIdVal);
         item.setValue(value);
         item.setUpdatedAt(now);
         return item;
@@ -505,8 +551,8 @@ public class ConfigService {
     private static String normalizeScopeKind(String raw) {
         if (raw == null || raw.isBlank()) return "GLOBAL";
         String k = raw.trim().toUpperCase(Locale.ROOT);
-        if (!Set.of("GLOBAL", "PROJECT", "REGION_SYSTEM").contains(k)) {
-            throw BizException.badRequest("作用域类型无效，仅支持 GLOBAL/PROJECT/REGION_SYSTEM");
+        if (!Set.of("GLOBAL", "PROJECT", "PROJECT_REGION_SHARED", "REGION_SYSTEM").contains(k)) {
+            throw BizException.badRequest("作用域类型无效，仅支持 GLOBAL/PROJECT/PROJECT_REGION_SHARED/REGION_SYSTEM");
         }
         return k;
     }
@@ -518,8 +564,29 @@ public class ConfigService {
         if ("PROJECT".equals(scopeKind) && (p == null || r != null)) {
             throw BizException.badRequest("项目级配置必须提供 projectId 且不传 regionId");
         }
+        if ("PROJECT_REGION_SHARED".equals(scopeKind)) {
+            if (p == null || r == null || !SHARED_SUBSYSTEM_CODE.equalsIgnoreCase(s)) {
+                throw BizException.badRequest("区域共享配置必须同时提供 projectId、regionId 且 subsystemCode=SHARED");
+            }
+        }
         if ("REGION_SYSTEM".equals(scopeKind) && (p == null || r == null || s == null)) {
             throw BizException.badRequest("区域子系统级配置必须同时提供 projectId、regionId 与 subsystemCode");
+        }
+    }
+
+    /** 风险 2 拆弹：禁止将跨系统公共目录 public.* 拆裂到单业务子系统层，确保同场站各系统字典唯一。 */
+    private static void rejectSplitPublicKeyScope(String key, String scopeKind, String subsystemCode) {
+        if (key == null) return;
+        String lower = key.trim().toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("public.")) return;
+        if ("REGION_SYSTEM".equals(scopeKind)) {
+            throw BizException.badRequest(
+                    "公共目录参数「" + key + "」禁止在单业务子系统 REGION_SYSTEM 拆裂覆盖，请改用 GLOBAL / PROJECT 或区域共享层 PROJECT_REGION_SHARED");
+        }
+        if ("PROJECT".equals(scopeKind) && subsystemCode != null && !subsystemCode.isBlank()
+                && !SHARED_SUBSYSTEM_CODE.equalsIgnoreCase(subsystemCode)) {
+            throw BizException.badRequest(
+                    "公共目录参数「" + key + "」在 PROJECT 层禁止绑定单一子系统（" + subsystemCode + "），请不传 subsystemCode 或改用 PROJECT_REGION_SHARED");
         }
     }
 
@@ -607,7 +674,7 @@ public class ConfigService {
                     if (value.length() > 32000) {
                         throw BizException.badRequest("JSON 配置项内容过长（最多 32000 字符）：" + key);
                     }
-                    rejectEmbeddedSecretsInText(key, value);
+                    validateStructuredPlatformJson(key, value);
                 } else if (value.length() > 4000) {
                     throw BizException.badRequest("配置项内容过长（textarea 最多 4000 字符）：" + key);
                 }
@@ -632,6 +699,22 @@ public class ConfigService {
     private static final String VIDEO_CAM_MAPPINGS_JSON = "video.camera.mappingsJson";
     private static final String VIDEO_RECORD_SEG_SEC = "video.record.segmentDurationSec";
     private static final String VIDEO_RECORD_NAMING_PATTERN = "video.record.namingPattern";
+    private static final String WMS_SILO_TOTAL_COUNT = "wms.silo.totalCount";
+    private static final String WMS_SILO_ZONES_JSON = "wms.silo.zonesJson";
+    private static final String WMS_SILO_HIGH_PCT = "wms.silo.highLevelAlertPct";
+    private static final String WMS_SILO_LOW_PCT = "wms.silo.lowLevelAlertPct";
+    private static final String WMS_STEEL_MAX_LAYERS = "wms.steel.maxStackLayers";
+    private static final String PSMS_MAX_JUDGE_MS = "psms.conflict.maxJudgeLatencyMs";
+    private static final String PSMS_MIN_WINDOW_MIN = "psms.conflict.minWindowGapMin";
+    private static final String PSMS_RECEIPT_TIMEOUT_SEC = "psms.workorder.receiptTimeoutSec";
+    private static final String EHMS_HEALTH_WARN_SCORE = "ehms.health.warningScore";
+    private static final String EHMS_HEALTH_CRIT_SCORE = "ehms.health.criticalScore";
+    private static final String EHMS_INSPECTION_DAYS = "ehms.inspection.defaultCycleDays";
+    private static final String SCS_AI_CONFIDENCE = "scs.ai.confidenceThreshold";
+    private static final String SCS_GANTRY_WARN_M = "scs.gantry.minWarningSpacingM";
+    private static final String SCS_GANTRY_HARD_M = "scs.gantry.minHardSpacingM";
+    private static final String DTS_LAYER_VIS_JSON = "dts.layer.defaultVisibilityJson";
+    private static final String AUDIT_TRUST_EVENTS_JSON = "audit.trust.enabledEventTypesJson";
     private static final java.util.regex.Pattern CAM_CODE_PATTERN = java.util.regex.Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
     private static final java.util.regex.Pattern RAW_RTSP_OR_CRED_URL = java.util.regex.Pattern.compile("(?i)(rtsp://|[a-z][a-z0-9+.-]*://[^\\s/@]+:[^\\s/@]+@)");
 
@@ -642,7 +725,147 @@ public class ConfigService {
     private static boolean isExtendedJsonConfigKey(String key) {
         if (key == null) return false;
         String k = key.trim().toLowerCase(Locale.ROOT);
-        return k.endsWith("json") && (k.startsWith("video.") || k.startsWith("dts.") || k.startsWith("scs."));
+        return k.endsWith("json") && (k.startsWith("video.") || k.startsWith("dts.") || k.startsWith("scs.")
+                || k.startsWith("public.") || k.startsWith("wms.silo.") || k.startsWith("audit.trust."));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void validateStructuredPlatformJson(String key, String rawJson) {
+        rejectEmbeddedSecretsInText(key, rawJson);
+        Object parsed;
+        try {
+            parsed = JSON.readValue(rawJson, Object.class);
+        } catch (Exception ex) {
+            throw BizException.badRequest("配置项「" + key + "」JSON 解析失败：" + ex.getMessage());
+        }
+        String lower = key == null ? "" : key.trim().toLowerCase(Locale.ROOT);
+
+        if (DTS_LAYER_VIS_JSON.equalsIgnoreCase(lower)) {
+            if (!(parsed instanceof Map<?, ?> map)) {
+                throw BizException.badRequest("配置项「" + key + "」必须是 JSON 对象（图层开关键值表）");
+            }
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                if (!(e.getValue() instanceof Boolean)) {
+                    throw BizException.badRequest("配置项「" + key + "」图层开关 " + e.getKey() + " 必须是布尔值");
+                }
+            }
+            return;
+        }
+
+        if (WMS_SILO_ZONES_JSON.equalsIgnoreCase(lower)) {
+            if (!(parsed instanceof List<?> arr) || arr.isEmpty() || arr.size() > 32) {
+                throw BizException.badRequest("配置项「" + key + "」必须是包含 1~32 项的 JSON 数组");
+            }
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < arr.size(); i++) {
+                if (!(arr.get(i) instanceof Map<?, ?> m)) {
+                    throw BizException.badRequest("配置项「" + key + "」第 " + (i + 1) + " 项必须是 JSON 对象");
+                }
+                String code = m.get("zoneCode") == null ? "" : String.valueOf(m.get("zoneCode")).trim();
+                if (!CAM_CODE_PATTERN.matcher(code).matches()) {
+                    throw BizException.badRequest("配置项「" + key + "」第 " + (i + 1) + " 项 zoneCode 格式无效");
+                }
+                if (!seen.add(code.toUpperCase(Locale.ROOT))) {
+                    throw BizException.badRequest("配置项「" + key + "」存在重复 zoneCode：" + code);
+                }
+                String nameZh = m.get("nameZh") == null ? "" : String.valueOf(m.get("nameZh")).trim();
+                if (nameZh.isBlank() || nameZh.length() > 128) {
+                    throw BizException.badRequest("配置项「" + key + "」分区 " + code + " 必须提供非空 nameZh");
+                }
+                Object sNo = m.get("startSiloNo");
+                Object eNo = m.get("endSiloNo");
+                if (!(sNo instanceof Number) || !(eNo instanceof Number)) {
+                    throw BizException.badRequest("配置项「" + key + "」分区 " + code + " 必须提供数字 startSiloNo / endSiloNo");
+                }
+                int sn = ((Number) sNo).intValue();
+                int en = ((Number) eNo).intValue();
+                if (sn < 1 || en > 120 || sn > en) {
+                    throw BizException.badRequest("配置项「" + key + "」分区 " + code + " 仓号范围须满足 1 <= startSiloNo <= endSiloNo <= 120");
+                }
+                Object cap = m.get("capacityTon");
+                if (cap != null && (!(cap instanceof Number) || ((Number) cap).doubleValue() <= 0)) {
+                    throw BizException.badRequest("配置项「" + key + "」分区 " + code + " 的 capacityTon 须为正数");
+                }
+            }
+            return;
+        }
+
+        if (AUDIT_TRUST_EVENTS_JSON.equalsIgnoreCase(lower)) {
+            if (!(parsed instanceof List<?> arr) || arr.isEmpty() || arr.size() > 100) {
+                throw BizException.badRequest("配置项「" + key + "」必须是包含 1~100 项的 JSON 数组");
+            }
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < arr.size(); i++) {
+                Object elem = arr.get(i);
+                if (!(elem instanceof Map<?, ?> m)) {
+                    throw BizException.badRequest("配置项「" + key + "」第 " + (i + 1) + " 项必须是 JSON 对象");
+                }
+                String code = m.get("eventType") == null ? "" : String.valueOf(m.get("eventType")).trim();
+                if (!CAM_CODE_PATTERN.matcher(code).matches()) {
+                    throw BizException.badRequest("配置项「" + key + "」第 " + (i + 1) + " 项 eventType 格式无效");
+                }
+                if (!seen.add(code.toUpperCase(Locale.ROOT))) {
+                    throw BizException.badRequest("配置项「" + key + "」存在重复 eventType：" + code);
+                }
+                String nameZh = m.get("nameZh") == null ? "" : String.valueOf(m.get("nameZh")).trim();
+                if (nameZh.isBlank() || nameZh.length() > 128) {
+                    throw BizException.badRequest("配置项「" + key + "」事件 " + code + " 必须提供非空 nameZh");
+                }
+                Object en = m.get("enabled");
+                if (en != null && !(en instanceof Boolean)) {
+                    throw BizException.badRequest("配置项「" + key + "」事件 " + code + " 的 enabled 必须是布尔值");
+                }
+            }
+            return;
+        }
+
+        if (lower.startsWith("public.") && lower.endsWith("json")) {
+            if (!(parsed instanceof List<?> arr) || arr.isEmpty() || arr.size() > 100) {
+                throw BizException.badRequest("公共目录配置项「" + key + "」必须是包含 1~100 项的 JSON 数组");
+            }
+            String codeField = switch (lower) {
+                case "public.cargo.typesjson" -> "cargoCode";
+                case "public.workstation.catalogjson" -> "stationCode";
+                case "public.equipment.typesjson" -> "typeCode";
+                case "public.waitreason.catalogjson" -> "reasonCode";
+                default -> "code";
+            };
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < arr.size(); i++) {
+                Object elem = arr.get(i);
+                if (!(elem instanceof Map<?, ?> m)) {
+                    throw BizException.badRequest("公共目录「" + key + "」第 " + (i + 1) + " 项必须是 JSON 对象");
+                }
+                Object rawCode = m.get(codeField) != null ? m.get(codeField) : m.get("code");
+                String code = rawCode == null ? "" : String.valueOf(rawCode).trim();
+                if (!CAM_CODE_PATTERN.matcher(code).matches()) {
+                    throw BizException.badRequest("公共目录「" + key + "」第 " + (i + 1) + " 项 " + codeField + " 格式无效");
+                }
+                if (!seen.add(code.toUpperCase(Locale.ROOT))) {
+                    throw BizException.badRequest("公共目录「" + key + "」存在重复编码：" + code.toUpperCase(Locale.ROOT));
+                }
+                String nameZh = m.get("nameZh") == null ? "" : String.valueOf(m.get("nameZh")).trim();
+                if (nameZh.isBlank() || nameZh.length() > 128) {
+                    throw BizException.badRequest("公共目录「" + key + "」条目 " + code + " 必须提供非空 nameZh（≤128字）");
+                }
+                Object bizDom = m.get("bizDomain");
+                if (bizDom != null) {
+                    String bd = String.valueOf(bizDom).trim().toUpperCase(Locale.ROOT);
+                    if (!Set.of("STEEL", "BULK", "COMMON", "ALL").contains(bd)) {
+                        throw BizException.badRequest("公共目录「" + key + "」条目 " + code + " 的 bizDomain 仅支持 STEEL/BULK/COMMON");
+                    }
+                }
+                Object enabled = m.get("enabled");
+                if (enabled != null && !(enabled instanceof Boolean)) {
+                    throw BizException.badRequest("公共目录「" + key + "」条目 " + code + " 的 enabled 必须是布尔值");
+                }
+            }
+            return;
+        }
+
+        if (!(parsed instanceof List<?>) && !(parsed instanceof Map<?, ?>)) {
+            throw BizException.badRequest("配置项「" + key + "」必须是合法的 JSON 数组或对象");
+        }
     }
 
     private static void rejectEmbeddedSecretsInText(String key, String text) {
@@ -747,37 +970,98 @@ public class ConfigService {
         if (VIDEO_RECORD_SEG_SEC.equals(key) && (n < 60.0 || n > 600.0 || n != Math.floor(n))) {
             throw BizException.badRequest("配置项「" + label + "」须为 60~600 秒整数");
         }
+        if (WMS_SILO_TOTAL_COUNT.equals(key) && (n < 1.0 || n > 120.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 1~120 座整数");
+        }
+        if ((WMS_SILO_HIGH_PCT.equals(key) || WMS_SILO_LOW_PCT.equals(key)) && (n < 1.0 || n > 99.0)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 1~99% 范围内");
+        }
+        if (WMS_STEEL_MAX_LAYERS.equals(key) && (n < 1.0 || n > 12.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 1~12 层整数");
+        }
+        if (PSMS_MAX_JUDGE_MS.equals(key) && (n < 100.0 || n > 60000.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 100~60000 毫秒整数");
+        }
+        if (PSMS_MIN_WINDOW_MIN.equals(key) && (n < 1.0 || n > 180.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 1~180 分钟整数");
+        }
+        if (PSMS_RECEIPT_TIMEOUT_SEC.equals(key) && (n < 5.0 || n > 300.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 5~300 秒整数");
+        }
+        if ((EHMS_HEALTH_WARN_SCORE.equals(key) || EHMS_HEALTH_CRIT_SCORE.equals(key)) && (n < 1.0 || n > 100.0)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 1~100 分范围内");
+        }
+        if (EHMS_INSPECTION_DAYS.equals(key) && (n < 1.0 || n > 365.0 || n != Math.floor(n))) {
+            throw BizException.badRequest("配置项「" + label + "」须为 1~365 天整数");
+        }
+        if (SCS_AI_CONFIDENCE.equals(key) && (n < 0.10 || n > 0.99)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 0.10~0.99 范围内");
+        }
+        if ((SCS_GANTRY_WARN_M.equals(key) || SCS_GANTRY_HARD_M.equals(key)) && (n < 1.0 || n > 100.0)) {
+            throw BizException.badRequest("配置项「" + label + "」须在 1.0~100.0 米范围内");
+        }
     }
 
-    /** 校验 SCS 防碰撞三级距离阈值单调关系：urgentThresholdM < severeThresholdM <= warningThresholdM。 */
+    /** 跨键单调与逻辑不等式校验：SCS 防撞三级距离、同轨门吊间距、EHMS 健康分分级线、WMS 筒仓高低料位线。 */
     private void validateScsCollisionOrdering(String scopeKind, String p, String r, String s, Map<String, String> overrides) {
         if (overrides == null || overrides.isEmpty()) return;
         boolean touchesCollision = overrides.containsKey(SCS_WARN_M)
                 || overrides.containsKey(SCS_SEVERE_M)
                 || overrides.containsKey(SCS_URGENT_M);
-        if (!touchesCollision) return;
+        boolean touchesGantry = overrides.containsKey(SCS_GANTRY_WARN_M) || overrides.containsKey(SCS_GANTRY_HARD_M);
+        boolean touchesHealth = overrides.containsKey(EHMS_HEALTH_WARN_SCORE) || overrides.containsKey(EHMS_HEALTH_CRIT_SCORE);
+        boolean touchesSilo = overrides.containsKey(WMS_SILO_HIGH_PCT) || overrides.containsKey(WMS_SILO_LOW_PCT);
+        if (!touchesCollision && !touchesGantry && !touchesHealth && !touchesSilo) return;
 
         Map<String, String> merged = new HashMap<>();
         List<SysConfigItem> baseItems = ("GLOBAL".equals(scopeKind) || db == null)
                 ? list()
-                : listEffective(p, r, s != null ? s : "SCS");
+                : listEffective(p, r, s != null ? s : (touchesSilo ? "WMS" : touchesHealth ? "EHMS" : "SCS"));
         for (SysConfigItem it : baseItems) {
             if (it.getKey() != null && it.getValue() != null) merged.put(it.getKey(), it.getValue());
         }
         merged.putAll(overrides);
-        if (!merged.containsKey(SCS_WARN_M) || !merged.containsKey(SCS_SEVERE_M) || !merged.containsKey(SCS_URGENT_M)) {
-            return;
+
+        if (touchesCollision && merged.containsKey(SCS_WARN_M) && merged.containsKey(SCS_SEVERE_M) && merged.containsKey(SCS_URGENT_M)) {
+            try {
+                double warn = Double.parseDouble(merged.get(SCS_WARN_M).trim());
+                double severe = Double.parseDouble(merged.get(SCS_SEVERE_M).trim());
+                double urgent = Double.parseDouble(merged.get(SCS_URGENT_M).trim());
+                if (!(urgent < severe && severe <= warn)) {
+                    throw BizException.badRequest(
+                            "SCS 防碰撞距离阈值须满足 urgentThresholdM(" + urgent + ") < severeThresholdM(" + severe + ") <= warningThresholdM(" + warn + ")");
+                }
+            } catch (NumberFormatException ignored) { }
         }
-        try {
-            double warn = Double.parseDouble(merged.get(SCS_WARN_M).trim());
-            double severe = Double.parseDouble(merged.get(SCS_SEVERE_M).trim());
-            double urgent = Double.parseDouble(merged.get(SCS_URGENT_M).trim());
-            if (!(urgent < severe && severe <= warn)) {
-                throw BizException.badRequest(
-                        "SCS 防碰撞距离阈值须满足 urgentThresholdM(" + urgent + ") < severeThresholdM(" + severe + ") <= warningThresholdM(" + warn + ")");
-            }
-        } catch (NumberFormatException ignored) {
-            // 数值格式已在 validateConfigValue 中拦截
+        if (touchesGantry && merged.containsKey(SCS_GANTRY_WARN_M) && merged.containsKey(SCS_GANTRY_HARD_M)) {
+            try {
+                double warnM = Double.parseDouble(merged.get(SCS_GANTRY_WARN_M).trim());
+                double hardM = Double.parseDouble(merged.get(SCS_GANTRY_HARD_M).trim());
+                if (!(hardM < warnM)) {
+                    throw BizException.badRequest(
+                            "同轨门吊防撞间距须满足 minHardSpacingM(" + hardM + ") < minWarningSpacingM(" + warnM + ")");
+                }
+            } catch (NumberFormatException ignored) { }
+        }
+        if (touchesHealth && merged.containsKey(EHMS_HEALTH_WARN_SCORE) && merged.containsKey(EHMS_HEALTH_CRIT_SCORE)) {
+            try {
+                double warnS = Double.parseDouble(merged.get(EHMS_HEALTH_WARN_SCORE).trim());
+                double critS = Double.parseDouble(merged.get(EHMS_HEALTH_CRIT_SCORE).trim());
+                if (!(critS < warnS)) {
+                    throw BizException.badRequest(
+                            "设备健康评分分级线须满足 criticalScore(" + critS + ") < warningScore(" + warnS + ")");
+                }
+            } catch (NumberFormatException ignored) { }
+        }
+        if (touchesSilo && merged.containsKey(WMS_SILO_HIGH_PCT) && merged.containsKey(WMS_SILO_LOW_PCT)) {
+            try {
+                double highPct = Double.parseDouble(merged.get(WMS_SILO_HIGH_PCT).trim());
+                double lowPct = Double.parseDouble(merged.get(WMS_SILO_LOW_PCT).trim());
+                if (!(lowPct < highPct)) {
+                    throw BizException.badRequest(
+                            "筒仓料位预警线须满足 lowLevelAlertPct(" + lowPct + ") < highLevelAlertPct(" + highPct + ")");
+                }
+            } catch (NumberFormatException ignored) { }
         }
     }
 

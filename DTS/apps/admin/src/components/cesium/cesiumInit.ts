@@ -6,6 +6,10 @@
 import * as Cesium from 'cesium'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { CESIUM_BASE_URL } from '@/config/runtime'
+import {
+  resolveQualityRenderParams,
+  type DtsRenderQualityPreset,
+} from '@/services/runtimeConfigApi'
 
 declare global {
   interface Window {
@@ -51,6 +55,28 @@ export function applyLightingPreset(viewer: Cesium.Viewer, preset: LightingPrese
     })
   }
   scene.requestRender()
+}
+
+/**
+ * 动态应用 SYS `dts.render.qualityPreset` 画质档位（HIGH / BALANCED / PERFORMANCE），
+ * 严守 requestRenderMode=true、logarithmicDepthBuffer=false、msaaSamples=1 性能基线，免重启热生效。
+ */
+export function applyRenderQualityPreset(
+  viewer: Cesium.Viewer,
+  preset: DtsRenderQualityPreset,
+): { preset: DtsRenderQualityPreset; resolutionScale: number; fxaaEnabled: boolean } {
+  const { resolutionScale, fxaaEnabled } = resolveQualityRenderParams(preset)
+  if (!viewer.isDestroyed()) {
+    viewer.resolutionScale = resolutionScale
+    viewer.scene.msaaSamples = 1
+    viewer.scene.logarithmicDepthBuffer = false
+    viewer.scene.requestRenderMode = true
+    if (viewer.scene.postProcessStages?.fxaa) {
+      viewer.scene.postProcessStages.fxaa.enabled = fxaaEnabled
+    }
+    viewer.scene.requestRender()
+  }
+  return { preset, resolutionScale, fxaaEnabled }
 }
 
 /**

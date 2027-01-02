@@ -137,7 +137,7 @@ export const sysApi = {
   upsertConfigOverride: (payload: {
     key: string
     value: string
-    scopeKind: 'PROJECT' | 'REGION_SYSTEM'
+    scopeKind: 'PROJECT' | 'PROJECT_REGION_SHARED' | 'REGION_SYSTEM'
     projectId: string
     regionId?: string
     subsystemCode?: string

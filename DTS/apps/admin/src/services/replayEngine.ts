@@ -75,6 +75,18 @@ const EMPTY_PLAN: ReplayPlan = {
   exceptionPoints: [],
   auditEvents: [],
   replayControlCount: 0,
+  replayActors: {
+    gantryId: 'CR-02',
+    bulkGantryId: 'CR-BULK-02',
+    bridgeId: 'BC-07',
+    bayIndex: 7,
+    tipperId: 'TIPPER-02',
+    siloId: 'SILO-09',
+    elevatorId: 'ELV-02',
+    loaderId: 'LOADER-02',
+    detectedFromLog: false,
+    detectedDeviceCodes: [],
+  },
 }
 
 export class ReplayPlayerEngine {

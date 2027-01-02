@@ -56,15 +56,19 @@ public class ConfigController {
         return R.ok(configService.effectiveBundle(projectId, regionId, subsystemCode));
     }
 
-    /** 面向五大业务子系统的参数拉取专口：按归属前缀与公共前缀裁剪，绝不外泄平台安全与会话策略。 */
+    /** 面向五大业务子系统的参数拉取专口：按归属前缀与公共前缀裁剪，绝不外泄平台安全与会话策略；支持可选 sinceVersion 轻量增量判断。 */
     @GetMapping("/business-params")
     public R<Map<String, Object>> businessParams(
             @RequestParam(required = false) String projectId,
             @RequestParam(required = false) String regionId,
             @RequestParam(required = false) String subsystemCode,
+            @RequestParam(required = false) Long sinceVersion,
             @RequestHeader(value = "X-SSO-Service-Token", required = false) String serviceToken) {
         authorizeConfigRead(serviceToken, projectId, regionId, subsystemCode, false);
-        return R.ok(configService.subsystemEffectiveBundle(projectId, regionId, subsystemCode));
+        Map<String, Object> bundle = sinceVersion == null
+                ? configService.subsystemEffectiveBundle(projectId, regionId, subsystemCode)
+                : configService.subsystemEffectiveBundle(projectId, regionId, subsystemCode, sinceVersion);
+        return R.ok(bundle);
     }
 
     /** 供 IAM 实时联动读取安全与会话策略（支持内部服务令牌或全局授权用户）。 */

@@ -112,6 +112,19 @@ export interface ReplayMappedStep extends ReplayStepRaw {
   isException: boolean
 }
 
+export interface ReplayActorsContext {
+  gantryId: 'CR-01' | 'CR-02' | 'CR-03'
+  bulkGantryId: 'CR-BULK-01' | 'CR-BULK-02' | 'CR-BULK-03'
+  bridgeId: string
+  bayIndex: number
+  tipperId: string
+  siloId: string
+  elevatorId: string
+  loaderId: string
+  detectedFromLog: boolean
+  detectedDeviceCodes: string[]
+}
+
 export interface ReplayPlan {
   taskId: string
   processKind: ReplayProcessKind
@@ -126,6 +139,7 @@ export interface ReplayPlan {
   virtualTotalMs: number
   steps: ReplayMappedStep[]
   exceptionPoints: ReplayExceptionPoint[]
+  replayActors: ReplayActorsContext
   scsReviewPack?: Record<string, unknown> | null
   auditEvents: ReplayStepRaw[]
   replayControlCount: number
@@ -234,6 +248,161 @@ function parseRawMs(step: ReplayStepRaw, fallbackMs: number): number {
   return Number.isFinite(parsed) ? parsed : fallbackMs
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function defaultReplayActors(): ReplayActorsContext {
+  return {
+    gantryId: 'CR-02',
+    bulkGantryId: 'CR-BULK-02',
+    bridgeId: 'BC-07',
+    bayIndex: 7,
+    tipperId: 'TIPPER-02',
+    siloId: 'SILO-09',
+    elevatorId: 'ELV-02',
+    loaderId: 'LOADER-02',
+    detectedFromLog: false,
+    detectedDeviceCodes: [],
+  }
+}
+
+/**
+ * 扫描 TaskID 日志步骤中的 deviceCode / locationCode / targetLocationCode / objectId，
+ * 自动解析参与作业的真实三维设备上下文；日志未提及的设备严格回退默认兜底（CR-02 / BC-07 / TIPPER-02 / SILO-09）。
+ */
+export function extractReplayActors(
+  steps: ReadonlyArray<Pick<ReplayStepRaw, 'deviceCode' | 'locationCode' | 'targetLocationCode' | 'objectId'>>,
+  exceptionPoints?: ReadonlyArray<Pick<ReplayExceptionPoint, 'deviceCode' | 'locationCode'>>,
+): ReplayActorsContext {
+  let gantryId: 'CR-01' | 'CR-02' | 'CR-03' | null = null
+  let bulkGantryId: 'CR-BULK-01' | 'CR-BULK-02' | 'CR-BULK-03' | null = null
+  let bayIndex: number | null = null
+  let bridgeId: string | null = null
+  let tipperId: string | null = null
+  let siloId: string | null = null
+  let elevatorId: string | null = null
+  let loaderId: string | null = null
+  const detectedSet = new Set<string>()
+
+  const inspectToken = (raw: string | null | undefined) => {
+    const s = String(raw || '').trim().toUpperCase()
+    if (!s) return
+
+    const bulkGantryM = s.match(/(?:^|[^A-Z0-9])(CR-BULK-0?([1-3]))(?:$|[^A-Z0-9])/)
+    if (bulkGantryM) {
+      const norm = `CR-BULK-0${bulkGantryM[2]}` as 'CR-BULK-01' | 'CR-BULK-02' | 'CR-BULK-03'
+      detectedSet.add(norm)
+      if (!bulkGantryId) bulkGantryId = norm
+    }
+
+    const gantryM = s.match(/(?:^|[^A-Z0-9])(CR-0?([1-3]))(?:$|[^A-Z0-9])/)
+    if (gantryM) {
+      const norm = `CR-0${gantryM[2]}` as 'CR-01' | 'CR-02' | 'CR-03'
+      detectedSet.add(norm)
+      if (!gantryId) gantryId = norm
+    }
+
+    const bcM = s.match(/(?:^|[^A-Z0-9])BC-0?([1-9]|1[0-3])(?:$|[^A-Z0-9])/)
+    if (bcM) {
+      const num = Number.parseInt(bcM[1], 10)
+      if (num >= 1 && num <= 13) {
+        const norm = `BC-${pad2(num)}`
+        detectedSet.add(norm)
+        if (!bridgeId) {
+          bridgeId = norm
+          bayIndex = num
+        }
+      }
+    }
+
+    const bayM = s.match(/(?:REBAR-BAY|STEEL[-_]?(?:SPAN|BAY)|(?:^|[^A-Z0-9])BAY)[-_]?0?([1-9]|1[0-3])(?:$|[^A-Z0-9])/)
+    if (bayM) {
+      const num = Number.parseInt(bayM[1], 10)
+      if (num >= 1 && num <= 13) {
+        const normBay = `REBAR-BAY-${pad2(num)}`
+        detectedSet.add(normBay)
+        if (bayIndex === null) bayIndex = num
+        if (!bridgeId) bridgeId = `BC-${pad2(num)}`
+      }
+    }
+
+    const tipperM = s.match(/(?:^|[^A-Z0-9])TIPPER-0?([1-8])(?:$|[^A-Z0-9])/)
+    if (tipperM) {
+      const num = Number.parseInt(tipperM[1], 10)
+      const norm = `TIPPER-${pad2(num)}`
+      detectedSet.add(norm)
+      if (!tipperId) tipperId = norm
+    }
+
+    const siloM = s.match(/(?:^|[^A-Z0-9])SILO-0?([1-9]|[1-3]\d|40)(?:$|[^A-Z0-9])/)
+    if (siloM) {
+      const num = Number.parseInt(siloM[1], 10)
+      if (num >= 1 && num <= 40) {
+        const norm = `SILO-${pad2(num)}`
+        detectedSet.add(norm)
+        if (!siloId) siloId = norm
+      }
+    }
+
+    const elvM = s.match(/(?:^|[^A-Z0-9])ELV-0?([1-4])(?:$|[^A-Z0-9])/)
+    if (elvM) {
+      const norm = `ELV-0${elvM[1]}`
+      detectedSet.add(norm)
+      if (!elevatorId) elevatorId = norm
+    }
+
+    const loaderM = s.match(/(?:^|[^A-Z0-9])LOADER-0?([1-4])(?:$|[^A-Z0-9])/)
+    if (loaderM) {
+      const norm = `LOADER-0${loaderM[1]}`
+      detectedSet.add(norm)
+      if (!loaderId) loaderId = norm
+    }
+  }
+
+  for (const step of steps || []) {
+    inspectToken(step.deviceCode)
+    inspectToken(step.locationCode)
+    inspectToken(step.targetLocationCode)
+    inspectToken(step.objectId)
+  }
+  for (const ep of exceptionPoints || []) {
+    inspectToken(ep.deviceCode)
+    inspectToken(ep.locationCode)
+  }
+
+  const finalBay = bayIndex ?? 7
+  const finalBridge = bridgeId ?? `BC-${pad2(finalBay)}`
+  const finalTipper = tipperId ?? 'TIPPER-02'
+  const finalSilo = siloId ?? 'SILO-09'
+  const tipperNum = Number.parseInt(finalTipper.replace(/\D+/g, ''), 10)
+  const complexMod = Number.isFinite(tipperNum) && tipperNum >= 1 ? ((tipperNum - 1) % 4) + 1 : 2
+  const siloNum = Number.parseInt(finalSilo.replace(/\D+/g, ''), 10)
+  const siloMod =
+    !Number.isFinite(siloNum) || siloNum < 1
+      ? 2
+      : siloNum <= 8
+        ? 1
+        : siloNum <= 20
+          ? 2
+          : siloNum <= 30
+            ? 3
+            : 4
+
+  return {
+    gantryId: gantryId ?? 'CR-02',
+    bulkGantryId: bulkGantryId ?? 'CR-BULK-02',
+    bridgeId: finalBridge,
+    bayIndex: finalBay,
+    tipperId: finalTipper,
+    siloId: finalSilo,
+    elevatorId: elevatorId ?? `ELV-0${complexMod}`,
+    loaderId: loaderId ?? `LOADER-0${siloMod}`,
+    detectedFromLog: detectedSet.size > 0,
+    detectedDeviceCodes: [...detectedSet],
+  }
+}
+
 export function buildReplayPlan(timeline: ReplayTimelineResponse): ReplayPlan {
   const processKind: ReplayProcessKind = timeline.processKind === 'bulk' ? 'bulk' : 'steel'
   const stageLabels = processKind === 'bulk' ? BULK_STAGE_LABELS : STEEL_STAGE_LABELS
@@ -275,6 +444,7 @@ export function buildReplayPlan(timeline: ReplayTimelineResponse): ReplayPlan {
       virtualTotalMs: 0,
       steps: [],
       exceptionPoints: [],
+      replayActors: defaultReplayActors(),
       auditEvents,
       replayControlCount: timeline.replayControlCount || 0,
     }
@@ -370,6 +540,8 @@ export function buildReplayPlan(timeline: ReplayTimelineResponse): ReplayPlan {
     }
   }
 
+  const replayActors = extractReplayActors(driveRaw, exceptions)
+
   return {
     taskId: timeline.taskId,
     processKind,
@@ -386,6 +558,7 @@ export function buildReplayPlan(timeline: ReplayTimelineResponse): ReplayPlan {
     virtualTotalMs: cursor,
     steps: mappedSteps,
     exceptionPoints: exceptions,
+    replayActors,
     scsReviewPack: timeline.scsReviewPack ?? null,
     auditEvents,
     replayControlCount: timeline.replayControlCount || 0,

@@ -143,21 +143,24 @@ class SysParamMvpV23Test {
             }
             if (sql.startsWith("INSERT INTO sys_config")) {
                 int n = vals.size();
-                Object tsObj = vals.get(n - 1);
+                Object tsObj = n > 14 ? vals.get(n - 1) : null;
                 LocalDateTime ldt = tsObj instanceof Timestamp ts ? ts.toLocalDateTime() : LocalDateTime.now();
                 h.addRow(strOf(vals.get(0)), strOf(vals.get(1)), strOf(vals.get(3)), strOf(vals.get(4)), strOf(vals.get(5)),
                         vals.get(6) == null ? null : strOf(vals.get(6)),
-                        strOf(vals.get(n - 3)),
-                        vals.get(n - 6) == null || strOf(vals.get(n - 6)).isEmpty() ? null : strOf(vals.get(n - 6)),
-                        vals.get(n - 5) == null || strOf(vals.get(n - 5)).isEmpty() ? null : strOf(vals.get(n - 5)),
-                        vals.get(n - 4) == null || strOf(vals.get(n - 4)).isEmpty() ? null : strOf(vals.get(n - 4)),
+                        strOf(vals.get(13)),
+                        vals.get(10) == null || strOf(vals.get(10)).isEmpty() ? null : strOf(vals.get(10)),
+                        vals.get(11) == null || strOf(vals.get(11)).isEmpty() ? null : strOf(vals.get(11)),
+                        vals.get(12) == null || strOf(vals.get(12)).isEmpty() ? null : strOf(vals.get(12)),
                         ldt);
                 h.rows.get(h.rows.size() - 1).put("sort_order", vals.get(9));
             } else if (sql.startsWith("UPDATE sys_config")) {
                 String val = strOf(vals.get(0));
                 String id = strOf(vals.get(vals.size() - 1));
                 for (Map<String, Object> m : h.rows) {
-                    if (id.equals(m.get("id"))) m.put("config_value", val);
+                    if (id.equals(m.get("id"))) {
+                        m.put("config_value", val);
+                        m.put("updated_at", Timestamp.valueOf(LocalDateTime.now()));
+                    }
                 }
             }
             return 1;
@@ -614,5 +617,137 @@ class SysParamMvpV23Test {
                     "video.record.segmentDurationSec",
                     "video.record.namingPattern");
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void businessParamsSinceVersionAndDtsReadonlyObserverPerspectiveWorkWithoutBreakingIsolation() {
+        InMemoryHolder store = new InMemoryHolder();
+        LocalDateTime t1 = LocalDateTime.of(2027, 1, 2, 10, 0, 0);
+        store.addRow("1", "wms.steel.spanCount", "15", "number", "仓储参数(WMS)", null, "GLOBAL", null, null, null, t1);
+        store.addRow("2", "wms.silo.highLevelAlertPct", "85", "number", "仓储参数(WMS)", null, "GLOBAL", null, null, null, t1);
+        store.addRow("3", "wms.inventory.alertExpireDays", "30", "number", "仓储参数(WMS)", null, "GLOBAL", null, null, null, t1);
+        store.addRow("4", "ehms.health.warningScore", "75", "number", "设备参数(EHMS)", null, "GLOBAL", null, null, null, t1);
+        store.addRow("5", "ehms.ai.systemPrompt", "secret-prompt", "textarea", "设备参数(EHMS)", null, "GLOBAL", null, null, null, t1);
+        store.addRow("6", "scs.gantry.minWarningSpacingM", "15.0", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, t1);
+        store.addRow("7", "scs.alarm.pushMinLevel", "WARNING", "select", "安全参数(SCS)", "[\"INFO\",\"WARNING\"]", "GLOBAL", null, null, null, t1);
+        store.addRow("8", "public.cargo.typesJson", "[{\"cargoCode\":\"REBAR\",\"nameZh\":\"螺纹钢\",\"bizDomain\":\"STEEL\",\"enabled\":true}]",
+                "textarea", "公共目录(PUBLIC)", null, "GLOBAL", null, null, null, t1);
+        store.addRow("9", "dts.render.qualityPreset", "BALANCED", "select", "孪生参数(DTS)", "[\"HIGH\",\"BALANCED\",\"PERFORMANCE\"]", "GLOBAL", null, null, null, t1);
+        ConfigService service = buildService(store);
+
+        // 1) 不传 sinceVersion -> 返回全量 + changed=true
+        Map<String, Object> dtsFull = service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "DTS", null);
+        assertThat(dtsFull.get("changed")).isEqualTo(true);
+        long ver = ((Number) dtsFull.get("configVersion")).longValue();
+        assertThat(ver).isGreaterThan(0L);
+        Map<String, String> dtsVals = (Map<String, String>) dtsFull.get("values");
+        // DTS 只读观察者可见白名单 + public.* + dts.*，但不可见其他子系统私有非白名单键
+        assertThat(dtsVals)
+                .containsKeys("wms.steel.spanCount", "wms.silo.highLevelAlertPct", "ehms.health.warningScore",
+                        "scs.gantry.minWarningSpacingM", "public.cargo.typesJson", "dts.render.qualityPreset")
+                .doesNotContainKeys("wms.inventory.alertExpireDays", "ehms.ai.systemPrompt", "scs.alarm.pushMinLevel");
+
+        // 2) WMS / SCS / EHMS 之间继续严格互盲（仅共享 public.*）
+        Map<String, String> wmsVals = (Map<String, String>) service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "WMS", null).get("values");
+        assertThat(wmsVals).containsKeys("wms.steel.spanCount", "wms.inventory.alertExpireDays", "public.cargo.typesJson")
+                .doesNotContainKeys("ehms.health.warningScore", "scs.gantry.minWarningSpacingM", "dts.render.qualityPreset");
+
+        // 3) 显式传入 sinceVersion >= configVersion -> 轻量返回 changed=false, count=0, values={}
+        Map<String, Object> unchanged = service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "DTS", ver);
+        assertThat(unchanged.get("changed")).isEqualTo(false);
+        assertThat(unchanged.get("count")).isEqualTo(0);
+        assertThat((Map<?, ?>) unchanged.get("values")).isEmpty();
+        assertThat((List<?>) unchanged.get("items")).isEmpty();
+        assertThat(unchanged.get("configVersion")).isEqualTo(ver);
+
+        // 4) 传入旧 sinceVersion -> 返回 changed=true 全量
+        Map<String, Object> changed = service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "DTS", ver - 1L);
+        assertThat(changed.get("changed")).isEqualTo(true);
+        assertThat(((Number) changed.get("count")).intValue()).isGreaterThan(0);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publicCatalogPreventsSingleSubsystemSplitAndMergesProjectRegionSharedLayer() {
+        InMemoryHolder store = new InMemoryHolder();
+        LocalDateTime now = LocalDateTime.now();
+        String baseCargo = "[{\"cargoCode\":\"REBAR\",\"nameZh\":\"螺纹钢\",\"bizDomain\":\"STEEL\",\"enabled\":true}]";
+        String sharedCargo = "[{\"cargoCode\":\"REBAR\",\"nameZh\":\"螺纹钢\",\"bizDomain\":\"STEEL\",\"enabled\":true},"
+                + "{\"cargoCode\":\"TIMBER\",\"nameZh\":\"原木\",\"bizDomain\":\"STEEL\",\"enabled\":true}]";
+        store.addRow("cfg-biz-036-pub", "public.cargo.typesJson", baseCargo, "textarea", "公共目录(PUBLIC)", null,
+                "GLOBAL", null, null, null, now);
+        ConfigService service = buildService(store);
+
+        // 1) 禁止在 REGION_SYSTEM 单子系统拆裂覆盖 public.*
+        var badSplit = new ConfigService.ScopedOverrideRequest(
+                "public.cargo.typesJson", sharedCargo, "REGION_SYSTEM", "PROJECT_B", "SHEN_TIE", "WMS");
+        assertThatThrownBy(() -> service.upsertOverride(badSplit))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("PROJECT_REGION_SHARED");
+
+        // 2) 允许在 PROJECT_REGION_SHARED (subsystemCode=SHARED) 统一覆盖，WMS 与 DTS 读到完全一致的新货种目录
+        var sharedOverride = new ConfigService.ScopedOverrideRequest(
+                "public.cargo.typesJson", sharedCargo, "PROJECT_REGION_SHARED", "PROJECT_B", "SHEN_TIE", "SHARED");
+        SysConfigItem saved = service.upsertOverride(sharedOverride);
+        assertThat(saved.getScopeKind()).isEqualTo("PROJECT_REGION_SHARED");
+        assertThat(saved.getSubsystemCode()).isEqualTo("SHARED");
+
+        Map<String, String> wmsVals = (Map<String, String>) service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "WMS").get("values");
+        Map<String, String> dtsVals = (Map<String, String>) service.subsystemEffectiveBundle("PROJECT_B", "SHEN_TIE", "DTS").get("values");
+        assertThat(wmsVals.get("public.cargo.typesJson")).contains("TIMBER");
+        assertThat(dtsVals.get("public.cargo.typesJson")).isEqualTo(wmsVals.get("public.cargo.typesJson"));
+    }
+
+    @Test
+    void structuredJsonSchemaAndCrossKeyInequalitiesAreEnforced() {
+        InMemoryHolder store = new InMemoryHolder();
+        LocalDateTime now = LocalDateTime.now();
+        store.addRow("cfg-biz-042-wms", "wms.silo.highLevelAlertPct", "85", "number", "仓储参数(WMS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-043-wms", "wms.silo.lowLevelAlertPct", "15", "number", "仓储参数(WMS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-050-ehms", "ehms.health.warningScore", "75", "number", "设备参数(EHMS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-051-ehms", "ehms.health.criticalScore", "50", "number", "设备参数(EHMS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-054-scs", "scs.gantry.minWarningSpacingM", "15.0", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
+        store.addRow("cfg-biz-055-scs", "scs.gantry.minHardSpacingM", "6.0", "number", "安全参数(SCS)", null, "GLOBAL", null, null, null, now);
+        ConfigService service = buildService(store);
+
+        // 跨键不等式校验：criticalScore >= warningScore 拒绝
+        assertThatThrownBy(() -> service.updateItemValueById("cfg-biz-051-ehms", "80"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("criticalScore");
+        // lowLevelAlertPct >= highLevelAlertPct 拒绝
+        assertThatThrownBy(() -> service.updateItemValueById("cfg-biz-043-wms", "85"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("lowLevelAlertPct");
+        // minHardSpacingM >= minWarningSpacingM 拒绝
+        assertThatThrownBy(() -> service.updateItemValueById("cfg-biz-055-scs", "15.0"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("minHardSpacingM");
+
+        // 合法修改通过
+        assertThat(service.updateItemValueById("cfg-biz-042-wms", "80").getValue()).isEqualTo("80");
+
+        // public.cargo.typesJson 重复 cargoCode 拒绝
+        var dupCargo = new ConfigService.CreateConfigRequest(
+                "public.cargo.typesJson", "货种目录", "公共目录(PUBLIC)", "textarea",
+                "[{\"cargoCode\":\"REBAR\",\"nameZh\":\"一\",\"bizDomain\":\"STEEL\"},{\"cargoCode\":\"rebar\",\"nameZh\":\"二\",\"bizDomain\":\"STEEL\"}]",
+                null, null, null, "GLOBAL", null, null, null);
+        assertThatThrownBy(() -> service.createConfig(dupCargo))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("重复");
+
+        // dts.layer.defaultVisibilityJson 非布尔值拒绝
+        var badLayer = new ConfigService.CreateConfigRequest(
+                "dts.layer.defaultVisibilityJson", "默认图层", "孪生参数(DTS)", "textarea",
+                "{\"storage\":\"yes\"}", null, null, null, "GLOBAL", null, null, null);
+        assertThatThrownBy(() -> service.createConfig(badLayer))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("布尔值");
+
+        // 合法 dts.layer.defaultVisibilityJson 通过
+        var goodLayer = new ConfigService.CreateConfigRequest(
+                "dts.layer.defaultVisibilityJson", "默认图层", "孪生参数(DTS)", "textarea",
+                "{\"storage\":true,\"health\":true,\"safety\":false}", null, null, null, "GLOBAL", null, null, null);
+        assertThat(service.createConfig(goodLayer).getKey()).isEqualTo("dts.layer.defaultVisibilityJson");
     }
 }

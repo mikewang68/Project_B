@@ -105,3 +105,42 @@ test('buildVideoClipUrl rejects missing targetTime and strips unsafe javascript:
   })
   assert.ok(!u.includes('javascript:'))
 })
+
+test('cross-origin incognito openVideoClipByTime degrades modal-iframe to same-tab with returnUrl when DTS_SESSION absent', async () => {
+  const prevWindow = globalThis.window
+  const assigned = []
+  globalThis.window = {
+    location: {
+      origin: 'https://scs.bproject.de5.net',
+      hostname: 'scs.bproject.de5.net',
+      href: 'https://scs.bproject.de5.net/task-review',
+      assign: (url) => assigned.push(url),
+    },
+  }
+  try {
+    const fakeFetch = async (url) => {
+      if (String(url).includes('/api/v1/auth/me')) {
+        return { ok: false, status: 401, async json() { return { code: 40101 } } }
+      }
+      return { ok: false, status: 401, async json() { return {} } }
+    }
+    const finalUrl = await openVideoClipByTime({
+      systemCode: 'SCS',
+      cameraCode: 'CAM-04',
+      targetTime: '2027-01-02T09:01:30+08:00',
+      mode: 'modal-iframe',
+      dtsOrigin: 'https://dts.bproject.de5.net',
+      fetchImpl: fakeFetch,
+    })
+    assert.equal(assigned.length, 1)
+    assert.equal(assigned[0], finalUrl)
+    const u = new URL(finalUrl)
+    assert.equal(u.pathname, '/sso/start')
+    const next = u.searchParams.get('next') || ''
+    assert.ok(next.includes('returnUrl='))
+    assert.ok(!next.includes('embed=1'))
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
+})

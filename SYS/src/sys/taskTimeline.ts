@@ -23,22 +23,76 @@ export function resolveDefaultDtsOrigin(): string {
   return 'https://dts.bpoc.internal'
 }
 
+function sanitizeReturnUrl(raw?: string): string {
+  const val = (raw || '').trim()
+  if (!val) return ''
+  if (val.startsWith('/') && !val.startsWith('//')) return val
+  try {
+    const u = new URL(val)
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString()
+  } catch {
+    return ''
+  }
+  return ''
+}
+
 /**
- * 构建跳转 DTS 三维回放的统一 SSO 免登地址：
+ * 构建跳转 DTS 三维回放的统一 SSO 免登地址（严格单窗切换，携带 returnUrl 返回原系统）：
  * 走 <dtsOrigin>/sso/start?page=DTS:home&next=/dts/?taskId=...&replay=1&projectId=...
  * 遵循 cross_domain_sso.py deep_link_next 安全约束（同源相对路径、禁止 token/ticket/password/session 参数）。
  */
-export function buildDtsReplaySsoUrl(taskId: string, projectId?: string, dtsOrigin?: string): string {
+export function buildDtsReplaySsoUrl(
+  taskId: string,
+  projectId?: string,
+  dtsOrigin?: string,
+  returnUrl?: string,
+): string {
   const nextParams = new URLSearchParams()
   nextParams.set('taskId', taskId.trim())
   nextParams.set('replay', '1')
+  nextParams.set('systemCode', 'SYS')
   if (projectId && projectId.trim()) nextParams.set('projectId', projectId.trim())
+  const safeRet = sanitizeReturnUrl(returnUrl)
+  if (safeRet) nextParams.set('returnUrl', safeRet)
   const next = `/dts/?${nextParams.toString()}`
 
   const params = new URLSearchParams()
   params.set('page', 'DTS:home')
   params.set('next', next)
   const origin = (dtsOrigin || resolveDefaultDtsOrigin()).replace(/\/+$/, '')
+  return `${origin}/sso/start?${params.toString()}`
+}
+
+/**
+ * 构建跳转 DTS 按时间点提取 MP4 视频切片的统一 SSO 免登地址（严格单窗切换，携带 returnUrl）。
+ */
+export function buildDtsVideoClipSsoUrl(opts: {
+  targetTime: string
+  taskId?: string
+  deviceCode?: string
+  areaCode?: string
+  projectId?: string
+  regionId?: string
+  dtsOrigin?: string
+  returnUrl?: string
+}): string {
+  const nextParams = new URLSearchParams()
+  nextParams.set('mode', 'playback')
+  nextParams.set('systemCode', 'SYS')
+  nextParams.set('targetTime', (opts.targetTime || new Date().toISOString()).trim())
+  if (opts.taskId && opts.taskId.trim()) nextParams.set('taskId', opts.taskId.trim())
+  if (opts.deviceCode && opts.deviceCode.trim()) nextParams.set('deviceCode', opts.deviceCode.trim())
+  if (opts.areaCode && opts.areaCode.trim()) nextParams.set('areaCode', opts.areaCode.trim())
+  if (opts.projectId && opts.projectId.trim()) nextParams.set('projectId', opts.projectId.trim())
+  if (opts.regionId && opts.regionId.trim()) nextParams.set('regionId', opts.regionId.trim())
+  const safeRet = sanitizeReturnUrl(opts.returnUrl)
+  if (safeRet) nextParams.set('returnUrl', safeRet)
+  const next = `/dts/video-wall?${nextParams.toString()}`
+
+  const params = new URLSearchParams()
+  params.set('page', 'DTS:home')
+  params.set('next', next)
+  const origin = (opts.dtsOrigin || resolveDefaultDtsOrigin()).replace(/\/+$/, '')
   return `${origin}/sso/start?${params.toString()}`
 }
 

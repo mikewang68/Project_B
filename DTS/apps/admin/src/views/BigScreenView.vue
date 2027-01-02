@@ -5,9 +5,15 @@ import * as echarts from 'echarts'
 import * as Cesium from 'cesium'
 import CesiumViewer from '@/components/cesium/CesiumViewer.vue'
 import VideoStreamModal from '@/components/VideoStreamModal.vue'
+import { applyRenderQualityPreset } from '@/components/cesium/cesiumInit'
 import { setupCameraInteraction } from '@/components/cesium/cameraControl'
 import { filterByCategory } from '@/components/cesium/layerManager'
-import { CAD_GEOJSON_URL } from '@/config/runtime'
+import { API_BASE_URL, CAD_GEOJSON_URL } from '@/config/runtime'
+import {
+  DEFAULT_DTS_RUNTIME_CONFIG,
+  fetchDtsRuntimeConfig,
+  type DtsRuntimeConfigSnapshot,
+} from '@/services/runtimeConfigApi'
 import {
   DEFAULT_DATA_MODE,
   DEFAULT_LIVE_TASKS,
@@ -66,7 +72,7 @@ import {
   type UnifiedProcessRuntime,
 } from '@/twin3d/processTypes'
 import { SITE_LAYOUT_V4 } from '@/twin3d/siteLayoutV4'
-import { SCENE_Z_LAYERS } from '@/twin3d/sceneGeometryGuard'
+import { SCENE_Z_LAYERS, setGantryAntiCollisionSpacing } from '@/twin3d/sceneGeometryGuard'
 import { SteelUnloadDemoController, type SteelSubMode } from '@/twin3d/steelUnloadDemo'
 
 type ThemeId = 'overview' | 'bulk' | 'steel' | 'safety' | 'ehms' | 'weigh'
@@ -211,6 +217,9 @@ let chartResizeObserver: ResizeObserver | null = null
 let carouselTimer: ReturnType<typeof setInterval> | null = null
 let carouselResumeTimer: ReturnType<typeof setTimeout> | null = null
 let alertShrinkTimer: ReturnType<typeof setTimeout> | null = null
+let runtimeConfigTimer: ReturnType<typeof setInterval> | null = null
+let lastRuntimeLayerVisJson = ''
+const runtimeConfig = ref<DtsRuntimeConfigSnapshot>(structuredClone(DEFAULT_DTS_RUNTIME_CONFIG))
 let lastFocusTag = ''
 let userCameraHold = false
 let smoothedTrackState: (Required<Pick<CameraTrackTarget, 'cadX' | 'cadY' | 'cadZ' | 'headingDeg' | 'pitchDeg' | 'range'>> & {
@@ -660,23 +669,100 @@ function switchSteelSubMode(mode: SteelSubMode) {
 function onRegionChange(nextRegion: RegionCode) {
   activeRegion.value = nextRegion
   dataService?.setRegionId(nextRegion)
+  void refreshDtsRuntimeConfig(true)
+}
+
+function applyDtsRuntimeConfig(cfg: DtsRuntimeConfigSnapshot) {
+  runtimeConfig.value = cfg
+  setGantryAntiCollisionSpacing(cfg.scs.gantryMinWarningSpacingM, cfg.scs.gantryMinHardSpacingM)
+  let appliedQuality = {
+    preset: cfg.dts.renderQualityPreset,
+    resolutionScale: viewer ? viewer.resolutionScale : 1.0,
+    fxaaEnabled: viewer ? Boolean(viewer.scene.postProcessStages?.fxaa?.enabled) : true,
+  }
+  if (viewer && !viewer.isDestroyed()) {
+    appliedQuality = applyRenderQualityPreset(viewer, cfg.dts.renderQualityPreset)
+  }
+  twin3d?.applyRuntimeThresholds({
+    siloHighLevelAlertPct: cfg.wms.siloHighLevelAlertPct,
+    siloLowLevelAlertPct: cfg.wms.siloLowLevelAlertPct,
+    healthWarningScore: cfg.ehms.healthWarningScore,
+    healthCriticalScore: cfg.ehms.healthCriticalScore,
+  })
+  const vis = cfg.dts.defaultLayerVisibility
+  const visJson = JSON.stringify(vis)
+  if (visJson !== lastRuntimeLayerVisJson) {
+    lastRuntimeLayerVisJson = visJson
+    routeGuidesVisible.value = vis.routeGuides
+    twin3d?.setStorageOverlayVisible(vis.storage)
+    twin3d?.setHealthOverlayVisible(vis.health)
+    twin3d?.setSafetyOverlayVisible(vis.safety)
+    twin3d?.setRouteGuidesVisible(vis.routeGuides)
+    twin3d?.setPlannedZonesVisible(vis.plannedZones)
+    setCategoryVisible('track', vis.cadOverlay)
+    setCategoryVisible('area', vis.cadOverlay)
+  }
+  syncDeviceHealthOverlay()
+  const win = window as unknown as Record<string, unknown>
+  win.__DTS_RUNTIME_CONFIG__ = {
+    source: cfg.source,
+    configVersion: cfg.configVersion,
+    qualityPreset: appliedQuality.preset,
+    resolutionScale: appliedQuality.resolutionScale,
+    fxaaEnabled: appliedQuality.fxaaEnabled,
+    layerVisibility: { ...vis },
+    siloHighLevelAlertPct: cfg.wms.siloHighLevelAlertPct,
+    siloLowLevelAlertPct: cfg.wms.siloLowLevelAlertPct,
+    siloTotalCount: cfg.wms.siloTotalCount,
+    steelSpanCount: cfg.wms.steelSpanCount,
+    healthWarningScore: cfg.ehms.healthWarningScore,
+    healthCriticalScore: cfg.ehms.healthCriticalScore,
+    gantryMinWarningSpacingM: cfg.scs.gantryMinWarningSpacingM,
+    gantryMinHardSpacingM: cfg.scs.gantryMinHardSpacingM,
+    publicCatalogs: { ...cfg.publicCatalogs },
+    appliedAt: new Date().toISOString(),
+  }
+}
+
+async function refreshDtsRuntimeConfig(force = false) {
+  const cfg = await fetchDtsRuntimeConfig({
+    apiBaseUrl: API_BASE_URL,
+    regionId: activeRegion.value,
+    refresh: force,
+  })
+  applyDtsRuntimeConfig(cfg)
+}
+
+function stopRuntimeConfigPoller() {
+  if (runtimeConfigTimer) {
+    clearInterval(runtimeConfigTimer)
+    runtimeConfigTimer = null
+  }
+}
+
+function startRuntimeConfigPoller() {
+  stopRuntimeConfigPoller()
+  void refreshDtsRuntimeConfig(false)
+  runtimeConfigTimer = setInterval(() => {
+    void refreshDtsRuntimeConfig(false)
+  }, 30_000)
 }
 
 function syncDeviceHealthOverlay() {
   if (!twin3d) return
+  const critTh = runtimeConfig.value.ehms.healthCriticalScore
+  const warnTh = runtimeConfig.value.ehms.healthWarningScore
   const items: DeviceHealthOverlayItemV6[] = Object.values(deviceStore.devices).map((d) => {
     const score = d.ehms?.healthScore ?? null
     const level: DeviceHealthOverlayItemV6['healthLevel'] =
       d.ehms?.healthLevel ??
       (score == null
         ? 'unknown'
-        : d.status === 'fault' || score < 65
+        : d.status === 'fault' || score <= critTh
           ? 'critical'
-          : score < 76
-            ? 'risk'
-            : score < 86
-              ? 'attention'
-              : 'healthy')
+          : score <= warnTh
+            ? 'attention'
+            : 'healthy')
     const provenance: DataProvenance =
       (d.ehms?.dataSource as DataProvenance | undefined) ??
       (activeRegion.value !== 'SHEN_TIE'
@@ -1009,6 +1095,8 @@ function onViewerReady(nextViewer: Cesium.Viewer) {
       win.__dt_viewer = nextViewer
       win.__dt_twin3d = twin3d
       win.__Cesium = Cesium
+      win.__dtsRefreshRuntimeConfig = () => refreshDtsRuntimeConfig(true)
+      startRuntimeConfigPoller()
       applyUrlDeepLinkParams()
       sceneStatus.value = sceneError.value ? 'error' : 'ready'
       nextViewer.scene.requestRender()
@@ -1057,6 +1145,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   stopCarousel()
+  stopRuntimeConfigPoller()
   if (carouselResumeTimer) clearTimeout(carouselResumeTimer)
   if (alertShrinkTimer) clearTimeout(alertShrinkTimer)
   removeCanvasInteractionListeners?.()

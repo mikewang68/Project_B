@@ -31,7 +31,7 @@ if _DEPLOY_DIR not in sys.path:
 from psms_readonly_adapter import PsmsReadonlyAdapter
 from opengauss_readonly_bridge import OpenGaussReadOnlyBridge
 from dts_replay_gateway import ReplayGatewayService
-from dts_video_gateway import VideoGatewayService
+from dts_video_gateway import DtsRuntimeConfigService, VideoGatewayService, verify_media_lease_id
 
 
 def _env(name: str, default: str = "") -> str:
@@ -1799,6 +1799,34 @@ DTS_SSO_SERVICE_TOKEN = _env("DTS_SSO_SERVICE_TOKEN")
 DTS_SSO_IAM_BASE_URL = (_env("DTS_SSO_IAM_BASE_URL") or IAM_BASE_URL).rstrip("/")
 if not DTS_SSO_IAM_BASE_URL.endswith("/api/v1/iam"):
     DTS_SSO_IAM_BASE_URL = DTS_SSO_IAM_BASE_URL + "/api/v1/iam"
+
+
+def _parse_video_inbound_tokens(raw: str) -> list[str]:
+    """解析独立视频只读入站服务令牌列表（逗号分隔，强制每条 ≥32 字符防弱口令）。"""
+    out = []
+    for part in (raw or "").split(","):
+        tok = part.strip()
+        if len(tok) >= 32:
+            out.append(tok)
+    return out
+
+
+DTS_VIDEO_INBOUND_SERVICE_TOKENS = _parse_video_inbound_tokens(_env("DTS_VIDEO_INBOUND_SERVICE_TOKENS"))
+DTS_VIDEO_LEASE_TTL_SEC = max(30, min(900, int(_env("DTS_VIDEO_LEASE_TTL_SEC", "300") or "300")))
+
+
+def _resolve_video_lease_secret() -> str:
+    """跨副本确定性解析媒体租约 HMAC 密钥：优先独立 DTS_VIDEO_LEASE_SECRET，否则由现有服务密钥确定性派生。"""
+    explicit = _env("DTS_VIDEO_LEASE_SECRET")
+    if len(explicit) >= 32:
+        return explicit
+    seed = DTS_SSO_SERVICE_TOKEN or (DTS_VIDEO_INBOUND_SERVICE_TOKENS[0] if DTS_VIDEO_INBOUND_SERVICE_TOKENS else "")
+    if not seed:
+        return ""
+    return _hashlib.sha256(("dts-video-lease-seed-v1:" + seed).encode("utf-8")).hexdigest()
+
+
+DTS_VIDEO_LEASE_SECRET = _resolve_video_lease_secret()
 _DTS_SESSIONS = {}
 _DTS_SESSIONS_LOCK = threading.Lock()
 _DTS_SESSION_TTL = 8 * 3600
@@ -1889,6 +1917,13 @@ VIDEO_SERVICE = VideoGatewayService(
     sys_base_url=SYS_BASE_URL,
     sys_token=SYS_DTS_READONLY_TOKEN,
     clips_root=VIDEO_CLIPS_ROOT,
+    lease_secret=DTS_VIDEO_LEASE_SECRET,
+    lease_ttl_sec=DTS_VIDEO_LEASE_TTL_SEC,
+)
+RUNTIME_CONFIG_SERVICE = DtsRuntimeConfigService(
+    sys_base_url=SYS_BASE_URL,
+    sys_token=SYS_DTS_READONLY_TOKEN,
+    cache_ttl_sec=30.0,
 )
 
 
@@ -1919,7 +1954,11 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
 
     def _has_valid_video_access(self) -> bool:
-        """校验视频只读接口访问权：允许有效浏览器 DTS_SESSION Cookie，或集群内受控服务间 X-SSO-Service-Token / Bearer。"""
+        """校验视频只读接口访问权：
+        1. 允许有效浏览器 DTS_SESSION Cookie；
+        2. 优先允许独立只读入站令牌列表 DTS_VIDEO_INBOUND_SERVICE_TOKENS（与 SSO 换票令牌物理隔离）；
+        3. 向后兼容既有的 DTS_SSO_SERVICE_TOKEN（仅对只读 /api/v1/dts/video/* 生效）。
+        """
         ck = http.cookies.SimpleCookie()
         try:
             ck.load(self.headers.get("Cookie", ""))
@@ -1927,9 +1966,12 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             ck = http.cookies.SimpleCookie()
         if "DTS_SESSION" in ck and _verify_dts_session(ck["DTS_SESSION"].value):
             return True
-        if DTS_SSO_SERVICE_TOKEN:
-            svc_hdr = (self.headers.get("X-SSO-Service-Token") or "").strip()
-            if svc_hdr and _hmac.compare_digest(svc_hdr, DTS_SSO_SERVICE_TOKEN):
+        svc_hdr = (self.headers.get("X-SSO-Service-Token") or "").strip()
+        if svc_hdr:
+            for tok in DTS_VIDEO_INBOUND_SERVICE_TOKENS:
+                if _hmac.compare_digest(svc_hdr, tok):
+                    return True
+            if DTS_SSO_SERVICE_TOKEN and _hmac.compare_digest(svc_hdr, DTS_SSO_SERVICE_TOKEN):
                 return True
         return False
 
@@ -2063,8 +2105,10 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/v1/auth/sso/exchange":
-            # 仅允许携带内部服务凭据 X-SSO-Service-Token 的边缘桥调用；浏览器直调无凭据一律拒绝
-            if not DTS_SSO_SERVICE_TOKEN or self.headers.get("X-SSO-Service-Token", "") != DTS_SSO_SERVICE_TOKEN:
+            # 仅允许携带内部 SSO 换票服务凭据 DTS_SSO_SERVICE_TOKEN 的边缘桥调用；
+            # 绝不接受 DTS_VIDEO_INBOUND_SERVICE_TOKENS（只读视频入站令牌物理隔离，防越权伪造会话）。
+            hdr_tok = (self.headers.get("X-SSO-Service-Token") or "").strip()
+            if not DTS_SSO_SERVICE_TOKEN or not hdr_tok or not _hmac.compare_digest(hdr_tok, DTS_SSO_SERVICE_TOKEN):
                 self._reply_json(401, {"code": 40101, "message": "无效服务身份"})
                 return
             try:
@@ -2179,6 +2223,21 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/auth/sso/health":
             self._reply_json(200, {"code": 0, "audience": "dts", "configured": bool(DTS_SSO_SERVICE_TOKEN)})
             return
+        if path == "/api/v1/dts/runtime-config":
+            eff_pid = (project_id or "").strip()
+            eff_rid = (qs.get("regionId") or qs.get("region_id") or [""])[0].strip()
+            force_ref = (qs.get("refresh") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+            if (eff_pid and not _SCOPE_ID_RE.match(eff_pid)) or (eff_rid and not _SCOPE_ID_RE.match(eff_rid)):
+                self._reply_json(400, {"ok": False, "code": "INVALID_SCOPE_PARAM", "message": "projectId 或 regionId 参数格式非法"})
+                return
+            cfg_res = RUNTIME_CONFIG_SERVICE.get_runtime_config(
+                project_id=eff_pid,
+                region_id=eff_rid,
+                force_refresh=force_ref,
+            )
+            self._reply_json(200, cfg_res)
+            return
+
         if path in (
             "/health",
             "/api/v1/dts/health",
@@ -2325,6 +2384,28 @@ class DtsReadonlyHandler(http.server.BaseHTTPRequestHandler):
             tid = urllib.parse.unquote(raw_tid)
             st_code, body = REPLAY_SERVICE.get_timeline(tid, project_id=eff_pid, region_id=eff_rid)
             self._reply_json(st_code, body)
+            return
+
+        # ---------------- 路径段短期 HMAC 租约只读 MP4 切片网关（跨子域 <video> 免 Cookie HTTP 206 秒开）----------------
+        if path.startswith("/api/v1/dts/video/media/lease/"):
+            rest = path[len("/api/v1/dts/video/media/lease/"):].strip("/")
+            parts = rest.split("/", 1)
+            if len(parts) != 2 or not parts[0] or not parts[1]:
+                self._reply_json(401, {"ok": False, "code": "INVALID_VIDEO_LEASE", "message": "视频回放租约路径格式无效"})
+                return
+            lease_id = urllib.parse.unquote(parts[0]).strip()
+            raw_cam = urllib.parse.unquote(parts[1]).strip("/")
+            clip_id_q = (qs.get("clipId") or [""])[0]
+            active_lease_secret = getattr(VIDEO_SERVICE, "lease_secret", "") or DTS_VIDEO_LEASE_SECRET
+            v_st, v_code, v_msg = verify_media_lease_id(active_lease_secret, lease_id, raw_cam, clip_id_q)
+            if v_st != 200:
+                self._reply_json(v_st, {"ok": False, "code": v_code, "message": v_msg})
+                return
+            st_code, file_path, err_msg = VIDEO_SERVICE.resolve_clip_file(raw_cam, clip_id_q)
+            if st_code != 200 or not file_path:
+                self._reply_json(st_code, {"ok": False, "code": "CLIP_ACCESS_DENIED" if st_code == 403 else "CLIP_NOT_FOUND", "message": err_msg or "切片不可访问"})
+                return
+            self._serve_mp4_range(file_path)
             return
 
         # ---------------- 只读 MP4 切片 HTTP Range (206) 媒体网关（方案 A，兼容 SCS buildGatewayPlaybackUrl）----------------

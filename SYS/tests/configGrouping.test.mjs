@@ -7,14 +7,21 @@ import test from 'node:test'
 
 import {
   CONFIG_TABS,
+  DEFAULT_PUBLIC_CARGO_TYPES,
   DEFAULT_VIDEO_CAMERA_MAPPINGS,
+  DEFAULT_WMS_SILO_ZONES,
   classifyConfigTab,
+  classifyConfigTier,
   filterConfigsForTab,
+  getStructuredTableSchema,
   isLongTextConfig,
+  isPublicSharedKey,
   numberBoundsForConfig,
+  parseDtsLayerVisibilityJson,
   PRESET_TEMPLATES_BY_TAB,
   syncCameraMappingsToTotalCount,
   validateConfigDraftValue,
+  validateStructuredJsonText,
   validateVideoCameraMappingsJsonText,
 } from '../src/sys/configGrouping.ts'
 
@@ -71,7 +78,7 @@ test('五大业务系统预置模板齐全（含默认 23 项中各系统专属�
     for (const item of tpl) {
       assert.ok(!/password/i.test(item.key), `禁止预置密码键 ${item.key}`)
       assert.ok(!/apiKey$/i.test(item.key), `禁止预置 apiKey 本体键 ${item.key}`)
-      assert.ok(item.group && item.label && item.key && item.value !== '')
+      assert.ok(item.group && item.label && item.key && (item.value !== '' || item.key.endsWith('.ai.systemPrompt')))
     }
   }
 })
@@ -117,4 +124,43 @@ test('第27次组会动态视频监控参数：支持25~64路mappingsJson超4000
   const segBounds = numberBoundsForConfig(c('video.record.segmentDurationSec', '视频监控参数(VIDEO)', 'number', '180'))
   assert.equal(segBounds.min, 60)
   assert.equal(segBounds.max, 600)
+})
+
+test('T1.2 三级动态配置底座：公共目录 Tab、A/B/C 分级、结构化表格校验与 DTS 图层开关解析', () => {
+  const tabs = CONFIG_TABS.map((t) => t.value)
+  assert.ok(tabs.includes('PUBLIC'))
+  assert.equal(classifyConfigTab(c('public.cargo.typesJson', '公共目录(PUBLIC)', 'textarea', '[]')), 'PUBLIC')
+  assert.equal(classifyConfigTab(c('audit.trust.enabledEventTypesJson', '公共目录(PUBLIC)', 'textarea', '[]')), 'PUBLIC')
+  assert.equal(isPublicSharedKey('public.cargo.typesJson'), true)
+  assert.equal(isPublicSharedKey('wms.silo.totalCount'), false)
+
+  // A/B/C 分级
+  assert.equal(classifyConfigTier(c('wms.silo.totalCount', '仓储参数(WMS)', 'number', '40')).tier, 'C')
+  assert.equal(classifyConfigTier(c('wms.steel.spanCount', '仓储参数(WMS)', 'number', '15')).tier, 'C')
+  assert.equal(classifyConfigTier(c('public.cargo.typesJson', '公共目录(PUBLIC)', 'textarea', '[]')).tier, 'B')
+  assert.equal(classifyConfigTier(c('audit.trust.enabledEventTypesJson', '公共目录(PUBLIC)', 'textarea', '[]')).tier, 'B')
+  assert.equal(classifyConfigTier(c('dts.render.qualityPreset', '孪生参数(DTS)', 'select', 'BALANCED')).tier, 'A')
+
+  // 结构化 JSON 校验
+  assert.ok(getStructuredTableSchema('public.cargo.typesJson'))
+  assert.ok(getStructuredTableSchema('wms.silo.zonesJson'))
+  assert.ok(getStructuredTableSchema('audit.trust.enabledEventTypesJson'))
+  const okCargo = validateStructuredJsonText('public.cargo.typesJson', JSON.stringify(DEFAULT_PUBLIC_CARGO_TYPES))
+  assert.equal(okCargo.ok, true)
+  assert.equal(okCargo.rows.length, 4)
+
+  const badSiloRange = validateStructuredJsonText(
+    'wms.silo.zonesJson',
+    JSON.stringify([{ zoneCode: 'Z1', nameZh: '错区', startSiloNo: 20, endSiloNo: 10, capacityTon: 3000 }]),
+  )
+  assert.equal(badSiloRange.ok, false)
+
+  const okSilo = validateStructuredJsonText('wms.silo.zonesJson', JSON.stringify(DEFAULT_WMS_SILO_ZONES))
+  assert.equal(okSilo.ok, true)
+  assert.equal(okSilo.rows.length, 3)
+
+  const vis = parseDtsLayerVisibilityJson('{"storage":true,"health":false}')
+  assert.equal(vis.storage, true)
+  assert.equal(vis.health, false)
+  assert.equal(vis.plannedZones, true)
 })

@@ -16,13 +16,14 @@ import { GltfModelProvider, type StaticSiteAsset } from './models/gltfModelProvi
 import { VehicleRouteAnimator, type VehiclePose } from './vehicleAnimator'
 import { BLUE_FLYASH_ROUTE_POINTS, VEHICLE_ROUTES, YELLOW_STEEL_ROUTE_POINTS } from './vehicleRoutes'
 import type { ProcessHighlightState } from './processTypes'
-import { DataDrivenOverlayController } from './dataDrivenOverlay'
+import { DataDrivenOverlayController, type OverlayRuntimeThresholds } from './dataDrivenOverlay'
 import {
   SCENE_Z_LAYERS,
   SILO_OVERLAY_RADII,
   clampBridgeCranePose,
   clampGantryPose,
   clampTipperPose,
+  getGantryAntiCollisionSpacing,
 } from './sceneGeometryGuard'
 import {
   formatPhysicalLevelText,
@@ -1282,6 +1283,10 @@ export class Twin3dController {
     this.overlayController.syncSafety(snapshot)
   }
 
+  applyRuntimeThresholds(next: Partial<OverlayRuntimeThresholds>) {
+    this.overlayController.applyRuntimeThresholds(next)
+  }
+
   getSurveillanceCameras(): SurveillanceCameraStateV6[] {
     return this.overlayController.getAllCameras()
   }
@@ -1693,12 +1698,21 @@ export class Twin3dController {
           )
         }
       }
+      const { warnDistanceM, hardStopDistanceM } = getGantryAntiCollisionSpacing()
       const quantGap = (Math.round(this.processHighlight.gapDistanceM * 2) / 2).toFixed(1)
       const gapText = `防碰撞测距 ${quantGap} m (${
-        this.processHighlight.gapDistanceM <= 6 ? '联锁停机' : this.processHighlight.gapDistanceM <= 15 ? '预警减速' : '安全'
+        this.processHighlight.gapDistanceM <= hardStopDistanceM
+          ? '联锁停机'
+          : this.processHighlight.gapDistanceM <= warnDistanceM
+            ? '预警减速'
+            : '安全'
       })`
       const gapColorCss =
-        this.processHighlight.gapDistanceM <= 6 ? '#EF4444' : this.processHighlight.gapDistanceM <= 15 ? '#F5B84C' : '#34D399'
+        this.processHighlight.gapDistanceM <= hardStopDistanceM
+          ? '#EF4444'
+          : this.processHighlight.gapDistanceM <= warnDistanceM
+            ? '#F5B84C'
+            : '#34D399'
       if (gapText !== this.lastLabelTexts.gap && this.gapIndicatorEntity.label) {
         this.lastLabelTexts.gap = gapText
         this.gapIndicatorEntity.label.text = new Cesium.ConstantProperty(gapText)

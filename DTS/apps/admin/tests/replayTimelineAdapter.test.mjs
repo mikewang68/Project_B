@@ -4,6 +4,7 @@ import {
   assertReplayRequestAllowed,
   buildReplayPlan,
   buildReplaySelfSsoUrl,
+  extractReplayActors,
   mapStepToStageIndex,
   resolveFrameAtVirtualMs,
 } from '../src/services/replayTimelineAdapter.ts'
@@ -113,4 +114,44 @@ test('4. 回放模式网络守卫拦截一切非 GET 与硬件控制路径，并
   assert.ok(ssoUrl.includes('page=DTS%3Ahome'))
   assert.ok(ssoUrl.includes('replay%3D1'))
   assert.ok(ssoUrl.includes('SYS-CFG-20261225'))
+})
+
+test('5. 真实日志多设备动态绑定：识别 CR-01/BC-03/TIPPER-06/SILO-25，缺省严格回退 CR-02/BC-07/TIPPER-02/SILO-09', () => {
+  // 5a. 钢材任务含 CR-01 与 BC-03 / REBAR-BAY-03
+  const steelPlan = buildReplayPlan({
+    ok: true,
+    taskId: 'TASK-STEEL-CR01-BC03',
+    sourceKind: 'SYS_TASK_LOG',
+    processKind: 'steel',
+    steps: [
+      { id: '1', taskId: 'TASK-STEEL-CR01-BC03', eventTime: '2027-01-02T08:00:00Z', subsystemCode: 'PSMS', actionType: 'BIZ_STEP', actionCode: 'GANTRY_LIFT', deviceCode: 'CR-01', locationCode: 'REBAR-BAY-03', statusCode: 'SUCCESS' },
+      { id: '2', taskId: 'TASK-STEEL-CR01-BC03', eventTime: '2027-01-02T08:05:00Z', subsystemCode: 'WMS', actionType: 'BIZ_STEP', actionCode: 'BRIDGE_INBOUND', deviceCode: 'BC-03', targetLocationCode: 'REBAR-BAY-03-A02', statusCode: 'SUCCESS' },
+    ],
+  })
+  assert.equal(steelPlan.replayActors.detectedFromLog, true)
+  assert.equal(steelPlan.replayActors.gantryId, 'CR-01')
+  assert.equal(steelPlan.replayActors.bridgeId, 'BC-03')
+  assert.equal(steelPlan.replayActors.bayIndex, 3)
+
+  // 5b. 散料任务含 CR-BULK-03 / TIPPER-06 / SILO-25
+  const bulkActors = extractReplayActors([
+    { deviceCode: 'CR-BULK-03', locationCode: 'TIPPER-06', targetLocationCode: 'SILO-25', objectId: null },
+  ])
+  assert.equal(bulkActors.detectedFromLog, true)
+  assert.equal(bulkActors.bulkGantryId, 'CR-BULK-03')
+  assert.equal(bulkActors.tipperId, 'TIPPER-06')
+  assert.equal(bulkActors.siloId, 'SILO-25')
+  assert.equal(bulkActors.elevatorId, 'ELV-02')
+  assert.equal(bulkActors.loaderId, 'LOADER-03')
+
+  // 5c. 日志无具体设备号时保持 100% 向后兼容兜底
+  const fallbackActors = extractReplayActors([
+    { deviceCode: null, locationCode: 'GENERAL', targetLocationCode: null, objectId: 'ORD-001' },
+  ])
+  assert.equal(fallbackActors.detectedFromLog, false)
+  assert.equal(fallbackActors.gantryId, 'CR-02')
+  assert.equal(fallbackActors.bridgeId, 'BC-07')
+  assert.equal(fallbackActors.bayIndex, 7)
+  assert.equal(fallbackActors.tipperId, 'TIPPER-02')
+  assert.equal(fallbackActors.siloId, 'SILO-09')
 })

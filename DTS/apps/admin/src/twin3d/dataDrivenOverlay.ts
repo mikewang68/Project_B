@@ -29,10 +29,31 @@ const EQUIP_POS_MAP = new Map(MOCK_EQUIPMENT.map((e) => [e.id, e]))
 const SILO_POS_MAP = new Map(SITE_LAYOUT_V4.ash.silos.map((s) => [s.id, s]))
 const BAY_POS_MAP = new Map(SITE_LAYOUT_V4.rebar.bays.map((b) => [b.id, b]))
 
-function storageColor(item: StorageLocationStateV6): Cesium.Color {
+export interface OverlayRuntimeThresholds {
+  siloHighLevelAlertPct: number
+  siloLowLevelAlertPct: number
+  healthWarningScore: number
+  healthCriticalScore: number
+}
+
+const DEFAULT_OVERLAY_THRESHOLDS: OverlayRuntimeThresholds = {
+  siloHighLevelAlertPct: 85,
+  siloLowLevelAlertPct: 15,
+  healthWarningScore: 75,
+  healthCriticalScore: 50,
+}
+
+function storageColor(item: StorageLocationStateV6, thresholds: OverlayRuntimeThresholds): Cesium.Color {
   if (item.dataSource === 'REGION_ISOLATED') return Cesium.Color.fromCssColorString('#64748B')
-  if (item.highLevelWarning || item.fillRatio >= 0.85) return Cesium.Color.fromCssColorString('#EF4444')
-  if (item.fillRatio >= 0.72) return Cesium.Color.fromCssColorString('#F59E0B')
+  const pct = item.fillRatio * 100
+  if (item.highLevelWarning || pct >= thresholds.siloHighLevelAlertPct) {
+    return Cesium.Color.fromCssColorString('#EF4444')
+  }
+  if (item.locationId.startsWith('SILO-') && pct <= thresholds.siloLowLevelAlertPct) {
+    return Cesium.Color.fromCssColorString('#F59E0B')
+  }
+  const midWarnPct = Math.max(thresholds.siloLowLevelAlertPct + 10, thresholds.siloHighLevelAlertPct - 13)
+  if (pct >= midWarnPct) return Cesium.Color.fromCssColorString('#F59E0B')
   return item.category === 'CEMENT_SILO'
     ? Cesium.Color.fromCssColorString('#10B981')
     : item.category === 'FLYASH_SILO'
@@ -40,14 +61,31 @@ function storageColor(item: StorageLocationStateV6): Cesium.Color {
       : Cesium.Color.fromCssColorString('#60A5FA')
 }
 
-function healthColor(item: DeviceHealthOverlayItemV6): Cesium.Color {
-  if (item.status === 'fault' || item.healthLevel === 'critical') return Cesium.Color.fromCssColorString('#EF4444')
-  if (item.healthLevel === 'risk') return Cesium.Color.fromCssColorString('#F97316')
-  if (item.status === 'maintenance' || item.healthLevel === 'attention') return Cesium.Color.fromCssColorString('#F59E0B')
-  if (item.healthLevel === 'stale' || item.summaryStatus === 'STALE') return Cesium.Color.fromCssColorString('#94A3B8')
-  if (item.healthLevel === 'unknown' || item.summaryStatus === 'UNKNOWN' || item.healthScore == null) {
-    return Cesium.Color.fromCssColorString('#64748B')
+function resolveHealthSeverity(
+  item: DeviceHealthOverlayItemV6,
+  thresholds: OverlayRuntimeThresholds,
+): 'critical' | 'risk' | 'attention' | 'stale' | 'unknown' | 'normal' {
+  if (item.status === 'fault') return 'critical'
+  if (item.healthLevel === 'stale' || item.summaryStatus === 'STALE') return 'stale'
+  if (item.healthLevel === 'unknown' || item.summaryStatus === 'UNKNOWN') return 'unknown'
+  if (item.healthScore != null && Number.isFinite(item.healthScore)) {
+    if (item.healthScore <= thresholds.healthCriticalScore) return 'critical'
+    if (item.healthScore <= thresholds.healthWarningScore) return 'attention'
+    return 'normal'
   }
+  if (item.healthLevel === 'critical') return 'critical'
+  if (item.healthLevel === 'risk') return 'risk'
+  if (item.status === 'maintenance' || item.healthLevel === 'attention') return 'attention'
+  return item.healthScore == null ? 'unknown' : 'normal'
+}
+
+function healthColor(item: DeviceHealthOverlayItemV6, thresholds: OverlayRuntimeThresholds): Cesium.Color {
+  const sev = resolveHealthSeverity(item, thresholds)
+  if (sev === 'critical') return Cesium.Color.fromCssColorString('#EF4444')
+  if (sev === 'risk') return Cesium.Color.fromCssColorString('#F97316')
+  if (sev === 'attention') return Cesium.Color.fromCssColorString('#F59E0B')
+  if (sev === 'stale') return Cesium.Color.fromCssColorString('#94A3B8')
+  if (sev === 'unknown') return Cesium.Color.fromCssColorString('#64748B')
   if (item.status === 'standby') return Cesium.Color.fromCssColorString('#38BDF8')
   if (item.status === 'offline') return Cesium.Color.fromCssColorString('#64748B')
   return Cesium.Color.fromCssColorString('#34D399')
@@ -94,6 +132,10 @@ export class DataDrivenOverlayController {
   private readonly healthSignature = new Map<string, string>()
   private readonly safetySignature = new Map<string, string>()
 
+  private thresholds: OverlayRuntimeThresholds = { ...DEFAULT_OVERLAY_THRESHOLDS }
+  private lastStorageItems: StorageLocationStateV6[] = []
+  private lastHealthItems: DeviceHealthOverlayItemV6[] = []
+
   private storageVisible = false
   private healthVisible = true
   private safetyVisible = false
@@ -101,6 +143,42 @@ export class DataDrivenOverlayController {
   constructor(viewer: Cesium.Viewer) {
     this.viewer = viewer
     viewer.dataSources.add(this.dataSource)
+  }
+
+  applyRuntimeThresholds(next: Partial<OverlayRuntimeThresholds>) {
+    const updated: OverlayRuntimeThresholds = {
+      siloHighLevelAlertPct:
+        typeof next.siloHighLevelAlertPct === 'number' && Number.isFinite(next.siloHighLevelAlertPct)
+          ? next.siloHighLevelAlertPct
+          : this.thresholds.siloHighLevelAlertPct,
+      siloLowLevelAlertPct:
+        typeof next.siloLowLevelAlertPct === 'number' && Number.isFinite(next.siloLowLevelAlertPct)
+          ? next.siloLowLevelAlertPct
+          : this.thresholds.siloLowLevelAlertPct,
+      healthWarningScore:
+        typeof next.healthWarningScore === 'number' && Number.isFinite(next.healthWarningScore)
+          ? next.healthWarningScore
+          : this.thresholds.healthWarningScore,
+      healthCriticalScore:
+        typeof next.healthCriticalScore === 'number' && Number.isFinite(next.healthCriticalScore)
+          ? next.healthCriticalScore
+          : this.thresholds.healthCriticalScore,
+    }
+    const storageChanged =
+      updated.siloHighLevelAlertPct !== this.thresholds.siloHighLevelAlertPct ||
+      updated.siloLowLevelAlertPct !== this.thresholds.siloLowLevelAlertPct
+    const healthChanged =
+      updated.healthWarningScore !== this.thresholds.healthWarningScore ||
+      updated.healthCriticalScore !== this.thresholds.healthCriticalScore
+    this.thresholds = updated
+    if (storageChanged && this.lastStorageItems.length > 0) {
+      this.storageSignature.clear()
+      this.syncStorage(this.lastStorageItems)
+    }
+    if (healthChanged && this.lastHealthItems.length > 0) {
+      this.healthSignature.clear()
+      this.syncDeviceHealth(this.lastHealthItems)
+    }
   }
 
   getCameraById(cameraId: string): SurveillanceCameraStateV6 | null {
@@ -138,15 +216,19 @@ export class DataDrivenOverlayController {
 
   /** S2 (WMS): 增量同步 40 座筒仓 + 13 跨钢筋库料位覆盖层（防擦碰、防 Z-fighting） */
   syncStorage(items: StorageLocationStateV6[]) {
+    this.lastStorageItems = items
     let dirty = false
     for (const item of items) {
       const pct = Math.round(item.fillRatio * 100)
-      const sig = `${pct}|${Math.round(item.availableTon)}|${item.highLevelWarning ? 1 : 0}|${item.dataSource}`
+      const isHighAlert = item.highLevelWarning || pct >= this.thresholds.siloHighLevelAlertPct
+      const isLowAlert =
+        item.locationId.startsWith('SILO-') && !isHighAlert && pct <= this.thresholds.siloLowLevelAlertPct
+      const sig = `${pct}|${Math.round(item.availableTon)}|${isHighAlert ? 1 : 0}|${isLowAlert ? 1 : 0}|${this.thresholds.siloHighLevelAlertPct}|${this.thresholds.siloLowLevelAlertPct}|${item.dataSource}`
       if (this.storageSignature.get(item.locationId) === sig) continue
       this.storageSignature.set(item.locationId, sig)
       dirty = true
 
-      const col = storageColor(item)
+      const col = storageColor(item, this.thresholds)
       const badge = formatProvenanceBadge(item.dataSource).label
 
       if (item.locationId.startsWith('SILO-')) {
@@ -206,7 +288,7 @@ export class DataDrivenOverlayController {
           ;(shell.position as Cesium.ConstantPositionProperty).setValue(cadToCartesian3(silo.cadX, silo.cadY, centerZ))
           if (shell.cylinder) {
             shell.cylinder.length = new Cesium.ConstantProperty(fillH)
-            shell.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(item.highLevelWarning ? 0.4 : 0.26))
+            shell.cylinder.material = new Cesium.ColorMaterialProperty(col.withAlpha(isHighAlert ? 0.42 : isLowAlert ? 0.36 : 0.26))
             shell.cylinder.outlineColor = new Cesium.ConstantProperty(col.withAlpha(0.92))
           }
           ;(cap.position as Cesium.ConstantPositionProperty).setValue(cadToCartesian3(silo.cadX, silo.cadY, topZ + 0.32))
@@ -215,7 +297,11 @@ export class DataDrivenOverlayController {
           }
           if (cap.label) {
             cap.label.text = new Cesium.ConstantProperty(
-              item.highLevelWarning ? `${item.locationCode} ${pct}% 预警` : `${item.locationCode} ${pct}%`,
+              isHighAlert
+                ? `${item.locationCode} ${pct}% 高料位预警`
+                : isLowAlert
+                  ? `${item.locationCode} ${pct}% 低料位预警`
+                  : `${item.locationCode} ${pct}%`,
             )
           }
         }
@@ -285,18 +371,20 @@ export class DataDrivenOverlayController {
    * - 故障/风险/预警态自动升级为高醒目外扩脉冲指示光柱（绝不穿模遮挡主体）。
    */
   syncDeviceHealth(items: DeviceHealthOverlayItemV6[]) {
+    this.lastHealthItems = items
     let dirty = false
     for (const item of items) {
       const def = EQUIP_POS_MAP.get(item.deviceId)
       if (!def) continue
-      const isRisk = item.status === 'fault' || item.healthLevel === 'critical' || item.healthLevel === 'risk'
-      const isWarn = !isRisk && (item.status === 'maintenance' || item.healthLevel === 'attention')
-      const sig = `${item.status}|${item.healthLevel}|${item.summaryStatus ?? ''}|${item.healthScore ?? ''}`
+      const sev = resolveHealthSeverity(item, this.thresholds)
+      const isRisk = sev === 'critical' || sev === 'risk'
+      const isWarn = sev === 'attention'
+      const sig = `${item.status}|${item.healthLevel}|${sev}|${item.summaryStatus ?? ''}|${item.healthScore ?? ''}|${this.thresholds.healthWarningScore}|${this.thresholds.healthCriticalScore}`
       if (this.healthSignature.get(item.deviceId) === sig) continue
       this.healthSignature.set(item.deviceId, sig)
       dirty = true
 
-      const col = healthColor(item)
+      const col = healthColor(item, this.thresholds)
       const beaconZ = computeSafeHealthBeaconZ(def)
       const riskBeaconH = def.id.startsWith('BC-MECH-') ? 1.8 : 4.2
       const riskRadius = def.type === 'gantry_crane' ? 2.6 : 1.8

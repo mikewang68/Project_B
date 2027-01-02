@@ -8,6 +8,7 @@ import type { LogKind, TaskEventItem, TaskSummaryItem } from '@/sys/types'
 import {
   actionTypeLabel,
   buildDtsReplaySsoUrl,
+  buildDtsVideoClipSsoUrl,
   computeTotalDurationMs,
   hasExceptionStep,
   isValidTaskIdInput,
@@ -238,7 +239,28 @@ const timelineSummary = computed(() => ({
 
 function openDtsReplay() {
   if (!activeTaskId.value) return
-  const url = buildDtsReplaySsoUrl(activeTaskId.value, taskQuery.value.projectId || undefined)
+  const ret = typeof window !== 'undefined' ? window.location.href : undefined
+  const url = buildDtsReplaySsoUrl(activeTaskId.value, taskQuery.value.projectId || undefined, undefined, ret)
+  window.location.assign(url)
+}
+
+function openDtsVideoClip(step?: TaskEventItem) {
+  const targetStep =
+    step ||
+    timelineItems.value.find((it) => it.statusCode === 'EXCEPTION' || it.actionType === 'EXCEPTION') ||
+    timelineItems.value[0]
+  if (!targetStep || !targetStep.eventTime) {
+    ElMessage.warning('当前任务暂无可用时间戳，无法提取对应监控视频')
+    return
+  }
+  const ret = typeof window !== 'undefined' ? window.location.href : undefined
+  const url = buildDtsVideoClipSsoUrl({
+    targetTime: targetStep.eventTime,
+    taskId: activeTaskId.value || undefined,
+    deviceCode: targetStep.deviceCode || undefined,
+    projectId: taskQuery.value.projectId || undefined,
+    returnUrl: ret,
+  })
   window.location.assign(url)
 }
 
@@ -330,7 +352,15 @@ async function exportTaskCsvDownload() {
         <el-tag type="primary">跨度：{{ (timelineSummary.totalMs / 1000).toFixed(1) }}s</el-tag>
         <el-tag size="small" effect="plain">数据源：{{ timelineSummary.sourceKinds.join(', ') }}</el-tag>
         <div class="timeline-actions">
-          <el-button size="small" type="primary" :icon="'VideoPlay'" @click="openDtsReplay">去 DTS 三维回放</el-button>
+          <el-button size="small" type="primary" :icon="'VideoPlay'" @click="openDtsReplay">三维回放</el-button>
+          <el-button
+            size="small"
+            type="success"
+            plain
+            :icon="'VideoCamera'"
+            :disabled="timelineSummary.count === 0"
+            @click="openDtsVideoClip()"
+          >视频查看</el-button>
           <el-button
             v-if="can('sys:log:list:export') && auth.hasOperation('SYS:logs','EXPORT')"
             size="small"
@@ -368,6 +398,14 @@ async function exportTaskCsvDownload() {
                 <span v-if="it.username">操作人：{{ it.username }}</span>
                 <span v-if="it.durationMs != null">耗时：{{ it.durationMs }}ms</span>
                 <span>来源：{{ it.sourceKind }}</span>
+                <el-button
+                  v-if="it.eventTime"
+                  link
+                  type="primary"
+                  size="small"
+                  style="margin-left:auto"
+                  @click="openDtsVideoClip(it)"
+                >视频查看</el-button>
               </div>
             </el-card>
           </el-timeline-item>

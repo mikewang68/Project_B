@@ -359,6 +359,219 @@ class DtsVideoHttpHandlerTest(unittest.TestCase):
             finally:
                 self.srv.VIDEO_SERVICE = orig
 
+    def test_6_isolated_inbound_video_tokens_and_path_lease_206(self):
+        import re
+        import tempfile
+
+        sensitive_query_re = re.compile(
+            r"(?i)(?:^|[&;?])(?:[^=&;]*(?:password|passwd|pwd|token|secret|signature|credential|ticket|jwt|api[_-]?key|access[_-]?key|auth)[^=&;]*|key|sig|sign|ak|sk)(?:=|[&;]|$)"
+        )
+        video_tok = "scs-video-readonly-token-0123456789abcdef0123456789"
+        short_tok = "too-short-token"
+        lease_secret = "shared-dts-video-lease-secret-0123456789abcdef0123"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clip_dir = os.path.join(tmpdir, "2027-01-02", "CAM-04")
+            os.makedirs(clip_dir, exist_ok=True)
+            clip_name = "CAM-04_20270102T090000_20270102T090300.mp4"
+            clip_path = os.path.join(clip_dir, clip_name)
+            payload_bytes = b"LEASE206PAYLOAD!" * 64  # 1024 bytes
+            with open(clip_path, "wb") as f:
+                f.write(payload_bytes)
+
+            orig_svc = self.srv.VIDEO_SERVICE
+            orig_tokens = list(self.srv.DTS_VIDEO_INBOUND_SERVICE_TOKENS)
+            orig_lease = self.srv.DTS_VIDEO_LEASE_SECRET
+            try:
+                self.srv.DTS_VIDEO_INBOUND_SERVICE_TOKENS = self.srv._parse_video_inbound_tokens(
+                    f"{short_tok}, {video_tok}"
+                )
+                self.assertEqual(self.srv.DTS_VIDEO_INBOUND_SERVICE_TOKENS, [video_tok])
+                self.srv.DTS_VIDEO_LEASE_SECRET = lease_secret
+                self.srv.VIDEO_SERVICE = vg.VideoGatewayService(
+                    sys_base_url="http://sys.fake:20982",
+                    sys_token="fake-tok-0123456789abcdef0123456789",
+                    opener=FakeSysOpener(),
+                    clips_root=tmpdir,
+                    lease_secret=lease_secret,
+                    lease_ttl_sec=300,
+                )
+
+                # 1. Short token rejected on video APIs
+                st_short, _ = self._req(
+                    "GET",
+                    "/api/v1/dts/video/cameras?systemCode=SCS",
+                    headers={"X-SSO-Service-Token": short_tok},
+                )
+                self.assertEqual(st_short, 401)
+
+                # 2. Dedicated inbound video token succeeds on /recordings & /playback-url
+                vid_hdr = {"X-SSO-Service-Token": video_tok}
+                st_rec, rec = self._req(
+                    "GET",
+                    "/api/v1/dts/video/recordings?systemCode=SCS&cameraCode=CAM-04"
+                    "&startTime=2027-01-02T09:00:00%2B08:00&endTime=2027-01-02T09:05:00%2B08:00",
+                    headers=vid_hdr,
+                )
+                self.assertEqual(st_rec, 200)
+                self.assertEqual(rec["upstreamStatus"], "READY")
+                self.assertEqual(len(rec["segments"]), 1)
+
+                st_pb, pb = self._req(
+                    "GET",
+                    "/api/v1/dts/video/playback-url?systemCode=SCS&cameraCode=CAM-04&targetTime=2027-01-02T09:01:30%2B08:00",
+                    headers=vid_hdr,
+                )
+                self.assertEqual(st_pb, 200)
+                self.assertEqual(pb["status"], "READY")
+                self.assertEqual(pb["startOffsetSec"], 90)
+                play_url = pb["playUrl"]
+                self.assertTrue(play_url.startswith("/api/v1/dts/video/media/lease/v1-"))
+                query_part = urllib.parse.urlsplit(play_url).query
+                self.assertIsNone(sensitive_query_re.search(query_part))
+
+                # 3. Dedicated video token MUST NEVER work on /api/v1/auth/sso/exchange (physical isolation!)
+                st_ex, _ = self._req(
+                    "POST",
+                    "/api/v1/auth/sso/exchange",
+                    headers={**vid_hdr, "Content-Type": "application/json"},
+                    body=json.dumps({"ticket": "fake-ticket"}),
+                )
+                self.assertEqual(st_ex, 401)
+
+                # 4. Leased playUrl streams HTTP 206 Range WITHOUT Cookie or Service Token!
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                conn.request("GET", play_url, headers={"Range": "bytes=0-15"})
+                resp = conn.getresponse()
+                chunk = resp.read()
+                self.assertEqual(resp.status, 206)
+                self.assertEqual(resp.getheader("Accept-Ranges"), "bytes")
+                self.assertEqual(resp.getheader("Content-Range"), "bytes 0-15/1024")
+                self.assertEqual(chunk, b"LEASE206PAYLOAD!")
+                conn.close()
+
+                # 5. Tampered lease / wrong camera / expired lease rejected with 401/403
+                parts = urllib.parse.urlsplit(play_url)
+                seg_parts = parts.path.split("/")
+                # /api/v1/dts/video/media/lease/{leaseId}/{cameraCode}
+                tampered_lid = seg_parts[7][:-4] + ("0000" if not seg_parts[7].endswith("0000") else "ffff")
+                tampered_url = "/".join(seg_parts[:7] + [tampered_lid, seg_parts[8]]) + "?" + parts.query
+                st_tamp, _ = self._req("GET", tampered_url)
+                self.assertEqual(st_tamp, 403)
+
+                wrong_cam_url = "/".join(seg_parts[:8] + ["CAM-01"]) + "?" + parts.query
+                st_wcam, _ = self._req("GET", wrong_cam_url)
+                self.assertEqual(st_wcam, 403)
+
+                exp_lid, _ = vg.mint_media_lease_id(lease_secret, "CAM-04", pb["clipId"], ttl_sec=60, now_ts=1_700_000_000)
+                exp_url = f"/api/v1/dts/video/media/lease/{exp_lid}/CAM-04?{parts.query}"
+                st_exp, b_exp = self._req("GET", exp_url)
+                self.assertEqual(st_exp, 401)
+                self.assertEqual(b_exp["code"], "VIDEO_LEASE_EXPIRED")
+
+                # 6. POST to lease URL still hard 405
+                st_post, b_post = self._req("POST", play_url, body="{}")
+                self.assertEqual(st_post, 405)
+                self.assertEqual(b_post["code"], "READONLY_SYSTEM")
+            finally:
+                self.srv.VIDEO_SERVICE = orig_svc
+                self.srv.DTS_VIDEO_INBOUND_SERVICE_TOKENS = orig_tokens
+                self.srv.DTS_VIDEO_LEASE_SECRET = orig_lease
+
+    def test_7_runtime_config_aggregates_sys_and_caches_with_since_version(self):
+        class _RuntimeSysOpener(FakeSysOpener):
+            def __init__(self):
+                super().__init__()
+                self.version = 1001
+                self.resp_values = {
+                    "dts.poll.intervalMs": "4000",
+                    "dts.render.qualityPreset": "PERFORMANCE",
+                    "dts.layer.defaultVisibilityJson": json.dumps(
+                        {"storage": True, "health": True, "safety": True, "routeGuides": False, "plannedZones": False, "cadOverlay": True}
+                    ),
+                    "wms.steel.spanCount": "15",
+                    "wms.steel.slotsPerSpan": "10",
+                    "wms.steel.maxStackLayers": "6",
+                    "wms.silo.totalCount": "40",
+                    "wms.silo.highLevelAlertPct": "72",
+                    "wms.silo.lowLevelAlertPct": "18",
+                    "ehms.health.warningScore": "80",
+                    "ehms.health.criticalScore": "55",
+                    "scs.gantry.minWarningSpacingM": "16.5",
+                    "scs.gantry.minHardSpacingM": "7.5",
+                    "public.cargo.typesJson": json.dumps([{"code": "REBAR", "enabled": True}, {"code": "FLYASH", "enabled": True}]),
+                    "public.workstation.catalogJson": json.dumps([{"code": "WS-01", "enabled": True}]),
+                    "public.equipment.typesJson": json.dumps([{"code": "GANTRY", "enabled": True}]),
+                    "public.waitReason.catalogJson": json.dumps([{"code": "WAIT-1", "enabled": True}]),
+                }
+
+            def open(self, req, timeout=5):
+                self.calls.append({"method": req.get_method(), "url": req.full_url})
+                if self.raise_exc is not None:
+                    raise self.raise_exc
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+                since_raw = (qs.get("sinceVersion") or [""])[0]
+                if since_raw and int(since_raw) >= self.version:
+                    payload = {"code": 0, "data": {"changed": False, "configVersion": self.version, "count": 0, "values": {}, "items": []}}
+                else:
+                    payload = {"code": 0, "data": {"changed": True, "configVersion": self.version, "values": dict(self.resp_values)}}
+
+                class _R:
+                    status = 200
+                    def read(self_inner):
+                        return json.dumps(payload).encode("utf-8")
+                    def __enter__(self_inner):
+                        return self_inner
+                    def __exit__(self_inner, *a):
+                        return False
+
+                return _R()
+
+        opener = _RuntimeSysOpener()
+        orig_rt = self.srv.RUNTIME_CONFIG_SERVICE
+        try:
+            self.srv.RUNTIME_CONFIG_SERVICE = vg.DtsRuntimeConfigService(
+                sys_base_url="http://sys.fake:20982",
+                sys_token="fake-tok-0123456789abcdef0123456789",
+                opener=opener,
+                cache_ttl_sec=30.0,
+            )
+            st1, body1 = self._req("GET", "/api/v1/dts/runtime-config?projectId=PROJECT_B&regionId=SHEN_TIE")
+            self.assertEqual(st1, 200)
+            self.assertEqual(body1["source"], "SYS_CONFIG")
+            self.assertEqual(body1["configVersion"], 1001)
+            self.assertEqual(body1["dts"]["renderQualityPreset"], "PERFORMANCE")
+            self.assertTrue(body1["dts"]["defaultLayerVisibility"]["storage"])
+            self.assertFalse(body1["dts"]["defaultLayerVisibility"]["plannedZones"])
+            self.assertEqual(body1["wms"]["steelSpanCount"], 15)
+            self.assertEqual(body1["wms"]["siloHighLevelAlertPct"], 72.0)
+            self.assertEqual(body1["ehms"]["healthWarningScore"], 80.0)
+            self.assertEqual(body1["scs"]["gantryMinHardSpacingM"], 7.5)
+            self.assertEqual(body1["publicCatalogs"]["cargoTypesCount"], 2)
+            self.assertEqual(len(opener.calls), 1)
+
+            # Force refresh with unchanged configVersion -> sends sinceVersion=1001 and preserves cached values!
+            st2, body2 = self._req("GET", "/api/v1/dts/runtime-config?projectId=PROJECT_B&regionId=SHEN_TIE&refresh=1")
+            self.assertEqual(st2, 200)
+            self.assertIn("sinceVersion=1001", opener.calls[1]["url"])
+            self.assertEqual(body2["dts"]["renderQualityPreset"], "PERFORMANCE")
+            self.assertEqual(body2["wms"]["siloHighLevelAlertPct"], 72.0)
+
+            # Bump version in SYS -> force refresh fetches updated value immediately
+            opener.version = 1002
+            opener.resp_values["dts.render.qualityPreset"] = "HIGH"
+            st3, body3 = self._req("GET", "/api/v1/dts/runtime-config?projectId=PROJECT_B&regionId=SHEN_TIE&refresh=1")
+            self.assertEqual(st3, 200)
+            self.assertEqual(body3["configVersion"], 1002)
+            self.assertEqual(body3["dts"]["renderQualityPreset"], "HIGH")
+
+            # POST rejected with 405
+            st_post, b_post = self._req("POST", "/api/v1/dts/runtime-config", body="{}")
+            self.assertEqual(st_post, 405)
+            self.assertEqual(b_post["code"], "READONLY_SYSTEM")
+        finally:
+            self.srv.RUNTIME_CONFIG_SERVICE = orig_rt
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -81,13 +81,40 @@ export interface UnifiedProcessRuntime {
   requestRender: () => void
 }
 
+export interface ReplayActorsContext {
+  /** 钢材线门吊 CR-01 | CR-02 | CR-03（默认 CR-02） */
+  gantryId: 'CR-01' | 'CR-02' | 'CR-03'
+  /** 散料线门吊 CR-BULK-01 | CR-BULK-02 | CR-BULK-03（默认 CR-BULK-02） */
+  bulkGantryId: 'CR-BULK-01' | 'CR-BULK-02' | 'CR-BULK-03'
+  /** 钢筋库室内桥吊 BC-01..BC-13（默认 BC-07） */
+  bridgeId: string
+  /** 钢筋库跨位序号 1..13（默认 7） */
+  bayIndex: number
+  /** 移动翻箱机 TIPPER-01..TIPPER-08（默认 TIPPER-02） */
+  tipperId: string
+  /** 散料筒仓 SILO-01..SILO-40（默认 SILO-09） */
+  siloId: string
+  /** 关联斗提机 ELV-01..ELV-04（默认 ELV-02） */
+  elevatorId: string
+  /** 关联散装机 LOADER-01..LOADER-04（默认 LOADER-02） */
+  loaderId: string
+  /** 日志中是否解析到实际设备/库位（false 表示走默认兜底） */
+  detectedFromLog: boolean
+  /** 从日志中提取到的规范化设备/库位编码清单 */
+  detectedDeviceCodes: string[]
+}
+
 export interface ProcessControllerHandle {
   readonly kind: ProcessKind
   start: () => void
   pause: () => void
   reset: () => void
   jumpToStep: (stepIndex: number, autoPlay?: boolean) => void
-  renderAt?: (stepIndex: number, fraction: number, options?: { replayMode?: boolean }) => void
+  renderAt?: (
+    stepIndex: number,
+    fraction: number,
+    options?: { replayMode?: boolean; replayActors?: ReplayActorsContext },
+  ) => void
   prevStep: (autoPlay?: boolean) => void
   nextStep: (autoPlay?: boolean) => void
   setSingleStep: (enabled: boolean) => void

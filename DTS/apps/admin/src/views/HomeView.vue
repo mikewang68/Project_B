@@ -9,10 +9,15 @@ import VideoStreamModal from '@/components/VideoStreamModal.vue'
 import { useReplayPlayer } from '@/composables/useReplayPlayer'
 import { sendDtsClickTelemetry } from '@/services/replayApi'
 import { openVideoClipByTime } from '@/sdk/bpocReplayVideoSdk'
-import type { LightingPreset } from '@/components/cesium/cesiumInit'
+import { applyRenderQualityPreset, type LightingPreset } from '@/components/cesium/cesiumInit'
 import { setupCameraInteraction } from '@/components/cesium/cameraControl'
 import { filterByCategory } from '@/components/cesium/layerManager'
 import { API_BASE_URL, CAD_GEOJSON_URL } from '@/config/runtime'
+import {
+  DEFAULT_DTS_RUNTIME_CONFIG,
+  fetchDtsRuntimeConfig,
+  type DtsRuntimeConfigSnapshot,
+} from '@/services/runtimeConfigApi'
 import {
   PsmsProcessPoller,
   createInitialPsmsProgressState,
@@ -79,7 +84,7 @@ import {
   type UnifiedProcessRuntime,
 } from '@/twin3d/processTypes'
 import { SITE_LAYOUT_V4 } from '@/twin3d/siteLayoutV4'
-import { SCENE_Z_LAYERS } from '@/twin3d/sceneGeometryGuard'
+import { SCENE_Z_LAYERS, setGantryAntiCollisionSpacing } from '@/twin3d/sceneGeometryGuard'
 import { SteelUnloadDemoController, type SteelSubMode } from '@/twin3d/steelUnloadDemo'
 import { useAnimation } from '@/twin3d/useAnimation'
 
@@ -97,6 +102,9 @@ let dataService: DtsDataService | null = null
 let demoController: ProcessControllerHandle | null = null
 let phase6Timer: ReturnType<typeof setInterval> | null = null
 let diagTimer: ReturnType<typeof setInterval> | null = null
+let runtimeConfigTimer: ReturnType<typeof setInterval> | null = null
+let lastRuntimeLayerVisJson = ''
+const runtimeConfig = ref<DtsRuntimeConfigSnapshot>(structuredClone(DEFAULT_DTS_RUNTIME_CONFIG))
 let lastFocusTag = ''
 let userCameraHold = false
 let smoothedTrackState: (Required<Pick<CameraTrackTarget, 'cadX' | 'cadY' | 'cadZ' | 'headingDeg' | 'pitchDeg' | 'range'>> & {
@@ -331,15 +339,25 @@ const replayPlayer = useReplayPlayer({
       activeProcess.value = plan.processKind
       rebuildDemoController(plan.processKind)
     }
-    demoController?.renderAt?.(frame.stageIndex, frame.stageFraction, { replayMode: true })
+    demoController?.renderAt?.(frame.stageIndex, frame.stageFraction, {
+      replayMode: true,
+      replayActors: plan.replayActors,
+    })
     if (frame.step) {
       const stepKey = `${plan.taskId}|${frame.step.stepIndex}|${frame.step.isException ? 1 : 0}`
       if (stepKey !== lastReplayUiStepKey) {
         lastReplayUiStepKey = stepKey
-        demoState.title = `[历史回放 ${plan.taskId}] ${frame.step.stageTitle}`
+        const actorBadge = plan.replayActors.detectedFromLog
+          ? plan.processKind === 'bulk'
+            ? ` [${plan.replayActors.tipperId}/${plan.replayActors.siloId}]`
+            : ` [${plan.replayActors.gantryId}/${plan.replayActors.bridgeId}]`
+          : ''
+        demoState.title = `[历史回放 ${plan.taskId}${actorBadge}] ${frame.step.stageTitle}`
         demoState.narration = frame.step.outcomeSummary || frame.step.actionCode
         if (frame.step.isException) {
-          const devId = frame.step.deviceCode || (plan.processKind === 'bulk' ? 'TIPPER-02' : 'CR-02')
+          const devId =
+            frame.step.deviceCode ||
+            (plan.processKind === 'bulk' ? plan.replayActors.tipperId : plan.replayActors.gantryId)
           if (deviceStore.devices[devId] && deviceStore.devices[devId].status !== 'fault') {
             deviceStore.updateDevice(devId, 'fault')
           }
@@ -359,7 +377,9 @@ const replayPlayer = useReplayPlayer({
     }
   },
   onExceptionTriggered: (plan, exc, userLocated) => {
-    const devId = exc.deviceCode || (plan.processKind === 'bulk' ? 'TIPPER-02' : 'CR-02')
+    const devId =
+      exc.deviceCode ||
+      (plan.processKind === 'bulk' ? plan.replayActors.tipperId : plan.replayActors.gantryId)
     if (deviceStore.devices[devId] && deviceStore.devices[devId].status !== 'fault') {
       deviceStore.updateDevice(devId, 'fault')
     }
@@ -535,19 +555,19 @@ const diag = reactive({
 
 function syncDeviceHealthOverlay() {
   if (!twin3d) return
+  const critTh = runtimeConfig.value.ehms.healthCriticalScore
+  const warnTh = runtimeConfig.value.ehms.healthWarningScore
   const items: DeviceHealthOverlayItemV6[] = Object.values(deviceStore.devices).map((d) => {
     const score = d.ehms?.healthScore ?? null
     const level: DeviceHealthOverlayItemV6['healthLevel'] =
       d.ehms?.healthLevel ??
       (score == null
         ? 'unknown'
-        : d.status === 'fault' || score < 65
+        : d.status === 'fault' || score <= critTh
           ? 'critical'
-          : score < 76
-            ? 'risk'
-            : score < 86
-              ? 'attention'
-              : 'healthy')
+          : score <= warnTh
+            ? 'attention'
+            : 'healthy')
     const provenance: DataProvenance =
       (d.ehms?.dataSource as DataProvenance | undefined) ??
       (activeRegion.value !== 'SHEN_TIE'
@@ -676,6 +696,89 @@ function applyUrlDeepLinkParams() {
       setTimeout(() => triggerRequirementFunction(matchedFn), 400)
     }
   }
+}
+
+function applyDtsRuntimeConfig(cfg: DtsRuntimeConfigSnapshot) {
+  runtimeConfig.value = cfg
+  setGantryAntiCollisionSpacing(cfg.scs.gantryMinWarningSpacingM, cfg.scs.gantryMinHardSpacingM)
+  let appliedQuality = {
+    preset: cfg.dts.renderQualityPreset,
+    resolutionScale: viewer ? viewer.resolutionScale : 1.0,
+    fxaaEnabled: viewer ? Boolean(viewer.scene.postProcessStages?.fxaa?.enabled) : true,
+  }
+  if (viewer && !viewer.isDestroyed()) {
+    appliedQuality = applyRenderQualityPreset(viewer, cfg.dts.renderQualityPreset)
+  }
+  twin3d?.applyRuntimeThresholds({
+    siloHighLevelAlertPct: cfg.wms.siloHighLevelAlertPct,
+    siloLowLevelAlertPct: cfg.wms.siloLowLevelAlertPct,
+    healthWarningScore: cfg.ehms.healthWarningScore,
+    healthCriticalScore: cfg.ehms.healthCriticalScore,
+  })
+  const vis = cfg.dts.defaultLayerVisibility
+  const visJson = JSON.stringify(vis)
+  if (visJson !== lastRuntimeLayerVisJson) {
+    lastRuntimeLayerVisJson = visJson
+    layers.value.cargo = vis.storage
+    layers.value.health = vis.health
+    layers.value.personnel = vis.safety
+    layers.value.routeGuides = vis.routeGuides
+    layers.value.planned = vis.plannedZones
+    layers.value.track = vis.cadOverlay
+    layers.value.area = vis.cadOverlay
+    twin3d?.setStorageOverlayVisible(vis.storage)
+    twin3d?.setHealthOverlayVisible(vis.health)
+    twin3d?.setSafetyOverlayVisible(vis.safety)
+    twin3d?.setRouteGuidesVisible(vis.routeGuides)
+    twin3d?.setPlannedZonesVisible(vis.plannedZones)
+    setCategoryVisible('track', vis.cadOverlay)
+    setCategoryVisible('area', vis.cadOverlay)
+  }
+  syncDeviceHealthOverlay()
+  const win = window as unknown as Record<string, unknown>
+  win.__DTS_RUNTIME_CONFIG__ = {
+    source: cfg.source,
+    configVersion: cfg.configVersion,
+    qualityPreset: appliedQuality.preset,
+    resolutionScale: appliedQuality.resolutionScale,
+    fxaaEnabled: appliedQuality.fxaaEnabled,
+    layerVisibility: { ...vis },
+    siloHighLevelAlertPct: cfg.wms.siloHighLevelAlertPct,
+    siloLowLevelAlertPct: cfg.wms.siloLowLevelAlertPct,
+    siloTotalCount: cfg.wms.siloTotalCount,
+    steelSpanCount: cfg.wms.steelSpanCount,
+    healthWarningScore: cfg.ehms.healthWarningScore,
+    healthCriticalScore: cfg.ehms.healthCriticalScore,
+    gantryMinWarningSpacingM: cfg.scs.gantryMinWarningSpacingM,
+    gantryMinHardSpacingM: cfg.scs.gantryMinHardSpacingM,
+    publicCatalogs: { ...cfg.publicCatalogs },
+    appliedAt: new Date().toISOString(),
+  }
+}
+
+async function refreshDtsRuntimeConfig(force = false) {
+  const cfg = await fetchDtsRuntimeConfig({
+    apiBaseUrl: API_BASE_URL,
+    regionId: activeRegion.value,
+    refresh: force,
+  })
+  applyDtsRuntimeConfig(cfg)
+}
+
+function stopRuntimeConfigPoller() {
+  if (runtimeConfigTimer) {
+    clearInterval(runtimeConfigTimer)
+    runtimeConfigTimer = null
+  }
+}
+
+function startRuntimeConfigPoller() {
+  stopRuntimeConfigPoller()
+  void refreshDtsRuntimeConfig(false)
+  runtimeConfigTimer = setInterval(() => {
+    if (replayPlayer.active.value) return
+    void refreshDtsRuntimeConfig(false)
+  }, 30_000)
 }
 
 function onViewerReady(v: Cesium.Viewer) {
@@ -814,6 +917,8 @@ function onViewerReady(v: Cesium.Viewer) {
   win.__Cesium = Cesium
   win.__dt_deviceStore = deviceStore
   win.__dt_alertStore = alertStore
+  win.__dtsRefreshRuntimeConfig = () => refreshDtsRuntimeConfig(true)
+  startRuntimeConfigPoller()
   void cadToLonLat
 }
 
@@ -1077,6 +1182,7 @@ function onRegionChange(nextRegion: RegionCode) {
   activeRegion.value = nextRegion
   dataService?.setRegionId(nextRegion)
   psmsPoller?.setRegionId(nextRegion)
+  void refreshDtsRuntimeConfig(true)
 }
 
 function selectDeviceFromList(id: string) {
@@ -1294,6 +1400,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopCinemaTour()
   stopPsmsPoller()
+  stopRuntimeConfigPoller()
   if (diagTimer) clearInterval(diagTimer)
   removeCanvasInteractionListeners?.()
   removeCanvasInteractionListeners = null

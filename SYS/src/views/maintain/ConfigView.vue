@@ -7,15 +7,23 @@ import { useAuthStore } from '@/stores/auth'
 import type { ConfigType, SysConfigItem } from '@/sys/types'
 import {
   CONFIG_TABS,
+  DTS_LAYER_SWITCH_META,
+  classifyConfigTier,
   filterConfigsForTab,
+  getStructuredTableSchema,
+  isDtsLayerVisibilityKey,
   isLongTextConfig,
+  isPublicSharedKey,
   isVideoMappingsJsonKey,
   missingPresetsForTab,
   numberBoundsForConfig,
+  parseDtsLayerVisibilityJson,
   syncCameraMappingsToTotalCount,
   validateConfigDraftValue,
+  validateStructuredJsonText,
   validateVideoCameraMappingsJsonText,
   type ConfigTabValue,
+  type StructuredJsonTableSchema,
   type VideoCameraMappingItem,
 } from '@/sys/configGrouping'
 
@@ -23,7 +31,7 @@ const sys = useSysStore()
 const auth = useAuthStore()
 const canEdit = computed(() => auth.isSuperAdmin || auth.permCodes.has('sys:config:list:edit'))
 
-const scopeMode = ref<'GLOBAL' | 'PROJECT' | 'REGION_SYSTEM'>('GLOBAL')
+const scopeMode = ref<'GLOBAL' | 'PROJECT' | 'PROJECT_REGION_SHARED' | 'REGION_SYSTEM'>('GLOBAL')
 const selectedProject = ref('')
 const selectedRegion = ref('')
 const selectedSubsystem = ref('')
@@ -243,7 +251,16 @@ function syncDraft(items: SysConfigItem[]) {
   for (const c of items) draft[dKey(c)] = c.value
 }
 
-function scopeSubForWrite(rowSub?: string): string | undefined {
+function isRowEditLockedForScope(c: SysConfigItem): boolean {
+  if (!canEdit.value) return true
+  // 风险 2 拆弹：public.* 禁止在单子系统 REGION_SYSTEM 拆裂覆盖
+  if (scopeMode.value === 'REGION_SYSTEM' && isPublicSharedKey(c.key)) return true
+  return false
+}
+
+function scopeSubForWrite(rowSub?: string, key?: string): string | undefined {
+  if (scopeMode.value === 'PROJECT_REGION_SHARED') return 'SHARED'
+  if (key && isPublicSharedKey(key)) return undefined
   if (rowSub) return rowSub
   if (scopeMode.value === 'PROJECT' || scopeMode.value === 'REGION_SYSTEM') {
     const tabSub = TAB_SUBSYSTEM_CODE[activeTab.value]
@@ -276,6 +293,18 @@ async function loadConfigs() {
       // PROJECT 级按子系统隔离：传当前 Tab 对应子系统编码时只合入该子系统覆盖行
       const tabSub = TAB_SUBSYSTEM_CODE[activeTab.value] || (selectedSubsystem.value || undefined)
       const res = await sysApi.effectiveConfigs({ projectId: selectedProject.value, subsystemCode: tabSub })
+      activeItems.value = res.items || []
+    } else if (scopeMode.value === 'PROJECT_REGION_SHARED') {
+      if (!selectedProject.value || !selectedRegion.value) {
+        activeItems.value = []
+        syncDraft([])
+        return
+      }
+      const res = await sysApi.effectiveConfigs({
+        projectId: selectedProject.value,
+        regionId: selectedRegion.value,
+        subsystemCode: 'SHARED',
+      })
       activeItems.value = res.items || []
     } else {
       if (!selectedProject.value || !selectedRegion.value) {
@@ -384,12 +413,13 @@ async function saveGroup(groupName: string, items: SysConfigItem[]) {
         }
         const p = item.projectId || selectedProject.value
         const r = item.regionId || selectedRegion.value
-        const s = scopeSubForWrite(item.subsystemCode)
+        const s = scopeSubForWrite(item.subsystemCode, item.key)
         await sysApi.upsertConfigOverride({
           key: item.key,
           value,
-          scopeKind: scopeMode.value as 'PROJECT' | 'REGION_SYSTEM',
+          scopeKind: scopeMode.value as 'PROJECT' | 'PROJECT_REGION_SHARED' | 'REGION_SYSTEM',
           projectId: p,
+          ...(scopeMode.value === 'PROJECT_REGION_SHARED' ? { regionId: r, subsystemCode: 'SHARED' } : {}),
           ...(scopeMode.value === 'REGION_SYSTEM' ? { regionId: r, subsystemCode: s || selectedSubsystem.value } : {}),
           ...(scopeMode.value === 'PROJECT' && s ? { subsystemCode: s } : {}),
         })
@@ -490,9 +520,11 @@ async function submitCreate() {
 
   creating.value = true
   try {
-    const subForWrite = scopeMode.value === 'REGION_SYSTEM'
-      ? (selectedSubsystem.value || undefined)
-      : (scopeMode.value === 'PROJECT' ? TAB_SUBSYSTEM_CODE[activeTab.value] : undefined)
+    const subForWrite = scopeMode.value === 'PROJECT_REGION_SHARED'
+      ? 'SHARED'
+      : scopeMode.value === 'REGION_SYSTEM'
+        ? (selectedSubsystem.value || undefined)
+        : (scopeMode.value === 'PROJECT' && !isPublicSharedKey(k) ? TAB_SUBSYSTEM_CODE[activeTab.value] : undefined)
 
     await sysApi.createConfig({
       key: k,
@@ -505,7 +537,7 @@ async function submitCreate() {
       remark: createForm.remark.trim() || undefined,
       scopeKind: scopeMode.value,
       ...(scopeMode.value !== 'GLOBAL' ? { projectId: selectedProject.value } : {}),
-      ...(scopeMode.value === 'REGION_SYSTEM' ? { regionId: selectedRegion.value } : {}),
+      ...(scopeMode.value === 'REGION_SYSTEM' || scopeMode.value === 'PROJECT_REGION_SHARED' ? { regionId: selectedRegion.value } : {}),
       ...(subForWrite ? { subsystemCode: subForWrite } : {}),
     })
     ElMessage.success('动态配置项已创建')
@@ -584,7 +616,137 @@ function formatVideoMappingsJson(c: SysConfigItem) {
 }
 
 function selectPlaceholder(): string {
-  return scopeMode.value !== 'GLOBAL' && !selectedProject.value ? '请先选择项目' : ''
+  if (scopeMode.value === 'GLOBAL') return ''
+  if (!selectedProject.value) return '请先选择目标项目'
+  if ((scopeMode.value === 'REGION_SYSTEM' || scopeMode.value === 'PROJECT_REGION_SHARED') && !selectedRegion.value) {
+    return '请先选择目标区域'
+  }
+  return ''
+}
+
+// ---------------- 结构化 JSON 表格可视化编辑抽屉（B 类公共目录 & C 类筒仓分区） ----------------
+const jsonDrawerOpen = ref(false)
+const jsonDrawerItem = ref<SysConfigItem | null>(null)
+const jsonDrawerSchema = ref<StructuredJsonTableSchema | null>(null)
+const jsonDrawerRows = ref<Array<Record<string, unknown>>>([])
+const jsonDrawerCsvBuf = reactive<Record<string, string>>({})
+const jsonDrawerBaselineCodes = ref<Set<string>>(new Set())
+
+function structuredJsonStatus(c: SysConfigItem) {
+  return validateStructuredJsonText(c.key, draft[dKey(c)] ?? c.value)
+}
+
+function openStructuredJsonEditor(c: SysConfigItem) {
+  const schema = getStructuredTableSchema(c.key)
+  if (!schema) return
+  const check = validateStructuredJsonText(c.key, draft[dKey(c)] ?? c.value)
+  let rows: Array<Record<string, unknown>> = []
+  if (check.ok) {
+    rows = check.rows.map((r) => ({ ...r }))
+  } else {
+    try {
+      const parsed = JSON.parse(draft[dKey(c)] ?? c.value ?? '[]')
+      if (Array.isArray(parsed)) rows = parsed.map((r) => ({ ...(r as Record<string, unknown>) }))
+    } catch {
+      rows = []
+    }
+  }
+  jsonDrawerItem.value = c
+  jsonDrawerSchema.value = schema
+  jsonDrawerRows.value = rows
+  jsonDrawerBaselineCodes.value = new Set(
+    rows.map((r) => String(r[schema.codeProp] || '').trim().toUpperCase()).filter(Boolean),
+  )
+  for (const k of Object.keys(jsonDrawerCsvBuf)) delete jsonDrawerCsvBuf[k]
+  rows.forEach((r, idx) => {
+    for (const col of schema.columns) {
+      if (col.kind === 'csv') {
+        const arr = Array.isArray(r[col.prop]) ? (r[col.prop] as unknown[]).map((x) => String(x)) : []
+        jsonDrawerCsvBuf[`${idx}:${col.prop}`] = arr.join(', ')
+      }
+    }
+  })
+  jsonDrawerOpen.value = true
+}
+
+function addStructuredRow() {
+  const schema = jsonDrawerSchema.value
+  if (!schema) return
+  if (jsonDrawerRows.value.length >= schema.maxItems) {
+    ElMessage.warning(`最多允许配置 ${schema.maxItems} 条记录`)
+    return
+  }
+  const idx = jsonDrawerRows.value.length
+  const row = schema.createEmptyRow(idx + 1)
+  jsonDrawerRows.value.push(row)
+  for (const col of schema.columns) {
+    if (col.kind === 'csv') {
+      const arr = Array.isArray(row[col.prop]) ? (row[col.prop] as unknown[]).map((x) => String(x)) : []
+      jsonDrawerCsvBuf[`${idx}:${col.prop}`] = arr.join(', ')
+    }
+  }
+}
+
+function removeUnsavedStructuredRow(idx: number) {
+  const schema = jsonDrawerSchema.value
+  if (!schema) return
+  const row = jsonDrawerRows.value[idx]
+  const code = String(row?.[schema.codeProp] || '').trim().toUpperCase()
+  if (code && jsonDrawerBaselineCodes.value.has(code)) {
+    ElMessage.warning('历史已有编码禁止物理删除，请改用「启用状态」开关停用（enabled=false）')
+    return
+  }
+  jsonDrawerRows.value.splice(idx, 1)
+}
+
+function isBaselineRow(row: Record<string, unknown>): boolean {
+  const schema = jsonDrawerSchema.value
+  if (!schema) return true
+  const code = String(row?.[schema.codeProp] || '').trim().toUpperCase()
+  return Boolean(code && jsonDrawerBaselineCodes.value.has(code))
+}
+
+function applyStructuredRowsToDraft() {
+  const c = jsonDrawerItem.value
+  const schema = jsonDrawerSchema.value
+  if (!c || !schema) return
+  const normalized = jsonDrawerRows.value.map((r, idx) => {
+    const out: Record<string, unknown> = { ...r }
+    for (const col of schema.columns) {
+      if (col.kind === 'csv') {
+        const raw = jsonDrawerCsvBuf[`${idx}:${col.prop}`] ?? ''
+        out[col.prop] = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+      } else if (col.kind === 'number') {
+        if (out[col.prop] !== '' && out[col.prop] !== undefined && out[col.prop] !== null) {
+          out[col.prop] = Number(out[col.prop])
+        }
+      } else if (col.kind === 'boolean') {
+        out[col.prop] = out[col.prop] !== false
+      } else if (typeof out[col.prop] === 'string') {
+        out[col.prop] = (out[col.prop] as string).trim()
+      }
+    }
+    return out
+  })
+  const serialized = JSON.stringify(normalized, null, 2)
+  const check = validateStructuredJsonText(c.key, serialized)
+  if (!check.ok) {
+    ElMessage.warning(check.error || '表格数据校验未通过')
+    return
+  }
+  draft[dKey(c)] = serialized
+  jsonDrawerOpen.value = false
+  ElMessage.success(`已同步 ${normalized.length} 条结构化配置至 JSON 表单，请点击「保存本组」持久化`)
+}
+
+function getDtsLayerFlag(c: SysConfigItem, layerKey: string): boolean {
+  return Boolean(parseDtsLayerVisibilityJson(draft[dKey(c)] ?? c.value)[layerKey])
+}
+
+function setDtsLayerFlag(c: SysConfigItem, layerKey: string, val: boolean | string | number) {
+  const cur = parseDtsLayerVisibilityJson(draft[dKey(c)] ?? c.value)
+  cur[layerKey] = Boolean(val)
+  draft[dKey(c)] = JSON.stringify(cur)
 }
 </script>
 
@@ -605,6 +767,7 @@ function selectPlaceholder(): string {
           <el-radio-group v-model="scopeMode" size="small" @change="onScopeModeChange">
             <el-radio-button value="GLOBAL">全局默认 (GLOBAL)</el-radio-button>
             <el-radio-button value="PROJECT">项目级覆盖 (PROJECT)</el-radio-button>
+            <el-radio-button value="PROJECT_REGION_SHARED">区域共享 (SHARED)</el-radio-button>
             <el-radio-button value="REGION_SYSTEM">区域子系统覆盖</el-radio-button>
           </el-radio-group>
           <el-select
@@ -619,7 +782,7 @@ function selectPlaceholder(): string {
             <el-option v-for="p in projects" :key="p.projectId" :label="`${p.projectName} (${p.projectId})`" :value="p.projectId" />
           </el-select>
           <el-select
-            v-if="scopeMode === 'REGION_SYSTEM'"
+            v-if="scopeMode === 'REGION_SYSTEM' || scopeMode === 'PROJECT_REGION_SHARED'"
             v-model="selectedRegion"
             filterable
             placeholder="选择目标区域"
@@ -680,7 +843,7 @@ function selectPlaceholder(): string {
       </el-tabs>
 
       <div class="scope-hint">
-        当前分类：<b>{{ currentTabDef.label }}</b> · {{ currentTabDef.hint }}。分层继承：<code>REGION_SYSTEM &gt; PROJECT &gt; GLOBAL</code>（项目级覆盖支持按子系统隔离互不串台）。
+        当前分类：<b>{{ currentTabDef.label }}</b> · {{ currentTabDef.hint }}。分层继承：<code>REGION_SYSTEM &gt; PROJECT_REGION_SHARED(SHARED) &gt; PROJECT &gt; GLOBAL</code>（<code>public.*</code> 公共目录禁止在单子系统拆裂覆盖，请统一在全局/项目/区域共享层维护）。
       </div>
     </el-card>
 
@@ -861,11 +1024,27 @@ function selectPlaceholder(): string {
           <template #label>
             <span class="cfg-label">
               {{ c.label }}
+              <el-tag
+                size="small"
+                :type="classifyConfigTier(c).tagType"
+                effect="plain"
+                :title="classifyConfigTier(c).hint"
+                style="margin-left:4px"
+              >{{ classifyConfigTier(c).label }}</el-tag>
               <el-tag v-if="scopeMode !== 'GLOBAL'" size="small" :type="c.inherited ? 'info' : 'warning'" style="margin-left:4px">
-                {{ c.inherited ? '继承全局' : '已覆盖' }}
+                {{ c.inherited ? '继承上层' : '已覆盖' }}
               </el-tag>
             </span>
           </template>
+
+          <el-alert
+            v-if="scopeMode === 'REGION_SYSTEM' && isPublicSharedKey(c.key)"
+            type="warning"
+            :closable="false"
+            show-icon
+            style="margin-bottom:8px;max-width:760px"
+            title="公共目录参数 (public.*) 须跨子系统统一生效，禁止在单业务子系统 REGION_SYSTEM 拆裂覆盖；请切换至「全局默认 / 项目级 / 区域共享 (SHARED)」编辑。"
+          />
 
           <template v-if="c.type === 'string'">
             <el-input
@@ -873,7 +1052,7 @@ function selectPlaceholder(): string {
               :model-value="draft[dKey(c)]"
               type="textarea"
               :rows="4"
-              :disabled="!canEdit"
+              :disabled="isRowEditLockedForScope(c)"
               style="max-width:640px"
               placeholder="支持多行提示词模板（≤4000 字）"
               @update:model-value="(v: string) => { draft[dKey(c)] = v }"
@@ -881,7 +1060,7 @@ function selectPlaceholder(): string {
             <el-input
               v-else
               v-model="draft[dKey(c)]"
-              :disabled="!canEdit"
+              :disabled="isRowEditLockedForScope(c)"
               style="max-width:360px"
             />
           </template>
@@ -892,10 +1071,13 @@ function selectPlaceholder(): string {
                 {{ videoMappingsValidation(c).ok ? `JSON 合法 · 已配置 ${videoMappingsValidation(c).items.length} 路机位` : `校验未通过：${videoMappingsValidation(c).error}` }}
               </el-tag>
               <span class="video-json-len">{{ (draft[dKey(c)] ?? '').length }} / 32000 字符</span>
-              <el-button v-if="canEdit" size="small" type="primary" plain @click="autoFillVideoMappings(c, g.items)">
+              <el-button v-if="!isRowEditLockedForScope(c)" size="small" type="primary" @click="openStructuredJsonEditor(c)">
+                表格可视化编辑
+              </el-button>
+              <el-button v-if="!isRowEditLockedForScope(c)" size="small" type="primary" plain @click="autoFillVideoMappings(c, g.items)">
                 按总数({{ getVideoTotalCountDraft(g.items) }}路)补齐机位
               </el-button>
-              <el-button v-if="canEdit" size="small" plain @click="formatVideoMappingsJson(c)">校验并格式化</el-button>
+              <el-button v-if="!isRowEditLockedForScope(c)" size="small" plain @click="formatVideoMappingsJson(c)">校验并格式化</el-button>
               <el-button size="small" link type="primary" @click="videoMappingsPreviewOpen = !videoMappingsPreviewOpen">
                 {{ videoMappingsPreviewOpen ? '收起机位预览' : '预览机位清单' }}
               </el-button>
@@ -904,7 +1086,7 @@ function selectPlaceholder(): string {
               :model-value="draft[dKey(c)]"
               type="textarea"
               :rows="8"
-              :disabled="!canEdit"
+              :disabled="isRowEditLockedForScope(c)"
               style="max-width:760px;font-family:Consolas,monospace"
               placeholder="JSON 数组，每项含 cameraCode/nameZh/nameEn/areaCode/deviceCodes/enabled（≤32000字，禁裸 rtsp://）"
               @update:model-value="(v: string) => { draft[dKey(c)] = v }"
@@ -934,12 +1116,57 @@ function selectPlaceholder(): string {
             </el-table>
           </div>
 
+          <div v-else-if="c.type === 'textarea' && getStructuredTableSchema(c.key)" class="video-json-editor">
+            <div class="video-json-toolbar">
+              <el-tag size="small" :type="structuredJsonStatus(c).ok ? 'success' : 'danger'">
+                {{ structuredJsonStatus(c).ok ? `JSON 合法 · 共 ${structuredJsonStatus(c).rows.length} 条记录` : `校验未通过：${structuredJsonStatus(c).error}` }}
+              </el-tag>
+              <span class="video-json-len">{{ (draft[dKey(c)] ?? '').length }} / 32000 字符</span>
+              <el-button
+                v-if="!isRowEditLockedForScope(c)"
+                size="small"
+                type="primary"
+                @click="openStructuredJsonEditor(c)"
+              >表格可视化编辑</el-button>
+            </div>
+            <el-input
+              :model-value="draft[dKey(c)]"
+              type="textarea"
+              :rows="5"
+              :disabled="isRowEditLockedForScope(c)"
+              style="max-width:760px;font-family:Consolas,monospace"
+              @update:model-value="(v: string) => { draft[dKey(c)] = v }"
+            />
+          </div>
+
+          <div v-else-if="c.type === 'textarea' && isDtsLayerVisibilityKey(c.key)" class="video-json-editor">
+            <div class="dts-layer-switches">
+              <label v-for="sw in DTS_LAYER_SWITCH_META" :key="sw.key" class="dts-layer-switch-item">
+                <span>{{ sw.label }}</span>
+                <el-switch
+                  :model-value="getDtsLayerFlag(c, sw.key)"
+                  :disabled="isRowEditLockedForScope(c)"
+                  size="small"
+                  @update:model-value="(v: boolean | string | number) => setDtsLayerFlag(c, sw.key, v)"
+                />
+              </label>
+            </div>
+            <el-input
+              :model-value="draft[dKey(c)]"
+              type="textarea"
+              :rows="2"
+              :disabled="isRowEditLockedForScope(c)"
+              style="max-width:760px;font-family:Consolas,monospace"
+              @update:model-value="(v: string) => { draft[dKey(c)] = v }"
+            />
+          </div>
+
           <el-input
             v-else-if="c.type === 'textarea'"
             :model-value="draft[dKey(c)]"
             type="textarea"
             :rows="4"
-            :disabled="!canEdit"
+            :disabled="isRowEditLockedForScope(c)"
             style="max-width:640px"
             placeholder="请输入长文本/提示词模板（≤4000 字）"
             @update:model-value="(v: string) => { draft[dKey(c)] = v }"
@@ -952,20 +1179,20 @@ function selectPlaceholder(): string {
             :max="numberBoundsForConfig(c).max"
             :precision="numberBoundsForConfig(c).precision"
             :step="numberBoundsForConfig(c).step"
-            :disabled="!canEdit"
+            :disabled="isRowEditLockedForScope(c)"
             @update:model-value="(v: number | undefined) => setNum(c, v)"
           />
 
           <el-switch
             v-else-if="c.type === 'boolean'"
             :model-value="boolVal(c)"
-            :disabled="!canEdit"
+            :disabled="isRowEditLockedForScope(c)"
             active-text="开启"
             inactive-text="关闭"
             @update:model-value="(v: boolean | string | number) => setBool(c, v)"
           />
 
-          <el-select v-else-if="c.type === 'select'" :model-value="draft[dKey(c)]" :disabled="!canEdit" style="min-width:240px" @update:model-value="(v: string) => { draft[dKey(c)] = v }">
+          <el-select v-else-if="c.type === 'select'" :model-value="draft[dKey(c)]" :disabled="isRowEditLockedForScope(c)" style="min-width:240px" @update:model-value="(v: string) => { draft[dKey(c)] = v }">
             <el-option v-for="o in c.options || []" :key="o" :label="o" :value="o" />
           </el-select>
 
@@ -987,6 +1214,93 @@ function selectPlaceholder(): string {
         </el-form-item>
       </el-form>
     </el-card>
+
+    <!-- 结构化 JSON 表格可视化编辑抽屉（免手写 JSON，历史编码仅停用禁物理删） -->
+    <el-drawer
+      v-model="jsonDrawerOpen"
+      :title="jsonDrawerSchema?.title || '结构化配置表格编辑'"
+      size="min(1060px, 95vw)"
+    >
+      <div v-if="jsonDrawerSchema" class="json-drawer-body">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom:12px"
+          title="工业账实规范：历史已存在编码严禁物理删除，如需下线请切换「启用状态」为停用（enabled=false）；编辑完成后点击「同步写回 JSON」并保存本组。"
+        />
+        <div class="json-drawer-toolbar">
+          <el-button type="primary" size="small" @click="addStructuredRow">+ 新增条目</el-button>
+          <span class="video-json-len">当前 {{ jsonDrawerRows.length }} / {{ jsonDrawerSchema.maxItems }} 条</span>
+          <div style="margin-left:auto;display:flex;gap:8px">
+            <el-button size="small" @click="jsonDrawerOpen = false">取消</el-button>
+            <el-button size="small" type="success" @click="applyStructuredRowsToDraft">校验并同步写回 JSON</el-button>
+          </div>
+        </div>
+        <el-table :data="jsonDrawerRows" border size="small" max-height="560" style="width:100%">
+          <el-table-column type="index" label="#" width="44" align="center" />
+          <el-table-column
+            v-for="col in jsonDrawerSchema.columns"
+            :key="col.prop"
+            :label="col.label"
+            :min-width="col.width || 130"
+          >
+            <template #default="{ row, $index }">
+              <el-switch
+                v-if="col.kind === 'boolean'"
+                v-model="row[col.prop]"
+                size="small"
+                active-text="启用"
+                inactive-text="停用"
+              />
+              <el-select
+                v-else-if="col.kind === 'select'"
+                v-model="row[col.prop]"
+                size="small"
+                style="width:100%"
+              >
+                <el-option v-for="op in col.options || []" :key="op" :label="op" :value="op" />
+              </el-select>
+              <el-input-number
+                v-else-if="col.kind === 'number'"
+                v-model="row[col.prop]"
+                size="small"
+                :min="col.min"
+                :max="col.max"
+                :step="col.step || 1"
+                controls-position="right"
+                style="width:100%"
+              />
+              <el-input
+                v-else-if="col.kind === 'csv'"
+                v-model="jsonDrawerCsvBuf[`${$index}:${col.prop}`]"
+                size="small"
+                :placeholder="col.placeholder"
+              />
+              <el-input
+                v-else
+                v-model="row[col.prop]"
+                size="small"
+                :disabled="col.prop === jsonDrawerSchema.codeProp && isBaselineRow(row)"
+                :placeholder="col.placeholder"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90" align="center" fixed="right">
+            <template #default="{ row, $index }">
+              <el-button
+                v-if="!isBaselineRow(row)"
+                link
+                type="danger"
+                size="small"
+                @click="removeUnsavedStructuredRow($index)"
+              >移除</el-button>
+              <el-tag v-else size="small" type="info" effect="plain">仅停用</el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-drawer>
 
     <el-dialog v-model="createDialog" title="新增动态系统配置项" width="min(620px, 95vw)">
       <el-form label-width="110px">
@@ -1052,4 +1366,8 @@ function selectPlaceholder(): string {
 .video-json-editor { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .video-json-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .video-json-len { font-size: 11px; color: var(--iam-text-muted); }
+.dts-layer-switches { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 8px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; max-width: 760px; }
+.dts-layer-switch-item { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: #334155; }
+.json-drawer-body { display: flex; flex-direction: column; gap: 10px; }
+.json-drawer-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 </style>

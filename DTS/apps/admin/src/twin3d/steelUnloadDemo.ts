@@ -7,6 +7,7 @@ import {
   type InterlockChecklistItem,
   type ProcessControllerHandle,
   type ProcessDemoState,
+  type ReplayActorsContext,
   type UnifiedProcessRuntime,
 } from './processTypes'
 import type { BridgeCranePose, CranePose } from './models/buildEquipment'
@@ -285,6 +286,8 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
   private completed = false
   private subMode: SteelSubMode = 'rebar_magnet'
   private singleStep = false
+  private lastReplayGantryId: string = 'CR-02'
+  private lastReplayBcId: string = 'BC-07'
 
   constructor(
     runtime: UnifiedProcessRuntime,
@@ -461,10 +464,14 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
 
   /**
    * 供 TaskID 历史回放播放器调用的高性能无副作用渲染方法：
-   * 按目标骨架阶段与归一化进度直接渲染机构与吊物姿态，不启动 rAF，不重复触发默认 demo 告警，
-   * replayMode=true 时跳过每帧 Vue emitState 与相机强接管（保留用户总图自由缩放）。
+   * 按目标骨架阶段、归一化进度与日志解析出的真实设备上下文（replayActors）直接渲染对应门吊/桥吊与吊物姿态，
+   * 不启动 rAF，不重复触发默认 demo 告警；replayMode=true 时保留用户总图自由缩放。
    */
-  renderAt(stepIndex: number, fraction: number, options?: { replayMode?: boolean }) {
+  renderAt(
+    stepIndex: number,
+    fraction: number,
+    options?: { replayMode?: boolean; replayActors?: ReplayActorsContext },
+  ) {
     this.cancelScheduledFrame()
     this.running = false
     const target = Math.max(0, Math.min(STEEL_UNLOAD_STEPS.length - 1, Math.floor(stepIndex)))
@@ -478,7 +485,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     if (stepChanged && !replayMode) {
       this.resetSceneBaseline()
     }
-    this.apply(step, t, replayMode)
+    this.apply(step, t, replayMode, options?.replayActors)
     if (!replayMode) {
       this.emitState(t)
     }
@@ -529,26 +536,114 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     this.scheduleNextFrame()
   }
 
-  private apply(step: SteelStep, t: number, replayMode = false) {
-    const activeBay = this.subMode === 'coil_chook' ? BAY03 : BAY07
-    const activeBcId = this.subMode === 'coil_chook' ? 'BC-03' : 'BC-07'
-    const inactiveBcId = this.subMode === 'coil_chook' ? 'BC-07' : 'BC-03'
-    const activePayload = this.subMode === 'coil_chook' ? 31.2 : 22.0
-    const inboundPayload = this.subMode === 'coil_chook' ? 29.6 : 19.2
-    const grabOffsetZ = this.subMode === 'coil_chook' ? 1.0 : 0.68
+  private resolveSteelActors(replayActors?: ReplayActorsContext) {
+    const defaultBay = this.subMode === 'coil_chook' ? BAY03 : BAY07
+    if (!replayActors) {
+      return {
+        activeGantryId: 'CR-02' as const,
+        activeGantrySpec: CR02,
+        activeBay: defaultBay,
+        activeBcId: defaultBay.bridgeCraneId,
+        useChook: this.subMode === 'coil_chook',
+      }
+    }
+    const rawBayIdx = Math.max(1, Math.min(SITE_LAYOUT_V4.rebar.bays.length, Math.floor(replayActors.bayIndex || 7)))
+    const bayByBridge = SITE_LAYOUT_V4.rebar.bays.find((b) => b.bridgeCraneId === replayActors.bridgeId)
+    const activeBay = bayByBridge ?? SITE_LAYOUT_V4.rebar.bays[rawBayIdx - 1] ?? defaultBay
+    const activeGantryId: 'CR-01' | 'CR-02' | 'CR-03' =
+      replayActors.gantryId === 'CR-01' || replayActors.gantryId === 'CR-03' ? replayActors.gantryId : 'CR-02'
+    const activeGantrySpec =
+      SITE_LAYOUT_V4.rebar.gantries.find((g) => g.id === activeGantryId) ?? CR02
+    return {
+      activeGantryId,
+      activeGantrySpec,
+      activeBay,
+      activeBcId: activeBay.bridgeCraneId,
+      useChook: activeBay.bridgeType === 'chook_32t',
+    }
+  }
+
+  /**
+   * 驱动目标门吊前先按同轨西→东顺序让位相邻门吊（保持 ≥30m 安全中心距，满足 sceneGeometryGuard 22m 硬下限），
+   * 避免 CR-01/CR-02/CR-03 任一动态绑定到目标跨时被同轨顺序钳位卡住或穿模。
+   */
+  private positionSteelGantriesSafely(activeGantryId: 'CR-01' | 'CR-02' | 'CR-03', activePose: CranePose) {
+    const gantries = SITE_LAYOUT_V4.rebar.gantries
+    const runway = SITE_LAYOUT_V4.rebar.craneRunway
+    const safeMin = runway.minX + 10.0
+    const safeMax = runway.maxX - 10.0
+    const clearGap = 30.0
+    const cr1Home = gantries[0]
+    const cr2Home = gantries[1]
+    const cr3Home = gantries[2]
+
+    if (activeGantryId === 'CR-01') {
+      const targetX = Math.max(safeMin, Math.min(safeMax - clearGap * 2, activePose.gantryX))
+      const cr2X = Math.min(safeMax - clearGap, Math.max(cr2Home.cadX, targetX + clearGap))
+      const cr3X = Math.min(safeMax, Math.max(cr3Home.cadX, cr2X + clearGap))
+      // 先外后内更新，确保相邻门吊实时位置满足 clampGantryPose 顺序
+      this.runtime.setCranePose('CR-03', { ...CR_HOME, gantryX: cr3X, gantryY: cr3Home.cadY })
+      this.runtime.setCranePose('CR-02', { ...CR_HOME, gantryX: cr2X, gantryY: cr2Home.cadY })
+      this.runtime.setCranePose('CR-01', { ...activePose, gantryX: targetX, gantryY: cr1Home.cadY })
+      return
+    }
+    if (activeGantryId === 'CR-03') {
+      const targetX = Math.max(safeMin + clearGap * 2, Math.min(safeMax, activePose.gantryX))
+      const cr2X = Math.max(safeMin + clearGap, Math.min(cr2Home.cadX, targetX - clearGap))
+      const cr1X = Math.max(safeMin, Math.min(cr1Home.cadX, cr2X - clearGap))
+      this.runtime.setCranePose('CR-01', { ...CR_HOME, gantryX: cr1X, gantryY: cr1Home.cadY })
+      this.runtime.setCranePose('CR-02', { ...CR_HOME, gantryX: cr2X, gantryY: cr2Home.cadY })
+      this.runtime.setCranePose('CR-03', { ...activePose, gantryX: targetX, gantryY: cr3Home.cadY })
+      return
+    }
+    const targetX = Math.max(safeMin + clearGap, Math.min(safeMax - clearGap, activePose.gantryX))
+    const cr1X = Math.max(safeMin, Math.min(cr1Home.cadX, targetX - clearGap))
+    const cr3X = Math.min(safeMax, Math.max(cr3Home.cadX, targetX + clearGap))
+    this.runtime.setCranePose('CR-01', { ...CR_HOME, gantryX: cr1X, gantryY: cr1Home.cadY })
+    this.runtime.setCranePose('CR-03', { ...CR_HOME, gantryX: cr3X, gantryY: cr3Home.cadY })
+    this.runtime.setCranePose('CR-02', { ...activePose, gantryX: targetX, gantryY: cr2Home.cadY })
+  }
+
+  private apply(step: SteelStep, t: number, replayMode = false, replayActors?: ReplayActorsContext) {
+    const { activeGantryId, activeGantrySpec, activeBay, activeBcId, useChook } = this.resolveSteelActors(replayActors)
+    const bayNumStr = String(activeBay.bayIndex).padStart(2, '0')
+    const activePayload = useChook ? 31.2 : 22.0
+    const inboundPayload = useChook ? 29.6 : 19.2
+    const grabOffsetZ = useChook ? 1.0 : 0.68
     const grabApronHoistZ = CARGO_ON_APRON_Z + grabOffsetZ
     const grabSlotHoistZ = CARGO_ON_SLOT_Z + grabOffsetZ
     const grabTruckHoistZ = 2.08 + grabOffsetZ
 
-    // Dedicated Bay 07 / Bay 03 empty slot coordinates & aligned EASTBOUND truck park X (West portal entry -> East portal exit!)
+    // 若回放切换了不同任务/设备，先把上一任务驱动过的门吊与桥吊复位回停泊位
+    if (this.lastReplayBcId && this.lastReplayBcId !== activeBcId) {
+      const prevBay = SITE_LAYOUT_V4.rebar.bays.find((b) => b.bridgeCraneId === this.lastReplayBcId)
+      if (prevBay) {
+        this.runtime.setDeviceStatus(this.lastReplayBcId, 'standby')
+        this.runtime.setBridgeCranePose(this.lastReplayBcId, {
+          cadX: prevBay.cadX,
+          bridgeY: prevBay.bridgeParkY,
+          trolleyOffsetX: 0,
+          hoistHeight: 9.5,
+          payloadTons: 0,
+        })
+      }
+    }
+    if (this.lastReplayGantryId && this.lastReplayGantryId !== activeGantryId) {
+      this.runtime.setDeviceStatus(this.lastReplayGantryId, 'standby')
+    }
+    this.lastReplayGantryId = activeGantryId
+    this.lastReplayBcId = activeBcId
+
+    // Dedicated active Bay empty slot coordinates & aligned EASTBOUND truck park X (West portal entry -> East portal exit!)
     const stackCadX = activeBay.cadX + STACK_OFFSET_X
     // Truck faces EAST (headingDeg = 0°), rear flatbed center is at truckX - 1.9 => truckParkX = stackCadX + 1.9!
     const truckParkX = stackCadX + 1.9
     const truckDockedPose: VehiclePose = { cadX: truckParkX, cadY: TRUCK_LOAD_Y, headingDeg: 0 }
 
-    this.runtime.setDeviceStatus('CR-02', step.craneStatus)
+    for (const gid of ['CR-01', 'CR-02', 'CR-03'] as const) {
+      this.runtime.setDeviceStatus(gid, gid === activeGantryId ? step.craneStatus : 'standby')
+    }
     this.runtime.setDeviceStatus(activeBcId, step.bridgeStatus)
-    this.runtime.setDeviceStatus(inactiveBcId, 'standby')
     this.runtime.setStockyardQuantity('CARGO-01', Math.round(lerp(step.bayTons[0], step.bayTons[1], t)))
     this.runtime.setOperationState(
       'OP-240801',
@@ -557,7 +652,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
     )
 
     let trainCenterX = activeBay.cadX
-    let crPose: CranePose = { ...CR_HOME, gantryX: activeBay.cadX }
+    let crPose: CranePose = { ...CR_HOME, gantryX: activeBay.cadX, gantryY: activeGantrySpec.cadY }
     let bcPose: BridgeCranePose = {
       cadX: activeBay.cadX,
       bridgeY: activeBay.bridgeParkY,
@@ -758,9 +853,9 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
         fencePos: { cadX: activeBay.cadX, cadY: APRON_TARGET_Y },
         fenceLabel:
           t < 0.24
-            ? 'CR-02 纯+Z 起吊至 19.4m 最高安全净空（避让 13m 仓库横梁）…'
+            ? `${activeGantryId} 纯+Z 起吊至 19.4m 最高安全净空（避让 13m 仓库横梁）…`
             : t < 0.50
-              ? 'CR-02 保持 19.4m 高位纯+Y 安全越过 13m 仓库外伸桥吊横梁 ✓'
+              ? `${activeGantryId} 保持 19.4m 高位纯+Y 安全越过 13m 仓库外伸桥吊横梁 ✓`
               : t < 0.72
                 ? '对准 ±0.000 月台卸货区 · 纯-Z 缓缓垂直下放落稳…'
                 : t < 0.90
@@ -937,7 +1032,7 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
               : t < 0.36
                 ? `${activeBcId} 前后六组液压抱爪同步合拢抱紧 (${inboundPayload}t) ✓`
                 : t < 0.82
-                  ? `${activeBcId} 抱爪锁紧起升越垛入库 → 对准 07 跨空位`
+                  ? `${activeBcId} 抱爪锁紧起升越垛入库 → 对准 ${bayNumStr} 跨空位`
                   : `${activeBcId} 精准落稳枕木 · 液压抱爪张开释放 ✓`,
         underSiloFenceActive: false,
         wbInText: '',
@@ -1361,12 +1456,12 @@ export class SteelUnloadDemoController implements ProcessControllerHandle {
                 : 'WB-TRUCK-01 复磅完成 · 38.4 t（净重 22.0 t ✓）'
             : '',
         bayWarningPos: t >= 0.90 ? { cadX: activeBay.cadX, cadY: activeBay.cadY } : null,
-        bayWarningText: t >= 0.90 ? '07跨 高库存预警 82.5% (16,500t)' : '',
+        bayWarningText: t >= 0.90 ? `${bayNumStr}跨 高库存预警 82.5% (16,500t)` : '',
         activeVehicleBadge: exitBadge,
       })
     }
 
-    this.runtime.setCranePose('CR-02', crPose)
+    this.positionSteelGantriesSafely(activeGantryId, crPose)
     this.runtime.setBridgeCranePose(activeBcId, bcPose)
     this.syncThreeCarSteelTrain(trainCenterX)
     this.runtime.setVehiclePose('TRUCK-FLAT-01', truckPose, computeFlatbedElevation(truckPose.cadX, truckPose.cadY))

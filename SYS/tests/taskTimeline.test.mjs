@@ -10,6 +10,7 @@ import {
   hasExceptionStep,
   computeTotalDurationMs,
   buildDtsReplaySsoUrl,
+  buildDtsVideoClipSsoUrl,
   summarizeStepTagType,
   isValidTaskIdInput,
 } from '../src/sys/taskTimeline.ts'
@@ -68,4 +69,35 @@ test('computeTotalDurationMs 计算首尾时间差并处理空列表', () => {
     { eventTime: '2026-12-25T10:02:30Z' },
   ])
   assert.equal(ms, 150000)
+})
+
+test('buildDtsReplaySsoUrl 携带安全 returnUrl 且 buildDtsVideoClipSsoUrl 构造单窗视频提取深链', () => {
+  const replayUrl = buildDtsReplaySsoUrl(
+    'TASK-SCS-1',
+    'PROJECT_B',
+    'https://dts.bproject.de5.net',
+    'https://sys.bproject.de5.net/maintain/logs',
+  )
+  const ru = new URL(replayUrl)
+  const rNext = new URLSearchParams((ru.searchParams.get('next') || '').split('?')[1] || '')
+  assert.equal(rNext.get('returnUrl'), 'https://sys.bproject.de5.net/maintain/logs')
+  assert.equal(rNext.get('systemCode'), 'SYS')
+
+  const vidUrl = buildDtsVideoClipSsoUrl({
+    targetTime: '2027-01-02T09:01:30+08:00',
+    taskId: 'TASK-SCS-1',
+    deviceCode: 'CR-01',
+    projectId: 'PROJECT_B',
+    dtsOrigin: 'https://dts.bproject.de5.net',
+    returnUrl: 'https://sys.bproject.de5.net/maintain/logs',
+  })
+  const vu = new URL(vidUrl)
+  assert.equal(vu.pathname, '/sso/start')
+  const vNext = vu.searchParams.get('next') || ''
+  assert.ok(vNext.startsWith('/dts/video-wall?'))
+  const vp = new URLSearchParams(vNext.split('?')[1] || '')
+  assert.equal(vp.get('mode'), 'playback')
+  assert.equal(vp.get('deviceCode'), 'CR-01')
+  assert.equal(vp.get('targetTime'), '2027-01-02T09:01:30+08:00')
+  assert.equal(vp.get('returnUrl'), 'https://sys.bproject.de5.net/maintain/logs')
 })

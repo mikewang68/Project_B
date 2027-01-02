@@ -28,7 +28,7 @@ public interface ConfigMapper {
 
     @Update("""
             <script>UPDATE sys_config
-            SET config_value = #{value}, updated_at = #{now}
+            SET config_value = #{value}, updated_at = CURRENT_TIMESTAMP
             WHERE config_key = #{key} AND editable = 1 <if test='@com.bdemo.sys.security.ResourceScope@version2()'> AND scope_kind='GLOBAL' </if><if test='!@com.bdemo.sys.security.ResourceScope@version2()'> AND scope_kind IN ('GLOBAL','LEGACY') </if> ${@com.bdemo.sys.security.ResourceScope@catalogOwnerCondition()}</script>
             """)
     int updateValue(@Param("key") String key, @Param("value") String value,

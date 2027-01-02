@@ -7,6 +7,7 @@ import {
   type InterlockChecklistItem,
   type ProcessControllerHandle,
   type ProcessDemoState,
+  type ReplayActorsContext,
   type UnifiedProcessRuntime,
 } from './processTypes'
 import type { CranePose, SiloLoaderPose, TipperPose } from './models/buildEquipment'
@@ -161,7 +162,6 @@ const WAGON_PITCH = 14.36
 const LOCO_COUPLE_GAP = 17.73
 
 const TIPPER_WAIT_X = COMPLEX2.tipperWaitX ?? 3869.2
-const TIPPER_UNLOAD_X = COMPLEX2.tipperUnloadX ?? 3856.47
 const TIPPER_SOUTH_Y = COMPLEX2.tipperSouthY ?? 1523.85
 const TIPPER_NORTH_Y = COMPLEX2.tipperNorthY ?? 1529.55
 const HOPPER_X = COMPLEX2.hopperCenterX ?? 3851.04
@@ -170,7 +170,6 @@ const NORMAL_TILT_DEG = COMPLEX2.normalTiltDeg ?? 75
 const ACTIVE_WAGON_X = TIPPER_WAIT_X - 3.26 // 3865.94 -> East slot (+3.26) at 3869.20, West slot (-3.26) at 3862.68 (true 1:1 X70 13.4m deck & 0.46m gap!)
 
 const CR_TRACK_OFFSET = TRACK_H2_Y - BULK_CR02.cadY // -6.50m (over 货2)
-const CR_WAIT_OFFSET = TIPPER_SOUTH_Y - BULK_CR02.cadY // +2.556m (over South East-West tilter rail)
 
 const WB_IN_HEADING = 180 - (WB_IN.angleDeg ?? 10.95)
 const WB_OUT_HEADING = -(WB_OUT.angleDeg ?? 59.0)
@@ -498,6 +497,19 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
   private running = false
   private completed = false
   private singleStep = false
+  private lastReplayGantryId = 'CR-BULK-02'
+  private lastReplayTipperId = 'TIPPER-02'
+  private lastReplayElevatorId = 'ELV-02'
+  private lastReplayLoaderId = 'LOADER-02'
+  private readonly siloRouteCache = new Map<
+    string,
+    {
+      pullup: PrecomputedRoute
+      northExit: PrecomputedRoute
+      toTrunkEast: PrecomputedRoute
+      dockedPose: VehiclePose
+    }
+  >()
 
   constructor(runtime: UnifiedProcessRuntime, onChange: (state: ProcessDemoState) => void) {
     this.runtime = runtime
@@ -661,10 +673,14 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
 
   /**
    * 供 TaskID 历史回放播放器调用的高性能无副作用渲染方法：
-   * 按目标骨架阶段与归一化进度直接渲染翻箱机/门吊/筒仓与车辆姿态，不启动 rAF，不触发默认 demo 告警，
-   * replayMode=true 时跳过每帧 Vue emitState 与相机强接管（保留用户总图自由缩放）。
+   * 按目标骨架阶段、归一化进度与日志解析出的真实设备上下文（replayActors）直接渲染对应翻箱机/门吊/筒仓/散装机与车辆姿态，
+   * 不启动 rAF，不触发默认 demo 告警；replayMode=true 时保留用户总图自由缩放。
    */
-  renderAt(stepIndex: number, fraction: number, options?: { replayMode?: boolean }) {
+  renderAt(
+    stepIndex: number,
+    fraction: number,
+    options?: { replayMode?: boolean; replayActors?: ReplayActorsContext },
+  ) {
     this.cancelScheduledFrame()
     this.running = false
     const target = Math.max(0, Math.min(BULK_PROCESS_STEPS.length - 1, Math.floor(stepIndex)))
@@ -678,7 +694,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
     if (stepChanged && !replayMode) {
       this.resetSceneBaseline()
     }
-    this.apply(step, t, replayMode)
+    this.apply(step, t, replayMode, options?.replayActors)
     if (!replayMode) {
       this.emitState(t)
     }
@@ -729,50 +745,298 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
     this.scheduleNextFrame()
   }
 
-  private apply(step: BulkStep, t: number, replayMode = false) {
-    this.runtime.setDeviceStatus('CR-BULK-02', step.craneStatus)
-    this.runtime.setDeviceStatus('TIPPER-02', step.tipperStatus)
-    this.runtime.setDeviceStatus('TIPPER-06', 'standby')
+  private getOrBuildSiloRoutes(silo: (typeof SITE_LAYOUT_V4.ash.silos)[number]) {
+    if (silo.id === SILO09.id) {
+      return {
+        pullup: BLUE_LOOP_TO_SILO09_PULLUP_ROUTE,
+        northExit: BLUE_SILO_NORTH_EXIT_ROUTE,
+        toTrunkEast: BLUE_SILO_TO_TRUNK_EAST_ROUTE,
+        dockedPose: TANKER_DOCKED,
+      }
+    }
+    const cached = this.siloRouteCache.get(silo.id)
+    if (cached) return cached
+
+    const dockedPose: VehiclePose = { cadX: silo.cadX, cadY: silo.cadY + 1.65, headingDeg: -90 }
+    const pullupPts: Array<[number, number]> = filletPolyline(
+      [
+        [WB_IN.cadX, WB_IN.cadY],
+        WB_IN_WEST_PT,
+        [4520.0, 1619.5],
+        [4120.0, 1619.5],
+        [4088.8, 1668.5],
+        [3998.5, 1732.0],
+        [3966.0, 1747.0],
+        [3519.2, 1747.0],
+        [3332.0, 1648.0],
+        [3324.0, 1635.0],
+        [3324.0, 1582.5],
+        [silo.cadX - 7.2, 1582.5],
+      ],
+      11.0,
+      8,
+    )
+    const x0 = silo.cadX - 7.2
+    const y0 = 1582.5
+    const xc = silo.cadX - 0.25
+    const yc = 1582.55
+    const x1 = silo.cadX
+    const y1 = 1586.0
+    for (let s = 1; s <= 16; s++) {
+      const u = s / 16
+      const omt = 1 - u
+      pullupPts.push([
+        omt * omt * x0 + 2 * omt * u * xc + u * u * x1,
+        omt * omt * y0 + 2 * omt * u * yc + u * u * y1,
+      ])
+    }
+    pullupPts.push([silo.cadX, 1587.2])
+
+    const entry = {
+      pullup: buildPrecomputedRoute(pullupPts, -90),
+      northExit: buildPrecomputedRoute(
+        [
+          [silo.cadX, dockedPose.cadY],
+          [silo.cadX, 1582.5],
+        ],
+        -90,
+      ),
+      toTrunkEast: buildPrecomputedRoute(
+        filletPolyline(
+          [
+            [silo.cadX, 1582.5],
+            [4033.0, 1582.5],
+            [4033.0, 1613.5],
+            [4324.11, 1613.5],
+          ],
+          8.5,
+          6,
+        ),
+        0,
+      ),
+      dockedPose,
+    }
+    this.siloRouteCache.set(silo.id, entry)
+    return entry
+  }
+
+  private resolveBulkActors(replayActors?: ReplayActorsContext) {
+    if (!replayActors) {
+      return {
+        activeGantryId: 'CR-BULK-02' as const,
+        activeGantrySpec: BULK_CR02,
+        activeComplex: COMPLEX2,
+        activeTipperId: 'TIPPER-02',
+        partnerTipperId: 'TIPPER-06',
+        isNorthRail: false,
+        activeElevatorId: 'ELV-02',
+        activeSilo: SILO09,
+        activeLoaderId: 'LOADER-02',
+      }
+    }
+    const tipperNumRaw = Number.parseInt((replayActors.tipperId || 'TIPPER-02').replace(/\D+/g, ''), 10)
+    const tipperNum = Number.isFinite(tipperNumRaw) && tipperNumRaw >= 1 && tipperNumRaw <= 8 ? tipperNumRaw : 2
+    const isNorthRail = tipperNum >= 5
+    const complexIdx = (tipperNum - 1) % 4
+    const activeComplex = SITE_LAYOUT_V4.ash.unloadingComplexes[complexIdx] ?? COMPLEX2
+    const activeTipperId = `TIPPER-0${tipperNum}`
+    const partnerTipperId = isNorthRail ? `TIPPER-0${tipperNum - 4}` : `TIPPER-0${tipperNum + 4}`
+    const activeGantryId: 'CR-BULK-01' | 'CR-BULK-02' | 'CR-BULK-03' =
+      replayActors.bulkGantryId === 'CR-BULK-01' || replayActors.bulkGantryId === 'CR-BULK-03'
+        ? replayActors.bulkGantryId
+        : 'CR-BULK-02'
+    const activeGantrySpec =
+      SITE_LAYOUT_V4.ash.bulkGantries.find((g) => g.id === activeGantryId) ?? BULK_CR02
+    const activeSilo =
+      SITE_LAYOUT_V4.ash.silos.find((s) => s.id === replayActors.siloId) ?? SILO09
+    const activeElevatorId = replayActors.elevatorId || activeComplex.elevatorId || 'ELV-02'
+    const activeLoaderId = replayActors.loaderId || `LOADER-0${activeSilo.moduleIndex || 2}`
+    return {
+      activeGantryId,
+      activeGantrySpec,
+      activeComplex,
+      activeTipperId,
+      partnerTipperId,
+      isNorthRail,
+      activeElevatorId,
+      activeSilo,
+      activeLoaderId,
+    }
+  }
+
+  /**
+   * 驱动散料门吊前先按西→东同轨顺序让位相邻散料门吊（保持 ≥30m 安全中心距，满足 sceneGeometryGuard 防撞红线）。
+   */
+  private positionBulkGantriesSafely(activeGantryId: 'CR-BULK-01' | 'CR-BULK-02' | 'CR-BULK-03', activePose: CranePose) {
+    const gantries = SITE_LAYOUT_V4.ash.bulkGantries
+    const runway = SITE_LAYOUT_V4.ash.craneRunway
+    const safeMin = runway.minX + 10.0
+    const safeMax = runway.maxX - 10.0
+    const clearGap = 30.0
+    const g1 = gantries[0]
+    const g2 = gantries[1]
+    const g3 = gantries[2]
+
+    if (activeGantryId === 'CR-BULK-01') {
+      const targetX = Math.max(safeMin, Math.min(safeMax - clearGap * 2, activePose.gantryX))
+      const g2X = Math.min(safeMax - clearGap, Math.max(g2.cadX, targetX + clearGap))
+      const g3X = Math.min(safeMax, Math.max(g3.cadX, g2X + clearGap))
+      this.runtime.setCranePose('CR-BULK-03', { ...CR_HOME, gantryX: g3X, gantryY: g3.cadY })
+      this.runtime.setCranePose('CR-BULK-02', { ...CR_HOME, gantryX: g2X, gantryY: g2.cadY })
+      this.runtime.setCranePose('CR-BULK-01', { ...activePose, gantryX: targetX, gantryY: g1.cadY })
+      return
+    }
+    if (activeGantryId === 'CR-BULK-03') {
+      const targetX = Math.max(safeMin + clearGap * 2, Math.min(safeMax, activePose.gantryX))
+      const g2X = Math.max(safeMin + clearGap, Math.min(g2.cadX, targetX - clearGap))
+      const g1X = Math.max(safeMin, Math.min(g1.cadX, g2X - clearGap))
+      this.runtime.setCranePose('CR-BULK-01', { ...CR_HOME, gantryX: g1X, gantryY: g1.cadY })
+      this.runtime.setCranePose('CR-BULK-02', { ...CR_HOME, gantryX: g2X, gantryY: g2.cadY })
+      this.runtime.setCranePose('CR-BULK-03', { ...activePose, gantryX: targetX, gantryY: g3.cadY })
+      return
+    }
+    const targetX = Math.max(safeMin + clearGap, Math.min(safeMax - clearGap, activePose.gantryX))
+    const g1X = Math.max(safeMin, Math.min(g1.cadX, targetX - clearGap))
+    const g3X = Math.min(safeMax, Math.max(g3.cadX, targetX + clearGap))
+    this.runtime.setCranePose('CR-BULK-01', { ...CR_HOME, gantryX: g1X, gantryY: g1.cadY })
+    this.runtime.setCranePose('CR-BULK-03', { ...CR_HOME, gantryX: g3X, gantryY: g3.cadY })
+    this.runtime.setCranePose('CR-BULK-02', { ...activePose, gantryX: targetX, gantryY: g2.cadY })
+  }
+
+  private apply(step: BulkStep, t: number, replayMode = false, replayActors?: ReplayActorsContext) {
+    const {
+      activeGantryId,
+      activeGantrySpec,
+      activeComplex,
+      activeTipperId,
+      partnerTipperId,
+      isNorthRail,
+      activeElevatorId,
+      activeSilo,
+      activeLoaderId,
+    } = this.resolveBulkActors(replayActors)
+
+    const waitX = activeComplex.tipperWaitX ?? activeComplex.tipperParkX
+    const unloadX = activeComplex.tipperUnloadX
+    const southY = activeComplex.tipperSouthY ?? activeComplex.tipperRailY
+    const northY = activeComplex.tipperNorthY ?? activeComplex.tipperNorthRailY ?? 1529.55
+    const activeRailY = isNorthRail ? northY : southY
+    const partnerRailY = isNorthRail ? southY : northY
+    const hopperX = activeComplex.hopperCenterX ?? activeComplex.cadX
+    const normalTilt = activeComplex.normalTiltDeg ?? NORMAL_TILT_DEG
+    const crTrackOff = TRACK_H2_Y - activeGantrySpec.cadY
+    const crWaitOff = activeRailY - activeGantrySpec.cadY
+    const activeCrHome: CranePose = {
+      gantryX: waitX,
+      gantryY: activeGantrySpec.cadY,
+      trolleyOffset: crTrackOff,
+      hoistHeight: 14.5,
+      payloadTons: 0,
+    }
+    const activeTipperWait: TipperPose = {
+      cadX: waitX,
+      cadY: activeRailY,
+      tiltDeg: 0,
+      clampLocked: false,
+      pinExtracted: false,
+      leftDoorDeg: 0,
+      rightDoorDeg: 0,
+      vibrating: false,
+    }
+    const partnerTipperStandby: TipperPose = {
+      cadX: waitX,
+      cadY: partnerRailY,
+      tiltDeg: 0,
+      clampLocked: false,
+      pinExtracted: false,
+      leftDoorDeg: 0,
+      rightDoorDeg: 0,
+      vibrating: false,
+      stageLabel: isNorthRail ? '南侧平行东西轨待命接箱' : '北侧平行东西轨待命接箱',
+    }
+    const siloRoutes = this.getOrBuildSiloRoutes(activeSilo)
+    const activeTankerDocked = siloRoutes.dockedPose
+
+    // 切换不同任务的回放设备时，将上一任务的旧设备复位回待命位
+    if (this.lastReplayTipperId && this.lastReplayTipperId !== activeTipperId) {
+      const prevNum = Number.parseInt(this.lastReplayTipperId.replace(/\D+/g, ''), 10)
+      if (Number.isFinite(prevNum) && prevNum >= 1 && prevNum <= 8) {
+        const prevCpx = SITE_LAYOUT_V4.ash.unloadingComplexes[(prevNum - 1) % 4] ?? COMPLEX2
+        this.runtime.setDeviceStatus(this.lastReplayTipperId, 'standby')
+        this.runtime.setTipperPose(this.lastReplayTipperId, {
+          cadX: prevCpx.tipperWaitX ?? prevCpx.tipperParkX,
+          cadY: prevNum >= 5 ? (prevCpx.tipperNorthY ?? 1529.55) : (prevCpx.tipperSouthY ?? 1523.85),
+          tiltDeg: 0,
+          clampLocked: false,
+          pinExtracted: false,
+          leftDoorDeg: 0,
+          rightDoorDeg: 0,
+          vibrating: false,
+        })
+      }
+    }
+    if (this.lastReplayGantryId && this.lastReplayGantryId !== activeGantryId) {
+      this.runtime.setDeviceStatus(this.lastReplayGantryId, 'standby')
+    }
+    if (this.lastReplayElevatorId && this.lastReplayElevatorId !== activeElevatorId) {
+      this.runtime.setDeviceStatus(this.lastReplayElevatorId, 'standby')
+    }
+    if (this.lastReplayLoaderId && this.lastReplayLoaderId !== activeLoaderId) {
+      this.runtime.setDeviceStatus(this.lastReplayLoaderId, 'standby')
+    }
+    this.lastReplayGantryId = activeGantryId
+    this.lastReplayTipperId = activeTipperId
+    this.lastReplayElevatorId = activeElevatorId
+    this.lastReplayLoaderId = activeLoaderId
+
+    for (const gid of ['CR-BULK-01', 'CR-BULK-02', 'CR-BULK-03'] as const) {
+      this.runtime.setDeviceStatus(gid, gid === activeGantryId ? step.craneStatus : 'standby')
+    }
+    this.runtime.setDeviceStatus(activeTipperId, step.tipperStatus)
+    this.runtime.setDeviceStatus(partnerTipperId, 'standby')
     if (step.id === 'bulk-3-tip-bellows-belt-silo') {
       const elvAwake = t >= 0.50
-      this.runtime.setDeviceStatus('ELV-02', elvAwake ? 'ok' : 'standby')
+      this.runtime.setDeviceStatus(activeElevatorId, elvAwake ? 'ok' : 'standby')
       this.runtime.setEquipmentLabel(
-        'ELV-02',
+        activeElevatorId,
         !elvAwake
-          ? 'ELV-02 · 待接地下通廊来灰'
+          ? `${activeElevatorId} · 待接地下通廊来灰`
           : t < 0.66
-            ? 'ELV-02 · 垂直提灰中 (180t/h)'
-            : 'ELV-02 · 卸入7.0°空气斜槽 (+40.51m)',
+            ? `${activeElevatorId} · 垂直提灰中 (180t/h)`
+            : `${activeElevatorId} · 卸入7.0°空气斜槽 (+40.51m)`,
       )
     } else {
-      this.runtime.setDeviceStatus('ELV-02', step.elevatorStatus)
-      this.runtime.setEquipmentLabel('ELV-02', step.elevatorStatus === 'ok' ? 'ELV-02 · 运行' : 'ELV-02 · 待机')
+      this.runtime.setDeviceStatus(activeElevatorId, step.elevatorStatus)
+      this.runtime.setEquipmentLabel(
+        activeElevatorId,
+        step.elevatorStatus === 'ok' ? `${activeElevatorId} · 运行` : `${activeElevatorId} · 待机`,
+      )
     }
-    this.runtime.setDeviceStatus('LOADER-02', step.loaderStatus)
+    this.runtime.setDeviceStatus(activeLoaderId, step.loaderStatus)
 
     let siloRatio = t
-    let silo9Tons = 1820
+    let siloTonsVal = 1820
     if (step.id === 'bulk-1-train-and-crane-drop' || step.id === 'bulk-2-tipper-rail-and-clamp') {
-      silo9Tons = 1820
+      siloTonsVal = 1820
     } else if (step.id === 'bulk-3-tip-bellows-belt-silo') {
       siloRatio = clamp01((t - 0.66) / 0.34)
-      silo9Tons = Math.round(lerp(1820, 1855, siloRatio))
+      siloTonsVal = Math.round(lerp(1820, 1855, siloRatio))
     } else if (step.id === 'bulk-4-close-return-rail-crane' || step.id === 'bulk-5-tanker-weigh-in-and-dock') {
-      silo9Tons = 1855
+      siloTonsVal = 1855
     } else if (step.id === 'bulk-6-silo-load-and-weigh-out') {
       siloRatio = clamp01((t - 0.10) / 0.24)
-      silo9Tons = Math.round(lerp(1855, 1823, siloRatio))
+      siloTonsVal = Math.round(lerp(1855, 1823, siloRatio))
     }
     this.runtime.setStockyardQuantity('CARGO-04', Math.round(lerp(step.siloTons[0], step.siloTons[1], siloRatio)))
-    this.runtime.setSiloInventory?.('SILO-09', silo9Tons)
+    this.runtime.setSiloInventory?.(activeSilo.id, siloTonsVal)
     this.runtime.setOperationState(
       'OP-240802',
       Math.round(lerp(step.opProgress[0], step.opProgress[1], t)),
       t >= 1 ? step.opStatus : 'running',
     )
 
-    let crPose: CranePose = CR_HOME
-    let tpPose: TipperPose = { ...TIPPER_WAIT, stageLabel: '东侧东西轨待命接箱' }
+    let crPose: CranePose = activeCrHome
+    let tpPose: TipperPose = { ...activeTipperWait, stageLabel: '东侧东西轨待命接箱' }
     let wagonShiftX = 0
     let containerMode: 'wagon' | 'crane' | 'tipper' = 'wagon'
     let tankerPose: VehiclePose = TANKER_STANDBY_STAGING
@@ -780,84 +1044,84 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
     let spoutPouring = false
     let loadedTons = 0
 
-    this.runtime.setTipperPose('TIPPER-06', TIPPER_NORTH_STANDBY)
+    this.runtime.setTipperPose(partnerTipperId, partnerTipperStandby)
 
     if (step.id === 'bulk-1-train-and-crane-drop') {
       if (t < 0.34) {
         const p = easeOutCubic(t / 0.34)
         wagonShiftX = lerp(-68, 0, p)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_TRACK_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crTrackOff,
           hoistHeight: 14.5,
           payloadTons: 0,
         }
         containerMode = 'wagon'
-        tpPose = { ...TIPPER_WAIT, stageLabel: '南侧东西平行轨东端等待接箱' }
+        tpPose = { ...activeTipperWait, stageLabel: `${activeTipperId} 东西轨东端等待接箱` }
       } else if (t < 0.46) {
         const p = easeInOut((t - 0.34) / 0.12)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_TRACK_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crTrackOff,
           hoistHeight: lerp(14.5, 4.30, p),
           payloadTons: 0,
         }
         containerMode = 'wagon'
-        tpPose = { ...TIPPER_WAIT, stageLabel: '门吊纯Z轴垂直下钩对准东锁位箱' }
+        tpPose = { ...activeTipperWait, stageLabel: `${activeGantryId} 纯Z轴垂直下钩对准东锁位箱` }
       } else if (t < 0.60) {
         const p = easeInOut((t - 0.46) / 0.14)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_TRACK_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crTrackOff,
           hoistHeight: lerp(4.30, 8.8, p),
           payloadTons: 35.0,
         }
         containerMode = 'crane'
-        tpPose = { ...TIPPER_WAIT, stageLabel: '门吊纯Z向垂直提箱（35t 粉煤灰箱）' }
+        tpPose = { ...activeTipperWait, stageLabel: `${activeGantryId} 纯Z向垂直提箱（35t 散料箱）` }
       } else if (t < 0.76) {
         const p = easeInOut((t - 0.60) / 0.16)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: lerp(CR_TRACK_OFFSET, CR_WAIT_OFFSET, p),
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: lerp(crTrackOff, crWaitOff, p),
           hoistHeight: 8.8,
           payloadTons: 35.0,
         }
         containerMode = 'crane'
-        tpPose = { ...TIPPER_WAIT, stageLabel: '门吊纯Y向横移至剪叉翻箱小车正上方' }
+        tpPose = { ...activeTipperWait, stageLabel: `${activeGantryId} 纯Y向横移至 ${activeTipperId} 正上方` }
       } else if (t < 0.90) {
         const p = easeInOut((t - 0.76) / 0.14)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_WAIT_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crWaitOff,
           hoistHeight: lerp(8.8, 4.4, p),
           payloadTons: 35.0,
         }
         containerMode = 'crane'
-        tpPose = { ...TIPPER_WAIT, clampLocked: false, stageLabel: '纯Z向缓速垂直落箱入翻箱平台' }
+        tpPose = { ...activeTipperWait, clampLocked: false, stageLabel: '纯Z向缓速垂直落箱入翻箱平台' }
       } else {
         const p = easeInOut((t - 0.90) / 0.10)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_WAIT_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crWaitOff,
           hoistHeight: lerp(4.4, 14.5, p),
           payloadTons: 0,
         }
         containerMode = 'tipper'
-        tpPose = { ...TIPPER_WAIT, clampLocked: false, stageLabel: '落箱就位 · 吊具升离避让' }
+        tpPose = { ...activeTipperWait, clampLocked: false, stageLabel: '落箱就位 · 吊具升离避让' }
       }
 
       if (!replayMode) {
         this.runtime.trackPoint?.(null)
         this.runtime.focusPoint?.({
           tag: t < 0.34 ? 'bulk-1a-df4d-train-arrive' : 'bulk-1b-crane-drop-mod2',
-          cadX: t < 0.34 ? TIPPER_WAIT_X + 6 : TIPPER_WAIT_X - 2.0,
-          cadY: t < 0.34 ? 1519.0 : 1523.5,
+          cadX: t < 0.34 ? waitX + 6 : waitX - 2.0,
+          cadY: t < 0.34 ? 1519.0 : activeRailY,
           cadZ: 5.2,
           radius: 24,
           headingDeg: t < 0.34 ? -28 : 20,
@@ -876,10 +1140,10 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         activeSiloId: null,
         spoutActive: false,
         antiCollisionActive: t >= 0.46 && t <= 0.90,
-        gapLabelPos: { cadX: TIPPER_WAIT_X, cadY: TIPPER_NORTH_Y },
+        gapLabelPos: { cadX: waitX, cadY: partnerRailY },
         gapDistanceM: lerp(step.safetyDistanceM[0], step.safetyDistanceM[1], t),
         laserFromPos: { cadX: crPose.gantryX, cadY: crPose.gantryY + crPose.trolleyOffset, cadZ: crPose.hoistHeight },
-        laserTargetPos: { cadX: TIPPER_WAIT_X, cadY: TIPPER_NORTH_Y, cadZ: 3.2 },
+        laserTargetPos: { cadX: waitX, cadY: partnerRailY, cadZ: 3.2 },
         fenceActive: false,
         underSiloFenceActive: false,
         wbInText: '',
@@ -891,14 +1155,14 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
     } else if (step.id === 'bulk-2-tipper-rail-and-clamp') {
       const craneRetreat = easeInOut(t / 0.16)
       crPose = {
-        gantryX: TIPPER_WAIT_X,
-        gantryY: BULK_CR02.cadY,
-        trolleyOffset: lerp(CR_WAIT_OFFSET, CR_TRACK_OFFSET, craneRetreat),
+        gantryX: waitX,
+        gantryY: activeGantrySpec.cadY,
+        trolleyOffset: lerp(crWaitOff, crTrackOff, craneRetreat),
         hoistHeight: 14.5,
         payloadTons: 0,
       }
       const railTravel = easeInOut((t - 0.08) / 0.38)
-      const curX = lerp(TIPPER_WAIT_X, TIPPER_UNLOAD_X, railTravel)
+      const curX = lerp(waitX, unloadX, railTravel)
       let leftDoorDeg = 0
       let rightDoorDeg = 0
       if (t >= 0.62 && t < 0.74) {
@@ -910,7 +1174,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       }
       tpPose = {
         cadX: curX,
-        cadY: TIPPER_SOUTH_Y,
+        cadY: activeRailY,
         tiltDeg: 0,
         clampLocked: t >= 0.46 && t < 0.72,
         pinExtracted: t >= 0.62,
@@ -966,7 +1230,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       })
     } else if (step.id === 'bulk-3-tip-bellows-belt-silo') {
       // Strictly matching CAD A-A剖面图: forward-West downward tilt around (cadX - 3.029, cadY, 1.76) to 75° normal!
-      crPose = CR_HOME
+      crPose = activeCrHome
       let tiltDeg = 0
       let doorDeg = 18
       let vibrating = false
@@ -980,28 +1244,28 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       } else if (t < 0.38) {
         const p = easeInOut((t - 0.14) / 0.24)
         doorDeg = 105
-        tiltDeg = lerp(16, NORMAL_TILT_DEG, p)
-        stageLabel = `顺轨前倾 ${Math.round(tiltDeg)}°/${NORMAL_TILT_DEG}° · 重力卸入中空42m³棱锥斗 + 白斜口罩收尘`
+        tiltDeg = lerp(16, normalTilt, p)
+        stageLabel = `顺轨前倾 ${Math.round(tiltDeg)}°/${normalTilt}° · 重力卸入中空42m³棱锥斗 + 白斜口罩收尘`
       } else if (t < 0.54) {
         doorDeg = 105
-        tiltDeg = NORMAL_TILT_DEG
+        tiltDeg = normalTilt
         vibrating = true
-        stageLabel = `保持 ${NORMAL_TILT_DEG}° 卸灰 · 13°螺旋返灰 + 18.4m地下通廊向北输灰`
+        stageLabel = `保持 ${normalTilt}° 卸灰 · 13°螺旋返灰 + 18.4m地下通廊向北输灰`
       } else if (t < 0.68) {
         doorDeg = 105
-        tiltDeg = NORMAL_TILT_DEG
+        tiltDeg = normalTilt
         vibrating = true
-        stageLabel = '地下通廊唤醒后方 ELV-02 · 40m斗提机垂直提升至 +40.51m'
+        stageLabel = `地下通廊唤醒后方 ${activeElevatorId} · 40m斗提机垂直提升至 +40.51m`
       } else {
         doorDeg = 105
-        tiltDeg = NORMAL_TILT_DEG
+        tiltDeg = normalTilt
         vibrating = true
-        stageLabel = `ELV-02 → 蓝框 7.0° 空气斜槽 → SILO-09 涨库 (${silo9Tons}t)`
+        stageLabel = `${activeElevatorId} → 7.0° 空气斜槽 → ${activeSilo.id} 涨库 (${siloTonsVal}t)`
       }
 
       tpPose = {
-        cadX: TIPPER_UNLOAD_X,
-        cadY: TIPPER_SOUTH_Y,
+        cadX: unloadX,
+        cadY: activeRailY,
         tiltDeg,
         clampLocked: false,
         pinExtracted: true,
@@ -1013,8 +1277,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       containerMode = 'tipper'
 
       // Smooth continuous elevated workstation relay camera (ZERO foreground train container occlusion):
-      // Tipper & Open 42m³ Hopper -> 23m Underground Trench -> ELV-02 -> 7° Air Slide -> SILO-09!
-      let camX = HOPPER_X + 1.4
+      let camX = hopperX + 1.4
       let camY = 1526.2
       let camZ = 5.2
       let camHeading = 14
@@ -1022,7 +1285,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       let camRange = 42
       if (t >= 0.42 && t < 0.68) {
         const p1 = easeInOut((t - 0.42) / 0.26)
-        camX = lerp(HOPPER_X + 1.4, 3844.0, p1)
+        camX = lerp(hopperX + 1.4, activeComplex.elevatorCadX - 7.0, p1)
         camY = lerp(1526.2, 1543.5, p1)
         camZ = lerp(5.2, 18.5, p1)
         camHeading = lerp(14, 18, p1)
@@ -1030,7 +1293,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         camRange = lerp(42, 76, p1)
       } else if (t >= 0.68) {
         const p2 = easeInOut((t - 0.68) / 0.32)
-        camX = lerp(3844.0, 3829.0, p2)
+        camX = lerp(activeComplex.elevatorCadX - 7.0, activeSilo.cadX + 13.0, p2)
         camY = lerp(1543.5, 1555.0, p2)
         camZ = lerp(18.5, 22.5, p2)
         camHeading = lerp(18, 22, p2)
@@ -1056,7 +1319,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         beltConveyorActive: t >= 0.38,
         elevatorActive: t >= 0.50,
         airSlideActive: t >= 0.66,
-        activeSiloId: t >= 0.66 ? 'SILO-09' : null,
+        activeSiloId: t >= 0.66 ? activeSilo.id : null,
         spoutActive: false,
         antiCollisionActive: false,
         laserFromPos: null,
@@ -1070,26 +1333,26 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         activeVehicleBadge: null,
       })
     } else if (step.id === 'bulk-4-close-return-rail-crane') {
-      const tiltBack = t < 0.28 ? lerp(NORMAL_TILT_DEG, 0, easeInOut(t / 0.28)) : 0
+      const tiltBack = t < 0.28 ? lerp(normalTilt, 0, easeInOut(t / 0.28)) : 0
       const doorAngle = t < 0.24 ? 105 : t < 0.38 ? lerp(105, 0, easeInOut((t - 0.24) / 0.14)) : 0
       const railBackX =
         t < 0.38
-          ? TIPPER_UNLOAD_X
+          ? unloadX
           : t < 0.62
-            ? lerp(TIPPER_UNLOAD_X, TIPPER_WAIT_X, easeInOut((t - 0.38) / 0.24))
-            : TIPPER_WAIT_X
+            ? lerp(unloadX, waitX, easeInOut((t - 0.38) / 0.24))
+            : waitX
 
       let stageLabel = ''
       if (t < 0.28) stageLabel = `卸料清仓完成 · ${Math.round(tiltBack)}°→0° 平稳回落水平位`
       else if (t < 0.38) stageLabel = `西侧双扇门闭合锁死（${Math.round(doorAngle)}°→0°）`
       else if (t < 0.62) stageLabel = `沿东西轨道东退回露天接箱位（X=${railBackX.toFixed(1)}m）`
-      else if (t < 0.79) stageLabel = '四角扭锁解锁 · 门吊纯Z向下钩抓持空箱'
-      else if (t < 0.93) stageLabel = '门吊一维直行（+Z起升→-Y横移）吊回货2股道'
-      else stageLabel = '空箱归位第 6 节平车东锁位 · 单箱闭环完成'
+      else if (t < 0.79) stageLabel = `四角扭锁解锁 · ${activeGantryId} 纯Z向下钩抓持空箱`
+      else if (t < 0.93) stageLabel = `${activeGantryId} 一维直行（+Z起升→-Y横移）吊回货2股道`
+      else stageLabel = '空箱归位平车东锁位 · 单箱闭环完成'
 
       tpPose = {
         cadX: railBackX,
-        cadY: TIPPER_SOUTH_Y,
+        cadY: activeRailY,
         tiltDeg: tiltBack,
         clampLocked: t >= 0.36 && t < 0.62,
         pinExtracted: t < 0.36,
@@ -1100,14 +1363,14 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       }
 
       if (t < 0.62) {
-        crPose = CR_HOME
+        crPose = activeCrHome
         containerMode = 'tipper'
       } else if (t < 0.71) {
         const p = easeInOut((t - 0.62) / 0.09)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: lerp(CR_TRACK_OFFSET, CR_WAIT_OFFSET, p),
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: lerp(crTrackOff, crWaitOff, p),
           hoistHeight: 14.5,
           payloadTons: 0,
         }
@@ -1115,9 +1378,9 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       } else if (t < 0.79) {
         const p = easeInOut((t - 0.71) / 0.08)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_WAIT_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crWaitOff,
           hoistHeight: lerp(14.5, 4.4, p),
           payloadTons: 0,
         }
@@ -1125,9 +1388,9 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       } else if (t < 0.86) {
         const p = easeInOut((t - 0.79) / 0.07)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_WAIT_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crWaitOff,
           hoistHeight: lerp(4.4, 8.8, p),
           payloadTons: 3.8,
         }
@@ -1135,9 +1398,9 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       } else if (t < 0.93) {
         const p = easeInOut((t - 0.86) / 0.07)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: lerp(CR_WAIT_OFFSET, CR_TRACK_OFFSET, p),
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: lerp(crWaitOff, crTrackOff, p),
           hoistHeight: 8.8,
           payloadTons: 3.8,
         }
@@ -1145,9 +1408,9 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       } else {
         const p = easeInOut((t - 0.93) / 0.07)
         crPose = {
-          gantryX: TIPPER_WAIT_X,
-          gantryY: BULK_CR02.cadY,
-          trolleyOffset: CR_TRACK_OFFSET,
+          gantryX: waitX,
+          gantryY: activeGantrySpec.cadY,
+          trolleyOffset: crTrackOff,
           hoistHeight: lerp(8.8, 4.30, p),
           payloadTons: 3.8,
         }
@@ -1158,8 +1421,8 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         this.runtime.trackPoint?.(null)
         this.runtime.focusPoint?.({
           tag: t < 0.62 ? 'bulk-mod2-aa-section-view' : 'bulk-4b-crane-return-mod2',
-          cadX: t < 0.62 ? HOPPER_X + 2.2 : TIPPER_WAIT_X - 2.0,
-          cadY: t < 0.62 ? 1526.0 : 1523.0,
+          cadX: t < 0.62 ? hopperX + 2.2 : waitX - 2.0,
+          cadY: t < 0.62 ? 1526.0 : activeRailY,
           cadZ: 5.2,
           radius: 18,
           headingDeg: 18,
@@ -1189,21 +1452,11 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         activeVehicleBadge: null,
       })
     } else if (step.id === 'bulk-5-tanker-weigh-in-and-dock') {
-      // 60FPS ZERO-JERK C1 SPLINE + INSTANT 0.65s PRE-POSITIONED SILO-09 NORTH BAY CAMERA:
-      // 0.00..0.08 (0.0..2.2s): East Gate North inbound lane (keep-right!) -> WB-TRUCK-02
-      // 0.08..0.14 (2.2..3.9s): Tare weighing stop on WB-TRUCK-02 (14.2t)
-      // 0.14..0.65 (3.9..18.2s): Single C1-continuous spline from WB-TRUCK-02 around West loop into forward pull-up at (SILO09.cadX, 1587.2, -90°)!
-      //   - At t = 0.41 (11.5s, while tanker is still ~130m West of SILO-09!), camera flies in 0.65s directly to a rock-steady
-      //     unobstructed close-up right in front of SILO-09's North 12-column bay!
-      //   - At t = 0.446..0.650 (12.5..18.2s), tanker glides smoothly into the waiting close-up frame (44m final approach + forward pull-up turn) with ZERO intermediate stops!
-      // 0.65..0.70 (18.2..19.6s): Realistic 1.4s reverse-gear shift pause poised right outside SILO-09's North portal!
-      // 0.70..0.94 (19.6..26.3s): 6.7-second silky-smooth 60fps transverse REVERSE-IN South (Y: 1587.2 -> 1569.70) into SILO-09!
-      // 0.94..1.00 (26.3..28.0s): Docked stop under LOADER-02 + electronic fence & grounding <4Ω locked!
-      crPose = CR_HOME
-      tpPose = { ...TIPPER_WAIT, stageLabel: '东侧东西轨待命' }
+      crPose = activeCrHome
+      tpPose = { ...activeTipperWait, stageLabel: '东侧东西轨待命' }
       containerMode = 'wagon'
 
-      const totalLoopLen = BLUE_LOOP_TO_SILO09_PULLUP_ROUTE.totalLength
+      const totalLoopLen = siloRoutes.pullup.totalLength
       const closeUpApproachLen = 44.0
       const cruiseLen = Math.max(100, totalLoopLen - closeUpApproachLen)
 
@@ -1219,27 +1472,25 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         const tauSplit = 0.60
         let distM = 0
         if (tau <= tauSplit) {
-          // Cubic Hermite on u1 in [0, 1] matching exact handover velocity m1 = (2 * D2 / (1 - tauSplit)) * tauSplit at tauSplit!
           const u1 = tau / tauSplit
           const m1 = ((2 * closeUpApproachLen) / (1 - tauSplit)) * tauSplit
           distM = u1 * u1 * ((3 - 2 * u1) * cruiseLen + (u1 - 1) * m1)
         } else {
-          // Quadratic ease-out over the final 44m close-up approach + pull-up turn, braking gently to 0 m/s at (SILO09.cadX, 1587.2)!
           const u2 = (tau - tauSplit) / (1 - tauSplit)
           distM = cruiseLen + closeUpApproachLen * (1 - (1 - u2) * (1 - u2))
         }
-        tankerPose = samplePrecomputedRouteAtDist(BLUE_LOOP_TO_SILO09_PULLUP_ROUTE, distM)
+        tankerPose = samplePrecomputedRouteAtDist(siloRoutes.pullup, distM)
       } else if (t < 0.70) {
-        tankerPose = { cadX: SILO09.cadX, cadY: 1587.2, headingDeg: -90 }
+        tankerPose = { cadX: activeSilo.cadX, cadY: 1587.2, headingDeg: -90 }
       } else if (t < 0.94) {
         const revP = easeInOut((t - 0.70) / 0.24)
         tankerPose = {
-          cadX: SILO09.cadX,
-          cadY: lerp(1587.2, TANKER_DOCKED.cadY, revP),
+          cadX: activeSilo.cadX,
+          cadY: lerp(1587.2, activeTankerDocked.cadY, revP),
           headingDeg: -90,
         }
       } else {
-        tankerPose = TANKER_DOCKED
+        tankerPose = activeTankerDocked
       }
 
       const tankerElev = computeTankerElevation(tankerPose.cadX, tankerPose.cadY)
@@ -1259,8 +1510,8 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
           this.runtime.trackPoint?.(null)
           this.runtime.focusPoint?.({
             tag: 'bulk-5b-silo09-reverse-bay',
-            cadX: SILO09.cadX - 1.0,
-            cadY: SILO09.cadY + 5.0,
+            cadX: activeSilo.cadX - 1.0,
+            cadY: activeSilo.cadY + 5.0,
             cadZ: 3.3,
             radius: 16,
             headingDeg: 156,
@@ -1279,11 +1530,11 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
             : t < 0.45
               ? '粉煤灰罐车 B项·88219 · 西外环单向绕行→筒仓北集散道'
               : t < 0.65
-                ? '粉煤灰罐车 B项·88219 · 驶抵 SILO-09 北口并摆正车头朝北'
+                ? `粉煤灰罐车 B项·88219 · 驶抵 ${activeSilo.id} 北口并摆正车头朝北`
                 : t < 0.70
-                  ? '粉煤灰罐车 B项·88219 · 挂入倒挡对准 SILO-09 12柱仓口'
+                  ? `粉煤灰罐车 B项·88219 · 挂入倒挡对准 ${activeSilo.id} 12柱仓口`
                   : t < 0.94
-                    ? '粉煤灰罐车 B项·88219 · 缓速向南横向倒车驶入 SILO-09 仓底…'
+                    ? `粉煤灰罐车 B项·88219 · 缓速向南横向倒车驶入 ${activeSilo.id} 仓底…`
                     : '粉煤灰罐车 B项·88219 · 倒车入位停稳 · 准备定量接灰 ✓'
 
       this.runtime.setProcessHighlight({
@@ -1292,20 +1543,20 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         beltConveyorActive: false,
         elevatorActive: false,
         airSlideActive: false,
-        activeSiloId: t >= 0.41 ? 'SILO-09' : null,
+        activeSiloId: t >= 0.41 ? activeSilo.id : null,
         spoutActive: false,
         antiCollisionActive: false,
         laserFromPos: null,
         laserTargetPos: null,
         fenceActive: false,
         underSiloFenceActive: t >= 0.65,
-        underSiloFencePos: { cadX: SILO09.cadX, cadY: SILO09.cadY },
+        underSiloFencePos: { cadX: activeSilo.cadX, cadY: activeSilo.cadY },
         underSiloFenceText:
           t < 0.70
-            ? 'SILO-09 仓口对位完成 · 倒车声光引导已开启'
+            ? `${activeSilo.id} 仓口对位完成 · 倒车声光引导已开启`
             : t >= 0.94
-              ? 'SILO-09 库底电子围栏闭锁 · 静电接地 < 4Ω ✓'
-              : '罐车正横向缓速倒车进入 SILO-09 12柱净空底座…',
+              ? `${activeSilo.id} 库底电子围栏闭锁 · 静电接地 < 4Ω ✓`
+              : `罐车正横向缓速倒车进入 ${activeSilo.id} 12柱净空底座…`,
         wbInText:
           t <= 0.18
             ? t < 0.08
@@ -1320,45 +1571,37 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         activeVehicleBadge: { cadX: tankerPose.cadX, cadY: tankerPose.cadY, cadZ: tankerElev, text: badgeText },
       })
     } else if (step.id === 'bulk-6-silo-load-and-weigh-out') {
-      // 0.00..0.10: LOADER-02 spout descends onto tank dome (5.5 -> 4.15m)
-      // 0.10..0.34: Quantitative fly-ash loading 0 -> 32.0t
-      // 0.34..0.42: Spout retracts (4.15 -> 5.5m)
-      // 0.42..0.52: Drive straight FORWARD North (`headingDeg = -90°`) out of SILO-09 onto Y=1582.5
-      // 0.52..0.68: East along Y=1582.5 -> X=4033.0 -> North (`↑`) onto Main Trunk South lane Y=1613.5 -> East to X=4324.11
-      // 0.68..0.86: Detour South of Mech Warehouse (Y=1496.8) -> SE diagonal onto WB-TRUCK-01 (+59°)
-      // 0.86..0.94: Full stop on WB-TRUCK-01 (46.2t gross weight)
-      // 0.94..1.00: Exit East Gate South outbound lane (keep-right!)
-      crPose = CR_HOME
-      tpPose = { ...TIPPER_WAIT, stageLabel: '东侧东西轨待命' }
+      crPose = activeCrHome
+      tpPose = { ...activeTipperWait, stageLabel: '东侧东西轨待命' }
       containerMode = 'wagon'
 
       if (t < 0.10) {
         spoutNorm = easeInOut(t / 0.10)
         spoutPouring = false
         loadedTons = 0
-        tankerPose = TANKER_DOCKED
+        tankerPose = activeTankerDocked
       } else if (t < 0.34) {
         spoutNorm = 1
         spoutPouring = true
         loadedTons = easeInOut((t - 0.10) / 0.24) * 32.0
-        tankerPose = TANKER_DOCKED
+        tankerPose = activeTankerDocked
       } else if (t < 0.42) {
         spoutNorm = 1 - easeInOut((t - 0.34) / 0.08)
         spoutPouring = false
         loadedTons = 32.0
-        tankerPose = TANKER_DOCKED
+        tankerPose = activeTankerDocked
       } else if (t < 0.52) {
         loadedTons = 32.0
         tankerPose = samplePrecomputedRouteAtDist(
-          BLUE_SILO_NORTH_EXIT_ROUTE,
-          easeInOut((t - 0.42) / 0.10) * BLUE_SILO_NORTH_EXIT_ROUTE.totalLength,
+          siloRoutes.northExit,
+          easeInOut((t - 0.42) / 0.10) * siloRoutes.northExit.totalLength,
           -90,
         )
       } else if (t < 0.68) {
         loadedTons = 32.0
         tankerPose = samplePrecomputedRouteAtDist(
-          BLUE_SILO_TO_TRUNK_EAST_ROUTE,
-          easeInOut((t - 0.52) / 0.16) * BLUE_SILO_TO_TRUNK_EAST_ROUTE.totalLength,
+          siloRoutes.toTrunkEast,
+          easeInOut((t - 0.52) / 0.16) * siloRoutes.toTrunkEast.totalLength,
         )
       } else if (t < 0.86) {
         loadedTons = 32.0
@@ -1383,8 +1626,8 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
           this.runtime.trackPoint?.(null)
           this.runtime.focusPoint?.({
             tag: 'bulk-6a-silo09-load-closeup',
-            cadX: SILO09.cadX,
-            cadY: SILO09.cadY + 1.2,
+            cadX: activeSilo.cadX,
+            cadY: activeSilo.cadY + 1.2,
             cadZ: 3.5,
             radius: 14,
             headingDeg: 156,
@@ -1394,7 +1637,6 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
           })
         } else {
           const pullP = easeInOut(clamp01((t - 0.42) / 0.12))
-          // Shortest-arc North-side pullback (156° -> 228° [-132°] = +72° smooth rotation without crossing silos!)
           this.runtime.trackPoint?.({
             tag: 'bulk-6b-tanker-exit-follow',
             cadX: tankerPose.cadX,
@@ -1417,7 +1659,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
               cadZ: tankerElev,
               text:
                 t < 0.52
-                  ? '粉煤灰罐车 B项·88219 · 满载 32t 正向北出 SILO-09'
+                  ? `粉煤灰罐车 B项·88219 · 满载 32t 正向北出 ${activeSilo.id}`
                   : t < 0.68
                     ? '粉煤灰罐车 B项·88219 · 仓群东端北上汇入主干道南幅'
                     : t < 0.86
@@ -1433,19 +1675,19 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
         beltConveyorActive: false,
         elevatorActive: false,
         airSlideActive: false,
-        activeSiloId: t < 0.42 ? 'SILO-09' : null,
+        activeSiloId: t < 0.42 ? activeSilo.id : null,
         spoutActive: spoutPouring,
-        spoutX: SILO09.cadX,
-        spoutY: SILO09.cadY,
+        spoutX: activeSilo.cadX,
+        spoutY: activeSilo.cadY,
         antiCollisionActive: false,
         laserFromPos: null,
         laserTargetPos: null,
         fenceActive: false,
         underSiloFenceActive: t < 0.44,
-        underSiloFencePos: { cadX: SILO09.cadX, cadY: SILO09.cadY },
+        underSiloFencePos: { cadX: activeSilo.cadX, cadY: activeSilo.cadY },
         underSiloFenceText:
           t < 0.10
-            ? 'LOADER-02 散装头下落密封对接罐口…'
+            ? `${activeLoaderId} 散装头下落密封对接罐口…`
             : t < 0.34
               ? `定量散装中：${loadedTons.toFixed(1)} / 32.0 t（除尘负压回收）`
               : '32.0 t 满料停机 · 底阀关闭复核 ✓ · 散装头回升',
@@ -1464,18 +1706,18 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
       })
     }
 
-    this.runtime.setCranePose('CR-BULK-02', crPose)
-    this.runtime.setTipperPose('TIPPER-02', tpPose)
-    this.runtime.setLoaderPose('LOADER-02', {
-      cadX: SILO09.cadX,
-      cadY: SILO09.cadY,
+    this.positionBulkGantriesSafely(activeGantryId, crPose)
+    this.runtime.setTipperPose(activeTipperId, tpPose)
+    this.runtime.setLoaderPose(activeLoaderId, {
+      cadX: activeSilo.cadX,
+      cadY: activeSilo.cadY,
       spoutHeight: step.id === 'bulk-6-silo-load-and-weigh-out' ? lerp(5.5, 4.15, spoutNorm) : 5.5,
       active: spoutPouring,
       loadedTons,
       targetTons: 32.0,
     })
 
-    this.syncEightCarBulkTrain(wagonShiftX)
+    this.syncEightCarBulkTrain(wagonShiftX + (waitX - TIPPER_WAIT_X))
 
     const tankerZ = computeTankerElevation(tankerPose.cadX, tankerPose.cadY)
     this.runtime.setVehiclePose('TRUCK-TANK-01', tankerPose, tankerZ)
@@ -1508,7 +1750,7 @@ export class BulkProcessDemoController implements ProcessControllerHandle {
     } else {
       this.runtime.setVehiclePose(
         'CONT-BULK-01',
-        { cadX: TIPPER_WAIT_X + wagonShiftX, cadY: TRACK_H2_Y, headingDeg: 0 },
+        { cadX: waitX + wagonShiftX, cadY: TRACK_H2_Y, headingDeg: 0 },
         1.70,
         0,
         0,

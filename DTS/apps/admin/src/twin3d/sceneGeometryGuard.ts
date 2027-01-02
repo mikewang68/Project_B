@@ -39,6 +39,38 @@ export const GANTRY_ANTI_COLLISION = {
   MIN_CENTER_SPACING_M: 22.0,
 } as const
 
+let runtimeGantrySpacing = {
+  warnDistanceM: GANTRY_ANTI_COLLISION.WARN_DISTANCE_M as number,
+  hardStopDistanceM: GANTRY_ANTI_COLLISION.HARD_STOP_DISTANCE_M as number,
+  minCenterSpacingM: GANTRY_ANTI_COLLISION.MIN_CENTER_SPACING_M as number,
+}
+
+/** 动态同步 SYS `scs.gantry.minWarningSpacingM` / `scs.gantry.minHardSpacingM`（不破坏既有默认 15m / 6m） */
+export function setGantryAntiCollisionSpacing(warnDistanceM: number, hardStopDistanceM: number): {
+  warnDistanceM: number
+  hardStopDistanceM: number
+  minCenterSpacingM: number
+} {
+  const safeHard = Number.isFinite(hardStopDistanceM) ? clamp(hardStopDistanceM, 1.0, 40.0) : GANTRY_ANTI_COLLISION.HARD_STOP_DISTANCE_M
+  const safeWarn = Number.isFinite(warnDistanceM)
+    ? clamp(warnDistanceM, safeHard + 0.5, 80.0)
+    : Math.max(safeHard + 0.5, GANTRY_ANTI_COLLISION.WARN_DISTANCE_M)
+  runtimeGantrySpacing = {
+    warnDistanceM: safeWarn,
+    hardStopDistanceM: safeHard,
+    minCenterSpacingM: 2 * GANTRY_ANTI_COLLISION.GANTRY_HALF_WIDTH_M + safeHard,
+  }
+  return { ...runtimeGantrySpacing }
+}
+
+export function getGantryAntiCollisionSpacing(): {
+  warnDistanceM: number
+  hardStopDistanceM: number
+  minCenterSpacingM: number
+} {
+  return { ...runtimeGantrySpacing }
+}
+
 /** 钢筋库室内桥吊（S=28.5m，轨顶 13.0m）安全行程边界 */
 export const BRIDGE_CRANE_BOUNDS = {
   /** 外伸月台最南端允许 Y（不撞门吊北轨 1663.045） */
@@ -186,17 +218,18 @@ export function clampGantryPose<T extends { gantryX: number; gantryY: number; tr
   // 同轨顺序防撞：西 -> 东（01 < 02 < 03）
   const order = isBulk ? ['CR-BULK-01', 'CR-BULK-02', 'CR-BULK-03'] : ['CR-01', 'CR-02', 'CR-03']
   const idx = order.indexOf(craneId)
+  const minCenterSpacing = runtimeGantrySpacing.minCenterSpacingM
   if (idx >= 0 && peerPositionsX) {
     if (idx > 0) {
       const westX = peerPositionsX[order[idx - 1]]
       if (typeof westX === 'number' && Number.isFinite(westX)) {
-        minX = Math.max(minX, westX + GANTRY_ANTI_COLLISION.MIN_CENTER_SPACING_M)
+        minX = Math.max(minX, westX + minCenterSpacing)
       }
     }
     if (idx < order.length - 1) {
       const eastX = peerPositionsX[order[idx + 1]]
       if (typeof eastX === 'number' && Number.isFinite(eastX)) {
-        maxX = Math.min(maxX, eastX - GANTRY_ANTI_COLLISION.MIN_CENTER_SPACING_M)
+        maxX = Math.min(maxX, eastX - minCenterSpacing)
       }
     }
   }

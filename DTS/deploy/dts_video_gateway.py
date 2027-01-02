@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib as _hashlib
+import hmac as _hmac
 import json
 import os
 import re
@@ -30,10 +32,73 @@ _CLIP_FILENAME_RE = re.compile(
     re.IGNORECASE,
 )
 _CLIP_ID_SAFE_RE = re.compile(r"^[A-Za-z0-9_.\-/]{1,220}\.mp4$", re.IGNORECASE)
+_LEASE_ID_RE = re.compile(r"^v1-([0-9a-f]{8,16})-([0-9a-f]{32})$")
 _CST_TZ = _dt.timezone(_dt.timedelta(hours=8))
 _VALID_PROFILES = {"MAIN", "SUB"}
 _VALID_PROTOCOLS = {"WEBRTC", "HTTP_FLV", "HLS", "MP4", "MJPEG", "SNAPSHOT", "IFRAME"}
 _VALID_GRIDS = (1, 4, 8, 9, 16)
+VIDEO_LEASE_PATH_PREFIX = "/api/v1/dts/video/media/lease"
+
+
+def _derive_lease_key(secret: str) -> bytes:
+    """将租约密钥派生为独立域分离 HMAC 密钥，确保多副本完全一致。"""
+    return _hashlib.sha256(("bpoc-dts-video-lease-v1:" + secret).encode("utf-8")).digest()
+
+
+def mint_media_lease_id(
+    secret: str,
+    camera_code: str,
+    clip_id: str,
+    ttl_sec: int = 300,
+    now_ts: Optional[int] = None,
+) -> tuple[str, int]:
+    """签发路径段短期 HMAC-SHA256 媒体租约（不含 query 敏感词，绑定 cameraCode + clipId + exp）。"""
+    if not secret:
+        raise ValueError("lease secret is required")
+    eff_ttl = max(30, min(900, int(ttl_sec)))
+    base_now = int(_time.time()) if now_ts is None else int(now_ts)
+    exp = base_now + eff_ttl
+    cam = (camera_code or "").strip().upper()
+    cid = (clip_id or "").strip()
+    msg = f"v1|{exp}|{cam}|{cid}".encode("utf-8")
+    mac = _hmac.new(_derive_lease_key(secret), msg, _hashlib.sha256).hexdigest()[:32]
+    return f"v1-{exp:x}-{mac}", exp
+
+
+def verify_media_lease_id(
+    secret: str,
+    lease_id: str,
+    camera_code: str,
+    clip_id: str,
+    now_ts: Optional[int] = None,
+) -> tuple[int, str, str]:
+    """校验路径段短期 HMAC 媒体租约：
+    - 格式错误或未配置密钥 -> 401 INVALID_VIDEO_LEASE
+    - 租约已过期 -> 401 VIDEO_LEASE_EXPIRED
+    - 篡改 leaseId / 跨机位 / 跨切片 -> 403 VIDEO_LEASE_MISMATCH
+    - 合法 -> 200 OK
+    """
+    if not secret:
+        return 401, "INVALID_VIDEO_LEASE", "视频媒体租约签名密钥未配置"
+    lid = (lease_id or "").strip()
+    m = _LEASE_ID_RE.fullmatch(lid)
+    if not m:
+        return 401, "INVALID_VIDEO_LEASE", "视频回放租约格式非法"
+    try:
+        exp = int(m.group(1), 16)
+    except ValueError:
+        return 401, "INVALID_VIDEO_LEASE", "视频回放租约时间戳非法"
+    provided_mac = m.group(2)
+    base_now = int(_time.time()) if now_ts is None else int(now_ts)
+    if exp < base_now:
+        return 401, "VIDEO_LEASE_EXPIRED", "视频回放短期租约已过期，请重新获取回放地址"
+    cam = (camera_code or "").strip().upper()
+    cid = (clip_id or "").strip()
+    msg = f"v1|{exp}|{cam}|{cid}".encode("utf-8")
+    expected_mac = _hmac.new(_derive_lease_key(secret), msg, _hashlib.sha256).hexdigest()[:32]
+    if not _hmac.compare_digest(provided_mac, expected_mac):
+        return 403, "VIDEO_LEASE_MISMATCH", "视频回放租约校验失败（可能已篡改或与机位/切片不匹配）"
+    return 200, "OK", ""
 
 DEFAULT_VIDEO_CONFIG: dict[str, Any] = {
     "defaultGrid": 8,
@@ -170,6 +235,8 @@ class VideoGatewayService:
         cache_ttl_sec: float = 30.0,
         clips_root: str = "",
         media_gateway_base_path: str = "/api/v1/dts/video/media/playback",
+        lease_secret: str = "",
+        lease_ttl_sec: int = 300,
     ) -> None:
         self.sys_base_url = (sys_base_url or "").rstrip("/")
         self.sys_token = sys_token or ""
@@ -178,6 +245,8 @@ class VideoGatewayService:
         self.cache_ttl_sec = cache_ttl_sec
         self.clips_root = (clips_root or "").strip()
         self.media_gateway_base_path = (media_gateway_base_path or "/api/v1/dts/video/media/playback").rstrip("/")
+        self.lease_secret = (lease_secret or "").strip()
+        self.lease_ttl_sec = max(30, min(900, int(lease_ttl_sec or 300)))
         self._lock = threading.Lock()
         self._cfg_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -546,7 +615,17 @@ class VideoGatewayService:
         return 200, candidate, None
 
     def _build_media_playback_url(self, camera_code: str, clip_id: str) -> str:
-        return f"{self.media_gateway_base_path}/{urllib.parse.quote(camera_code, safe='')}?clipId={urllib.parse.quote(clip_id, safe='')}"
+        cam_q = urllib.parse.quote(camera_code, safe="")
+        cid_q = urllib.parse.quote(clip_id, safe="")
+        if self.lease_secret:
+            lease_id, _exp = mint_media_lease_id(
+                self.lease_secret,
+                camera_code,
+                clip_id,
+                ttl_sec=self.lease_ttl_sec,
+            )
+            return f"{VIDEO_LEASE_PATH_PREFIX}/{lease_id}/{cam_q}?clipId={cid_q}"
+        return f"{self.media_gateway_base_path}/{cam_q}?clipId={cid_q}"
 
     def search_recordings(
         self,
@@ -787,3 +866,189 @@ class VideoGatewayService:
             "speedSupported": [0.5, 1, 2, 4],
             "message": f"已定位只读 MP4 切片 {chosen['fileName']}，起播偏移 startOffsetSec={start_offset_sec}s（HTTP Range 206 秒开）",
         }
+
+
+DEFAULT_RUNTIME_CONFIG: dict[str, Any] = {
+    "ok": True,
+    "source": "FALLBACK_DEFAULT",
+    "configVersion": None,
+    "dts": {
+        "pollIntervalMs": 5000,
+        "renderQualityPreset": "BALANCED",
+        "defaultLayerVisibility": {
+            "storage": False,
+            "health": True,
+            "safety": False,
+            "routeGuides": False,
+            "plannedZones": True,
+            "cadOverlay": False,
+        },
+    },
+    "wms": {
+        "steelSpanCount": 13,
+        "steelSlotsPerSpan": 10,
+        "steelMaxStackLayers": 6,
+        "siloTotalCount": 40,
+        "siloHighLevelAlertPct": 85,
+        "siloLowLevelAlertPct": 15,
+        "siloZones": [],
+    },
+    "ehms": {
+        "healthWarningScore": 75,
+        "healthCriticalScore": 50,
+    },
+    "scs": {
+        "gantryMinWarningSpacingM": 15.0,
+        "gantryMinHardSpacingM": 6.0,
+    },
+    "publicCatalogs": {
+        "cargoTypesCount": 0,
+        "workstationsCount": 0,
+        "equipmentTypesCount": 0,
+        "waitReasonsCount": 0,
+        "cargoTypes": [],
+        "workstations": [],
+    },
+}
+
+
+def _safe_json_list(raw: Any) -> list[Any]:
+    if not raw or not isinstance(raw, str):
+        return []
+    try:
+        v = json.loads(raw)
+        return v if isinstance(v, list) else []
+    except Exception:
+        return []
+
+
+def _safe_json_bool_map(raw: Any, defaults: dict[str, bool]) -> dict[str, bool]:
+    out = dict(defaults)
+    if not raw or not isinstance(raw, str):
+        return out
+    try:
+        v = json.loads(raw)
+        if isinstance(v, dict):
+            for k, val in v.items():
+                if isinstance(val, bool):
+                    out[str(k)] = val
+    except Exception:
+        pass
+    return out
+
+
+class DtsRuntimeConfigService:
+    """DTS 运行时动态参数只读聚合器（30s 缓存 + sinceVersion 增量感知 + 安全默认回退）。"""
+
+    def __init__(
+        self,
+        sys_base_url: str,
+        sys_token: str,
+        opener: Any = None,
+        timeout_sec: float = 3.0,
+        cache_ttl_sec: float = 30.0,
+    ) -> None:
+        self.sys_base_url = (sys_base_url or "").rstrip("/")
+        self.sys_token = sys_token or ""
+        self.opener = opener if opener is not None else _default_opener()
+        self.timeout_sec = timeout_sec
+        self.cache_ttl_sec = cache_ttl_sec
+        self._lock = threading.Lock()
+        self._cache: dict[str, tuple[float, Optional[int], dict[str, Any]]] = {}
+
+    def get_runtime_config(self, project_id: str = "", region_id: str = "", force_refresh: bool = False) -> dict[str, Any]:
+        cache_key = f"{project_id or ''}|{region_id or ''}"
+        now = _time.monotonic()
+        cached_ver: Optional[int] = None
+        cached_payload: Optional[dict[str, Any]] = None
+        with self._lock:
+            hit = self._cache.get(cache_key)
+            if hit:
+                if not force_refresh and (now - hit[0]) < self.cache_ttl_sec:
+                    return json.loads(json.dumps(hit[2]))
+                cached_ver = hit[1]
+                cached_payload = hit[2]
+
+        payload = json.loads(json.dumps(DEFAULT_RUNTIME_CONFIG))
+        if self.sys_base_url and self.sys_token:
+            params: dict[str, str] = {"subsystemCode": "DTS"}
+            if project_id:
+                params["projectId"] = project_id
+            if region_id:
+                params["regionId"] = region_id
+            if cached_ver and cached_ver > 0 and cached_payload is not None:
+                params["sinceVersion"] = str(cached_ver)
+            url = self.sys_base_url + "/api/v1/sys/configs/business-params?" + urllib.parse.urlencode(params)
+            req = urllib.request.Request(
+                url,
+                headers={"Accept": "application/json", "X-SSO-Service-Token": self.sys_token},
+                method="GET",
+            )
+            try:
+                with self.opener.open(req, timeout=self.timeout_sec) as resp:
+                    st = int(getattr(resp, "status", 200))
+                    body = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+                if st == 200 and isinstance(body, dict) and body.get("code") == 0 and isinstance(body.get("data"), dict):
+                    data = body["data"]
+                    if data.get("changed") is False and cached_payload is not None:
+                        with self._lock:
+                            self._cache[cache_key] = (now, cached_ver, cached_payload)
+                        return json.loads(json.dumps(cached_payload))
+                    vals = data.get("values") or {}
+                    if isinstance(vals, dict):
+                        ver = data.get("configVersion")
+                        payload["source"] = "SYS_CONFIG"
+                        payload["configVersion"] = ver
+                        preset = str(vals.get("dts.render.qualityPreset") or "BALANCED").strip().upper()
+                        if preset not in ("HIGH", "BALANCED", "PERFORMANCE"):
+                            preset = "BALANCED"
+                        payload["dts"]["pollIntervalMs"] = _safe_int(vals.get("dts.realtime.pollIntervalMs"), 5000, 1000, 60000)
+                        payload["dts"]["renderQualityPreset"] = preset
+                        payload["dts"]["defaultLayerVisibility"] = _safe_json_bool_map(
+                            vals.get("dts.layer.defaultVisibilityJson"),
+                            DEFAULT_RUNTIME_CONFIG["dts"]["defaultLayerVisibility"],
+                        )
+                        payload["wms"]["steelSpanCount"] = _safe_int(vals.get("wms.steel.spanCount"), 13, 1, 30)
+                        payload["wms"]["steelSlotsPerSpan"] = _safe_int(vals.get("wms.steel.slotsPerSpan"), 10, 1, 30)
+                        payload["wms"]["steelMaxStackLayers"] = _safe_int(vals.get("wms.steel.maxStackLayers"), 6, 1, 12)
+                        payload["wms"]["siloTotalCount"] = _safe_int(vals.get("wms.silo.totalCount"), 40, 1, 120)
+                        high_pct = _safe_int(vals.get("wms.silo.highLevelAlertPct"), 85, 2, 99)
+                        low_pct = min(high_pct - 1, _safe_int(vals.get("wms.silo.lowLevelAlertPct"), 15, 1, 98))
+                        payload["wms"]["siloHighLevelAlertPct"] = high_pct
+                        payload["wms"]["siloLowLevelAlertPct"] = low_pct
+                        payload["wms"]["siloZones"] = _safe_json_list(vals.get("wms.silo.zonesJson"))
+
+                        warn_sc = _safe_int(vals.get("ehms.health.warningScore"), 75, 2, 100)
+                        crit_sc = min(warn_sc - 1, _safe_int(vals.get("ehms.health.criticalScore"), 50, 1, 99))
+                        payload["ehms"]["healthWarningScore"] = warn_sc
+                        payload["ehms"]["healthCriticalScore"] = crit_sc
+
+                        warn_sp = _safe_float(vals.get("scs.gantry.minWarningSpacingM"), 15.0)
+                        hard_sp = _safe_float(vals.get("scs.gantry.minHardSpacingM"), 6.0)
+                        if hard_sp >= warn_sp:
+                            warn_sp, hard_sp = 15.0, 6.0
+                        payload["scs"]["gantryMinWarningSpacingM"] = warn_sp
+                        payload["scs"]["gantryMinHardSpacingM"] = hard_sp
+
+                        cargos = _safe_json_list(vals.get("public.cargo.typesJson"))
+                        stations = _safe_json_list(vals.get("public.workstation.catalogJson"))
+                        eqs = _safe_json_list(vals.get("public.equipment.typesJson"))
+                        waits = _safe_json_list(vals.get("public.waitReason.catalogJson"))
+                        payload["publicCatalogs"] = {
+                            "cargoTypesCount": len(cargos),
+                            "workstationsCount": len(stations),
+                            "equipmentTypesCount": len(eqs),
+                            "waitReasonsCount": len(waits),
+                            "cargoTypes": cargos,
+                            "workstations": stations,
+                        }
+                        with self._lock:
+                            self._cache[cache_key] = (now, int(ver) if isinstance(ver, (int, float)) else None, payload)
+                        return json.loads(json.dumps(payload))
+            except Exception:
+                if cached_payload is not None:
+                    return json.loads(json.dumps(cached_payload))
+
+        with self._lock:
+            self._cache[cache_key] = (now, None, payload)
+        return json.loads(json.dumps(payload))
